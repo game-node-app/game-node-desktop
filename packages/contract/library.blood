@@ -745,7 +745,16 @@ pub fn Row.primary_action(r: Row, can_install: bool) -> Option<LaunchKind> {
     else { .None }
 }
 @derive(Copy, Eq, Show)
-pub enum LaunchError { NoHandler, Unsupported, Incomplete, RecipeNeedsAttention, Failed, FileMissing, EmulatorMissing, NoEmulator }
+pub enum LaunchError { NoHandler, Unsupported, Incomplete, RecipeNeedsAttention, Failed, FileMissing, EmulatorMissing, NoEmulator
+    /// The chosen version of Proton is not on the disk; `LaunchStatus.detail` is its name.
+    ProtonMissing
+    PythonMissing
+    PrefixUnusable
+    /// Proton needs files from the network, and there is none.
+    ProtonOffline
+    /// Proton ended before the game ran. `LaunchStatus.log`: its log can be opened.
+    ProtonFailed
+}
 
 @derive(Eq)
 pub struct HandlerOffer {
@@ -764,4 +773,8 @@ pub struct LaunchStatus {
     pub failed: Option<LaunchError> = .None
     /// Offered on Linux when a store AppImage has no working URI scheme handler.
     pub handler_offer: Option<HandlerOffer> = .None
+    /// Proton is being prepared, and no program of the game runs yet.
+    pub preparing: bool = false
+    pub detail: str = ""
+    pub log: bool = false
 }

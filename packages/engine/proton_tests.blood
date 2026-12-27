@@ -1,0 +1,751 @@
+/// Windows games on Linux: versions, options, starts, play time, saves and the library fields.
+namespace gn.engine
+
+fn p_pe() -> Vec<u8> {
+    let b = Vec.zeroed_u8(128);
+    b[0] = 'M'; b[1] = 'Z'; b[60] = 64u8; b[64] = 'P'; b[65] = 'E'
+    b
+}
+fn p_write(path: str, bytes: Vec<u8>, run: bool) needs { std.sys.Fs, gn.os.Native } {
+    let _ = try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(path, bytes)?; true } catch { _ => false }
+    if run { let _ = gn.os.Native.chmod(path, 493u32) }
+}
+fn p_text(path: str, text: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(path, std.bytes.of_str(text))?; true } catch { _ => false }
+}
+fn p_version(path: str, display: str) needs { std.sys.Fs } {
+    p_text("$path/proton", "#!/bin/sh\n")
+    p_text("$path/toolmanifest.vdf", "\"manifest\" {}\n")
+    p_text("$path/compatibilitytool.vdf", "\"compatibilitytools\" { \"compat_tools\" { \"$display\" { \"install_path\" \".\" \"display_name\" \"$display\" } } }\n")
+}
+
+const P_STEAM: str = "{\"schema\":1,\"id\":\"org.gamenode.plugin.steam-discovery\",\"kind\":\"provider\",\"provider_id\":\"steam\",\"name\":\"Steam\",\"version\":\"1.0.0\",\"api\":{\"min\":\"2.0.0\",\"max\":\"2.0.0\"},\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"entrypoint\":\"steam\"}],\"license\":{\"expression\":\"MIT\"},\"permissions\":[{\"id\":\"library.discovery\",\"reason\":\"x\"}],\"provider\":{\"compat_folders\":[{\"path\":\"compatibilitytools.d\",\"install\":true},{\"path\":\"steamapps/common\"}],\"roots\":{\"linux\":[{\"path\":\"%HOME%/steam\"}]}}}"
+
+fn p_plugins() -> Vec<Plugin> { try { [Plugin { manifest: gn.plugin.Manifest.read(std.bytes.of_str(P_STEAM), true)?, exe: "/none", official: true }] } catch { _ => [] } }
+
+fn p_setup(dir: str) -> Setup {
+    let places: Map<str, str> = Map.new()
+    places.insert("PATH", "$dir/bin")
+    Setup {
+        paths: gn.os.DataPaths.at("$dir/data")
+        storage: .PrivateFile
+        plugins: p_plugins()
+        home: "$dir/home"
+        umu: "$dir/umu"
+        places
+        apps: "$dir/applications"
+        save_tool: SaveTool { helper: "$dir/fake-ludusavi", manifest: "$dir/manifest.yaml", data: "$dir/data" }
+    }
+}
+
+fn p_game(id: str, root: str, exe: str, version: Option<str> = .None, prefix: Option<str> = .None) -> gn.store.LocalGame {
+    gn.store.LocalGame {
+        identity: "id-${gn.contract.leaf_of(exe.clone())}"
+        r: gn.contract.Registration {
+            id: id.clone(), title: "Game $id", executable: exe.clone(), root: root.clone(), working_directory: root.clone()
+            proton: gn.contract.ProtonOptions { version: version.clone(), prefix: prefix.clone() }
+        }
+    }
+}
+
+fn p_run_file(lab: std.sync.Shared<std.sync.Mutex<Lab>>, path: str, content: str, run: bool) needs { std.sys.Fs, gn.os.Native } {
+    p_write(path, if gn.contract.runs_with_proton(path.clone(), false) { p_pe() } else { std.bytes.of_str(content) }, run)
+    std.sync.Shared.with_mutex(lab, |mut l| { l.files.push(gn.os.FileFacts { path: path.clone(), identity: "id-${gn.contract.leaf_of(path.clone())}", program: true, windows: gn.contract.runs_with_proton(path.clone(), false) }) })
+}
+
+fn p_tick(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, at: i64, procs: Vec<gn.os.Process>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    std.sync.Shared.with_mutex(lab, |mut l| { l.procs = procs.clone() })
+    c.now = at
+    c.tick()
+    settle_all(mut c, lab)
+}
+
+fn p_ready_launch(dir: str) needs { std.sys.Fs, gn.os.Native } {
+    p_text("$dir/umu/umu-run", "#!/usr/bin/env python3\n")
+    p_text("$dir/umu/version", "1.4.4\n")
+    let _ = gn.os.Native.chmod("$dir/umu/umu-run", 493u32)
+    // A link, as in most distributions.
+    p_text("$dir/bin/python3.14", "#!/bin/sh\n")
+    let _ = gn.os.Native.chmod("$dir/bin/python3.14", 493u32)
+    let _ = try { std.sys.Fs.symlink("$dir/bin/python3.14", "$dir/bin/python3")?; true } catch { _ => false }
+    p_text("$dir/bin/mangohud", "#!/bin/sh\n")
+    let _ = gn.os.Native.chmod("$dir/bin/mangohud", 493u32)
+    p_text("$dir/bin/gamemoderun", "#!/bin/sh\n")
+    let _ = gn.os.Native.chmod("$dir/bin/gamemoderun", 493u32)
+}
+
+fn p_env(env: Vec<(str, str)>, name: str) -> Option<str> { for (k, v) in env { if k == name { return .Some(v.clone()) } }; .None }
+
+test "versions are found once in store, app and user folders, and the places are right" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-look")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let steam = "$dir/home/steam"
+        // The user folder holds one version, with a link to it, and the store folder links to it too.
+        p_version("$dir/user/GE-Proton11-20-x86_64", "GE-Proton11-20-x86_64")
+        std.sys.Fs.make_dir_all("$steam/compatibilitytools.d")?
+        std.sys.Fs.symlink("$dir/user/GE-Proton11-20-x86_64", "$steam/compatibilitytools.d/GE-Proton11-20-x86_64")?
+        p_version("$steam/compatibilitytools.d/GE-Proton10-34", "GE-Proton10-34")
+        p_text("$steam/compatibilitytools.d/.gamenode-hidden/proton", "x")
+        p_text("$steam/compatibilitytools.d/.gamenode-hidden/toolmanifest.vdf", "x")
+        p_version("$steam/steamapps/common/GE-Proton9-30", "GE-Proton9-30")
+        p_version("$dir/data/proton/GE-Proton8-1", "GE-Proton8-1")
+        std.sys.Fs.symlink("$dir/user/GE-Proton11-20-x86_64", "$dir/user/alias")?
+        p_ready_launch(dir.clone())
+        std.sync.Shared.with_mutex(lab, |mut l| l.picked = "$dir/user".clone())
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(p_setup(dir.clone()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Command(.Proton(.Watch(true))))
+            settle_all(mut c, lab)
+            let v = c.snap.proton
+            assert v.offered && !v.loading
+            assert v.versions.len() == 4u64
+            assert v.versions[0].name == "GE-Proton11-20" && v.versions[0].path == "$dir/user/GE-Proton11-20-x86_64" && !v.versions[0].removable
+            assert v.versions[1].name == "GE-Proton10-34" && v.versions[1].removable
+            assert v.versions[2].name == "GE-Proton9-30" && !v.versions[2].removable
+            assert v.versions[3].name == "GE-Proton8-1" && v.versions[3].removable
+            // The store installs into compatibilitytools.d; the app folder is not a place then.
+            assert v.places.len() == 1u64 && v.places[0].path == "$steam/compatibilitytools.d" && v.places[0].store == "Steam"
+            assert v.place == "$steam/compatibilitytools.d"
+            assert v.mangohud && v.gamemode
+            assert v.prefixes == "$dir/data/prefixes"
+            // Add the user folder, refuse it again, and refuse a folder without a version.
+            c.handle(.Command(.Proton(.AddFolder)))
+            settle_all(mut c, lab)
+            assert c.proton.folders == ["$dir/user"] && c.snap.proton.folders.len() == 1u64 && c.snap.proton.folders[0].versions == 1u64 && c.snap.proton.folders[0].available
+            assert c.proton.problem is .None
+            c.handle(.Command(.Proton(.AddFolder)))
+            settle_all(mut c, lab)
+            assert c.proton.problem == Option.Some(gn.contract.ProtonProblem.FolderKnown)
+            std.sync.Shared.with_mutex(lab, |mut l| l.picked = "$dir/empty".clone())
+            p_text("$dir/empty/file.txt", "x")
+            c.handle(.Command(.Proton(.DismissProblem)))
+            c.handle(.Command(.Proton(.AddFolder)))
+            settle_all(mut c, lab)
+            assert c.proton.problem == Option.Some(gn.contract.ProtonProblem.NoVersionThere)
+            // Choose the default, keep it across a restart, and remove the folder without deleting it.
+            let chosen = "$dir/user/GE-Proton11-20-x86_64".clone()
+            c.handle(.Command(.Proton(.Choose(.Some(chosen.clone())))))
+            settle_all(mut c, lab)
+            assert c.snap.proton.chosen == Option.Some(chosen.clone()) && !c.snap.proton.chosen_missing
+            c.handle(.Command(.Proton(.RemoveFolder("$dir/user".clone()))))
+            settle_all(mut c, lab)
+            assert c.proton.folders.is_empty() && c.snap.proton.folders.is_empty() && (std.sys.Fs.exists("$dir/user/GE-Proton11-20-x86_64") ?? false)
+            // The default works also from a folder that is not searched any more.
+            assert !c.snap.proton.chosen_missing && c.snap.proton.versions.any(|x| x.path == chosen && !x.removable)
+            c.handle(.Command(.Proton(.Choose(.Some("$dir/gone/GE-Proton7-1".clone())))))
+            settle_all(mut c, lab)
+            assert c.snap.proton.chosen_missing
+            c.handle(.Command(.Proton(.Choose(.None))))
+            settle_all(mut c, lab)
+            assert c.snap.proton.chosen is .None && !c.snap.proton.chosen_missing
+            c.handle(.Command(.Proton(.Choose(.Some(chosen.clone())))))
+            settle_all(mut c, lab)
+            let again = Core.new(p_setup(dir.clone()), 2000)
+            settle_all(mut again, lab)
+            assert again.proton.chosen == Option.Some(chosen)
+        }
+    }
+}
+
+test "the app folder is a place when no store gives one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-place")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        p_version("$dir/data/proton/GE-Proton8-1", "GE-Proton8-1")
+        let s = p_setup(dir.clone())
+        s.plugins = []
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(s.clone(), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Command(.Proton(.Watch(true))))
+            settle_all(mut c, lab)
+            assert c.snap.proton.places.len() == 1u64 && c.snap.proton.places[0].path == "$dir/data/proton" && c.snap.proton.places[0].store.is_empty()
+            assert c.snap.proton.versions.len() == 1u64 && c.snap.proton.versions[0].removable
+        }
+    }
+}
+
+test "Play starts a Windows game with the chosen version, options, umu and log, and Cancel ends it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-launch")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        p_ready_launch(dir.clone())
+        p_version("$dir/versions/GE-Proton11-20-x86_64", "GE-Proton11-20-x86_64")
+        let exe = "$dir/game/Game.exe"
+        let game = p_game("g1", "$dir/game", exe.clone(), .Some("$dir/versions/GE-Proton11-20-x86_64"), .None)
+        let g = game.clone()
+        g.r.arguments = ["-windowed", "a b"]
+        g.r.proton.variables = [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }]
+        g.r.proton.mangohud = true
+        g.r.proton.gamemode = true
+        g.r.proton.long_log = true
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            p_run_file(lab, exe.clone(), "", false)
+            let c = Core.new(p_setup(dir.clone()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Local(.Picked { replace: "", game: .Some(g.clone()), error: "" }))
+            settle_all(mut c, lab)
+            assert c.snap.local.registrations.len() == 1u64 && c.snap.local.registrations[0].gameplay.is_empty() && c.snap.local.registrations[0].launchers.is_empty()
+            c.handle(.Command(.Launch { key: "manual:g1", kind: .Play }))
+            settle_all(mut c, lab)
+            let line = std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone())
+            assert line.len() == 1u64
+            assert line[0] == ["gamemoderun", "python3", "$dir/data/umu/1.4.4/umu-run", exe.clone(), "-windowed", "a b"]
+            let env = std.sync.Shared.with_mutex(lab, |mut l| l.spawned_env.clone())[0]
+            assert p_env(env.clone(), gn.proton.GAME_MARK) == Option.Some("g1")
+            assert p_env(env.clone(), "WINEPREFIX") == Option.Some("$dir/data/prefixes/g1")
+            assert p_env(env.clone(), gn.proton.PREFIX_MARK) == Option.Some(gn.proton.prefix_mark("$dir/data/prefixes/g1"))
+            assert p_env(env.clone(), "PROTONPATH") == Option.Some("$dir/versions/GE-Proton11-20-x86_64")
+            assert p_env(env.clone(), "DXVK_HUD") == Option.Some("fps")
+            assert p_env(env.clone(), "MANGOHUD") == Option.Some("1")
+            assert p_env(env.clone(), "PROTON_LOG") == Option.Some("1")
+            assert p_env(env.clone(), "PROTON_LOG_DIR") == Option.Some("$dir/data/logs/proton")
+            assert p_env(env.clone(), "UMU_LOG") == Option.Some("1")
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned_dirs.clone())[0] == "$dir/game"
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned_logs.clone())[0] == "$dir/data/logs/proton/g1.log"
+            let copied = std.sys.Fs.read_text("$dir/data/umu/1.4.4/umu-run") ?? ""
+            assert copied == "#!/usr/bin/env python3\n"
+            assert ((std.sys.Fs.stat("$dir/data/umu/1.4.4/umu-run")?.mode & 0o777u16) == 0o755u16)
+            assert (std.sys.Fs.stat("$dir/data/prefixes/g1")?.kind is .Dir)
+            assert ((std.sys.Fs.stat("$dir/data/prefixes/g1")?.mode & 0o777u16) == 0o700u16)
+            assert c.snap.launch is .Some(l) && l.preparing && l.failed is .None
+            assert c.proton.starts.len() == 1u64
+            // The game appears: the start is ready and play begins when the mark is seen.
+            let p = gn.os.Process { pid: 7u32, parent: 1u32, started: 1010 * 1000, apps: ["manual:g1", "proton:g1"], exe: "/opt/wine/wine64-preloader" }
+            p_tick(mut c, lab, 1010, [p.clone()])
+            assert c.snap.launch is .None && c.proton.starts.is_empty()
+            assert c.play.runs.contains("manual:g1")
+            // The end of the session is counted.
+            p_tick(mut c, lab, 1070, [p.clone()])
+            p_tick(mut c, lab, 1085, [])
+            assert !c.play.runs.contains("manual:g1")
+            assert c.snap.local.registrations[0].id == "g1"
+        }
+    }
+}
+
+test "a start without the version, python, usable prefix or umu says why and starts nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-fail")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        p_ready_launch(dir.clone())
+        p_version("$dir/versions/GE-Proton11-20-x86_64", "GE-Proton11-20-x86_64")
+        let exe = "$dir/game/Game.exe"
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            p_run_file(lab, exe.clone(), "", false)
+            let c = Core.new(p_setup(dir.clone()), 1000)
+            settle_all(mut c, lab)
+            // A missing version names the version and starts nothing.
+            let missing = p_game("g1", "$dir/game", exe.clone(), .Some("$dir/versions/GE-Proton11-20-x86_64".clone()), .None)
+            c.handle(.Local(.Picked { replace: "", game: .Some(missing.clone()), error: "" }))
+            settle_all(mut c, lab)
+            std.sys.Fs.rename("$dir/versions/GE-Proton11-20-x86_64", "$dir/versions/gone")?
+            c.handle(.Command(.Launch { key: "manual:g1", kind: .Play }))
+            settle_all(mut c, lab)
+            assert c.snap.launch is .Some(l) && l.failed == Option.Some(gn.contract.LaunchError.ProtonMissing) && l.detail == "GE-Proton11-20"
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned.is_empty())
+            assert c.proton.starts.is_empty()
+            // Put the version back; without python3 it says what is missing.
+            std.sys.Fs.rename("$dir/versions/gone", "$dir/versions/GE-Proton11-20-x86_64")?
+            std.sys.Fs.remove("$dir/bin/python3")?
+            c.handle(.Command(.LaunchAnyway { key: "manual:g1", kind: .Play }))
+            settle_all(mut c, lab)
+            assert c.snap.launch is .Some(l) && l.failed == Option.Some(gn.contract.LaunchError.PythonMissing)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned.is_empty())
+            p_ready_launch(dir.clone())
+            // A prefix that is a file cannot be used.
+            p_text("$dir/notprefix", "x")
+            let bad = p_game("g1", "$dir/game", exe.clone(), .Some("$dir/versions/GE-Proton11-20-x86_64".clone()), .Some("$dir/notprefix".clone()))
+            c.local.games = [bad.clone()]
+            c.handle(.Command(.LaunchAnyway { key: "manual:g1", kind: .Play }))
+            settle_all(mut c, lab)
+            assert c.snap.launch is .Some(l) && l.failed == Option.Some(gn.contract.LaunchError.PrefixUnusable)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned.is_empty())
+            // The start program of the package is gone.
+            std.sys.Fs.remove("$dir/umu/umu-run")?
+            c.local.games = [missing.clone()]
+            c.handle(.Command(.LaunchAnyway { key: "manual:g1", kind: .Play }))
+            settle_all(mut c, lab)
+            assert c.snap.launch is .Some(l) && l.failed == Option.Some(gn.contract.LaunchError.ProtonFailed) && !l.log
+        }
+    }
+}
+
+test "a start that ends before the game runs is explained from its log, and Cancel stops it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-check")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        p_ready_launch(dir.clone())
+        p_version("$dir/versions/GE-Proton11-20-x86_64", "GE-Proton11-20-x86_64")
+        let exe = "$dir/game/Game.exe"
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            p_run_file(lab, exe.clone(), "", false)
+            let c = Core.new(p_setup(dir.clone()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Local(.Picked { replace: "", game: .Some(p_game("g1", "$dir/game", exe.clone(), .Some("$dir/versions/GE-Proton11-20-x86_64".clone()), .None)), error: "" }))
+            settle_all(mut c, lab)
+            // Offline: the log asks for a network. umu makes its folder before it looks at the network.
+            std.sys.Fs.make_dir_all("$dir/home/.local/share/umu")?
+            c.handle(.Command(.Launch { key: "manual:g1", kind: .Play }))
+            settle_all(mut c, lab)
+            p_text("$dir/data/logs/proton/g1.log", "Traceback (most recent call last)\nAn internet connection is required to setup umu\n")
+            p_tick(mut c, lab, 1002, [])
+            p_tick(mut c, lab, 1005, [])
+            assert c.snap.launch is .Some(l) && l.failed == Option.Some(gn.contract.LaunchError.ProtonOffline) && l.log
+            assert c.proton.starts.is_empty()
+            // Another end is a Proton failure with its log.
+            p_text("$dir/home/.local/share/umu/steamrt4/VERSIONS.txt", "x")
+            c.handle(.Command(.LaunchAnyway { key: "manual:g1", kind: .Play }))
+            settle_all(mut c, lab)
+            p_text("$dir/data/logs/proton/g1.log", "Traceback (most recent call last)\nwine: could not load kernel32.dll\n")
+            p_tick(mut c, lab, 1012, [])
+            p_tick(mut c, lab, 1015, [])
+            assert c.snap.launch is .Some(l) && l.failed == Option.Some(gn.contract.LaunchError.ProtonFailed) && l.log
+            // A log that says nothing known is a failure too: the game was never seen.
+            c.handle(.Command(.LaunchAnyway { key: "manual:g1", kind: .Play }))
+            settle_all(mut c, lab)
+            p_text("$dir/data/logs/proton/g1.log", "Proton: Error: unable to use parent for game drive\nCRITICAL: steamrt4 validation failed\n")
+            p_tick(mut c, lab, 1022, [])
+            p_tick(mut c, lab, 1025, [])
+            assert c.snap.launch is .Some(l) && l.failed == Option.Some(gn.contract.LaunchError.ProtonFailed) && l.log
+            assert c.proton.starts.is_empty() && c.play.sessions.is_empty()
+            // Cancel during preparation stops the marked process and records nothing.
+            c.handle(.Command(.LaunchAnyway { key: "manual:g1", kind: .Play }))
+            settle_all(mut c, lab)
+            assert c.snap.launch is .Some(l) && l.preparing
+            c.handle(.Command(.Proton(.CancelStart("manual:g1".clone()))))
+            settle_all(mut c, lab)
+            assert c.proton.starts.is_empty() && c.snap.launch is .None
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.stopped_marks.clone()) == [(gn.proton.START_MARK.clone(), p_mark(lab))]
+            assert c.play.sessions.is_empty()
+            assert c.snap.local.jobs.is_empty()
+        }
+    }
+}
+
+/// The mark of the last start.
+fn p_mark(lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> str {
+    let env = std.sync.Shared.with_mutex(lab, |mut l| l.spawned_env[l.spawned_env.len() - 1u64].clone())
+    p_env(env, gn.proton.START_MARK) ?? ""
+}
+
+test "two preparing starts keep their own state and the newest start is shown" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-two")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        p_ready_launch(dir.clone())
+        p_version("$dir/versions/GE-Proton11-20-x86_64", "GE-Proton11-20-x86_64")
+        let one = "$dir/one/One.exe"
+        let two = "$dir/two/Two.exe"
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            p_run_file(lab, one.clone(), "", false)
+            p_run_file(lab, two.clone(), "", false)
+            let c = Core.new(p_setup(dir.clone()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Local(.Picked { replace: "", game: .Some(p_game("g1", "$dir/one", one.clone(), .None, .None)), error: "" }))
+            settle_all(mut c, lab)
+            c.handle(.Local(.Picked { replace: "", game: .Some(p_game("g2", "$dir/two", two.clone(), .None, .None)), error: "" }))
+            settle_all(mut c, lab)
+            c.handle(.Command(.Launch { key: "manual:g1", kind: .Play }))
+            settle_all(mut c, lab)
+            c.handle(.Command(.Launch { key: "manual:g2", kind: .Play }))
+            settle_all(mut c, lab)
+            assert c.proton.starts.len() == 2u64
+            // Play again while it is prepared shows that preparation and starts nothing more.
+            c.handle(.Command(.Launch { key: "manual:g1", kind: .Play }))
+            assert c.snap.launch is .Some(l) && l.entry_key == "manual:g1" && l.preparing
+            assert !c.jobs.any(|j| j is .Local(.LaunchProton { .. }))
+            c.handle(.Command(.Launch { key: "manual:g2", kind: .Play }))
+            assert c.proton.starts.len() == 2u64
+            assert c.snap.launch is .Some(l) && l.entry_key == "manual:g2" && l.preparing
+            // The first game is seen: its preparation ends, the second one still prepares and stays on screen.
+            let p = gn.os.Process { pid: 9u32, parent: 1u32, started: 1002 * 1000, apps: ["manual:g1"], exe: "/opt/wine/wine64-preloader" }
+            p_tick(mut c, lab, 1002, [p.clone()])
+            assert c.play.runs.contains("manual:g1")
+            assert c.proton.starts.len() == 1u64 && c.proton.starts[0].id == "g2"
+            assert c.snap.launch is .Some(l) && l.entry_key == "manual:g2" && l.preparing
+        }
+    }
+}
+
+test "the process rules know our Windows games first, and only then the stores" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let c = Core.new(p_setup("/nowhere"), 1000)
+        c.m.entries.insert("shop:1", gn.library.Entry { key: "shop:1", provider: "shop", store_id: "1", installed: true })
+        c.stores = [StoreAccount { info: StoreInfo { id: "shop", name: "Shop", plugin_id: "x", process_rules: Option.Some(gn.plugin.ProcessRules { programs: ["shop-run"], variables: ["SHOP_ID"] }) }, enabled: true }]
+        let store_rules = process_rules(c)
+        assert store_rules.len() == 1u64 && store_rules[0].name == "shop"
+        c.local.games = [p_game("g1", "/games/One", "/games/One/One.exe", .None, .None)]
+        let rules = process_rules(c)
+        assert rules.len() == 3u64
+        assert rules[0].name == MANUAL && rules[0].programs == [x.clone() for x in gn.proton.WINE_PROGRAMS] && rules[0].variables == [gn.proton.GAME_MARK.clone()] && rules[0].skip == [x.clone() for x in gn.proton.WINE_SKIP]
+        assert rules[1].name == "proton" && rules[1].programs.is_empty() && rules[1].variables == [gn.proton.GAME_MARK.clone()]
+        assert rules[2].name == "shop"
+        // A manual Windows game is known by its mark, not by the paths of its programs.
+        c.m.entries.insert("manual:g1", gn.library.Entry { key: "manual:g1", provider: MANUAL, store_id: "g1", installed: true, install_dir: "/games/One" })
+        let all = watched(c)
+        let mine = all.filter(|w| w.key == "manual:g1")
+        assert mine.len() == 1u64 && mine[0].by_app && mine[0].gameplay.is_empty() && mine[0].launchers.is_empty()
+        // A store rule does not claim our marked process.
+        let p = gn.os.Process { pid: 5u32, parent: 1u32, started: 1, apps: ["manual:g1", "shop:1"], exe: "/opt/wine/wine64-preloader" }
+        assert owner_of(p, all) == "manual:g1"
+    }
+}
+
+test "Proton play time counts the game, not the preparation or Wine services, and StopGame stops the mark" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-play")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        p_ready_launch(dir.clone())
+        let exe = "$dir/game/Game.exe"
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            p_run_file(lab, exe.clone(), "", false)
+            let c = Core.new(p_setup(dir.clone()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Local(.Picked { replace: "", game: .Some(p_game("g1", "$dir/game", exe.clone(), .None, .None)), error: "" }))
+            settle_all(mut c, lab)
+            // Only the helper (python umu or a Wine service) carries the mark: no play session.
+            let helper = gn.os.Process { pid: 4u32, parent: 1u32, started: 1000 * 1000, apps: ["proton:g1"], exe: "/usr/bin/python3" }
+            p_tick(mut c, lab, 1000, [helper.clone()])
+            p_tick(mut c, lab, 1005, [helper.clone()])
+            assert c.play.sessions.is_empty() && !c.play.runs.contains("manual:g1")
+            // The game starts, plays 60 s, and ends after its settle time.
+            let p = gn.os.Process { pid: 5u32, parent: 1u32, started: 1010 * 1000, apps: ["manual:g1", "proton:g1"], exe: "/opt/wine/wine64-preloader" }
+            p_tick(mut c, lab, 1010, [p.clone()])
+            assert c.play.runs.contains("manual:g1")
+            // Stopping the game uses stop_marked for the registration, not a pid.
+            c.handle(.Command(.StopGame("manual:g1".clone())))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.stopped_marks.clone()) == [(gn.proton.GAME_MARK.clone(), "g1".clone())]
+            p_tick(mut c, lab, 1070, [p.clone()])
+            p_tick(mut c, lab, 1085, [])
+            assert !c.play.runs.contains("manual:g1")
+            assert c.play.sessions.len() == 1u64 && c.play.sessions[0].ended_at == Option.Some(1070) && c.play.sessions[0].started_at == 1010
+        }
+    }
+}
+
+test "options check names and the prefix, refuse a change while the prefix runs, and stay with the game" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-options")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        p_ready_launch(dir.clone())
+        p_version("$dir/versions/GE-Proton11-20-x86_64", "GE-Proton11-20-x86_64")
+        p_version("$dir/versions/GE-Proton10-34", "GE-Proton10-34")
+        let exe = "$dir/game/Game.exe"
+        let other = "$dir/game/Other.exe"
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            p_run_file(lab, exe.clone(), "", false)
+            p_run_file(lab, other.clone(), "", false)
+            let c = Core.new(p_setup(dir.clone()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Local(.Picked { replace: "", game: .Some(p_game("g1", "$dir/game", exe.clone(), .None, .None)), error: "" }))
+            settle_all(mut c, lab)
+            let r = c.snap.local.registrations[0].clone()
+            // A reserved variable is refused with its name.
+            c.handle(.Command(.Local(.Save(gn.contract.Registration { proton: gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "WINEPREFIX", value: "x" }] }, ..r.clone() }))))
+            settle_all(mut c, lab)
+            assert c.snap.local.edit_answers == 1u64
+            let err = c.snap.local.edit_error ?? ""
+            assert gn.contract.LocalProblem.of(err) == Option.Some(.BadVariable) && err.contains("WINEPREFIX")
+            // A prefix that is a file cannot be used.
+            p_text("$dir/notdir", "x")
+            c.handle(.Command(.Local(.Save(gn.contract.Registration { proton: gn.contract.ProtonOptions { prefix: .Some("$dir/notdir".clone()) }, ..r.clone() }))))
+            settle_all(mut c, lab)
+            assert gn.contract.LocalProblem.of(c.snap.local.edit_error ?? "") == Option.Some(.PrefixUnusable)
+            // A folder that can be made is accepted and stored without links.
+            let custom = "$dir/custom-prefix"
+            c.handle(.Command(.Local(.Save(gn.contract.Registration { proton: gn.contract.ProtonOptions { prefix: .Some(custom.clone()) }, ..r.clone() }))))
+            settle_all(mut c, lab)
+            assert c.snap.local.edit_error is .None && c.snap.local.edit_answers == 3u64
+            let saved = c.snap.local.registrations[0].clone()
+            assert saved.proton.prefix == Option.Some(custom.clone()) && saved.revision == 2u64
+            // Changing the version while a program runs in the prefix is refused.
+            let mark = gn.proton.prefix_mark(custom.clone())
+            std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [gn.os.Process { pid: 3u32, parent: 1u32, started: 1, apps: ["prefix:$mark"], exe: "/opt/wine/wine64" }] })
+            c.handle(.Command(.Local(.Save(gn.contract.Registration { proton: gn.contract.ProtonOptions { version: .Some("$dir/versions/GE-Proton10-34".clone()), prefix: .Some(custom.clone()) }, ..saved.clone() }))))
+            settle_all(mut c, lab)
+            assert gn.contract.LocalProblem.of(c.snap.local.edit_error ?? "") == Option.Some(.PrefixBusy)
+            std.sync.Shared.with_mutex(lab, |mut l| l.procs = [])
+            // With the prefix free the change is saved, and a later Locate keeps the options and prefix.
+            c.handle(.Command(.Local(.Save(gn.contract.Registration { proton: gn.contract.ProtonOptions { version: .Some("$dir/versions/GE-Proton10-34".clone()), prefix: .Some(custom.clone()) }, ..saved.clone() }))))
+            settle_all(mut c, lab)
+            assert c.snap.local.edit_error is .None
+            let moved = p_game("g1", "$dir/game", other.clone(), .None, .None)
+            c.handle(.Local(.Picked { replace: "g1".clone(), game: .Some(moved), error: "" }))
+            settle_all(mut c, lab)
+            let g = c.snap.local.registrations[0].clone()
+            assert g.executable == other && g.proton.version == Option.Some("$dir/versions/GE-Proton10-34") && g.proton.prefix == Option.Some(custom)
+            // The execution fields of the library say Proton and its version; a native game says native.
+            c.handle(.Command(.Library(.Scan)))
+            settle_all(mut c, lab)
+            let first_row = row(c, "manual:g1") ?? gn.contract.Row { key: "", title: "", provider: "", provider_name: "" }
+            assert first_row.execution is .Some(e) && e.mode is .Proton && e.tool == Option.Some("GE-Proton10-34")
+            // Opening the execution editor of a manual game does nothing.
+            c.handle(.Command(.Execution(.Open("manual:g1".clone()))))
+            assert c.snap.execution_editor is .None
+            // A native game has native execution and no Proton fields.
+            let native = p_game("g2", "$dir/native", "$dir/native/run", .None, .None)
+            c.local.games.push(native)
+            c.handle(.Command(.Library(.Scan)))
+            settle_all(mut c, lab)
+            let second_row = row(c, "manual:g2") ?? gn.contract.Row { key: "", title: "", provider: "", provider_name: "" }
+            assert second_row.execution is .Some(e) && e.mode is .Native && e.tool is .None
+        }
+    }
+}
+
+test "other programs in the prefix use its version and mark, and bad tools are refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-tools")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        p_ready_launch(dir.clone())
+        p_version("$dir/versions/GE-Proton11-20-x86_64", "GE-Proton11-20-x86_64")
+        let exe = "$dir/game/Game.exe"
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            p_run_file(lab, exe.clone(), "", false)
+            let c = Core.new(p_setup(dir.clone()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Local(.Picked { replace: "", game: .Some(p_game("g1", "$dir/game", exe.clone(), .None, .None)), error: "" }))
+            settle_all(mut c, lab)
+            // winecfg runs in the game's prefix and version, with only the prefix mark.
+            c.handle(.Command(.Proton(.RunTool { key: "manual:g1".clone(), tool: .Configuration })))
+            settle_all(mut c, lab)
+            let line = std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone())
+            assert line.len() == 1u64 && line[0] == ["python3", "$dir/data/umu/1.4.4/umu-run", "winecfg"]
+            let env = std.sync.Shared.with_mutex(lab, |mut l| l.spawned_env.clone())[0]
+            assert p_env(env.clone(), gn.proton.GAME_MARK) is .None && p_env(env.clone(), gn.proton.PREFIX_MARK) == Option.Some(gn.proton.prefix_mark("$dir/data/prefixes/g1"))
+            assert c.play.sessions.is_empty()
+            // winetricks takes its words; a bad component is refused before any start.
+            c.handle(.Command(.Proton(.RunTool { key: "manual:g1".clone(), tool: .Winetricks("vcrun2022 corefonts".clone()) })))
+            settle_all(mut c, lab)
+            let line = std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone())
+            assert line.len() == 2u64 && line[1] == ["python3", "$dir/data/umu/1.4.4/umu-run", "winetricks", "vcrun2022", "corefonts"]
+            c.handle(.Command(.Proton(.RunTool { key: "manual:g1".clone(), tool: .Winetricks("-q".clone()) })))
+            settle_all(mut c, lab)
+            assert c.proton.problem == Option.Some(gn.contract.ProtonProblem.BadComponents)
+            // The next page or editor does not show it.
+            c.handle(.Command(.Proton(.Watch(false))))
+            assert c.proton.problem is .None
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned.len()) == 2u64
+            // RunProgram handles .exe, .msi and .bat.
+            assert wine_path("/a b/c.bat") == "Z:\\a b\\c.bat"
+            let cases: Vec<(str, Vec<str>)> = [
+                ("$dir/game/Patch.exe", ["python3", "$dir/data/umu/1.4.4/umu-run", "$dir/game/Patch.exe"])
+                ("$dir/game/Patch.msi", ["python3", "$dir/data/umu/1.4.4/umu-run", "msiexec", "/i", wine_path("$dir/game/Patch.msi")])
+                ("$dir/game/Patch.bat", ["python3", "$dir/data/umu/1.4.4/umu-run", "cmd", "/c", wine_path("$dir/game/Patch.bat")])
+            ]
+            for (file, want) in cases {
+                p_write(file.clone(), if gn.contract.runs_with_proton(file.clone(), false) { p_pe() } else { std.bytes.of_str("x") }, false)
+                std.sync.Shared.with_mutex(lab, |mut l| l.picked = file.clone())
+                c.handle(.Command(.Proton(.RunProgram("manual:g1".clone()))))
+                settle_all(mut c, lab)
+                let all = std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone())
+                assert all[all.len() - 1u64] == want
+            }
+            // While the game runs the prefix is busy.
+            let p = gn.os.Process { pid: 8u32, parent: 1u32, started: 1000 * 1000, apps: ["manual:g1"], exe: "/opt/wine/wine64-preloader" }
+            p_tick(mut c, lab, 1000, [p.clone()])
+            let before = std.sync.Shared.with_mutex(lab, |mut l| l.spawned.len())
+            c.handle(.Command(.Proton(.RunTool { key: "manual:g1".clone(), tool: .Configuration })))
+            settle_all(mut c, lab)
+            assert c.proton.problem == Option.Some(gn.contract.ProtonProblem.PrefixBusy) && std.sync.Shared.with_mutex(lab, |mut l| l.spawned.len()) == before
+            // Prefix picker and opening the prefix folder.
+            std.sync.Shared.with_mutex(lab, |mut l| l.picked = "$dir/picked-prefix".clone())
+            c.handle(.Command(.Proton(.PickPrefix("g1".clone()))))
+            settle_all(mut c, lab)
+            assert c.snap.proton.picked_prefix == Option.Some(("g1".clone(), "$dir/picked-prefix".clone())) && c.snap.proton.picked_run == 1u64
+            c.handle(.Command(.Proton(.OpenPrefix("manual:g1".clone()))))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened.clone()).contains("$dir/data/prefixes/g1")
+            assert (std.sys.Fs.stat("$dir/data/prefixes/g1")?.kind is .Dir)
+            c.handle(.Command(.Proton(.OpenLog("manual:g1".clone()))))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened.clone()).contains("$dir/data/logs/proton/g1.log")
+        }
+    }
+}
+
+test "saves use the prefix, pass --wine-prefix only when it exists, and refuse another prefix" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-saves")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), Inbox.Lab(lab) } { provide { gn.os.Desk.Saves(lab) } {
+            p_text("$dir/Portal/save.sav", "one")
+            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/Portal/save.sav".clone() })
+            let prefix = "$dir/prefix"
+            std.sys.Fs.make_dir_all(prefix)?
+            let base = Exec { tool: SaveTool { helper: "$dir/fake-ludusavi", manifest: "$dir/manifest.yaml", data: "$dir/data" }, game: p_game("g1", "$dir/Portal", "$dir/Portal/Game.exe", .None, .None), save: gn.store.Save { p: gn.contract.SaveProfile { id: "p1", installation: "g1", title: "Portal", support: .Supported }, definition: "files:\n  \"<base>/save.sav\": {}\n" }, dest: "$dir/copies", prefix: prefix.clone() }
+            let _ = first_copy(base.clone(), lab)
+            let calls = std.sync.Shared.with_mutex(lab, |mut l| l.asked_args.clone())
+            let with_prefix = calls.filter(|a| a.contains("--wine-prefix"))
+            assert with_prefix.len() >= 2u64
+            for a in with_prefix {
+                let n = a.find_index(|x| x == "--wine-prefix") ?? 0u64
+                assert n + 1u64 < a.len() && a[n + 1u64] == prefix
+            }
+            // Without a prefix folder the flag is not passed.
+            std.sync.Shared.with_mutex(lab, |mut l| l.asked_args = [])
+            let missing = Exec { prefix: "$dir/missing-prefix".clone(), dest: "$dir/copies2".clone(), ..base.clone() }
+            let _ = first_copy(missing, lab)
+            let calls = std.sync.Shared.with_mutex(lab, |mut l| l.asked_args.clone())
+            assert !calls.any(|a| a.contains("--wine-prefix"))
+            // A prefix with a program is busy.
+            let mark = gn.proton.prefix_mark(prefix.clone())
+            std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [gn.os.Process { pid: 4u32, parent: 1u32, started: 1, apps: ["prefix:$mark"], exe: "/opt/wine/wine64" }] })
+            let busy = try { stopped(base.clone())?; "" } catch { LocalError { text, .. } => text }
+            assert gn.contract.LocalProblem.of(busy) == Option.Some(.PrefixBusy)
+            std.sync.Shared.with_mutex(lab, |mut l| l.procs = [])
+            // A listed file in another prefix is refused and nothing is written.
+            p_text("$dir/other/drive_c/users/ana/save.sav", "other")
+            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/other/drive_c/users/ana/save.sav".clone() })
+            let version = gn.contract.BackupVersion { installation: "g1", profile: "p1", destination: "$dir/copies", id: "backup-1", label: "backup-1" }
+            save_job(.PlanRestore { version: version.clone(), exec: base.clone() })
+            let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+            let plan_error = ""
+            for m in got { if m is .Local(.Plan { error, .. }) { plan_error = error.clone() } }
+            assert gn.contract.LocalProblem.of(plan_error) == Option.Some(.OtherPrefix) && plan_error.contains("$dir/other")
+            save_job(.Restore { version, exec: base.clone(), now: 1 })
+            let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+            let restore_error = ""
+            for m in got { if m is .Local(.Restored { error, .. }) { restore_error = error.clone() } }
+            assert gn.contract.LocalProblem.of(restore_error) == Option.Some(.OtherPrefix)
+            assert (std.sys.Fs.read_text("$dir/other/drive_c/users/ana/save.sav") ?? "") == "other"
+        } }
+    }
+}
+
+test "a game whose prefix was missing searches its saves again after the first play" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-wait")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Saves(lab) } {
+            p_text("$dir/Portal/save.sav", "one")
+            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/Portal/save.sav".clone() })
+            let s = p_setup(dir.clone())
+            s.plugins = []
+            let c = Core.new(s, 1000)
+            settle_all(mut c, lab)
+            let game = p_game("g1", "$dir/Portal", "$dir/Portal/Game.exe", .None, .None)
+            let save = gn.store.Save { p: gn.contract.SaveProfile { id: "p1", installation: "g1", title: "Portal", support: .NoSaves }, hash: "h", definition: "files:\n  \"<base>/save.sav\": {}\n" }
+            c.local.games = [game]
+            c.local.saves = [save]
+            c.local.prefix_waits = ["g1"]
+            c.local.settings.automatic = true
+            // The prefix exists now; the search runs again and the copy follows after its settle time.
+            std.sys.Fs.make_dir_all("$dir/data/prefixes/g1")?
+            local_stopped(mut c, "manual:g1", "per", 1000, 60)
+            settle_all(mut c, lab)
+            assert !c.local.prefix_waits.contains("g1")
+            assert c.snap.local.profiles[0].support is .Supported && c.snap.local.profiles[0].files.len() == 1u64
+            c.now = 1014
+            c.tick()
+            settle_all(mut c, lab)
+            assert c.snap.local.jobs.len() == 1u64 && c.snap.local.jobs[0].state is .Successful
+            assert c.snap.local.versions.len() == 1u64
+        } }
+    }
+}
+
+test "a cancelled start makes no session, and its version stays while it prepares" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-cancel")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        p_ready_launch(dir.clone())
+        let version = "$dir/data/proton/GE-Proton11-20-x86_64"
+        p_version(version.clone(), "GE-Proton11-20-x86_64")
+        let exe = "$dir/game/Game.exe"
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            p_run_file(lab, exe.clone(), "", false)
+            let c = Core.new(p_setup(dir.clone()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Local(.Picked { replace: "", game: .Some(p_game("g1", "$dir/game", exe.clone(), .Some(version.clone()), .None)), error: "" }))
+            settle_all(mut c, lab)
+            assert c.m.provider("manual") is .Some(p) && p.can_compat
+            c.handle(.Command(.Launch { key: "manual:g1", kind: .Play }))
+            settle_all(mut c, lab)
+            c.handle(.Command(.Proton(.Remove(version.clone()))))
+            settle_all(mut c, lab)
+            assert c.proton.problem == Option.Some(gn.contract.ProtonProblem.VersionInUse) && (std.sys.Fs.exists(version.clone()) ?? false)
+            c.handle(.Command(.Proton(.CancelStart("manual:g1"))))
+            settle_all(mut c, lab)
+            // The game was already on its way.
+            let p = gn.os.Process { pid: 7u32, parent: 1u32, started: 1002 * 1000, apps: ["manual:g1", "proton:g1"], exe: "/opt/wine/wine64-preloader" }
+            p_tick(mut c, lab, 1002, [p.clone()])
+            assert !c.play.runs.contains("manual:g1")
+            // A new start has another mark, so the end of the cancelled one does not touch it.
+            let old = p_mark(lab)
+            c.handle(.Command(.LaunchAnyway { key: "manual:g1", kind: .Play }))
+            settle_all(mut c, lab)
+            assert !old.is_empty() && p_mark(lab) != old
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.stopped_marks.clone()) == [(gn.proton.START_MARK.clone(), old.clone())]
+            // A second cancel, before its worker answered.
+            c.handle(.Command(.LaunchAnyway { key: "manual:g1", kind: .Play }))
+            c.handle(.Command(.Proton(.CancelStart("manual:g1"))))
+            settle_all(mut c, lab)
+            let last = p_mark(lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.stopped_marks.any(|m| m.1 == last))
+            p_tick(mut c, lab, 1003, [p.clone()])
+            assert !c.play.runs.contains("manual:g1")
+            // One that did not end counts again, and so does a new start.
+            p_tick(mut c, lab, 1030, [p.clone()])
+            assert c.play.runs.contains("manual:g1")
+            // The version of a running game stays too.
+            c.handle(.Command(.Proton(.DismissProblem)))
+            c.handle(.Command(.Proton(.Remove(version.clone()))))
+            settle_all(mut c, lab)
+            assert c.proton.problem == Option.Some(gn.contract.ProtonProblem.VersionInUse) && (std.sys.Fs.exists(version.clone()) ?? false)
+        }
+    }
+}

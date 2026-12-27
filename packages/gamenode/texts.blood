@@ -30,5 +30,8 @@ fn host_texts(l: gn.i18n.Locale) -> gn.engine.HostTexts {
         emulated: gn.i18n.tr(l, "Detail::Emulated")
         pick_games: gn.i18n.tr(l, "Picker::Choose a folder with games")
         pick_emulator: gn.i18n.tr(l, "Picker::Choose an emulator")
+        pick_proton: gn.i18n.tr(l, "Picker::Choose a folder with Proton versions")
+        pick_prefix: gn.i18n.tr(l, "Picker::Choose the prefix folder")
+        pick_prefix_program: gn.i18n.tr(l, "Picker::Choose a Windows program or installer")
     }
 }

@@ -141,25 +141,67 @@ pub fn read_update(text: Vec<u8>, signature: Vec<u8>, keys: Vec<str>, version: s
 
 // --- the download -------------------------------------------------------------------------------
 
-/// The size and the hash of a file, read in small parts.
-fn measure(path: str) -> (u64, str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(path, .Read)?
+/// Which stop word of the exchange ends a transfer.
+@derive(Copy, Eq)
+pub enum HaltKind { Never, Update, Get }
+pub struct DownloadSpec { pub url: str, pub agent: str, pub file: str, pub size: u64, pub total_ms: u32, pub idle_ms: u32 = 0, pub connect_ms: u32 = 10_000, pub redirects: u64 = 0, pub slot: u64 = 0 }
+pub enum DownloadEnd { Ok, Server, Cancelled, Failed(gn.net.Failure) }
+
+pub fn halt_hit(ex: std.sync.Shared<std.sync.Mutex<Exchange>>, kind: HaltKind, seq: u64) -> bool {
+    match kind {
+        .Never => false
+        .Update => std.sync.Shared.with_mutex(ex, |mut x| x.closed || x.update_stop >= seq)
+        .Get => std.sync.Shared.with_mutex(ex, |mut x| x.closed || x.get_stop >= seq)
+    }
+}
+
+/// Downloads `spec.file`, shows its progress and stops when `kind` says so. A transfer with a stop word looks at the
+/// exchange while it waits; the transfer runs on its own task so that a stop ends at once.
+pub fn download_watched(spec: DownloadSpec, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, kind: HaltKind, seq: u64, look_ms: i64, on_progress: |u64| -> ()) -> DownloadEnd needs { gn.net.Http, std.tasks.Tasks } {
+    if halt_hit(ex, kind, seq) { return .Cancelled }
+    let ready = std.sync.Atomic.new(false)
+    scope {
+        let t = fork {
+            let r: DownloadEnd = try {
+                let a = gn.net.Http.send(gn.net.Request { url: spec.url.clone(), agent: spec.agent.clone(), file: spec.file.clone(), max_bytes: spec.size, total_ms: spec.total_ms, idle_ms: spec.idle_ms, connect_ms: spec.connect_ms, redirects: spec.redirects, slot: spec.slot })?
+                if a.ok() { .Ok } else { .Server }
+            } catch { gn.net.NetError { why } => .Failed(why) }
+            ready.store(true, .SeqCst)
+            r
+        }
+        let shown: u64 = 0
+        let ends = false
+        while !ready.load(.SeqCst) {
+            if halt_hit(ex, kind, seq) { ends = true; break }
+            let now = gn.net.Http.progress(spec.slot)
+            if now != shown { shown = now; on_progress(now) }
+            try { std.tasks.sleep(std.time.millis(look_ms))? } catch { _ => { ends = true; break } }
+        }
+        if ends { std.tasks.Task.cancel(move t); .Cancelled } else { std.tasks.Task.join_ok(move t) }
+    }
+}
+
+/// The size and the hash of a file, read in small parts. `.None` when it cannot be read or `stop` says so.
+pub fn hash_in_parts(path: str, stop: || -> bool) -> Option<(u64, str)> needs { std.sys.Fs } {
+    let fd = try { std.sys.Fs.open(path, .Read)? } catch { _ => return .None }
     defer { let _ = try { std.sys.Fs.close(move fd)?; true } catch { _ => false } }
     let h = std.crypto.Sha256.new()
     let part = std.bytes.Bytes.new()
     let at: u64 = 0
     loop {
+        if stop() { return .None }
         part.clear()
-        let n = std.sys.Fs.read_at(fd, at, 1_048_576u64, mut part)?
+        let n = try { std.sys.Fs.read_at(fd, at, 1_048_576u64, mut part)? } catch { _ => return .None }
         if n == 0u64 { break }
         h.update(part.view_of())
         at += n
     }
-    (at, std.enc.hex_str(h.finish()))
+    if stop() { return .None }
+    .Some((at, std.enc.hex_str(h.finish())))
 }
 
 fn check_file(f: UpdateFile) -> () needs { std.sys.Fs } fails { gn.contract.UpdateTrouble } {
-    let (size, sha) = try { measure(f.path)? } catch { _ => fail gn.contract.UpdateTrouble.Disk }
+    let .Some((size, sha)) = hash_in_parts(f.path, { => false }) else { fail gn.contract.UpdateTrouble.Disk }
     if size < f.size { fail gn.contract.UpdateTrouble.Incomplete }
     if size != f.size || sha != f.sha256 { fail gn.contract.UpdateTrouble.Changed }
 }
@@ -167,13 +209,11 @@ fn check_file(f: UpdateFile) -> () needs { std.sys.Fs } fails { gn.contract.Upda
 /// The file, its content, and the copy of the old version need room. 0 means that the system does not tell.
 pub fn has_room(free: u64, size: u64) -> bool { free == 0u64 || free / 5u64 >= size }
 
-fn update_halted(ex: std.sync.Shared<std.sync.Mutex<Exchange>>, seq: u64) -> bool { std.sync.Shared.with_mutex(ex, |mut x| x.closed || x.update_stop >= seq) }
-
 fn fetch_update(seq: u64, ask: UpdateAsk, offered: str, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     clean_updates(ask.paths)
     let result: Result<(UpdateOffer, UpdateFile), gn.contract.UpdateTrouble> = try { .Ok(download_update(seq, ask, offered, ex)?) } catch { why => .Err(why) }
     // Nobody waits for the answer of a download that was cancelled.
-    if !update_halted(ex, seq) { told(.Fetched { seq, result: move result }) }
+    if !halt_hit(ex, .Update, seq) { told(.Fetched { seq, result: move result }) }
 }
 
 fn download_update(seq: u64, ask: UpdateAsk, offered: str, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) -> (UpdateOffer, UpdateFile) needs { Inbox, gn.net.Http, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { gn.contract.UpdateTrouble } {
@@ -190,27 +230,13 @@ fn download_update(seq: u64, ask: UpdateAsk, offered: str, ex: std.sync.Shared<s
 fn fetch_file(seq: u64, ask: UpdateAsk, f: UpdateFile, dir: str, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) -> () needs { Inbox, gn.net.Http, gn.os.Native, std.sys.Fs, std.tasks.Tasks } fails { gn.contract.UpdateTrouble } {
     if !has_room(gn.os.Native.free_space(dir), f.size) { fail gn.contract.UpdateTrouble.NoSpace }
     let file = UpdateFile { path: gn.os.join(dir, f.path), ..f.clone() }
-    let ready = std.sync.Atomic.new(false)
-    let why: Option<gn.contract.UpdateTrouble> = scope {
-        let t = fork {
-            let r: Option<gn.contract.UpdateTrouble> = try {
-                let a = gn.net.Http.send(gn.net.Request { url: "${ask.base}/${f.path}", agent: "GameNode-Desktop/${ask.version}", file: file.path.clone(), max_bytes: file.size, total_ms: UPDATE_TIME, redirects: 5u64, slot: UPDATE_SLOT })?
-                if a.ok() { .None } else { .Some(.Server) }
-            } catch { gn.net.NetError { why } => .Some(trouble_of_net(why)) }
-            ready.store(true, .SeqCst)
-            r
-        }
-        let shown: u64 = 0
-        let ends = false
-        while !ready.load(.SeqCst) {
-            if update_halted(ex, seq) { ends = true; break }
-            let now = gn.net.Http.progress(UPDATE_SLOT)
-            if now != shown { shown = now; told(.Progress { seq, received: now }) }
-            try { std.tasks.sleep(std.time.millis(UPDATE_LOOK))? } catch { _ => { ends = true; break } }
-        }
-        if ends { std.tasks.Task.cancel(move t); .Some(.Incomplete) } else { std.tasks.Task.join_ok(move t) }
+    let spec = DownloadSpec { url: "${ask.base}/${f.path}", agent: "GameNode-Desktop/${ask.version}", file: file.path.clone(), size: file.size, total_ms: UPDATE_TIME, redirects: 5u64, slot: UPDATE_SLOT }
+    match download_watched(spec, ex, .Update, seq, UPDATE_LOOK, { received => told(.Progress { seq, received }) }) {
+        .Ok => {}
+        .Server => fail gn.contract.UpdateTrouble.Server
+        .Cancelled => fail gn.contract.UpdateTrouble.Incomplete
+        .Failed(why) => fail trouble_of_net(why)
     }
-    if why is .Some(w) { fail w }
     check_file(file)?
 }
 

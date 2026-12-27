@@ -163,6 +163,7 @@ fn actions(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contra
     let install = !r.installed && !(act.install == gn.contract.Availability.Disabled(.NoInstallRule))
     let matched = r.status is .Matched { .. }
     let running = d.running || r.running
+    let preparing = a.snap.launch is .Some(x) && x.entry_key == r.key && x.preparing && x.failed is .None
     let (kind, asked): (Option<gn.contract.LaunchKind>, str) = if opening(a, d) is .Some((k, t)) { (.Some(k), t.clone()) } else { (.None, "") }
     let plays = kind is .Some(.Play)
     let installs = kind is .Some(.Install)
@@ -177,10 +178,10 @@ fn actions(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contra
         else if install {
             gn.uikit.button(mut v, "install", a.t("Detail::Install"), gn.uikit.Btn { kind: .Primary, icon: .Some(.Download), fill: true, disabled: !act.install.ok(), busy: installs }, .Do(.Launch { key: r.key.clone(), kind: .Install }))
             if installs { tip(mut v, asked) }
-            if act.play.ok() { gn.uikit.icon_button(mut v, "play", if plays { .Loader2 } else { .PlayerPlayFilled }, if plays { asked.clone() } else { a.t("Detail::Play") }, gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .Do(.Launch { key: r.key.clone(), kind: .Play })) }
+            if act.play.ok() { gn.uikit.icon_button(mut v, "play", if plays { .Loader2 } else { .PlayerPlayFilled }, if plays { asked.clone() } else { a.t("Detail::Play") }, gn.uikit.IconBtn { kind: .Outlined, size: 36.0, disabled: preparing }, .Do(.Launch { key: r.key.clone(), kind: .Play })) }
         }
         else {
-            gn.uikit.button(mut v, "play", a.t("Detail::Play"), gn.uikit.Btn { kind: .Primary, icon: .Some(.PlayerPlayFilled), fill: true, disabled: !act.play.ok(), busy: plays }, .Do(.Launch { key: r.key.clone(), kind: .Play }))
+            gn.uikit.button(mut v, "play", a.t("Detail::Play"), gn.uikit.Btn { kind: .Primary, icon: .Some(.PlayerPlayFilled), fill: true, disabled: !act.play.ok() || preparing, busy: plays && !preparing }, .Do(.Launch { key: r.key.clone(), kind: .Play }))
             if plays { tip(mut v, asked) }
         }
         gn.uikit.icon_button(mut v, "fav", if r.is_favorite { .StarFilled } else { .Star }, a.t(if r.is_favorite { "Library::Remove from favorites" } else { "Library::Add to favorites" }), gn.uikit.IconBtn { kind: .Outlined, size: 36.0, disabled: !matched, color: if r.is_favorite { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_SECONDARY } }, .Lib(.SetFavorites { keys: [r.key.clone()], favorite: !r.is_favorite }))
@@ -195,7 +196,16 @@ fn actions(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contra
 }
 
 /// Why a game did not start.
-pub fn launch_problem(a: App, e: gn.contract.LaunchError, emulated: bool) -> str {
+pub fn launch_problem(a: App, e: gn.contract.LaunchError, emulated: bool) -> str { launch_problem_detail(a, e, "", emulated) }
+
+/// The text of a start that failed, with the detail of its status (a missing version, for example).
+pub fn launch_problem_status(a: App, x: gn.contract.LaunchStatus, emulated: bool) -> str { launch_problem_detail(a, x.failed ?? .Failed, x.detail.clone(), emulated) }
+
+fn launch_problem_detail(a: App, e: gn.contract.LaunchError, detail: str, emulated: bool) -> str {
+    if e is .ProtonMissing {
+        if detail.is_empty() { return a.t("Library::The Proton version is not on this computer any more.") }
+        return a.t1("Library::{} is not on this computer any more.", detail)
+    }
     a.t(match e {
         .NoHandler => "Library::The store application is not installed or cannot be opened."
         .Unsupported => "Library::This store does not support that action."
@@ -203,6 +213,10 @@ pub fn launch_problem(a: App, e: gn.contract.LaunchError, emulated: bool) -> str
         .FileMissing => "Library::The game file is gone."
         .EmulatorMissing => "Library::The chosen emulator is not available."
         .NoEmulator => "Library::No emulator on this computer plays this console."
+        .PythonMissing => "Library::Proton needs Python 3. Install the package python3."
+        .PrefixUnusable => "Library::The prefix folder cannot be written."
+        .ProtonOffline => "Library::The first start needs an internet connection."
+        .ProtonFailed => "Library::The game did not start."
         _ => if emulated { "Library::The emulator could not be started." } else { "Library::The link could not be opened." }
     })
 }
@@ -210,13 +224,24 @@ pub fn launch_problem(a: App, e: gn.contract.LaunchError, emulated: bool) -> str
 /// What the app asked the system to open for this game, while there is no answer. It shows on the button that asked.
 fn opening(a: App, d: gn.contract.DetailView) -> Option<(gn.contract.LaunchKind, str)> {
     let .Some(x) = a.snap.launch else { return .None }
-    if x.entry_key != d.row.key || x.failed is .Some(_) { return .None }
+    if x.entry_key != d.row.key || x.failed is .Some(_) || x.preparing { return .None }
     .Some((x.kind, a.t(match x.kind { .Play => if d.emulated is .Some(_) { "Library::Opening the emulator…" } else { "Library::Opening the game in its store…" }, .Install => "Library::Opening the store to install…", .Details => "Library::Opening the game page in its store…", .Uninstall => "Library::Opening the store to uninstall…" })))
 }
 
 fn launch_note(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
+    let preparing = a.snap.launch is .Some(x) && x.entry_key == d.row.key && x.preparing && x.failed is .None
+    if preparing {
+        v.col("prep", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 10.0) }) }, |mut v| {
+            v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.spin_icon(mut v, "i", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND))
+                gn.uikit.txt_fill(mut v, "t", a.t("Detail::Preparing Proton…"), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            })
+            gn.uikit.para(mut v, "help", a.t("Detail::The first start can download a few hundred MB."), room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+            small_button(mut v, "cancel", a.t("Cancel"), .Do(.Proton(.CancelStart(d.row.key.clone()))))
+        })
+    }
     if a.snap.launch is .Some(x) && x.entry_key == d.row.key && x.failed is .Some(e) {
-        let text = launch_problem(a, e, d.emulated is .Some(_))
+        let text = launch_problem_status(a, x, d.emulated is .Some(_))
         v.col("launch", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { bg: .Some(gn.uikit.subtle(gn.uikit.COLOR_DANGER)), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
             if x.handler_offer is .Some(o) {
                 gn.uikit.para(mut v, "t", a.t2("Library::{} is not registered to open {}:// links on this desktop.", o.name, o.scheme), room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
@@ -228,7 +253,11 @@ fn launch_note(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32
                 })
             } else {
                 gn.uikit.para(mut v, "t", text, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
-                small_button(mut v, "x", a.t("Library::Dismiss"), .Do(.DismissLaunch))
+                v.row("b", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+                    if e is .ProtonMissing { small_button(mut v, "choose", a.t("Detail::Choose a version"), .Show(.LocalEditor(d.row.key.clone()))) }
+                    if x.log { small_button(mut v, "log", a.t("Detail::Open log"), .Do(.Proton(.OpenLog(d.row.key.clone())))) }
+                    small_button(mut v, "x", a.t("Library::Dismiss"), .Do(.DismissLaunch))
+                })
             }
         })
     }
@@ -519,7 +548,8 @@ fn on_this_pc(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32)
 fn execution(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, e: gn.contract.ExecutionView, room: f32) {
     let native = e.mode is .Native
     let in_w = room - 22.0
-    section_head(mut v, a.t("Detail::Execution"), if e.can_configure { a.t("Detail::Change…") } else { "" }, r.running, if e.can_configure { .Do(.Execution(.Open(r.key.clone()))) } else { .None })
+    let change: Msg = if gn.contract.is_manual_key(r.key) { .Show(.LocalEditor(r.key.clone())) } else { .Do(.Execution(.Open(r.key.clone()))) }
+    section_head(mut v, a.t("Detail::Execution"), if e.can_configure { a.t("Detail::Change…") } else { "" }, r.running, if e.can_configure { change } else { .None })
     v.col("b", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.all(10.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
         v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
             execution_badge(a, mut v, "x", e, false)
@@ -549,10 +579,11 @@ fn execution(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, e: gn.contract.Exe
             })
         }
         if native && e.windows_build is .Some(true) { gn.uikit.para(mut v, "w", a.t("Detail::Windows build available"), in_w, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
-        v.row("f", ui.Box { h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween }, |mut v| {
+        // The hint leads to the store. A DRM-free game has none: "Change…" opens its settings here.
+        if !gn.contract.is_manual_key(r.key) { v.row("f", ui.Box { h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween }, |mut v| {
             gn.uikit.para(mut v, "p", a.t1("Detail::Execution hint", r.provider_name), std.num.min<f32>(200.0, in_w), gn.uikit.Ink { size: 10.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 13.5 })
             if r.details_available { gn.uikit.button(mut v, "o", a.t1("Detail::Open in {}", r.provider_name), gn.uikit.Btn { h: 32.0, icon: .Some(.ExternalLink) }, .Do(.Launch { key: r.key.clone(), kind: .Details })) }
-        })
+        }) }
     })
 }
 

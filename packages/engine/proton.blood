@@ -1,0 +1,338 @@
+/// Windows games on Linux: the versions of Proton that are here, the options, and the start of a game. The disk work
+/// is in `protonwork.blood`; versions come and go in `protonget.blood`.
+namespace gn.engine
+
+/// A folder that a store names for versions, or one of our own.
+pub struct ToolFolder { pub path: str, pub install: bool = false, pub store: str = "" }
+
+/// A version that is on the disk. `path` has no links.
+pub struct FoundVersion { pub path: str, pub name: str, pub install: bool = false, pub store: str = "" }
+
+/// A start that is being prepared: umu has begun, and no program of the game has been seen yet.
+pub struct Preparing {
+    pub seq: u64
+    pub key: str
+    pub id: str
+    pub prefix: str = ""
+    pub log: str = ""
+    pub spawned: bool = false
+    pub started_at: i64 = 0
+    pub misses: u64 = 0
+    pub checking: bool = false
+    pub next_list: i64 = 0
+}
+
+pub struct Proton {
+    /// What the last look found.
+    pub versions: Vec<FoundVersion> = []
+    /// The folders where versions may be installed and that can be used now, the best first.
+    pub places: Vec<ToolFolder> = []
+    pub chosen: Option<str> = .None
+    pub folders: Vec<str> = []
+    pub watched: bool = false
+    /// Starts that still wait for the game to appear.
+    pub starts: Vec<Preparing> = []
+    /// Entries whose start was cancelled, and until when their processes are only on their way out.
+    pub cancelled: Map<str, i64> = Map.new()
+    /// When the first start of this run of the app was made. The numbers of the starts begin again with the app.
+    first_start: i64 = 0
+    looking: bool = false
+    look_again: bool = false
+    looked: bool = false
+    folder_info: Vec<FolderInfo> = []
+    pub problem: Option<gn.contract.ProtonProblem> = .None
+    pub detail: str = ""
+    picked_prefix: Option<(str, str)> = .None
+    picked_run: u64 = 0
+    mangohud: bool = false
+    gamemode: bool = false
+}
+
+/// Everything that the look and a start ask of the stores and the computer.
+fn proton_ask(c: Core) -> ProtonAsk {
+    let stores: Vec<CompatStore> = []
+    for s in c.stores {
+        if !s.enabled { continue }
+        for p in c.plugins {
+            if p.manifest.id != s.info.plugin_id || !p.official || !p.enabled { continue }
+            if p.manifest.provider.compat_folders.is_empty() { continue }
+            stores.push(CompatStore { name: p.manifest.name.clone(), roots: p.manifest.provider.roots.clone(), folders: p.manifest.provider.compat_folders.clone() })
+            break
+        }
+    }
+    let wanted: Vec<str> = []
+    if c.proton.chosen is .Some(p) { wanted.push(p.clone()) }
+    for g in c.local.games { if !g.r.removed && g.r.proton.version is .Some(p) && !wanted.contains(p) { wanted.push(p.clone()) } }
+    let places: Map<str, str> = Map.new()
+    for (k, v) in c.setup.places.entries() { places.insert(k.clone(), v.clone()) }
+    if !c.setup.home.is_empty() && !places.contains("HOME") { places.insert("HOME".clone(), c.setup.home.clone()) }
+    ProtonAsk {
+        stores, data: c.setup.paths.data_dir(), home: c.setup.home.clone(), places
+        path: c.setup.places.lookup("PATH") ?? ""
+        folders: c.proton.folders.clone(), wanted, umu: c.setup.umu.clone()
+    }
+}
+
+/// Takes the saved choices of the user and looks for versions when a game or a default needs one.
+fn proton_boot(mut c: Core, chosen: Option<str>, folders: Vec<str>) {
+    c.proton.chosen = chosen.clone()
+    c.proton.folders = folders.clone()
+    if c.setup.windows { return }
+    let windows_game = c.local.games.any(|g| !g.r.removed && gn.contract.runs_with_proton(g.r.executable.clone(), false))
+    if windows_game || c.proton.chosen is .Some(_) { proton_look(mut c) }
+}
+
+/// Looks again which versions are on the disk.
+fn proton_look(mut c: Core) {
+    if c.setup.windows { return }
+    if c.proton.looking { c.proton.look_again = true; return }
+    c.proton.looking = true
+    c.jobs.push(.Proton(.Look(proton_ask(c))))
+}
+
+fn proton_input(mut c: Core, i: gn.contract.ProtonInput) {
+    if c.setup.windows { return }
+    match i {
+        .Watch(on) => {
+            c.proton.watched = on
+            // A problem belongs to the page or the editor that asked, not to the next one.
+            c.proton.problem = .None
+            c.proton.detail = ""
+            get_input(mut c, i)
+            if on { proton_look(mut c) }
+        }
+        .Choose(path) => {
+            c.proton.chosen = path.clone()
+            c.writes.push(.Write([.ProtonDefault(path.clone())]))
+            c.proton.problem = .None
+            c.proton.detail = ""
+            c.m.request_scan()
+        }
+        .AddFolder => c.jobs.push(.Proton(.PickFolder { title: host_texts(c).pick_proton })),
+        .RemoveFolder(path) => {
+            c.proton.folders.retain(|f| !same_text(f.clone(), path.clone()))
+            c.writes.push(.Write([.DropProtonFolder(path.clone())]))
+            proton_look(mut c)
+        }
+        .PickPrefix(id) => c.jobs.push(.Proton(.PickPrefix { id: id.clone(), title: host_texts(c).pick_prefix })),
+        .CancelStart(key) => cancel_start(mut c, key.clone()),
+        .OpenLog(key) => {
+            let id = if gn.contract.is_manual_key(key.clone()) { gn.contract.store_id_of(key.clone()) } else { key.clone() };
+            c.jobs.push(.Open(proton_log_path(c.setup.paths.data_dir(), id)))
+        }
+        .OpenPrefix(key) => {
+            let id = if gn.contract.is_manual_key(key.clone()) { gn.contract.store_id_of(key.clone()) } else { key.clone() };
+            let .Some(g) = game_of(c, id) else { return };
+            let path = prefix_of(c.setup.paths.data_dir(), g.r.clone())
+            c.jobs.push(.Proton(.OpenPrefix { path }))
+        }
+        .RunProgram(key) => {
+            let .Some(g) = game_of(c, gn.contract.store_id_of(key.clone())) else { return }
+            if g.r.removed { return }
+            if proton_prefix_busy(c, g.r.clone()) { c.proton.problem = .Some(.PrefixBusy); c.proton.detail = ""; return }
+            c.jobs.push(.Proton(.RunProgram { key: key.clone(), game: g, chosen: c.proton.chosen.clone(), ask: proton_ask(c), title: host_texts(c).pick_prefix_program }))
+        }
+        .RunTool { key, tool } => {
+            let .Some(g) = game_of(c, gn.contract.store_id_of(key.clone())) else { return }
+            if g.r.removed { return }
+            if proton_prefix_busy(c, g.r.clone()) { c.proton.problem = .Some(.PrefixBusy); c.proton.detail = ""; return }
+            c.jobs.push(.Proton(.RunTool { key: key.clone(), game: g, chosen: c.proton.chosen.clone(), ask: proton_ask(c), tool: tool.clone() }))
+        }
+        .OpenVersion(path) => { if !path.is_empty() { c.jobs.push(.Open(path.clone())) } }
+        .DismissProblem => { c.proton.problem = .None; c.proton.detail = "" }
+        _ => get_input(mut c, i)
+    }
+}
+
+/// Whether a game or another program runs in the prefix of this registration, as far as the engine knows.
+fn proton_prefix_busy(c: Core, r: gn.contract.Registration) -> bool {
+    let data = c.setup.paths.data_dir()
+    let prefix = prefix_of(data.clone(), r.clone())
+    for g in c.local.games {
+        if g.r.removed { continue }
+        if !same_text(prefix_of(data.clone(), g.r.clone()), prefix.clone()) { continue }
+        if c.play.runs.contains(g.key()) || c.proton.starts.any(|p| p.id == g.r.id) { return true }
+    }
+    false
+}
+
+/// The programs of a cancelled start end within two seconds. After this time one that still runs counts again.
+const CANCEL_SECONDS: i64 = 10
+
+/// The value of `START_MARK` for one start.
+fn start_mark(mut c: Core, id: str, seq: u64) -> str {
+    if c.proton.first_start == 0 { c.proton.first_start = c.now }
+    "$id.${c.proton.first_start}.$seq"
+}
+
+fn cancel_start(mut c: Core, key: str) {
+    let known = c.proton.starts.clone()
+    for p in known {
+        if p.key != key { continue }
+        c.jobs.push(.Proton(.StopMarked { name: gn.proton.START_MARK.clone(), value: start_mark(mut c, p.id, p.seq) }))
+        c.proton.starts.retain(|x| x.seq != p.seq)
+        c.proton.cancelled.insert(p.key.clone(), c.now + CANCEL_SECONDS)
+        if c.snap.launch.clone() is .Some(l) && l.entry_key == p.key && l.preparing {
+            c.snap.launch = .None
+        }
+    }
+}
+
+fn proton_event(mut c: Core, e: ProtonEvent) {
+    match e {
+        .Looked { versions, places, folders, mangohud, gamemode } => {
+            c.proton.versions = versions.clone()
+            c.proton.places = places.clone()
+            let info: Vec<FolderInfo> = folders.filter(|f| c.proton.folders.any(|p| same_text(p.clone(), f.path.clone())))
+            c.proton.folder_info = info
+            c.proton.mangohud = mangohud
+            c.proton.gamemode = gamemode
+            c.proton.looking = false
+            c.proton.looked = true
+            if c.proton.look_again { c.proton.look_again = false; proton_look(mut c) }
+        }
+        .Launched { seq, key, id, error, detail, log } => proton_launched(mut c, seq, key, id, error, detail, log),
+        .CheckDone { seq, key, failure } => proton_check_done(mut c, seq, key, failure),
+        .PrefixPicked { id, path } => {
+            c.proton.picked_prefix = .Some((id.clone(), path.clone()))
+            c.proton.picked_run += 1u64
+        }
+        .FolderPicked { path, error } => {
+            if error is .Some(e) { c.proton.problem = .Some(e); c.proton.detail = ""; return }
+            if path.is_empty() { return }
+            if c.proton.folders.any(|f| same_text(f.clone(), path.clone())) {
+                c.proton.problem = .Some(.FolderKnown)
+                c.proton.detail = ""
+                return
+            }
+            c.proton.folders.push(path.clone())
+            c.writes.push(.Write([.ProtonFolder(path.clone())]))
+            c.proton.problem = .None
+            c.proton.detail = ""
+            proton_look(mut c)
+        }
+        .Problem { problem, detail } => {
+            c.proton.problem = problem.clone()
+            c.proton.detail = detail.clone()
+        }
+        .ToolDone { key: _, problem } => {
+            c.proton.problem = problem.clone()
+            c.proton.detail = ""
+        }
+    }
+}
+
+fn proton_launched(mut c: Core, seq: u64, key: str, id: str, error: Option<gn.contract.LaunchError>, detail: str, log: str) {
+    let at = c.proton.starts.find_index(|p| p.seq == seq && p.id == id)
+    match error {
+        .None => {
+            if at is .Some(n) {
+                let p = c.proton.starts[n].clone()
+                c.proton.starts[n] = Preparing { spawned: true, started_at: c.now, misses: 0, next_list: 0, ..p }
+            } else {
+                // The start was cancelled or replaced while the worker was busy.
+                c.jobs.push(.Proton(.StopMarked { name: gn.proton.START_MARK.clone(), value: start_mark(mut c, id, seq) }))
+            }
+            c.play.next_list = 0
+        }
+        .Some(why) => {
+            c.proton.starts.retain(|p| p.seq != seq)
+            if at is .Some(_) {
+                if c.snap.launch.clone() is .Some(l) && l.entry_key == key && l.preparing {
+                    let with_log = why is .ProtonFailed && !log.is_empty()
+                    c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .Some(why), detail: detail.clone(), log: with_log, preparing: false, ..l })
+                }
+            }
+            tray_failed(mut c, seq)
+        }
+    }
+}
+
+fn proton_check_done(mut c: Core, seq: u64, key: str, why: gn.contract.LaunchError) {
+    let at = c.proton.starts.find_index(|p| p.seq == seq)
+    if at is .None { return }
+    let p = c.proton.starts[at ?? 0u64].clone()
+    c.proton.starts.retain(|x| x.seq != seq)
+    if c.snap.launch.clone() is .Some(l) && l.entry_key == key && l.preparing {
+        let with_log = (why is .ProtonFailed | .ProtonOffline) && !p.log.is_empty()
+        c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .Some(why), detail: "", log: with_log, preparing: false, ..l })
+    }
+    tray_failed(mut c, seq)
+}
+
+/// Ends preparing starts when the game is seen, or asks why a start ended before that.
+fn proton_processes(mut c: Core, list: Vec<gn.os.Process>) {
+    if c.proton.starts.is_empty() { return }
+    let known = c.proton.starts.clone()
+    for p in known {
+        if c.play.runs.contains(p.key.clone()) {
+            c.proton.starts.retain(|x| x.seq != p.seq)
+            if c.snap.launch.clone() is .Some(l) && l.entry_key == p.key && l.preparing { c.snap.launch = .None }
+            continue
+        }
+        let manual = "manual:${p.id}"
+        let helper = "proton:${p.id}"
+        let seen = list.any(|q| q.apps.any(|a| a == manual || a == helper))
+        if seen {
+            if c.proton.starts.find_index(|x| x.seq == p.seq) is .Some(n) {
+                let cur = c.proton.starts[n].clone()
+                c.proton.starts[n] = Preparing { misses: 0, ..cur }
+            }
+            continue
+        }
+        if c.proton.starts.find_index(|x| x.seq == p.seq) is .Some(n) {
+            let cur = c.proton.starts[n].clone()
+            let next = Preparing { misses: cur.misses + 1u64, ..cur.clone() }
+            if next.spawned && next.misses >= 2u64 && !next.checking && c.now - next.started_at >= 4 {
+                c.proton.starts[n] = Preparing { checking: true, ..next.clone() }
+                c.jobs.push(.Proton(.CheckFailed { seq: p.seq, key: p.key.clone(), log: p.log.clone() }))
+            } else {
+                c.proton.starts[n] = next
+            }
+        }
+    }
+}
+
+fn proton_publish(mut c: Core) {
+    let v = gn.contract.ProtonView {}
+    v.offered = !c.setup.windows
+    v.loading = c.proton.looking && c.proton.versions.is_empty()
+    for fv in c.proton.versions.clone() {
+        let games: Vec<str> = []
+        for g in c.local.games {
+            if g.r.removed || !gn.contract.runs_with_proton(g.r.executable.clone(), c.setup.windows) { continue }
+            let used = first_option(g.r.proton.version.clone(), c.proton.chosen.clone())
+            if used is .Some(p) && p == fv.path { if !games.contains(g.r.title) { games.push(g.r.title.clone()) } }
+        }
+        // Only the page of Proton shows which games use a version, and a library can have many.
+        if c.proton.watched { for e in c.m.entries.values_view() {
+            let .Some(tool) = e.fields.get_view("execution_tool") else { continue }
+            if tool.trim().is_empty() { continue }
+            let short = gn.proton.short_name(tool.trim().clone())
+            if short == fv.name || short == gn.proton.short_name(gn.contract.leaf_of(fv.path.clone())) {
+                let title = e.name.clone() ?? e.store_id.clone()
+                if !games.contains(title.clone()) { games.push(title) }
+            }
+        } }
+        v.versions.push(gn.contract.ProtonVersion { path: fv.path.clone(), name: fv.name.clone(), removable: fv.install, store: fv.store.clone(), size: .None, games })
+    }
+    v.chosen = c.proton.chosen.clone()
+    v.chosen_missing = match c.proton.chosen.clone() {
+        .Some(path) => !c.proton.looking && !c.proton.versions.any(|fv| fv.path == path)
+        .None => false
+    }
+    for f in c.proton.folders.clone() {
+        let info = FolderInfo { path: f.clone(), available: true, count: 0 }
+        for got in c.proton.folder_info.clone() { if same_text(got.path.clone(), f.clone()) { info = got.clone(); info.path = f.clone() } }
+        v.folders.push(gn.contract.ProtonFolder { path: f.clone(), available: info.available, versions: info.count })
+    }
+    v.prefixes = gn.os.join(c.setup.paths.data_dir(), "prefixes")
+    v.mangohud = c.proton.mangohud
+    v.gamemode = c.proton.gamemode
+    v.problem = c.proton.problem.clone()
+    v.detail = c.proton.detail.clone()
+    v.picked_prefix = c.proton.picked_prefix.clone()
+    v.picked_run = c.proton.picked_run
+    c.snap.proton = move v
+    get_publish(mut c)
+}

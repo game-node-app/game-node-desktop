@@ -1609,6 +1609,10 @@ test "open folder in the removal window sends the game key and in saves sends Op
     r.a.out = []
     r.click("saves/at/win/c/foot/open")
     assert r.a.out.any(|c| c is .Local(.OpenBackups(owner)) && owner == "brasa")
+    // The list of saves does not know this game: the user can still say where they are.
+    assert r.has("saves/at/win/c/body/b/folder/r/b")
+    r.click("saves/at/win/c/body/b/folder/r/b")
+    assert r.a.out.any(|c| c is .Local(.PickSaves { installation, folder }) && installation == "brasa" && folder)
 }
 
 test "backup save bar disables Save with reason while busy, tool cache disables when tool busy, and quiet controls emit no toast" {

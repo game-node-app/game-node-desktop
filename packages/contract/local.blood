@@ -36,6 +36,14 @@ pub enum LocalProblem {
     RestorePartial
     /// Another change of the DRM-free games still runs.
     Busy
+    /// The prefix of the game is not the one of the backup. The detail is the prefix of the backup.
+    OtherPrefix
+    /// The folder for the prefix cannot be written.
+    PrefixUnusable
+    /// A name of an environment variable that cannot be used. The detail is the name.
+    BadVariable
+    /// A program that GameNode started runs in the prefix of the game.
+    PrefixBusy
 }
 
 pub fn LocalProblem.text(p: LocalProblem, detail: str) -> str {

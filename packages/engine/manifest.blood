@@ -291,9 +291,21 @@ fn is_sensitive_pair(a: str, b: str) -> bool {
     false
 }
 
+/// Whether `path` is below `prefix`, and `prefix` is one folder directly in `prefixes` of the data directory.
+fn in_own_prefix(path: str, data_dir: str, prefix: str) -> bool {
+    let place = "${gn.contract.cut_slashes(gn.contract.slashes(data_dir))}/prefixes/"
+    let own = gn.contract.cut_slashes(gn.contract.slashes(prefix))
+    if !own.starts_with(place) || own.len() == place.len() { return false }
+    let id = own[place.len()..own.len()].clone()
+    if id.contains("/") || id == "." || id == ".." { return false }
+    path.starts_with("$own/") && path.len() > own.len() + 1u64
+}
+
 /// Validates a `files:` path rule before passing it to Ludusavi. Rejects traversal (`..`), UNC paths,
 /// dangerous system roots, broad wildcard roots, sensitive user folders, and GameNode's own data directory.
-pub fn safe_file_rule(raw: str, data_dir: str = "") -> bool {
+/// The default prefix of a Windows game on Linux lies in that directory: `prefix` opens what is below it, and
+/// only when it is one folder of `prefixes`. Every other check stays.
+pub fn safe_file_rule(raw: str, data_dir: str = "", prefix: str = "") -> bool {
     if raw.is_empty() || has_control_chars(raw) { return false }
     if raw.starts_with("\\\\") || raw.starts_with("//") { return false }
     let slashed = gn.contract.slashes(raw)
@@ -336,12 +348,15 @@ pub fn safe_file_rule(raw: str, data_dir: str = "") -> bool {
     } else {
         return false
     }
-    for n in 0..low.len() {
+    // The way to the prefix is ours; the names below it are checked like any others.
+    let own = in_own_prefix(norm, data_dir, prefix)
+    let from: u64 = if own { prefix.split("/").filter(|p| !p.is_empty()).len() } else { 0u64 }
+    for n in from..low.len() {
         if n > 0u64 && low[n].contains(":") { return false }
         if is_sensitive_segment(low[n]) { return false }
         if n + 1u64 < low.len() && is_sensitive_pair(low[n], low[n + 1u64]) { return false }
     }
-    if !data_dir.is_empty() {
+    if !data_dir.is_empty() && !own {
         let dd = gn.text.lower(gn.contract.cut_slashes(gn.contract.slashes(data_dir)))
         if !dd.is_empty() {
             let check = gn.text.lower(gn.contract.cut_slashes(norm))
@@ -402,7 +417,7 @@ pub fn safe_registry_rule(raw: str) -> bool {
 /// The rules of one game for the backup program: its own folder in place of the marks, and nothing
 /// that would let it search other folders or touch dangerous paths or registry keys. `.None` when
 /// a rule needs a store folder or when no safe save rules remain.
-pub fn execution_rules(title: str, definition: str, root: str, data_dir: str = "") -> Option<str> {
+pub fn execution_rules(title: str, definition: str, root: str, data_dir: str = "", prefix: str = "") -> Option<str> {
     let base = literal_path(root)
     let game = literal_path(gn.contract.leaf_of(root))
     if game.is_empty() { return .None }
@@ -433,7 +448,7 @@ pub fn execution_rules(title: str, definition: str, root: str, data_dir: str = "
                 path = path.replace("<root>/<game>", base)
                 if path.contains("<root>") { return .None }
                 path = path.replace("<base>", base).replace("<game>", game)
-                if !safe_file_rule(path, data_dir) { skip = true; continue }
+                if !safe_file_rule(path, data_dir, prefix) { skip = true; continue }
                 skip = false
                 kept_rules += 1u64
                 files_buf.push("    ${quoted(path)}${line[after..line.len()]}\n")

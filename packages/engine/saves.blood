@@ -51,7 +51,7 @@ fn store_place(c: Core, id: str) -> StorePlace {
 /// Looks up the saves of a game of a store or of an emulator.
 fn find_saves(mut c: Core, id: str, period: str, seconds: i64) {
     let .Some(g) = owner_game(c, id) else { return }
-    lane(mut c, .FindSaves { game: g, place: store_place(c, id), emulator: emulator_place(c, id), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), period: period.clone(), seconds })
+    lane(mut c, .FindSaves { game: g, place: store_place(c, id), emulator: emulator_place(c, id), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), period: period.clone(), seconds, windows: c.setup.windows })
 }
 
 /// The rule in use: the newest one of the game.
@@ -70,7 +70,8 @@ fn next_in_lane(mut c: Core) {
 
 fn exec_of(c: Core, g: gn.store.LocalGame, s: gn.store.Save, dest: str) -> Exec {
     let keep = s.p.retention ?? c.local.settings.retention
-    Exec { tool: c.setup.save_tool.clone(), game: g.clone(), save: s.clone(), dest: dest.clone(), keep: if keep_valid(keep) { keep } else { KEEP_USUAL } }
+    let prefix = if !c.setup.windows && gn.contract.runs_with_proton(g.r.executable.clone(), c.setup.windows) { prefix_of(c.setup.paths.data_dir(), g.r.clone()) } else { "" }
+    Exec { tool: c.setup.save_tool.clone(), game: g.clone(), save: s.clone(), dest: dest.clone(), keep: if keep_valid(keep) { keep } else { KEEP_USUAL }, prefix }
 }
 
 fn saves_input(mut c: Core, i: gn.contract.LocalInput) {
@@ -136,7 +137,7 @@ fn usage_names(c: Core) -> Vec<(str, str)> {
 fn make_save(mut c: Core, id: str, wish: SaveWish) {
     if !start(mut c) { return }
     let .Some(g) = owner_game(c, id) else { finish(mut c, bad_target()); return }
-    lane(mut c, .MakeSave { game: g, wish: wish.clone(), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone() })
+    lane(mut c, .MakeSave { game: g, wish: wish.clone(), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), windows: c.setup.windows })
 }
 
 /// The places of the emulator again: the rule keeps its history and what the user chose for it.
@@ -179,6 +180,14 @@ fn local_stopped(mut c: Core, key: str, period: str, at: i64, seconds: i64) {
 /// `found`: the search for the saves just ended.
 fn copy_after_play(mut c: Core, owner: str, period: str, at: i64, seconds: i64, found: bool) {
     let .Some(g) = owner_game(c, owner) else { return }
+    let proton = !c.setup.windows && gn.contract.runs_with_proton(g.r.executable.clone(), c.setup.windows)
+    if proton && c.local.prefix_waits.contains(g.r.id.clone()) {
+        let prefix = prefix_of(c.setup.paths.data_dir(), g.r.clone())
+        if save_of(c, g.r.id) is .Some(s) {
+            lane(mut c, .RefreshSaves { game: g.clone(), save: s, prefix, dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), period: period.clone(), seconds })
+        } else { find_saves(mut c, g.r.id, period.clone(), seconds) }
+        return
+    }
     let .Some(s) = save_of(c, g.r.id) else {
         // Only games that the list of saves knows; one look in each run is enough.
         if !c.local.settings.automatic || !g.r.id.contains(":") || seconds < LOOK_FROM || c.local.no_saves.contains(g.r.id) { return }
@@ -318,10 +327,12 @@ fn saves_event(mut c: Core, e: LocalEvent) {
     match e {
         .SavePicked { id, path, error } => { local_failed(mut c, error); if !path.is_empty() { make_save(mut c, id, .Path(path.clone())) } }
         .SaveMade { save, error } => { if save is .Some(s) { put_save(mut c, s) }; finish(mut c, error) }
-        .SavesFound { id, save, period, seconds } => {
+        .SavesFound { id, save, period, seconds, prefix_missing } => {
             let asked = period.is_empty()
             let old = save_of(c, id)
             let none = save is .None && old is .None
+            if prefix_missing { if !c.local.prefix_waits.contains(id.clone()) { c.local.prefix_waits.push(id.clone()) } }
+            else { c.local.prefix_waits.retain(|x| x != id) }
             if none { c.local.no_saves.push(id.clone()) }
             if asked { finish(mut c, if none { bad(.ChooseProfile, "the list of saves does not have the game").text } else { "" }) }
             // The user may have picked a place while the app looked.
@@ -330,6 +341,15 @@ fn saves_event(mut c: Core, e: LocalEvent) {
                 match old { .Some(o) => put_new_rule(mut c, o, s), .None => put_save(mut c, s) }
             }
             if asked { back_up(mut c, id, true) } else { copy_after_play(mut c, id, period, c.now, seconds, true) }
+        }
+        .SavesRefreshed { id, save, period, seconds, ready } => {
+            if !ready { return }
+            c.local.prefix_waits.retain(|x| x != id)
+            let old = save_of(c, id)
+            if save is .Some(s) {
+                match old { .Some(o) => put_new_rule(mut c, o, s), .None => put_save(mut c, s) }
+            }
+            copy_after_play(mut c, id, period, c.now, seconds, true)
         }
         .DestinationPicked { path, error } => { local_failed(mut c, error); if !path.is_empty() { c.snap.local.picked_destination = path.clone(); c.snap.local.picked_run += 1u64 } }
         .SettingsChecked { settings, error } => {

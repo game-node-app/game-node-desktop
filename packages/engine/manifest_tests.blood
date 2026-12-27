@@ -146,3 +146,25 @@ test "a folder of the user is the folder itself, so that the files in it are cop
     assert own_rules("/home/u/My Saves") == "files:\n  \"/home/u/My Saves\": {}\n"
     assert !own_rules("/home/u/My Saves").contains("*")
 }
+
+test "saves in the prefix of the game itself are safe, and the rest of the data folder is not" {
+    let data = "/home/ana/.local/share/gamenode"
+    let own = "$data/prefixes/g1"
+    assert safe_file_rule("$own/drive_c/users/steamuser/Documents/My Game/a.sav", data, own)
+    assert safe_file_rule("$own/user.reg", data, own)
+    for bad in [
+        own.clone()
+        "$own/"
+        "$own/../g2/drive_c/a.sav"
+        "$own/drive_c/users/steamuser/.ssh/id"
+        "$data/prefixes/g2/drive_c/a.sav"
+        "$data/prefixes/g10/drive_c/a.sav"
+        "$data/private/session-token"
+    ] { assert !safe_file_rule(bad, data, own) }
+    // Without a prefix, or with one that would open more, the data folder stays closed.
+    let save = "$own/drive_c/a.sav"
+    for prefix in ["", data.clone(), "$data/prefixes", "$data/prefixes/", "$data/prefixes/..", "$data/prefixes/g1/drive_c/x", "$data/private"] { assert !safe_file_rule(save, data, prefix) }
+    assert !safe_file_rule("$data/private/session-token", data, "$data/private")
+    let rules = execution_rules("G", own_rules("$own/drive_c/saves"), "/games/g", data, own) ?? ""
+    assert rules.contains("\"$own/drive_c/saves\"")
+}

@@ -10,7 +10,7 @@ fn pe_bytes(mark: str) -> Vec<u8> {
     b
 }
 fn put(path: str, text: str, run: bool) needs { std.sys.Fs, gn.os.Native } {
-    if path.ends_with(".exe") { put_bytes(path, pe_bytes(text), run) }
+    if gn.contract.runs_with_proton(path.clone(), false) { put_bytes(path, pe_bytes(text), run) }
     else { put_bytes(path, std.bytes.of_str(text), run) }
 }
 fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
@@ -496,7 +496,10 @@ layer gn.os.Desk.Saves(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk ne
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
     fn pick_folder(title: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
     fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
-    fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { gn.os.Desk.processes(rules)? }
+    fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } {
+        let list = std.sync.Shared.with_mutex(lab, |mut l| l.procs.clone())
+        if list.is_empty() { gn.os.Desk.processes(rules)? } else { list }
+    }
     fn arguments(pid: u32) -> Vec<str> fails { gn.os.DeskError } { gn.os.Desk.arguments(pid)? }
     fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { gn.os.Desk.inspect(path)? }
     fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }
@@ -504,11 +507,13 @@ layer gn.os.Desk.Saves(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk ne
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { gn.os.Desk.unpack(archive, dest, limit)? }
     fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { gn.os.DeskError } {
         if args.is_empty() || !args[0].ends_with("fake-ludusavi") { fail gn.os.DeskError.NotFound }
-        let (mode, file) = std.sync.Shared.with_mutex(lab, |mut l| { l.limits.push(seconds); l.asked.push(if args.contains("--version") { "version" } else if args.contains("backups") { "list" } else if args.contains("--preview") { "plan" } else { "write" }); (l.helper_mode.clone(), l.save_file.clone()) })
+        let (mode, file) = std.sync.Shared.with_mutex(lab, |mut l| { l.limits.push(seconds); l.asked_args.push(args.clone()); l.asked.push(if args.contains("--version") { "version" } else if args.contains("backups") { "list" } else if args.contains("--preview") { "plan" } else { "write" }); (l.helper_mode.clone(), l.save_file.clone()) })
         fake_ludusavi(args, mode, file)?
     }
     fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { fail gn.os.DeskError.Failed }
+    fn spawn_with(dir: str, args: Vec<str>, env: Vec<(str, str)>, log: str) -> u32 fails { gn.os.DeskError } { fail gn.os.DeskError.Failed }
     fn stop(pid: u32) -> () fails { gn.os.DeskError } {}
+    fn stop_marked(name: str, value: str) -> () fails { gn.os.DeskError } {}
     fn open(target: str) -> () fails { gn.os.DeskError } {}
     fn copy_text(text: str) -> () fails { gn.os.DeskError } {}
     fn reg_get(key: str, name: str) -> Option<str> { .None }

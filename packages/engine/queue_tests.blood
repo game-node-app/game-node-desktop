@@ -99,7 +99,7 @@ test "a game starts and the programs are listed while no server answers" {
 
 test "every way to start or stop a game, and each look at the programs, is a prompt job" {
     let api = gn.account.Api {}
-    for j in [Job.StartGame { seq: 1u64, dir: "", args: [] }, .OpenGame { seq: 1u64, address: "shop://run/1" }, .StopGame([5u32]), .Processes([]), .Local(.Launch { seq: 1u64, game: gn.store.LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/run", root: "/g", working_directory: "/g" }, identity: "1" } }), .Emulation(.Which { gen: 1u64, asks: [], files: [] })] { assert is_prompt(j) && !gets_pictures(j) }
+    for j in [Job.StartGame { seq: 1u64, dir: "", args: [] }, .OpenGame { seq: 1u64, address: "shop://run/1" }, .StopGame([5u32]), .Processes([]), .Local(.Launch { seq: 1u64, game: gn.store.LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/run", root: "/g", working_directory: "/g" }, identity: "1" } }), .Proton(.StopMarked { name: "A", value: "1" }), .Emulation(.Which { gen: 1u64, asks: [], files: [] })] { assert is_prompt(j) && !gets_pictures(j) }
     for j in [icon_job(1u64, "/none"), .Lib { api: api.clone(), covers: "", effect: .FetchCover { game_id: 1u64, url: "" } }] { assert gets_pictures(j) && !is_prompt(j) }
     for j in [Job.Probe { op: 1u64, api: api.clone() }, .Lib { api: api.clone(), covers: "", effect: .FetchArtwork { op: 1u64, game_id: 1u64 } }, .Rate { op: 1u64, api, game_id: 1u64, rating: 5u64 }] { assert !is_prompt(j) && !gets_pictures(j) }
 }

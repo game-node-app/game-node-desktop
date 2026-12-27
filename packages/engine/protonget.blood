@@ -1,0 +1,343 @@
+/// Versions of Proton that the user installs and removes: the releases, the queue and the results. The work is in
+/// `protongetwork.blood`.
+namespace gn.engine
+
+/// A browse asks each source at most once in this time, in seconds.
+const SOURCE_AGAIN: i64 = 600
+
+struct InstallJob { seq: u64, release: gn.proton.Release, place: str, store: str }
+struct Active { job: InstallJob, phase: gn.contract.ProtonPhase = .Waiting, done: u64 = 0, cancelled: bool = false }
+struct SizeEntry { changed: i64 = -1, bytes: u64 = 0 }
+
+pub struct Getter {
+    /// The installation with this number, and all before it, must stop.
+    pub stop: u64 = 0
+    /// Another address for the projects and their files, for tests. Empty uses GitHub.
+    pub api: str = ""
+    /// The time without new bytes that ends a download, in milliseconds.
+    pub idle_ms: u32 = 60_000
+    fetch_seq: u64 = 0
+    loading: Map<str, u64> = Map.new()
+    asked: Map<str, i64> = Map.new()
+    state: Map<str, gn.contract.ProtonSourceState> = Map.new()
+    releases: Map<str, Vec<gn.proton.Release>> = Map.new()
+    seq: u64 = 0
+    active: Option<Active> = .None
+    waiting: Vec<InstallJob> = []
+    result: gn.contract.ProtonResult = gn.contract.ProtonResult {}
+    place: str = ""
+    sizes: Map<str, SizeEntry> = Map.new()
+    sizes_in_flight: bool = false
+    sizes_wanted: bool = false
+    watched: bool = false
+}
+
+fn get_set_result(mut c: Core, name: str, removed: bool, problem: Option<gn.contract.ProtonProblem>, detail: str, store: str) {
+    c.getter.result = gn.contract.ProtonResult { run: c.getter.result.run + 1u64, name: name.clone(), removed, problem, detail: detail.clone(), store: store.clone() }
+}
+
+/// The folders where versions may go: the store folders that allow it, or our own folder when none does.
+fn get_place_list(c: Core) -> Vec<ToolFolder> {
+    let out: Vec<ToolFolder> = []
+    for t in c.proton.places { if t.install { out.push(t.clone()) } }
+    if out.is_empty() {
+        out.push(ToolFolder { path: gn.os.join(c.setup.paths.data_dir(), "proton"), install: true, store: "" })
+    }
+    out
+}
+
+fn get_current_place(c: Core) -> Option<ToolFolder> {
+    let places = get_place_list(c)
+    if !c.getter.place.is_empty() {
+        for p in places { if p.path == c.getter.place { return .Some(p.clone()) } }
+    }
+    if places.is_empty() { return .None }
+    .Some(places[0].clone())
+}
+
+fn get_start_source(mut c: Core, s: gn.proton.Source) {
+    c.getter.fetch_seq += 1u64
+    let seq = c.getter.fetch_seq
+    c.getter.loading.insert(s.id.clone(), seq)
+    c.getter.state.insert(s.id.clone(), .Loading)
+    c.getter.asked.insert(s.id.clone(), c.now)
+    c.long.push(.ProtonGet(.Fetch { seq, source: s.clone(), api: c.getter.api.clone() }))
+}
+
+fn get_browse(mut c: Core) {
+    for s in gn.proton.sources() {
+        let ask = match c.getter.asked.lookup(s.id.clone()) {
+            .Some(at) => c.now - at >= SOURCE_AGAIN
+            .None => true
+        }
+        if ask { get_start_source(mut c, s.clone()) }
+    }
+}
+
+fn get_refresh(mut c: Core) {
+    for s in gn.proton.sources() { get_start_source(mut c, s.clone()) }
+}
+
+fn get_clean_now(mut c: Core) {
+    let places: Vec<str> = []
+    for p in get_place_list(c) { if !places.contains(p.path.clone()) { places.push(p.path.clone()) } }
+    c.long.push(.ProtonGet(.Clean { places, now: c.now }))
+}
+
+fn get_queued(c: Core, source: str, tag: str) -> bool {
+    if c.getter.active is .Some(a) {
+        if !a.cancelled && a.job.release.source == source && a.job.release.tag == tag { return true }
+    }
+    c.getter.waiting.any(|j| j.release.source == source && j.release.tag == tag)
+}
+
+fn get_begin(mut c: Core, job: InstallJob) {
+    c.getter.active = .Some(Active { job: job.clone(), phase: .Waiting, done: 0u64, cancelled: false })
+    let path_env = c.setup.places.lookup("PATH") ?? ""
+    c.long.push(.ProtonGet(.Install { seq: job.seq, release: job.release.clone(), place: job.place.clone(), store: job.store.clone(), api: c.getter.api.clone(), idle_ms: c.getter.idle_ms, path_env }))
+}
+
+fn get_start_next(mut c: Core) {
+    if c.getter.active is .Some(_) || c.getter.waiting.is_empty() { return }
+    let job = c.getter.waiting[0].clone()
+    c.getter.waiting = c.getter.waiting.slice(1u64, c.getter.waiting.len())
+    get_begin(mut c, job)
+}
+
+fn get_install(mut c: Core, source: str, tag: str) {
+    let found: Option<gn.proton.Release> = .None
+    if c.getter.releases.lookup(source.clone()) is .Some(list) {
+        for r in list { if r.tag == tag { found = .Some(r.clone()) } }
+    }
+    let .Some(rel) = found else {
+        get_set_result(mut c, tag.clone(), false, .Some(.BadRelease), "", "")
+        return
+    }
+    if get_queued(c, source.clone(), tag.clone()) { return }
+    let .Some(place) = get_current_place(c) else {
+        get_set_result(mut c, rel.name.clone(), false, .Some(.DiskFailed), "", "")
+        return
+    }
+    c.getter.seq += 1u64
+    let job = InstallJob { seq: c.getter.seq, release: rel, place: place.path, store: place.store }
+    if c.getter.active is .None { get_begin(mut c, job) } else { c.getter.waiting.push(job) }
+}
+
+fn get_cancel(mut c: Core, source: str, tag: str) {
+    let current = c.getter.active.clone()
+    if current is .Some(a) {
+        if !a.cancelled && a.job.release.source == source && a.job.release.tag == tag {
+            let next = a.clone()
+            next.cancelled = true
+            c.getter.active = .Some(next)
+            c.getter.stop = a.job.seq
+            return
+        }
+    }
+    c.getter.waiting.retain(|j| !(j.release.source == source && j.release.tag == tag))
+}
+
+fn get_remove(mut c: Core, path: str) {
+    // The worker looks at the programs that run. A start that prepares has none from there yet, and a container could
+    // give a program another path.
+    for g in c.local.games {
+        if g.r.removed || !(c.play.runs.contains(g.key()) || c.proton.starts.any(|p| p.id == g.r.id)) { continue }
+        if gn.contract.runs_with_proton(g.r.executable.clone(), c.setup.windows) && first_option(g.r.proton.version.clone(), c.proton.chosen.clone()) is .Some(used) && used == path {
+            c.proton.problem = .Some(.VersionInUse)
+            c.proton.detail = ""
+            return
+        }
+    }
+    let places = c.proton.places.clone()
+    let fallback = gn.os.join(c.setup.paths.data_dir(), "proton")
+    c.long.push(.ProtonGet(.Remove { path: path.clone(), places, fallback }))
+}
+
+fn get_sizes_ask(mut c: Core) {
+    let asks: Vec<SizeAsk> = []
+    for v in c.proton.versions {
+        let known = match c.getter.sizes.lookup(v.path.clone()) { .Some(s) => s.clone(), .None => SizeEntry {} }
+        asks.push(SizeAsk { path: v.path.clone(), known: known.changed, bytes: known.bytes })
+    }
+    c.getter.sizes_wanted = false
+    if asks.is_empty() { return }
+    c.getter.sizes_in_flight = true
+    c.jobs.push(.ProtonGet(.Sizes { asks }))
+}
+
+fn get_sizes_needed(c: Core) -> bool {
+    if c.getter.sizes_wanted { return true }
+    for v in c.proton.versions {
+        if c.getter.sizes.lookup(v.path.clone()) is .None { return true }
+    }
+    false
+}
+
+fn get_sizes_start(mut c: Core) {
+    c.getter.sizes_wanted = true
+    if !c.getter.sizes_in_flight { get_sizes_ask(mut c) }
+}
+
+fn get_input(mut c: Core, i: gn.contract.ProtonInput) {
+    match i {
+        .Browse => {
+            get_clean_now(mut c)
+            get_browse(mut c)
+            get_sizes_start(mut c)
+        }
+        .Refresh => {
+            get_refresh(mut c)
+            get_sizes_start(mut c)
+        }
+        .Watch(on) => { if on { get_sizes_start(mut c) } }
+        .SetPlace(path) => {
+            let ok = get_place_list(c).any(|p| p.path == path)
+            if ok { c.getter.place = path.clone() }
+        }
+        .Install { source, tag } => get_install(mut c, source, tag)
+        .CancelInstall { source, tag } => get_cancel(mut c, source, tag)
+        .Remove(path) => get_remove(mut c, path)
+        .OpenSource(id) => { for s in gn.proton.sources() { if s.id == id { c.jobs.push(.Open(s.page.clone())) } } }
+        _ => {}
+    }
+}
+
+fn get_event(mut c: Core, e: GetEvent) {
+    match e {
+        .Sources { seq, source, end } => {
+            if c.getter.loading.lookup(source.clone()) is .Some(cur) && cur == seq {
+                let _ = c.getter.loading.remove(source.clone())
+                match end {
+                    .Ready(list) => { c.getter.releases.insert(source.clone(), list.clone()); c.getter.state.insert(source.clone(), .Ready) }
+                    .Offline => c.getter.state.insert(source.clone(), .Offline)
+                    .Limited => c.getter.state.insert(source.clone(), .Limited)
+                    .Failed => c.getter.state.insert(source.clone(), .Failed)
+                }
+            }
+        }
+        .Phase { seq, phase } => {
+            let active = c.getter.active.clone()
+            if active is .Some(a) {
+                if a.job.seq == seq {
+                    let next = a.clone()
+                    next.phase = phase
+                    c.getter.active = .Some(next)
+                }
+            }
+        }
+        .Progress { seq, done } => {
+            let active = c.getter.active.clone()
+            if active is .Some(a) {
+                if a.job.seq == seq {
+                    let next = a.clone()
+                    next.done = done
+                    c.getter.active = .Some(next)
+                }
+            }
+        }
+        .Installed { seq, name, folder, store } => {
+            let active = c.getter.active.clone()
+            if active is .Some(a) && a.job.seq == seq {
+                c.getter.active = .None
+                get_set_result(mut c, name.clone(), false, .None, "", store.clone())
+                proton_look(mut c)
+                if !c.proton.versions.any(|v| v.path == folder) {
+                    c.proton.versions.push(FoundVersion { path: folder.clone(), name: name.clone(), install: true, store: store.clone() })
+                }
+                c.getter.sizes_wanted = true
+                get_start_next(mut c)
+            }
+        }
+        .InstallFailed { seq, name, problem, detail } => {
+            let active = c.getter.active.clone()
+            if active is .Some(a) && a.job.seq == seq {
+                c.getter.active = .None
+                get_set_result(mut c, name, false, .Some(problem), detail, "")
+                get_start_next(mut c)
+            }
+        }
+        .InstallCancelled { seq } => {
+            let active = c.getter.active.clone()
+            if active is .Some(a) && a.job.seq == seq {
+                c.getter.active = .None
+                get_start_next(mut c)
+            }
+        }
+        .Removed { path, name, removed, problem, detail, store } => {
+            if removed {
+                c.proton.versions.retain(|v| v.path != path)
+                let _ = c.getter.sizes.remove(path.clone())
+                get_set_result(mut c, name, true, .None, "", store)
+            } else {
+                get_set_result(mut c, name, false, problem, detail, "")
+            }
+            proton_look(mut c)
+            c.getter.sizes_wanted = true
+        }
+        .Sized { list } => {
+            c.getter.sizes_in_flight = false
+            for x in list { c.getter.sizes.insert(x.path.clone(), SizeEntry { changed: x.changed, bytes: x.bytes }) }
+            if c.proton.watched && !c.getter.sizes_in_flight && get_sizes_needed(c) { get_sizes_ask(mut c) }
+        }
+    }
+}
+
+fn get_tick(mut c: Core) {
+    if c.setup.windows { return }
+    if c.proton.watched != c.getter.watched {
+        c.getter.watched = c.proton.watched
+        if c.proton.watched {
+            c.getter.sizes_wanted = true
+            get_clean_now(mut c)
+        }
+    }
+    if c.proton.watched && !c.getter.sizes_in_flight && get_sizes_needed(c) { get_sizes_ask(mut c) }
+}
+
+fn get_release_installed(c: Core, r: gn.proton.Release) -> bool {
+    for v in c.proton.versions {
+        let leaf = gn.contract.leaf_of(v.path.clone())
+        if leaf == r.folder || gn.proton.short_name(leaf) == r.name { return true }
+    }
+    false
+}
+
+fn get_release_progress(c: Core, r: gn.proton.Release) -> Option<gn.contract.ProtonProgress> {
+    if c.getter.active is .Some(a) {
+        if !a.cancelled && a.job.release.source == r.source && a.job.release.tag == r.tag {
+            if a.phase is .Downloading { return .Some(gn.contract.ProtonProgress { phase: .Downloading, done: a.done, total: r.size }) }
+            return .Some(gn.contract.ProtonProgress { phase: a.phase, done: 0u64, total: 0u64 })
+        }
+    }
+    if c.getter.waiting.any(|j| j.release.source == r.source && j.release.tag == r.tag) {
+        return .Some(gn.contract.ProtonProgress { phase: .Waiting, done: 0u64, total: 0u64 })
+    }
+    .None
+}
+
+fn get_publish(mut c: Core) {
+    let places: Vec<gn.contract.ProtonPlace> = []
+    for t in get_place_list(c) { places.push(gn.contract.ProtonPlace { path: t.path.clone(), store: t.store.clone() }) }
+    let place = match get_current_place(c) { .Some(t) => t.path.clone(), .None => "" }
+    c.snap.proton.places = places
+    c.snap.proton.place = place.clone()
+    if !place.is_empty() && c.getter.place != place { c.getter.place = place.clone() }
+    let srcs: Vec<gn.contract.ProtonSource> = []
+    for s in gn.proton.sources() {
+        let st = match c.getter.state.lookup(s.id.clone()) { .Some(x) => x.clone(), .None => gn.contract.ProtonSourceState.Idle }
+        let list = match c.getter.releases.lookup(s.id.clone()) { .Some(x) => x.clone(), .None => [] }
+        let rels: Vec<gn.contract.ProtonRelease> = []
+        for r in list {
+            let inst = get_release_installed(c, r.clone())
+            let prog = get_release_progress(c, r.clone())
+            rels.push(gn.contract.ProtonRelease { source: r.source.clone(), tag: r.tag.clone(), name: r.name.clone(), date: r.date, size: r.size, installed: inst, progress: prog })
+        }
+        srcs.push(gn.contract.ProtonSource { id: s.id.clone(), name: s.name.clone(), page: s.page.clone(), state: st, releases: rels })
+    }
+    c.snap.proton.sources = srcs
+    c.snap.proton.result = c.getter.result.clone()
+    for n in 0..c.snap.proton.versions.len() {
+        let path = c.snap.proton.versions[n].path.clone()
+        if c.getter.sizes.lookup(path) is .Some(entry) { if entry.changed >= 0i64 { c.snap.proton.versions[n].size = .Some(entry.bytes) } }
+    }
+}

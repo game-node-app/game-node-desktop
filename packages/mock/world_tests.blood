@@ -105,3 +105,133 @@ test "an emulated game has the same counts in its details and in its list" {
     w.send(.LoadAchievements(key))
     assert w.snap.library is .Some(l) && l.detail is .Some(d) && d.achievements is .Some(s) && w.snap.achievements is .Some(a) && a.all == s.total && a.unlocked == s.unlocked && a.all == a.achievements.len()
 }
+
+// ---- Proton ---------------------------------------------------------------------------------------
+
+test "the Linux Proton world has versions, folders, releases and Windows games" {
+    let w = World.new(Scenario { library: "proton" }, 1_763_000_000)
+    assert w.snap.info.windows == false && w.snap.proton.offered
+    let p = w.snap.proton.clone()
+    assert p.versions.len() == 3u64
+    assert p.versions.any(|v| !v.games.is_empty()) && p.versions.any(|v| v.games.is_empty())
+    assert p.versions.any(|v| !v.removable)
+    assert p.chosen is .Some(c) && c == PROTON_GE && !p.chosen_missing
+    assert p.folders.len() == 2u64 && p.folders[1].available == false
+    assert p.places.len() == 2u64 && p.place == p.places[0].path
+    assert p.sources.len() == 2u64
+    let ge = p.sources[0].clone()
+    assert ge.state is .Ready && ge.releases.len() == 7u64
+    assert ge.releases.any(|r| r.installed) && !ge.releases.any(|r| r.progress is .Some(_))
+    assert p.sources[1].state is .Ready && !p.sources[1].releases.is_empty()
+    let busy = World.new(Scenario { library: "proton-busy" }, 1_763_000_000)
+    assert busy.snap.proton.sources[0].releases.any(|r| r.progress is .Some(x) && x.phase is .Downloading && x.total > 0u64)
+    assert busy.snap.proton.sources[1].state is .Offline
+    // A DRM-free Windows game, with its registration and its Proton execution.
+    let .Some(l) = w.snap.library.clone() else { assert false; return }
+    let row = l.rows.find(|r| r.key == "manual:celeste") ?? gn.contract.Row { key: "", title: "" }
+    assert row.key == "manual:celeste" && row.title == "Celeste" && row.execution is .Some(e) && e.mode is .Proton && e.can_configure
+    assert w.snap.local.registrations.any(|r| r.id == "celeste" && r.executable.ends_with("Celeste.exe"))
+    assert w.snap.local.registrations.any(|r| r.id == "frostbyte" && r.executable.ends_with("Setup.exe"))
+}
+
+test "the Proton scenarios show the empty page, loading, a missing default and each source state" {
+    let empty = World.new(Scenario { library: "proton-empty" }, 1_763_000_000)
+    assert empty.snap.proton.offered && empty.snap.proton.versions.is_empty() && empty.snap.proton.chosen is .None && !empty.snap.proton.loading
+    let loading = World.new(Scenario { library: "proton-loading" }, 1_763_000_000)
+    assert loading.snap.proton.loading && loading.snap.proton.versions.is_empty() && loading.snap.proton.sources[0].state is .Loading
+    let missing = World.new(Scenario { library: "proton-missing-default" }, 1_763_000_000)
+    assert missing.snap.proton.chosen_missing && missing.snap.proton.chosen is .Some(p) && p == PROTON_GONE
+    let problem = World.new(Scenario { library: "proton-problem" }, 1_763_000_000)
+    assert problem.snap.proton.problem is .Some(.WrongChecksum)
+    let own = World.new(Scenario { library: "proton-own" }, 1_763_000_000)
+    assert own.snap.proton.places.len() == 1u64 && own.snap.proton.places[0].store.is_empty()
+    for (name, state) in [("proton-source-idle", gn.contract.ProtonSourceState.Idle), ("proton-source-loading", .Loading), ("proton-source-offline", .Offline), ("proton-source-limited", .Limited), ("proton-source-failed", .Failed)] {
+        let w = World.new(Scenario { library: name.clone() }, 1_763_000_000)
+        assert w.snap.proton.sources[0].state == state
+    }
+    let prep = World.new(Scenario { library: "proton-preparing" }, 1_763_000_000)
+    assert prep.snap.launch is .Some(x) && x.preparing && x.failed is .None && x.entry_key == "manual:celeste"
+    assert prep.snap.library is .Some(l) && l.layout.detail_open && l.detail is .Some(d) && d.row.key == "manual:celeste"
+    let failed = World.new(Scenario { library: "proton-start-failed" }, 1_763_000_000)
+    assert failed.snap.launch is .Some(x) && x.failed is .Some(.ProtonFailed) && x.log
+    let miss = World.new(Scenario { library: "proton-start-missing" }, 1_763_000_000)
+    assert miss.snap.launch is .Some(x) && x.failed is .Some(.ProtonMissing) && x.detail == "GE-Proton11-20"
+    for name in ["proton-start-python", "proton-start-prefix", "proton-start-offline"] {
+        let w = World.new(Scenario { library: name.clone() }, 1_763_000_000)
+        assert w.snap.launch is .Some(x) && x.failed is .Some(_)
+    }
+}
+
+test "the Proton commands refresh, choose, add and remove folders, and dismiss problems" {
+    let w = World.new(Scenario { library: "proton-source-limited" }, 1_763_000_000)
+    assert w.snap.proton.sources[0].state is .Limited
+    w.send(.Proton(.Refresh))
+    assert w.snap.proton.sources[0].state is .Ready && !w.snap.proton.sources[0].releases.is_empty()
+    let idle = World.new(Scenario { library: "proton-source-idle" }, 1_763_000_000)
+    idle.send(.Proton(.Browse))
+    assert idle.snap.proton.sources[0].state is .Ready && !idle.snap.proton.sources[0].releases.is_empty()
+    let w = World.new(Scenario { library: "proton" }, 1_763_000_000)
+    w.send(.Proton(.Choose(.Some(PROTON_OLD))))
+    assert w.snap.proton.chosen is .Some(p) && p == PROTON_OLD && !w.snap.proton.chosen_missing
+    w.send(.Proton(.Choose(.Some(PROTON_GONE))))
+    assert w.snap.proton.chosen_missing
+    w.send(.Proton(.Choose(.None)))
+    assert w.snap.proton.chosen is .None && !w.snap.proton.chosen_missing
+    w.send(.Proton(.AddFolder))
+    assert w.snap.proton.folders.len() == 3u64
+    w.send(.Proton(.AddFolder))
+    assert w.snap.proton.problem is .Some(.FolderKnown)
+    w.send(.Proton(.RemoveFolder("/home/ana/Proton/Extra")))
+    assert w.snap.proton.folders.len() == 2u64 && w.snap.proton.problem is .None
+    w.send(.Proton(.SetPlace("/home/ana/.local/share/gamenode/proton")))
+    assert w.snap.proton.place == "/home/ana/.local/share/gamenode/proton"
+    let bad = World.new(Scenario { library: "proton-problem" }, 1_763_000_000)
+    bad.send(.Proton(.DismissProblem))
+    assert bad.snap.proton.problem is .None
+    bad.send(.Proton(.PickPrefix("celeste")))
+    assert bad.snap.proton.picked_run == 1u64 && bad.snap.proton.picked_prefix is .Some(x) && x.0 == "celeste" && x.1.contains("celeste")
+}
+
+test "the Proton commands install, cancel a download, remove, and tell the result" {
+    let w = World.new(Scenario { library: "proton" }, 1_763_000_000)
+    w.send(.Proton(.Install { source: "ge-proton", tag: "GE-Proton11-18" }))
+    let p = w.snap.proton.clone()
+    assert p.versions.any(|v| v.name == "GE-Proton11-18" && v.removable)
+    assert p.result.run == 1u64 && p.result.name == "GE-Proton11-18" && !p.result.removed && p.result.problem is .None && p.result.store == "Steam"
+    let src = p.sources[0].clone()
+    assert src.releases.any(|r| r.tag == "GE-Proton11-18" && r.installed)
+    let busy = World.new(Scenario { library: "proton-busy" }, 1_763_000_000)
+    busy.send(.Proton(.CancelInstall { source: "ge-proton", tag: "GE-Proton11-19" }))
+    assert busy.snap.proton.sources[0].releases.any(|r| r.tag == "GE-Proton11-19" && r.progress is .None)
+    w.send(.Proton(.Remove(PROTON_OLD)))
+    assert !w.snap.proton.versions.any(|v| v.path == PROTON_OLD)
+    assert w.snap.proton.result.run == 2u64 && w.snap.proton.result.removed && w.snap.proton.result.store == "Steam"
+    w.send(.Proton(.Remove(PROTON_CACHY)))
+    assert w.snap.proton.versions.any(|v| v.path == PROTON_CACHY)
+    assert w.snap.proton.result.run == 3u64 && !w.snap.proton.result.removed && w.snap.proton.result.problem is .Some(.NotRemovable)
+    w.send(.Proton(.Remove(PROTON_GE)))
+    assert w.snap.proton.chosen_missing && !w.snap.proton.versions.any(|v| v.path == PROTON_GE)
+    let prep = World.new(Scenario { library: "proton-preparing" }, 1_763_000_000)
+    prep.send(.Proton(.CancelStart("manual:celeste")))
+    assert prep.snap.launch is .None
+    let w = World.new(Scenario { library: "proton" }, 1_763_000_000)
+    w.send(.Proton(.RunTool { key: "manual:celeste", tool: .Winetricks("".clone()) }))
+    assert w.snap.proton.problem is .Some(.BadComponents)
+}
+
+test "saving a Windows game in the mock answers the editor and refuses a bad variable" {
+    let w = World.new(Scenario { library: "proton" }, 1_763_000_000)
+    let .Some(r) = w.snap.local.registration("celeste") else { assert false; return }
+    let changed = gn.contract.Registration { proton: gn.contract.ProtonOptions { version: .Some(PROTON_OLD.clone()), variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }], mangohud: true }, ..r.clone() }
+    w.send(.Local(.Save(changed)))
+    assert w.snap.local.edit_answers == 1u64 && w.snap.local.edit_error is .None
+    let .Some(saved) = w.snap.local.registration("celeste") else { assert false; return }
+    assert saved.proton.mangohud && saved.proton.version is .Some(v) && v == PROTON_OLD
+    let bad = gn.contract.Registration { proton: gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "BAD NAME", value: "x" }] }, ..saved.clone() }
+    w.send(.Local(.Save(bad)))
+    assert w.snap.local.edit_answers == 2u64
+    let .Some(e) = w.snap.local.edit_error else { assert false; return }
+    assert gn.contract.LocalProblem.of(e) is .Some(.BadVariable)
+    let .Some(kept) = w.snap.local.registration("celeste") else { assert false; return }
+    assert kept.proton.variables.len() == 1u64 && kept.proton.variables[0].name == "DXVK_HUD"
+}

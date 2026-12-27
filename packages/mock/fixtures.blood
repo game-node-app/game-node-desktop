@@ -60,9 +60,9 @@ fn providers(s: Scenario) -> Vec<gn.library.ProviderRef> {
         gn.library.ProviderRef { id: "gog", name: "GOG" }
         gn.library.ProviderRef { id: "epic", name: "Epic Games Store", has_catalog: true }
     ]
-    if s.library == "variants" {
-        out.push(gn.library.ProviderRef { id: "manual", name: "DRM-free", icon: "folder", can_install: false })
-        out.push(gn.library.ProviderRef { id: "dolphin", name: "Dolphin", can_install: false })
+    if s.library == "variants" || proton_library(s.library) {
+        out.push(gn.library.ProviderRef { id: "manual", name: "DRM-free", icon: "folder", can_install: false, can_compat: true })
+        if s.library == "variants" { out.push(gn.library.ProviderRef { id: "dolphin", name: "Dolphin", can_install: false }) }
     }
     if s.library == "emulated" { out.push(gn.library.ProviderRef { id: EMULATED.clone(), name: if s.pt_br { "Emulado" } else { "Emulated" }, icon: "device-gamepad", can_install: false }) }
     out
@@ -137,6 +137,7 @@ fn world(s: Scenario, now: i64) -> Made {
     }]
     if s.library == "variants" { variants(mut c, now) }
     if s.library == "emulated" { put_emulated(mut c, now) }
+    if proton_library(s.library) { put_proton_games(mut c, now) }
     // Games that nobody played here yet.
     if s.library == "fresh" { c.playtime = Map.new(); c.running = Map.new() }
     c

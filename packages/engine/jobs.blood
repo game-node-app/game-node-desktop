@@ -76,6 +76,8 @@ pub enum Msg {
     Icons { list: Vec<(str, Option<str>)>, silent: Vec<str> }
     Local(LocalEvent)
     Emulation(EmulationEvent)
+    Proton(ProtonEvent)
+    ProtonGet(GetEvent)
     Tool(ToolEvent)
     Update(UpdateEvent)
     /// A line of the tray or of a second process.
@@ -157,6 +159,8 @@ pub enum Job {
     ReadReport { dir: str, hide: Personal, titles: bool }
     Local(LocalJob)
     Emulation(EmulationJob)
+    Proton(ProtonJob)
+    ProtonGet(GetJob)
     Tool(ToolJob)
     Update(UpdateJob)
     Plugin(PluginJob)

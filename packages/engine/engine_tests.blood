@@ -1,7 +1,7 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false, login_late: bool = false, limits: Vec<u64> = [], asked: Vec<str> = [], helper_mode: str = "", save_file: str = "", mime: str = "", mime_missing: bool = false, pid: u32 = 1, search: str = "", hashes: Map<str, str> = Map.new(), progress: Map<str, (u32, str)> = Map.new(), arguments: Map<u32, Vec<str>> = Map.new(), asked_arguments: Vec<u32> = [], locked: bool = false, waits: bool = false, holds: bool = false, held: Vec<StoreJob> = [] }
+struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], spawned_env: Vec<Vec<(str, str)>> = [], spawned_logs: Vec<str> = [], spawned_dirs: Vec<str> = [], stopped_marks: Vec<(str, str)> = [], spawn_fails: bool = false, secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false, login_late: bool = false, limits: Vec<u64> = [], asked: Vec<str> = [], asked_args: Vec<Vec<str>> = [], helper_mode: str = "", save_file: str = "", mime: str = "", mime_missing: bool = false, pid: u32 = 1, search: str = "", hashes: Map<str, str> = Map.new(), progress: Map<str, (u32, str)> = Map.new(), arguments: Map<u32, Vec<str>> = Map.new(), asked_arguments: Vec<u32> = [], locked: bool = false, waits: bool = false, holds: bool = false, held: Vec<StoreJob> = [] }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -45,7 +45,7 @@ layer gn.net.Http.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.net.Http {
     }
 }
 
-layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk needs { std.tasks.Tasks } {
+layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk needs { std.tasks.Tasks, std.sys.Fs } {
     fn secret_get(name: str) -> str fails { gn.os.DeskError } {
         std.sync.Shared.with_mutex(lab, |mut l| l.sent.push("secret $name"))
         // The keyring waits for its password.
@@ -59,7 +59,7 @@ layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk need
     fn pick_folder(title: str) -> str fails { gn.os.DeskError } { let p = std.sync.Shared.with_mutex(lab, |mut l| l.picked.clone()); if p.is_empty() { fail gn.os.DeskError.Cancelled }; p }
     fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { gn.os.DeskError } { let p = std.sync.Shared.with_mutex(lab, |mut l| l.picked.clone()); if p.is_empty() { fail gn.os.DeskError.Cancelled }; p }
     fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { for f in std.sync.Shared.with_mutex(lab, |mut l| l.files.clone()) { if f.path == path { return f.clone() } }; fail gn.os.DeskError.NotFound }
-    fn folder(path: str) -> str fails { gn.os.DeskError } { path.clone() }
+    fn folder(path: str) -> str fails { gn.os.DeskError } { try { std.sys.Fs.resolve(path)? } catch { _ => path.clone() } }
     fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { (std.sync.Shared.with_mutex(lab, |mut l| l.files.clone()).filter(|f| f.path.starts_with("$folder/")), false) }
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { fail gn.os.DeskError.NotFound }
     fn arguments(pid: u32) -> Vec<str> fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| { l.asked_arguments.push(pid); l.arguments.clone() }).lookup(pid) ?? fail gn.os.DeskError.Denied }
@@ -75,7 +75,13 @@ layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk need
         (if made.is_empty() { 1 } else { 0 }, made)
     }
     fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| { l.spawned.push(args.clone()); l.pid }) }
+    fn spawn_with(dir: str, args: Vec<str>, env: Vec<(str, str)>, log: str) -> u32 fails { gn.os.DeskError } {
+        let (bad, pid) = std.sync.Shared.with_mutex(lab, |mut l| { l.spawned.push(args.clone()); l.spawned_env.push(env.clone()); l.spawned_logs.push(log.clone()); l.spawned_dirs.push(dir.clone()); (l.spawn_fails, l.pid) })
+        if bad { fail gn.os.DeskError.Failed }
+        return pid
+    }
     fn stop(pid: u32) -> () fails { gn.os.DeskError } {}
+    fn stop_marked(name: str, value: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| l.stopped_marks.push((name.clone(), value.clone()))) }
     fn open(target: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| l.opened.push(target.clone())) }
     fn copy_text(text: str) -> () fails { gn.os.DeskError } { if std.sync.Shared.with_mutex(lab, |mut l| { if !l.no_clipboard { l.copied.push(text.clone()) }; l.no_clipboard }) { fail gn.os.DeskError.Unsupported } }
     fn reg_get(key: str, name: str) -> Option<str> { .None }
@@ -100,7 +106,9 @@ layer gn.os.Desk.Indoors: gn.os.Desk needs { gn.os.Desk } {
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { gn.os.Desk.unpack(archive, dest, limit)? }
     fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { gn.os.DeskError } { if args.len() > 0u64 && args[0] == "xdg-mime" { fail gn.os.DeskError.NotFound }; gn.os.Desk.run(dir, args.clone(), seconds)? }
     fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { gn.os.Desk.spawn(dir, args.clone())? }
+    fn spawn_with(dir: str, args: Vec<str>, env: Vec<(str, str)>, log: str) -> u32 fails { gn.os.DeskError } { gn.os.Desk.spawn_with(dir, args.clone(), env.clone(), log.clone())? }
     fn stop(pid: u32) -> () fails { gn.os.DeskError } { gn.os.Desk.stop(pid)? }
+    fn stop_marked(name: str, value: str) -> () fails { gn.os.DeskError } { gn.os.Desk.stop_marked(name, value)? }
     fn open(target: str) -> () fails { gn.os.DeskError } {}
     fn copy_text(text: str) -> () fails { gn.os.DeskError } {}
     fn reg_get(key: str, name: str) -> Option<str> { gn.os.Desk.reg_get(key, name) }

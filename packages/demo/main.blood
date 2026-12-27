@@ -1,6 +1,6 @@
 /// `gn.demo`: the whole interface over made-up games, with no account, network or files.
 ///
-///     gn.demo [--signed-out] [--first-run] [--pt] [--library large|variants|emulated|empty|no-installed|fresh]
+///     gn.demo [--signed-out] [--first-run] [--pt] [--library large|variants|emulated|proton|proton-busy|proton-empty|proton-preparing|empty|no-installed|fresh]
 ///             [--scanning] [--discoveries] [--claim] [--sync-first] [--measured] [--offline] [--linux] [--pending]
 ///             [--plugin review|refused|bundle|folder|launch|form|note]
 ///             [--summary] [--storage newer|unreadable|not-saved] [--recap KEY]
@@ -12,7 +12,7 @@
 namespace gn.demo
 
 fn settings(name: str) -> gn.views.Topic {
-    match name { "stores" => .Stores, "drm" => .DrmFree, "emulators" => .Emulators, "backups" => .Backups, "general" => .General, "tools" => .Tools, "plugins" => .Plugins, "about" => .About, _ => .Account }
+    match name { "stores" => .Stores, "drm" => .DrmFree, "proton" => .Proton, "emulators" => .Emulators, "backups" => .Backups, "general" => .General, "tools" => .Tools, "plugins" => .Plugins, "about" => .About, _ => .Account }
 }
 
 fn at(x: f32, y: f32) -> ui.Rect { ui.Rect { x, y, w: 0.0, h: 0.0 } }
@@ -28,6 +28,26 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "discovery" => .Show(.Discovery)
         "editor" => .Show(.LocalEditor(value.clone()))
         "remove-local" => .Show(.RemoveLocal(value.clone()))
+        "remove-proton" => .Show(.RemoveProton(if value.is_empty() { gn.mock.PROTON_GE.clone() } else { value.clone() }))
+        "proton-releases" => .Show(.ProtonReleases("ge-proton"))
+        "proton-folders" => .Set { name: "proton-folders", value: "1" }
+        "proton" => {
+            // `--go proton:remove-folder:/path`
+            let at = value.find(":") ?? value.len()
+            let arg: str = if at < value.len() { value[at + 1u64..value.len()].clone() } else { "" }
+            let action: str = value[0..at].clone()
+            match action {
+            "refresh" => .Do(.Proton(.Refresh))
+            "browse" => .Do(.Proton(.Browse))
+            "add-folder" => .Do(.Proton(.AddFolder))
+            "dismiss" => .Do(.Proton(.DismissProblem))
+            "remove-folder" => .Do(.Proton(.RemoveFolder(arg.clone())))
+            "cancel-start" => .Do(.Proton(.CancelStart(arg.clone())))
+            "pick-prefix" => .Do(.Proton(.PickPrefix(arg.clone())))
+            "cancel-install" => .Do(.Proton(.CancelInstall { source: "ge-proton", tag: "GE-Proton11-19" }))
+            _ => .None
+        }
+        }
         "saves" => .Show(.Saves(value.clone()))
         "licenses" => .Show(.Licenses)
         "log" => .Show(.Log)
@@ -142,8 +162,10 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--card-plain" => { f.plain = true }
             "--go" => {
                 let at = next.find(":") ?? next.len()
+                let name: str = next[0..at].clone()
                 let value: str = if at < next.len() { next[at + 1u64..next.len()].clone() } else { "" }
-                f.start.push(step(next[0..at], value))
+                if name == "settings" && value == "proton" { f.scenario.linux = true }
+                f.start.push(step(name, value))
             }
             _ => {}
         }

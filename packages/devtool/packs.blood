@@ -56,7 +56,7 @@ pub fn msi_search() -> [str; 5] {
 }
 
 /// Makes the .msi around the setup program. Without the tools it makes none and says so, but `must` stops.
-fn msi(top: str, setup: str, target: str, must: bool) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn msi(top: str, setup: str, target: str, must: bool) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Stop } {
     if there(target) { remove_file(target)? }
     if !has_tool("wixl") || !has_tool("msibuild") {
         if must { fail stop("the .msi needs wixl and msibuild: install wixl and msitools") }
@@ -64,7 +64,8 @@ fn msi(top: str, setup: str, target: str, must: bool) -> bool needs { std.sys.Fs
         return false
     }
     // A new version is a new product, and Windows Installer removes the older one by the UpgradeCode in the file.
-    let _ = run(["wixl", "-a", "x64", "-D", "ProductCode=${guid_of(VERSION)}", "-D", "Version=$VERSION", "-D", "Setup=$setup", "-o", target.clone(), "$top/packaging/windows/gamenode.wxs"], top)?
+    let v = version()
+    let _ = run(["wixl", "-a", "x64", "-D", "ProductCode=${guid_of(v)}", "-D", "Version=${windows_dotted(v)}", "-D", "Setup=$setup", "-o", target.clone(), "$top/packaging/windows/gamenode.wxs"], top)?
     for (name, kind, source, command) in msi_actions() {
         let _ = run(["msibuild", target.clone(), "-q", "INSERT INTO CustomAction (Action, Type, Source, Target) VALUES ('$name', $kind, '$source', '$command')"], top)?
     }

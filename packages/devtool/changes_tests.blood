@@ -30,6 +30,15 @@ test "a change moves one number and clears the ones after it" {
     assert next_version("v0.1.9", .Major) == "1.0.0"
 }
 
+test "a nightly version is a pre-release of the next stable version" {
+    assert nightly_version("v0.5.3", .Patch, "20261226120000") == "0.5.4-nightly.20261226120000"
+    assert nightly_version("v0.5.3", .Minor, "20261226120000") == "0.6.0-nightly.20261226120000"
+    assert nightly_version("v0.5.3", .None, "20261226120000") == "0.5.4-nightly.20261226120000"
+    assert nightly_version("", .Minor, "20261226120000") == "$VERSION-nightly.20261226120000"
+    assert nightly_version("v0.5.3", .Minor, "20261226120000").starts_with("0.6.0-nightly.")
+    assert nightly_version("v0.5.3", .Minor, "20261226120000") != nightly_version("v0.5.3", .Minor, "20261225120000")
+}
+
 test "the notes have the largest changes first, and the app gets whole lines" {
     let list = [t_change(.Patch, "Fix."), t_change(.None, "No."), t_change(.Minor, "New.")]
     assert app_notes(list, false) == "- New.\n- Fix.\n"

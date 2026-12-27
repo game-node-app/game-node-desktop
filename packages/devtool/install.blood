@@ -95,7 +95,7 @@ pub fn install(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         if !w.dev { opts.push("--release") }
         stage(opts)?
     }
-    let setup = "$top/dist/GameNode-Desktop-Setup-$VERSION.exe"
+    let setup = "$top/dist/${archive_name(true)}"
     if !there(setup) { fail stop("$setup is missing: run scripts/gnb stage --windows --release --archive") }
     let (win_temp, win_local) = windows_dirs()?
     let folder = "${to_wsl(win_temp)}/$TEMP_FOLDER"
@@ -103,13 +103,13 @@ pub fn install(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Pr
     make_folder(folder)?
     copy(setup, "$folder/Setup.exe")?
     let where = if w.dir.is_empty() { "$win_local\\$INSTALL_FOLDER" } else { to_windows(w.dir.clone()) }
-    say("installing $VERSION in $where")
+    say("installing ${version()} in $where")
     let words: Vec<str> = ["$folder/Setup.exe"]
     for x in setup_args(w.dir.clone()) { words.push(x.clone()) }
     let code = run_here(words, folder)?
     if code != 0u8 { fail stop("the setup program ended with $code; it says why in its own window, and the app may be open or the disk full") }
     let said = version_in(to_wsl(where.clone()))
-    if said != VERSION { fail stop("nothing of $VERSION is in $where; the version there is \"$said\"") }
-    say("installed $VERSION in $where")
+    if said != version() { fail stop("nothing of ${version()} is in $where; the version there is \"$said\"") }
+    say("installed ${version()} in $where")
     if w.open { open(where) }
 }

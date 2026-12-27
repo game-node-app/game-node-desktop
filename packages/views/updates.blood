@@ -80,13 +80,19 @@ fn update_state(a: App, mut v: ui.View<Msg>, u: gn.contract.UpdateView, w: f32) 
 
 fn updates_group(a: App, mut v: ui.View<Msg>, w: f32) {
     let u = a.snap.updates.clone()
-    let on = a.snap.preferences.update_auto_check
+    let p = a.snap.preferences.clone()
+    let on = p.update_auto_check
     group(mut v, "upd", a.t("updates.title"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
         if !u.enabled { note_line(mut v, "off", a.t("updates.off"), w) } else {
             update_state(a, mut v, u, w)
             if u.phase is .Downloading { update_bar(mut v, u, w) }
             if !u.version.is_empty() && !u.notes.is_empty() { update_news(a, mut v, u, w) }
             switch_line(a, mut v, "auto", w, "updates.auto", a.t("updates.autoHelp"), on, .Do(.Preference(.UpdateAutoCheck(!on))))
+            let names = [a.t("updates.channel.stable"), a.t("updates.channel.nightly")]
+            let side = segment_w(mut v, [names[0].clone(), names[1].clone()])
+            line(a, mut v, "channel", w, SettingLine { icon: .Some(.Refresh), label: a.t("updates.channel"), help: a.t(if p.update_channel is .Nightly { "updates.channel.nightlyHelp" } else { "updates.channel.stableHelp" }), side }, |mut v| {
+                gn.uikit.segments(mut v, "s", [gn.uikit.Segment { label: names[0].clone() }, gn.uikit.Segment { label: names[1].clone() }], if p.update_channel is .Stable { 0u64 } else { 1u64 }, 12.0, false, |n| .Do(.Preference(.UpdateChannel(if n == 0u64 { .Stable } else { .Nightly }))))
+            })
         }
     })
 }

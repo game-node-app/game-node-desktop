@@ -820,6 +820,11 @@ const UPDATES: str = """
     ALTER TABLE app_state ADD COLUMN update_later_until INTEGER;
     """
 
+/// The release channel of the app: stable by default for copies that already have the preference.
+const UPDATE_CHANNEL: str = """
+    ALTER TABLE preferences ADD COLUMN update_channel TEXT NOT NULL DEFAULT 'stable' CHECK (update_channel IN ('stable', 'nightly'));
+    """
+
 /// The filters and orders by mood, length, achievements and size, and the size of a game on this computer.
 const SIZES_AND_MOODS: str = """
     CREATE TABLE new_views (
@@ -1089,9 +1094,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 12, name: "emulated games", up: EMULATED.clone() }, sql.Migration { version: 13, name: "recognised games", up: RECOGNISED.clone() }
         sql.Migration { version: 14, name: "closed offers", up: OFFERS.clone() }, sql.Migration { version: 15, name: "combine duplicates", up: GROUPING.clone() }
         sql.Migration { version: 16, name: "changes of many games", up: BULK_CHANGES.clone() }
+        sql.Migration { version: 17, name: "update channel", up: UPDATE_CHANNEL.clone() }
     ]
 }
-const NEWEST: i64 = 16
+const NEWEST: i64 = 17
 
 /// Consolidated schema at version `NEWEST` for brand-new empty databases.
 /// Avoids replaying all 16 historical migrations (including table drop/rebuild cycles) on fresh databases
@@ -1118,7 +1124,8 @@ const FRESH_SCHEMA: str = """
         tool_default_channel TEXT NOT NULL CHECK (tool_default_channel IN ('stable', 'nightly')),
         session_recap INTEGER NOT NULL DEFAULT 1 CHECK (session_recap IN (0, 1)),
         start_home INTEGER NOT NULL DEFAULT 1 CHECK (start_home IN (0, 1)),
-        update_auto_check INTEGER NOT NULL DEFAULT 1 CHECK (update_auto_check IN (0, 1))
+        update_auto_check INTEGER NOT NULL DEFAULT 1 CHECK (update_auto_check IN (0, 1)),
+        update_channel TEXT NOT NULL DEFAULT 'stable' CHECK (update_channel IN ('stable', 'nightly'))
     ) STRICT;
 
     CREATE TABLE shared_excluded_stores (store TEXT PRIMARY KEY) STRICT;

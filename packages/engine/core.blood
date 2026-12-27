@@ -29,8 +29,8 @@ pub struct Setup {
     pub save_tool: SaveTool = SaveTool {}
     pub api: str = gn.account.SERVER_URL
     pub web: str = gn.account.WEB_URL
-    /// The folder on the server with the files of the newest version.
-    pub updates: str = UPDATE_URL
+    /// Another place of `update.json` for development and tests. Empty uses the channel's URL.
+    pub updates: str = ""
     /// The public keys that may sign an update. Without one the app does not look for updates.
     pub update_keys: Vec<str> = []
     /// Folders of the system by the names of the environment, and `PATH`.
@@ -539,6 +539,7 @@ fn patched(preferences: gn.contract.AppPreferences, patch: gn.contract.AppPrefer
         .DiscoveryRealtime(on) => { next.discovery_realtime = on }
         .ToolAutoCheck(on) => { next.tool_auto_check = on }
         .UpdateAutoCheck(on) => { next.update_auto_check = on }
+        .UpdateChannel(ch) => { next.update_channel = ch }
         .ToolDefaultChannel(ch) => { next.tool_default_channel = ch.clone() }
         .SharedExcluded(ids) => { next = move next.with_shared_excluded(ids.clone()) }
     }
@@ -558,6 +559,7 @@ fn undo_of(preferences: gn.contract.AppPreferences, patch: gn.contract.AppPrefer
         .DiscoveryRealtime(_) => .DiscoveryRealtime(preferences.discovery_realtime)
         .ToolAutoCheck(_) => .ToolAutoCheck(preferences.tool_auto_check)
         .UpdateAutoCheck(_) => .UpdateAutoCheck(preferences.update_auto_check)
+        .UpdateChannel(_) => .UpdateChannel(preferences.update_channel)
         .ToolDefaultChannel(_) => .ToolDefaultChannel(preferences.tool_default_channel.clone())
         .SharedExcluded(_) => .SharedExcluded(preferences.shared_excluded.clone())
     }
@@ -568,6 +570,7 @@ fn follow_preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
     if p is .Locale(_) { show_providers(mut c) }
     if p is .DiscoveryRealtime(true) { local_check_watches(mut c) }
     if p is .ToolAutoCheck(true) { c.tools.next_check = 0 }
+    if p is .UpdateChannel(_) { update_channel_changed(mut c) }
 }
 
 fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {

@@ -487,6 +487,7 @@ fn preference(mut w: World, p: gn.contract.AppPreferencePatch) {
         .DiscoveryRealtime(v) => { w.snap.preferences.discovery_realtime = v }
         .ToolAutoCheck(v) => { w.snap.preferences.tool_auto_check = v }
         .UpdateAutoCheck(v) => { w.snap.preferences.update_auto_check = v }
+        .UpdateChannel(v) => { w.snap.preferences.update_channel = v.clone() }
         .ToolDefaultChannel(v) => { w.snap.preferences.tool_default_channel = v.clone() }
         .SharedExcluded(ids) => { w.snap.preferences.shared_excluded = ids.clone(); w.m.shared_excluded = ids.clone(); w.m.rows_stale = true }
     }

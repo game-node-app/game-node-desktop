@@ -990,6 +990,11 @@ test "the page About has the actions of every state, and what is new opens over 
         assert r.has("$at/state/s/r/c/b/go") == go
         assert r.has("$at/bar") == bar
         assert r.has("$at/auto")
+        assert r.has("$at/channel")
+        let .Some(b) = r.w.rect_of(place("$at/channel/s/r/c/s").index(1u64)) else { assert false; return }
+        r.send(.Down { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 })
+        r.send(.Up { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 })
+        assert r.a.out.any(|c| c is .Preference(.UpdateChannel(.Nightly)))
         if phase is .Available {
             r.click("$at/state/s/r/c/b/check")
             assert r.a.out.any(|c| c is .Update(.Check))

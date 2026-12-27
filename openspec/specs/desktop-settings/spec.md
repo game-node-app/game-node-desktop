@@ -497,7 +497,7 @@ O painel Sobre SHALL mostrar a marca, o nome e a versão instalada com a data do
 - **THEN** a página correspondente abre no navegador do sistema e o modal continua aberto
 
 ### Requirement: Atualizações no painel Sobre
-O grupo Atualizações SHALL mostrar o estado da atualização, Verificar atualizações, a ação que cabe ao estado e o interruptor "Verificar atualizações automaticamente", conforme `desktop-app-updates`. Numa cópia sem chave de atualização, o grupo SHALL só dizer que ela não procura atualizações.
+O grupo Atualizações SHALL mostrar o estado da atualização, Verificar atualizações, a ação que cabe ao estado, o interruptor "Verificar atualizações automaticamente" e o seletor de canal Estável/Nightly, conforme `desktop-app-updates`. Numa cópia sem chave de atualização, o grupo SHALL só dizer que ela não procura atualizações.
 
 #### Scenario: Cópia sem chave
 - **WHEN** o usuário abre Sobre numa cópia feita sem chave de atualização
@@ -506,6 +506,10 @@ O grupo Atualizações SHALL mostrar o estado da atualização, Verificar atuali
 #### Scenario: Versão nova
 - **WHEN** há uma versão nova
 - **THEN** o grupo mostra a versão, as novidades e a ação para atualizar, e nada é baixado antes da escolha do usuário
+
+#### Scenario: Trocar de canal
+- **WHEN** o usuário escolhe Nightly ou Estável no seletor de canal
+- **THEN** a preferência é aplicada e persistida, e o grupo passa a mostrar o estado do novo canal
 
 ### Requirement: Relatar um problema no painel Sobre
 Preparar relato SHALL abrir um diálogo com o texto exato do relato, conforme `desktop-problem-report`. O aplicativo SHALL NOT enviar o texto. A página de relatos SHALL abrir no navegador só quando o usuário a escolher no diálogo.

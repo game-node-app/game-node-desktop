@@ -18,7 +18,8 @@ SHALL send no request for updates, and Settings SHALL say that this copy does no
 ### Requirement: Look for a new version
 The app SHALL look some minutes after its start and then once a day, and when the user asks. The user SHALL be
 able to turn the automatic look off. The request SHALL have only the name and the version of the app. After a
-look that failed, the app SHALL try again some hours later.
+look that failed, the app SHALL try again some hours later. The look SHALL use the feed of the selected release
+channel.
 
 #### Scenario: Automatic look is off
 - **WHEN** the user turned the automatic look off
@@ -31,11 +32,37 @@ look that failed, the app SHALL try again some hours later.
 ### Requirement: Only a signed description counts
 The app SHALL check the signature of the description of the new version with its public keys before it uses
 anything of it. A description with a wrong signature, or one that cannot be read, SHALL be ignored, and the app
-SHALL say why.
+SHALL say why. Each channel SHALL use its own signature domain, so a description of the other channel is refused.
 
 #### Scenario: Wrong signature
 - **WHEN** the description was signed with another key
 - **THEN** no version is offered, and Settings says that the update is not signed by GameNode
+
+#### Scenario: Description of the other channel
+- **WHEN** the selected channel receives a description signed for the other channel
+- **THEN** no version is offered, and Settings says that the update is not signed by GameNode
+
+### Requirement: Stable and nightly channels
+Settings SHALL let the user choose the stable or nightly update channel. Stable SHALL be the default for a new
+or existing copy. Nightly SHALL read the rolling `nightly` pre-release and its own signature domain. Changing the
+channel SHALL forget the offer and the downloaded file of the old channel, clear the hidden version, and look at
+the new channel. A copy SHALL NOT install an older version when it changes channel.
+
+#### Scenario: Choose nightly
+- **WHEN** the user selects Nightly in Settings > About
+- **THEN** the preference is saved, the old offer is gone, and the next look uses the nightly feed and signature domain
+
+#### Scenario: Choose stable again
+- **WHEN** the user selects Stable again
+- **THEN** the old nightly offer is gone, and only a stable version newer than the installed one is offered
+
+#### Scenario: Installed nightly is newer than stable
+- **WHEN** the installed version is a nightly newer than the latest stable version and the user selects Stable
+- **THEN** the app says it is up to date and never installs the older stable version automatically
+
+#### Scenario: Portable nightly copy
+- **WHEN** a copy that is not installed opens the download page for an update on the nightly channel
+- **THEN** the page is the nightly pre-release page
 
 ### Requirement: Never an older version
 The app SHALL offer only a version that is newer than its own. An equal or older one SHALL NOT be offered or

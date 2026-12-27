@@ -1,7 +1,8 @@
 # Notes of changes
 
 Each pull request adds one file here with any name, such as `faster-scan.md`. A push on `main` with a new note makes a
-release: see [docs/releasing.md](../docs/releasing.md).
+nightly build, and the weekly stable release takes the notes since the last stable tag: see
+[docs/releasing.md](../docs/releasing.md).
 
 ```text
 ---

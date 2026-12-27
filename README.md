@@ -26,12 +26,13 @@ It is written in [Blood](https://github.com/anomalyco/blood). The version is 0.1
 | Games of Heroic and Lutris | No | Yes |
 | Packages of the distribution | No | Yes |
 | DRM-free games and watched folder checks | Yes | Yes |
+| DRM-free Windows games with Proton, and a manager of Proton versions | Not needed | Yes ([proton.md](docs/proton.md)) |
 | Save backups (Ludusavi, store, DRM-free & emulators) | Yes | Yes |
 | Game tools (OptiScaler) | Yes | No |
 | Copy the picture of a session, a month or a year | Yes | Yes (Wayland `wl-copy` / X11 `xclip`) |
 | Stays in the tray when the window closes & autostart | Yes | Yes (StatusNotifierItem tray & XDG autostart) |
 
-The Linux edition was built and run only on Ubuntu 26.04.
+The Linux edition was built and run on Ubuntu 26.04 and CachyOS.
 
 ## Install
 
@@ -94,7 +95,11 @@ The app has no analytics and no telemetry. This is what leaves your computer:
 - **GitHub**: a copy that was built with a public key for updates looks for a new version once a day, with only the name and the
   version of the app; you can switch it off in *Settings > About*. A copy without a key never looks, and *About* says so;
   the source code has no key yet. Also downloads of game tools and of the list of save folders
-  ([Ludusavi](https://github.com/mtkennerly/ludusavi-manifest)).
+  ([Ludusavi](https://github.com/mtkennerly/ludusavi-manifest)). On Linux, also the list of Proton releases when you open
+  *Settings > Proton*, and the version that you install.
+- **Windows games on Linux**: the start program [umu](https://github.com/Open-Wine-Components/umu-launcher) downloads the Steam Runtime
+  from `repo.steampowered.com` and looks there for a newer one. With the version *Automatic* it also gets a Proton from GitHub.
+  Components of winetricks come from the servers of their makers.
 - **Plugins of others** can use the network by themselves.
 
 *Settings > About > Report a problem* makes a text that you read first and copy yourself. The app does not send it.
@@ -112,6 +117,7 @@ afterwards. When that does not work, the waiting window says what to do, for exa
 
 - [Development](docs/development.md): build, checks and the map of the packages
 - [Plugins](docs/plugins.md)
+- [Windows games on Linux](docs/proton.md)
 - [Releases and updates](docs/releasing.md)
 - [Design](DESIGN.md)
 - [Contributing](CONTRIBUTING.md)

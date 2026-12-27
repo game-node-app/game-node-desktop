@@ -14,8 +14,8 @@ Stores are plugins: separate programs that the app starts for a job. Steam, Epic
 the installed games of the Xbox app (Windows), and for Linux Heroic, Lutris and the packages of distributions come
 with the app. [plugins.md](plugins.md) tells how they work and how to write one.
 
-These parts work only on Windows: DRM-free games, folder checks, save backups, game tools, the
-pictures of a session, a month or a year in the clipboard, and the GOG and Xbox plugins (their `plugin.json` names one target, `windows`). On Linux, closing the window quits.
+These parts work only on Windows: game tools, and the GOG and Xbox plugins (their `plugin.json` names one target, `windows`).
+DRM-free Windows games with Proton work only on Linux ([proton.md](proton.md)).
 
 ## Build and run
 
@@ -137,6 +137,7 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 | `gn.mock`, `gn.demo` | The same service with fictional data, to look at the screens without an account |
 | `gn.views`, `gn.uikit`, `gn.app` | Screens, controls, window |
 | `gn.emulation` | The known consoles and emulators as data, and their rules: titles, discs, the choice of the emulator ([emulators.md](emulators.md)) |
+| `gn.proton` | Rules for Windows games on Linux, without I/O: versions, projects that make them, the check of an archive, the line and the variables of a start ([proton.md](proton.md)) |
 | `gn.romhash` | `gamenode-romhash`: reads game files and makes the hash of RetroAchievements, in its own process (rcheevos, libchdr, zstd, LZMA, bzip2 and miniz in `third_party`) |
 | `gn.library` | Rules for the library: sorting, filters, merging |
 | `gn.plugin` | What the app and a plugin share: `plugin.json`, permissions, messages |

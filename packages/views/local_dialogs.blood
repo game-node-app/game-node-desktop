@@ -205,22 +205,19 @@ fn fill_editor(mut a: App, key: str, again: bool) {
     fill_field(mut a, "ed-root", r.root, again)
     fill_field(mut a, "ed-cwd", r.working_directory, again)
     fill_field(mut a, "ed-args", join_arguments(r.arguments), again)
-    let game = fill_lines(mut a, "ed-game", r.gameplay, again)
-    let launch = fill_lines(mut a, "ed-launch", r.launchers, again)
-    if again || game || launch {
-        let usual = r.gameplay.is_empty() || (r.gameplay.len() == 1u64 && r.gameplay[0] == r.executable)
-        a.values.insert("ed-more", if usual && r.launchers.is_empty() { "" } else { "1" })
-    }
-    let pv = fill_choice(mut a, "ed-pv", r.proton.version ?? "", again)
-    let pp = fill_choice(mut a, "ed-pp", r.proton.prefix ?? "", again)
-    let mh = fill_choice(mut a, "ed-mh", if r.proton.mangohud { "1" } else { "" }, again)
-    let gm = fill_choice(mut a, "ed-gm", if r.proton.gamemode { "1" } else { "" }, again)
-    let ll = fill_choice(mut a, "ed-ll", if r.proton.long_log { "1" } else { "" }, again)
+    let _ = fill_lines(mut a, "ed-game", r.gameplay, again)
+    let _ = fill_lines(mut a, "ed-launch", r.launchers, again)
+    let _ = fill_choice(mut a, "ed-pv", r.proton.version ?? "", again)
+    let _ = fill_choice(mut a, "ed-pp", r.proton.prefix ?? "", again)
+    let _ = fill_choice(mut a, "ed-mh", if r.proton.mangohud { "1" } else { "" }, again)
+    let _ = fill_choice(mut a, "ed-gm", if r.proton.gamemode { "1" } else { "" }, again)
+    let _ = fill_choice(mut a, "ed-ll", if r.proton.long_log { "1" } else { "" }, again)
     let vars: Vec<str> = [ "${v.name}=${v.value}" for v in r.proton.variables ]
-    let changed_vars = fill_lines(mut a, "ed-vars", vars, again)
-    if again || pv || pp || mh || gm || ll || changed_vars {
-        let plain = !r.proton.mangohud && !r.proton.gamemode && !r.proton.long_log && r.proton.prefix is .None && r.proton.variables.is_empty()
-        a.values.insert("ed-proton-more", if plain { "" } else { "1" })
+    let _ = fill_lines(mut a, "ed-vars", vars, again)
+    if again {
+        // A game that did not start because its version is gone opens where the version is chosen.
+        let gone = a.snap.launch is .Some(x) && x.entry_key == key && x.failed is .Some(e) && e is .ProtonMissing
+        a.values.insert("ed-part", if gone { "proton" } else { "" })
     }
     if again { a.values.insert("ed-clear", ""); a.values.insert("ed-format", ""); a.set_text("ed-winetricks", "") }
 }
@@ -262,7 +259,11 @@ fn editor_answer(mut a: App) {
         let _ = a.values.remove("ed-wait")
         match a.snap.local.edit_error {
             .None => { a.dialogs.retain(|x| x != d); let _ = a.values.remove("ed-error") }
-            .Some(e) => a.values.insert("ed-error", e.clone())
+            .Some(e) => {
+                a.values.insert("ed-error", e.clone())
+                // The part that has the refused value comes to the front.
+                if gn.contract.LocalProblem.of(e) is .Some(p) { a.values.insert("ed-part", match p { .BadVariable => "advanced", .PrefixUnusable | .PrefixBusy => "proton", _ => "" }) }
+            }
         }
     }
 }
@@ -282,7 +283,15 @@ fn editor_stop(a: App, key: str) -> Msg { if editor_waits(a) { .Hide } else { .A
 fn editor_cover(a: App, key: str, r: gn.contract.Registration) -> (Option<str>, bool) {
     if a.snap.local.picked_cover is .Some(p) && p.0 == key { return (.Some(p.1.clone()), true) }
     if r.custom_cover is .Some(f) && a.value("ed-clear") != "1" { return (.Some(f.clone()), true) }
-    if a.snap.library is .Some(l) { for x in l.rows { if x.key == key { return (x.game_cover_file.clone(), false) } } }
+    let .Some(l) = a.snap.library else { return (.None, false) }
+    let rows = l.rows.filter(|x| x.key == key)
+    // The page behind the editor can have no list, as Home.
+    if l.detail is .Some(d) && d.row.key == key { rows.push(d.row.clone()) }
+    for x in rows {
+        if x.game_cover_file is .Some(_) { return (x.game_cover_file.clone(), false) }
+        // Without a picture of the user, the one of the library is not theirs.
+        if r.custom_cover is .None { return (x.cover_file.clone(), false) }
+    }
     (.None, false)
 }
 
@@ -294,10 +303,10 @@ fn save_editor(mut a: App, key: str) {
     if proton {
         let vars: Vec<gn.contract.ProtonVariable> = []
         for line in a.lines_of("ed-vars") {
-            if !line.contains("=") { a.values.insert("ed-format", "1"); return }
+            if !line.contains("=") { a.values.insert("ed-format", "1"); a.values.insert("ed-part", "advanced"); return }
             let at = line.find("=") ?? line.len()
             let name = line[0u64..at].trim().clone()
-            if name.is_empty() { a.values.insert("ed-format", "1"); return }
+            if name.is_empty() { a.values.insert("ed-format", "1"); a.values.insert("ed-part", "advanced"); return }
             vars.push(gn.contract.ProtonVariable { name, value: line[at + 1u64..line.len()].trim().clone() })
         }
         let pv = a.value("ed-pv")
@@ -337,18 +346,6 @@ fn labelled(a: App, mut v: ui.View<Msg>, key: str, label: str, name: str, icon: 
     gn.uikit.field(mut v, key, a.t(label), "", false, w, |mut v| { field_input(a, mut v, "i", name, a.t(label), hint, gn.uikit.Input { icon }) })
 }
 
-fn editor_left(a: App, mut v: ui.View<Msg>, key: str, r: gn.contract.Registration) {
-    let (file, mine) = editor_cover(a, key, r)
-    v.col("l", ui.Box { w: .Fixed { pt: 108.0 }, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-        v.stack("c", ui.Box { w: .Fixed { pt: 108.0 }, h: .Fixed { pt: 144.0 }, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| { cover(a, mut v, "i", file, r.title, 106.0, 142.0, gn.uikit.RADIUS_CONTROL - 1.0, false, false) })
-        link_button(mut v, "p", a.t("drmFree.changeCover"), 12.0, false, .Do(.PickCover(key.clone())))
-        v.col("g", ui.Box { h: .Hug, style: v.style(ui.Style { opacity: if mine { 1.0 } else { gn.uikit.DIM } }) }, |mut v| {
-            if mine { v.on_click(.All([.Do(.Local(.DiscardCover(key.clone()))), .Set { name: "ed-clear", value: "1" }])) }
-            gn.uikit.para(mut v, "t", a.t("drmFree.useGameNodeCover"), 108.0, gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_SECONDARY, align: .Center })
-        })
-    })
-}
-
 fn proton_default_label(a: App) -> str {
     let name = ""
     if a.snap.proton.chosen is .Some(p) {
@@ -385,6 +382,18 @@ fn editor_running(a: App, key: str) -> bool {
     false
 }
 
+// ---- The game editor ---------------------------------------------------------------------------
+//
+// Three parts, as the settings window has pages: what every game needs, how Proton runs it, and what few games need.
+
+const EDITOR_NAV: f32 = 188.0
+
+/// The part that is open. A game that does not run with Proton has no "proton".
+fn editor_part(a: App, proton: bool) -> str {
+    let x = a.value("ed-part")
+    if x == "advanced" || (x == "proton" && proton) { x } else { "" }
+}
+
 fn proton_editor_switch(a: App, mut v: ui.View<Msg>, key: str, w: f32, label_key: str, help_key: str, on: bool, missing: bool, move msg: Msg) {
     // One that is on stays free to go off, also when its program is gone.
     let disabled = missing && !on
@@ -394,74 +403,131 @@ fn proton_editor_switch(a: App, mut v: ui.View<Msg>, key: str, w: f32, label_key
     })
 }
 
-fn proton_editor(a: App, mut v: ui.View<Msg>, key: str, r: gn.contract.Registration, w: f32) {
-    if !gn.contract.runs_with_proton(r.executable, a.snap.info.windows) { return }
-    v.col("proton", ui.Box { h: .Hug, gap: 10.0 }, |mut v| {
-        caps_label(mut v, "h", a.t("drmFree.proton"))
-        gn.uikit.field(mut v, "pv", a.t("drmFree.protonVersion"), "", false, w, |mut v| {
-            picker(a, mut v, "c", "ed-proton-version", proton_game_version_label(a, r), false, true, 300.0)
+/// A part of a group with fields in place of lines.
+fn group_body(mut v: ui.View<Msg>, key: str, w: f32, body: |mut ui.View<Msg>, f32| -> ()) {
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug }, |mut v| {
+        gn.uikit.hr(mut v, "h")
+        v.col("p", ui.Box { h: .Hug, gap: 14.0, pad: ui.Insets.all(16.0) }, |mut v| { body(mut v, w - 32.0) })
+    })
+}
+
+/// The cover and the title: which game this is.
+fn editor_identity(a: App, mut v: ui.View<Msg>, key: str, r: gn.contract.Registration, w: f32) {
+    let (file, mine) = editor_cover(a, key, r)
+    let card = open_card(mut v, "who", w, gn.uikit.COLOR_BORDER_SUBTLE)
+    v.row("r", ui.Box { h: .Hug, gap: 16.0, align: .Center, pad: ui.Insets.all(16.0) }, |mut v| {
+        v.stack("c", ui.Box { w: .Fixed { pt: 84.0 }, h: .Fixed { pt: 114.0 }, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| { cover(a, mut v, "i", file, r.title, 82.0, 112.0, gn.uikit.RADIUS_CONTROL - 1.0, false, false) })
+        let right = w - 34.0 - 100.0
+        v.col("f", ui.Box { w: .Fixed { pt: right }, h: .Hug, gap: 12.0 }, |mut v| {
+            labelled(a, mut v, "t", "drmFree.title", "ed-title", .None, "", right)
+            v.row("b", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                act(mut v, "p", a.t("drmFree.changeCover"), gn.uikit.Btn { icon: .Some(.Photo) }, .Do(.PickCover(key.clone())))
+                if mine { act(mut v, "g", a.t("drmFree.useGameNodeCover"), gn.uikit.Btn { kind: .Ghost }, .All([.Do(.Local(.DiscardCover(key.clone()))), .Set { name: "ed-clear", value: "1" }])) }
+            })
         })
-        let pv = a.value("ed-pv")
-        if !pv.is_empty() && !a.snap.proton.versions.any(|x| x.path == pv) {
-            v.row("pv-gone", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut v| {
-                gn.uikit.icon(mut v, "i", .AlertTriangle, 14.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
-                gn.uikit.txt_fill(mut v, "t", a.t("drmFree.versionMissing"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING })
+    })
+    v.end(move card)
+    if a.snap.local.cover_error is .Some(e) { gn.uikit.callout(mut v, "err", .Danger, .AlertTriangle, a.t(match e { .TooLarge => "drmFree.coverTooLarge", .Unreadable => "drmFree.coverUnreadable", .PickFailed => "drmFree.coverPickFailed" }), "", w) }
+}
+
+fn editor_general(a: App, mut v: ui.View<Msg>, key: str, r: gn.contract.Registration, proton: bool, w: f32) {
+    editor_identity(a, mut v, key, r, w)
+    if proton && installer_like(r.executable) { gn.uikit.callout(mut v, "installer", .Warning, .AlertTriangle, "", a.t("drmFree.installerHint"), w) }
+    group(mut v, "program", a.t("drmFree.program"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        group_body(mut v, "b", w, |mut v, w| {
+            v.row("e", ui.Box { h: .Hug, gap: 8.0, align: .End }, |mut v| {
+                let label = a.t("drmFree.choosePrefix")
+                let bw = btn_w(mut v, label, false)
+                labelled(a, mut v, "f", "drmFree.executable", "ed-exe", .Some(.FileText), "", w - 8.0 - bw)
+                gn.uikit.button(mut v, "b", label, gn.uikit.Btn { h: 34.0 }, .Do(.Local(.Relocate(r.id.clone()))))
             })
+            if same_folder(a, r).len() > 1u64 {
+                gn.uikit.field(mut v, "w", a.t("drmFree.severalPossibleExecutables"), "", false, w, |mut v| { picker(a, mut v, "s", "editor-target", a.text("ed-exe"), false, true, w) })
+            }
+            labelled(a, mut v, "d", "drmFree.gameFolder", "ed-root", .Some(.Folder), "", w)
+            labelled(a, mut v, "a", "drmFree.arguments", "ed-args", .Some(.Terminal2), "-flag --param=value", w)
+        })
+    })
+}
+
+fn editor_proton(a: App, mut v: ui.View<Msg>, key: str, r: gn.contract.Registration, w: f32) {
+    let pv = a.value("ed-pv")
+    let card = open_card(mut v, "version", w, gn.uikit.COLOR_BORDER_SUBTLE)
+    line(a, mut v, "pv", w - 2.0, SettingLine { first: true, label: a.t("drmFree.protonVersion"), help: a.t("drmFree.protonVersionHelp"), side: 240.0 }, |mut v| {
+        picker(a, mut v, "c", "ed-proton-version", proton_game_version_label(a, r), false, true, 240.0)
+    })
+    if !pv.is_empty() && !a.snap.proton.versions.any(|x| x.path == pv) { amber_line(mut v, "pv-gone", a.t("drmFree.versionMissing"), w - 2.0) }
+    v.end(move card)
+    group(mut v, "play", a.t("drmFree.whilePlaying"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        let mh_on = a.value("ed-mh") == "1"
+        proton_editor_switch(a, mut v, "mh", w, "drmFree.mangoHud", "drmFree.mangoHudHelp", mh_on, !a.snap.proton.mangohud, .Set { name: "ed-mh", value: if mh_on { "" } else { "1" } })
+        let gm_on = a.value("ed-gm") == "1"
+        proton_editor_switch(a, mut v, "gm", w, "drmFree.gameMode", "drmFree.gameModeHelp", gm_on, !a.snap.proton.gamemode, .Set { name: "ed-gm", value: if gm_on { "" } else { "1" } })
+    })
+    let pp = a.value("ed-pp")
+    let running = editor_running(a, key)
+    // The programs use the saved prefix and version, so a choice that is not saved yet would mislead.
+    let unsaved = pp != (r.proton.prefix ?? "") || pv != (r.proton.version ?? "")
+    let closed = running || unsaved
+    group(mut v, "prefix", a.t("drmFree.prefixGroup"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        group_body(mut v, "f", w, |mut v, w| {
+            gn.uikit.para(mut v, "about", a.t("drmFree.prefixAbout"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 })
+            let base = a.snap.proton.prefixes.trim()
+            let usual = if base.is_empty() { r.id.clone() } else if base.ends_with("/") { "${base}${r.id}" } else { "${base}/${r.id}" }
+            shown_text(mut v, "p", .Folder, if pp.is_empty() { usual } else { pp.clone() }, .Fixed { pt: w }, false)
+            v.row("r", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                // The engine opens the saved folder.
+                act(mut v, "o", a.t("drmFree.openFolder"), gn.uikit.Btn { icon: .Some(.FolderOpen), disabled: pp != (r.proton.prefix ?? "") }, .Do(.Proton(.OpenPrefix(key.clone()))))
+                act(mut v, "c", a.t("drmFree.change"), gn.uikit.Btn {}, .Do(.Proton(.PickPrefix(r.id.clone()))))
+                if !pp.is_empty() { act(mut v, "u", a.t("drmFree.useUsualPrefix"), gn.uikit.Btn { kind: .Ghost }, .Set { name: "ed-pp", value: "" }) }
+            })
+        })
+        if running { amber_line(mut v, "why", a.t("drmFree.closeGameForTools"), w) }
+        else if unsaved { amber_line(mut v, "why", a.t("drmFree.saveForTools"), w) }
+        let choose = a.t("drmFree.choosePrefix")
+        let choose_w = btn_w(mut v, choose, false)
+        line(a, mut v, "run", w, SettingLine { low: true, label: a.t("drmFree.runProgram"), help: a.t("drmFree.runProgramHelp"), side: choose_w }, |mut v| {
+            act(mut v, "b", choose, gn.uikit.Btn { disabled: closed }, .Do(.Proton(.RunProgram(key.clone()))))
+        })
+        let open = a.t("drmFree.openPrefix")
+        let open_w = btn_w(mut v, open, false)
+        line(a, mut v, "wine", w, SettingLine { low: true, label: a.t("drmFree.wineSettings"), help: a.t("drmFree.wineSettingsHelp"), side: open_w }, |mut v| {
+            act(mut v, "b", open, gn.uikit.Btn { disabled: closed }, .Do(.Proton(.RunTool { key: key.clone(), tool: .Configuration })))
+        })
+        group_body(mut v, "wt", w, |mut v, w| {
+            let label = a.t("drmFree.installComponents")
+            let bw = btn_w(mut v, label, false)
+            v.row("r", ui.Box { h: .Hug, gap: 8.0, align: .End }, |mut v| {
+                gn.uikit.field(mut v, "f", a.t("drmFree.winetricks"), "", false, w - 8.0 - bw, |mut v| {
+                    field_input(a, mut v, "i", "ed-winetricks", a.t("drmFree.winetricks"), a.t("drmFree.winetricksHint"), gn.uikit.Input {})
+                })
+                gn.uikit.button(mut v, "i", label, gn.uikit.Btn { h: 34.0, disabled: closed || a.text("ed-winetricks").trim().is_empty() }, .Do(.Proton(.RunTool { key: key.clone(), tool: .Winetricks(a.text("ed-winetricks").trim().clone()) })))
+            })
+            if a.snap.proton.problem is .Some(p) && (p is .PickerFailed | .PrefixUnusable | .PrefixBusy | .ProgramFailed | .VersionMissing | .PythonMissing | .BadComponents | .ToolMissing) {
+                gn.uikit.banner(mut v, "problem", .Danger, .AlertTriangle, "", proton_problem(a, p, a.snap.proton.detail.clone()), w, .Some((a.t("Dismiss"), .Do(.Proton(.DismissProblem)))), 0.0, |_v| {})
+            }
+        })
+    })
+}
+
+fn editor_advanced(a: App, mut v: ui.View<Msg>, proton: bool, w: f32) {
+    group(mut v, "start", a.t("drmFree.startGroup"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        group_body(mut v, "b", w, |mut v, w| {
+            labelled(a, mut v, "w", "drmFree.workingDirectory", "ed-cwd", .Some(.Folder), "", w)
+            if proton { gn.uikit.field(mut v, "vars", a.t("drmFree.variables"), a.t("drmFree.variablesHelp"), false, w, |mut v| { line_box(a, mut v, "b", "ed-vars", a.t("drmFree.variables"), w) }) }
+        })
+        if proton {
+            let on = a.value("ed-ll") == "1"
+            proton_editor_switch(a, mut v, "ll", w, "drmFree.longLog", "drmFree.longLogHelp", on, false, .Set { name: "ed-ll", value: if on { "" } else { "1" } })
         }
-        let more = a.value("ed-proton-more") == "1"
-        unfold(mut v, "more", a.t("drmFree.protonMore"), more, false, .Set { name: "ed-proton-more", value: if more { "" } else { "1" } })
-        if more {
-            let choose_label = a.t("drmFree.choosePrefix")
-            let usual_label = a.t("drmFree.useUsualPrefix")
-            let open_label = a.t("drmFree.openPrefix")
-            gn.uikit.field(mut v, "prefix", a.t("drmFree.prefixFolder"), "", false, w, |mut v| {
-                v.row("r", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-                    let buttons_w = btn_w(mut v, choose_label, false) + btn_w(mut v, usual_label, false) + btn_w(mut v, open_label, false) + 32.0
-                    let pp = a.value("ed-pp")
-                    let base = a.snap.proton.prefixes.trim()
-                    let usual = if base.is_empty() { r.id.clone() } else if base.ends_with("/") { "${base}${r.id}" } else { "${base}/${r.id}" }
-                    let text = if pp.is_empty() { usual } else { pp.clone() }
-                    shown_text(mut v, "p", .Folder, text, .Fixed { pt: std.num.max<f32>(120.0, w - buttons_w) }, pp.is_empty())
-                    gn.uikit.button(mut v, "c", choose_label, gn.uikit.Btn { h: 34.0 }, .Do(.Proton(.PickPrefix(r.id.clone()))))
-                    gn.uikit.button(mut v, "u", usual_label, gn.uikit.Btn { h: 34.0, disabled: pp.is_empty() }, .Set { name: "ed-pp", value: "" })
-                    // The engine opens the saved folder.
-                    gn.uikit.button(mut v, "o", open_label, gn.uikit.Btn { h: 34.0, disabled: pp != (r.proton.prefix ?? "") }, .Do(.Proton(.OpenPrefix(key.clone()))))
-                })
-            })
-            let mh_on = a.value("ed-mh") == "1"
-            proton_editor_switch(a, mut v, "mh", w, "drmFree.mangoHud", "drmFree.mangoHudHelp", mh_on, !a.snap.proton.mangohud, .Set { name: "ed-mh", value: if mh_on { "" } else { "1" } })
-            let gm_on = a.value("ed-gm") == "1"
-            proton_editor_switch(a, mut v, "gm", w, "drmFree.gameMode", "drmFree.gameModeHelp", gm_on, !a.snap.proton.gamemode, .Set { name: "ed-gm", value: if gm_on { "" } else { "1" } })
-            let ll_on = a.value("ed-ll") == "1"
-            proton_editor_switch(a, mut v, "ll", w, "drmFree.longLog", "drmFree.longLogHelp", ll_on, false, .Set { name: "ed-ll", value: if ll_on { "" } else { "1" } })
-            gn.uikit.field(mut v, "vars", a.t("drmFree.variables"), a.t("drmFree.variablesHelp"), false, w, |mut v| {
-                line_box(a, mut v, "b", "ed-vars", a.t("drmFree.variables"), w - 2.0)
-            })
-            let running = editor_running(a, key)
-            // The programs use the saved prefix and version, so a choice that is not saved yet would mislead.
-            let unsaved = a.value("ed-pp") != (r.proton.prefix ?? "") || a.value("ed-pv") != (r.proton.version ?? "")
-            let closed = running || unsaved
-            v.col("tools", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
-                caps_label(mut v, "l", a.t("drmFree.inPrefix"))
-                v.row("b", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-                    gn.uikit.button(mut v, "run", a.t("drmFree.runProgram"), gn.uikit.Btn { h: 32.0, icon: .Some(.FileText), disabled: closed }, .Do(.Proton(.RunProgram(key.clone()))))
-                    gn.uikit.button(mut v, "wine", a.t("drmFree.wineSettings"), gn.uikit.Btn { h: 32.0, icon: .Some(.Settings), disabled: closed }, .Do(.Proton(.RunTool { key: key.clone(), tool: .Configuration })))
-                })
-                let install_label = a.t("drmFree.installComponents")
-                let bw = btn_w(mut v, install_label, true) + 4.0
-                v.row("wt", ui.Box { h: .Hug, gap: 8.0, align: .End }, |mut v| {
-                    gn.uikit.field(mut v, "f", a.t("drmFree.winetricks"), "", false, w - 8.0 - bw, |mut v| {
-                        field_input(a, mut v, "i", "ed-winetricks", a.t("drmFree.winetricks"), a.t("drmFree.winetricksHint"), gn.uikit.Input {})
-                    })
-                    gn.uikit.button(mut v, "i", install_label, gn.uikit.Btn { h: 34.0, icon: .Some(.Download), disabled: closed || a.text("ed-winetricks").trim().is_empty() }, .Do(.Proton(.RunTool { key: key.clone(), tool: .Winetricks(a.text("ed-winetricks").trim().clone()) })))
-                })
-                if running { gn.uikit.txt_fill(mut v, "why", a.t("drmFree.closeGameForTools"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }) }
-                else if unsaved { gn.uikit.txt_fill(mut v, "why", a.t("drmFree.saveForTools"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }) }
-                if a.snap.proton.problem is .Some(p) && (p is .PickerFailed | .PrefixUnusable | .PrefixBusy | .ProgramFailed | .VersionMissing | .PythonMissing | .BadComponents | .ToolMissing) {
-                    gn.uikit.banner(mut v, "problem", .Danger, .AlertTriangle, "", proton_problem(a, p, a.snap.proton.detail.clone()), w, .Some((a.t("Dismiss"), .Do(.Proton(.DismissProblem)))), 0.0, |_v| {})
-                }
-            })
-        }
+    })
+    if proton { return }
+    group(mut v, "detect", a.t("drmFree.processDetection"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        group_body(mut v, "b", w, |mut v, w| {
+            gn.uikit.para(mut v, "about", a.t("drmFree.processDetectionHelp"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 })
+            gn.uikit.field(mut v, "g", a.t("drmFree.gameExecutablesOnePerLine"), "", false, w, |mut v| { line_box(a, mut v, "b", "ed-game", a.t("drmFree.gameExecutablesOnePerLine"), w) })
+            gn.uikit.field(mut v, "l", a.t("drmFree.launcherExecutablesOnePerLine"), "", false, w, |mut v| { line_box(a, mut v, "b", "ed-launch", a.t("drmFree.launcherExecutablesOnePerLine"), w) })
+        })
     })
 }
 
@@ -469,60 +535,36 @@ fn editor(a: App, mut v: ui.View<Msg>, key: str) {
     let .Some(r) = a.snap.local.registration(registration_id(key)) else { return }
     let stop = editor_stop(a, key)
     let waiting = editor_waits(a)
-    let spec = gn.uikit.ModalSpec { title: a.t("drmFree.gameSettings"), subtitle: a.tp("drmFree.gameSettingsSubtitle", [("game", r.title.clone())]), w: 640.0, h: 660.0, at: a.float("editor"), footer: true, close_label: a.t("drmFree.close") }
+    let proton = gn.contract.runs_with_proton(r.executable, a.snap.info.windows)
+    let part = editor_part(a, proton)
+    let spec = gn.uikit.ModalSpec { title: a.t("drmFree.gameSettings"), subtitle: a.tp("drmFree.gameSettingsSubtitle", [("game", r.title.clone())]), w: 800.0, h: 640.0, at: a.float("editor"), footer: true, ground: gn.uikit.COLOR_CHROME, close_label: a.t("drmFree.close") }
     let m = gn.uikit.modal(mut v, "editor", spec, stop, |e| drag("editor", e))
-    let w = m.w - 40.0
-    let right = w - 124.0
-    let half = (w - 12.0) / 2.0
-    let others = same_folder(a, r)
-    v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
-        // The change was refused: the fields keep what the user typed.
-        let refused = a.value("ed-error")
-        let format = a.value("ed-format") == "1"
-        if !refused.is_empty() || format {
-            let text = if format { a.t("drmFree.variableFormat") } else { local_error(a, refused) }
-            gn.uikit.callout(mut v, "refused", .Danger, .AlertTriangle, text, "", w)
-        }
-        let proton = gn.contract.runs_with_proton(r.executable, a.snap.info.windows)
-        v.row("top", ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
-            editor_left(a, mut v, key, r)
-            v.col("r", ui.Box { w: .Fixed { pt: right }, h: .Hug, gap: 16.0 }, |mut v| {
-                labelled(a, mut v, "t", "drmFree.title", "ed-title", .None, "", right)
-                v.row("e", ui.Box { h: .Hug, gap: 8.0, align: .End }, |mut v| {
-                    let label = a.t("drmFree.locateExecutable")
-                    let bw = gn.uikit.measure(mut v, label, gn.uikit.Ink { size: 14.0, weight: .Medium }) + 34.0
-                    labelled(a, mut v, "f", "drmFree.executable", "ed-exe", .Some(.FileText), "", right - 8.0 - bw)
-                    gn.uikit.button(mut v, "b", label, gn.uikit.Btn {}, .Do(.Local(.Relocate(r.id.clone()))))
-                })
-                if others.len() > 1u64 {
-                    v.row("w", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-                        gn.uikit.icon(mut v, "i", .InfoCircle, 14.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
-                        gn.uikit.txt_fill(mut v, "t", a.t("drmFree.severalPossibleExecutables"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING })
-                    })
-                    picker(a, mut v, "s", "editor-target", a.text("ed-exe"), false, true, 280.0)
+    let w = m.w - EDITOR_NAV
+    v.row("b", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, top: 0.0, right: 1.0, bottom: 0.0, specified: true } }, |mut v| {
+        v.col("nav", ui.Box { w: .Fixed { pt: EDITOR_NAV - 1.0 }, h: .Fill, gap: 2.0, pad: ui.Insets.all(12.0) }, |mut v| {
+            gn.uikit.nav_item(mut v, "general", a.t("drmFree.partGeneral"), gn.uikit.Nav { icon: .DeviceGamepad2, active: part.is_empty() }, .Set { name: "ed-part", value: "" })
+            if proton {
+                let pv = a.value("ed-pv")
+                gn.uikit.nav_item(mut v, "proton", a.t("drmFree.proton"), gn.uikit.Nav { icon: .Bolt, active: part == "proton", warn: !pv.is_empty() && !a.snap.proton.versions.any(|x| x.path == pv) }, .Set { name: "ed-part", value: "proton" })
+            }
+            gn.uikit.nav_item(mut v, "advanced", a.t("drmFree.partAdvanced"), gn.uikit.Nav { icon: .AdjustmentsHorizontal, active: part == "advanced" }, .Set { name: "ed-part", value: "advanced" })
+        })
+        gn.uikit.vr(mut v, "vl")
+        v.col("pane", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)) }) }, |mut v| {
+            v.scroll("p$part", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(24.0) }, |mut v| {
+                let w = w - 48.0
+                // The change was refused: the fields keep what the user typed.
+                let refused = a.value("ed-error")
+                let format = a.value("ed-format") == "1"
+                if !refused.is_empty() || format {
+                    let text = if format { a.t("drmFree.variableFormat") } else { local_error(a, refused) }
+                    gn.uikit.callout(mut v, "refused", .Danger, .AlertTriangle, text, "", w)
                 }
+                if part == "proton" { editor_proton(a, mut v, key, r, w) }
+                else if part == "advanced" { editor_advanced(a, mut v, proton, w) }
+                else { editor_general(a, mut v, key, r, proton, w) }
             })
         })
-        if proton && installer_like(r.executable) { gn.uikit.callout(mut v, "installer", .Warning, .AlertTriangle, "", a.t("drmFree.installerHint"), w) }
-        proton_editor(a, mut v, key, r, w)
-        if a.snap.local.cover_error is .Some(e) { gn.uikit.callout(mut v, "err", .Danger, .AlertTriangle, a.t(match e { .TooLarge => "drmFree.coverTooLarge", .Unreadable => "drmFree.coverUnreadable", .PickFailed => "drmFree.coverPickFailed" }), "", w) }
-        v.row("d", ui.Box { h: .Hug, gap: 12.0 }, |mut v| {
-            labelled(a, mut v, "f", "drmFree.gameFolder", "ed-root", .Some(.Folder), "", half)
-            labelled(a, mut v, "w", "drmFree.workingDirectory", "ed-cwd", .Some(.Folder), "", half)
-        })
-        labelled(a, mut v, "a", "drmFree.arguments", "ed-args", .Some(.Terminal2), "-flag --param=value", w)
-        if !proton {
-            let more = a.value("ed-more") == "1"
-            v.col("m", ui.Box { h: .Hug, gap: 12.0 }, |mut v| {
-                unfold(mut v, "u", a.t("drmFree.advancedProcessDetection"), more, true, .Set { name: "ed-more", value: if more { "" } else { "1" } })
-                if more {
-                    v.row("x", ui.Box { h: .Hug, gap: 12.0 }, |mut v| {
-                        gn.uikit.field(mut v, "g", a.t("drmFree.gameExecutablesOnePerLine"), "", false, half, |mut v| { line_box(a, mut v, "b", "ed-game", a.t("drmFree.gameExecutablesOnePerLine"), half) })
-                        gn.uikit.field(mut v, "l", a.t("drmFree.launcherExecutablesOnePerLine"), "", false, half, |mut v| { line_box(a, mut v, "b", "ed-launch", a.t("drmFree.launcherExecutablesOnePerLine"), half) })
-                    })
-                }
-            })
-        }
     })
     gn.uikit.modal_end(mut v, move m, |e| drag("editor", e), |mut v| {
         gn.uikit.button(mut v, "r", a.t("drmFree.removeFromLibraryEllipsis"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Trash) }, .All([stop.clone(), .Show(.RemoveLocal(key.clone()))]))

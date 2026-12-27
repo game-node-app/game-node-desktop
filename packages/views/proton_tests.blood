@@ -225,7 +225,7 @@ test "each phase of an installation has its text, a bar for the download and Can
         let pane = proton_pane(r)
         let side = "$pane/versions/src-ge-proton/r/side"
         assert source_status(r.a, v.sources[0]) == "GE-Proton11-19 · $want"
-        assert r.has("$side/bar") == bar
+        assert r.has("$pane/versions/src-ge-proton/r/t/bar") == bar
         assert !r.has("$side/b/install")
         r.a.out = []
         r.click_in(pane, "$side/b/cancel")
@@ -408,7 +408,10 @@ fn editor_snapshot(r: gn.contract.Registration, running: bool = false) -> gn.con
     s
 }
 
-const EDITOR_BODY: str = "editor/at/win/c/body/b"
+const EDITOR: str = "editor/at/win/c/body/b"
+const EDITOR_GENERAL: str = "$EDITOR/pane/p"
+const EDITOR_BODY: str = "$EDITOR/pane/pproton"
+const EDITOR_ADVANCED: str = "$EDITOR/pane/padvanced"
 
 test "the game editor shows Proton only for a Windows program on Linux" {
     let a = App {}
@@ -417,31 +420,35 @@ test "the game editor shows Proton only for a Windows program on Linux" {
     a.show(editor_snapshot(plain))
     let r = tall_rig(move a)
     r.send_msg(.Show(.LocalEditor("manual:g1")))
-    assert r.has("$EDITOR_BODY/proton")
-    assert r.has("$EDITOR_BODY/proton/pv")
-    // The usual options are short; more opens the rest.
-    assert !r.has("$EDITOR_BODY/proton/prefix") && r.has("$EDITOR_BODY/proton/more")
-    r.click("$EDITOR_BODY/proton/more")
-    assert r.has("$EDITOR_BODY/proton/prefix")
+    // It opens with what every game has. Proton is a part of its own.
+    assert r.has("$EDITOR_GENERAL/who") && r.has("$EDITOR_GENERAL/program") && !r.has("$EDITOR_BODY/version")
+    r.click("$EDITOR/nav/proton")
+    assert r.has("$EDITOR_BODY/version/pv") && r.has("$EDITOR_BODY/play/mh") && r.has("$EDITOR_BODY/prefix")
+    assert !r.has("$EDITOR_GENERAL/who")
+    r.click("$EDITOR/nav/advanced")
+    assert r.has("$EDITOR_ADVANCED/start/b/p/vars") && r.has("$EDITOR_ADVANCED/start/ll") && !r.has("$EDITOR_ADVANCED/detect")
+    r.click("$EDITOR/nav/proton")
     // A native program has no Proton part, and neither does Windows.
     let native = win_reg()
     native.executable = "/games/Celeste/celeste"
     r.a.show(editor_snapshot(native))
     r.again()
-    assert !r.has("$EDITOR_BODY/proton")
+    assert !r.has("$EDITOR/nav/proton") && r.has("$EDITOR_GENERAL/who")
+    r.click("$EDITOR/nav/advanced")
+    assert r.has("$EDITOR_ADVANCED/detect") && !r.has("$EDITOR_ADVANCED/start/ll")
     let windows = editor_snapshot(win_reg())
     windows.info.windows = true
     r.a.show(windows)
     r.again()
-    assert !r.has("$EDITOR_BODY/proton")
+    assert !r.has("$EDITOR/nav/proton")
 }
 
 test "the game editor chooses a version, keeps a missing one with a warning, and fills the prefix" {
     let r = tall_rig(App {})
     r.a.show(editor_snapshot(win_reg()))
     r.send_msg(.Show(.LocalEditor("manual:g1")))
-    assert r.has("$EDITOR_BODY/proton/pv")
-    r.click("$EDITOR_BODY/proton/pv/c")
+    r.click("$EDITOR/nav/proton")
+    r.click("$EDITOR_BODY/version/pv/s/r/c/c")
     assert r.a.menu is .Select("ed-proton-version")
     let items = proton_game_version_menu(r.a)
     assert items[0].msg is .Some(m) && m is .Set { name, value } && name == "ed-pv" && value == ""
@@ -454,21 +461,19 @@ test "the game editor chooses a version, keeps a missing one with a warning, and
     gone.proton.version = .Some("/gone/GE-Proton9-27")
     r.a.show(editor_snapshot(gone))
     r.again()
-    assert r.has("$EDITOR_BODY/proton/pv-gone")
-    assert r.has("$EDITOR_BODY/proton/pv-gone/t")
-    // More options are open because the game has options of its own.
-    assert r.has("$EDITOR_BODY/proton/prefix")
-    assert r.has("$EDITOR_BODY/proton/prefix/r/p")
+    assert r.has("$EDITOR_BODY/version/pv-gone")
+    assert r.has("$EDITOR_BODY/prefix")
+    assert r.has("$EDITOR_BODY/prefix/f/p/p")
     // Choosing a prefix and opening it.
     r.a.out = []
-    r.click_in(EDITOR_BODY, "$EDITOR_BODY/proton/prefix/r/c")
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/f/p/r/c")
     assert says_proton(r, |x| x is .PickPrefix(id) && id == "g1")
     r.a.out = []
-    r.click_in(EDITOR_BODY, "$EDITOR_BODY/proton/prefix/r/o")
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/f/p/r/o")
     assert says_proton(r, |x| x is .OpenPrefix(k) && k == "manual:g1")
     r.send_msg(.Set { name: "ed-pp", value: "/custom/prefix" })
     assert r.a.value("ed-pp") == "/custom/prefix"
-    r.click_in(EDITOR_BODY, "$EDITOR_BODY/proton/prefix/r/u")
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/f/p/r/u")
     assert r.a.value("ed-pp").is_empty()
     // The answer of the picker fills the field.
     let picked = proton_snapshot(proton_view())
@@ -490,34 +495,36 @@ test "programs of the prefix wait for a choice that is not saved, and their prob
     let r = tall_rig(App {})
     r.a.show(editor_snapshot(win_reg()))
     r.send_msg(.Show(.LocalEditor("manual:g1")))
+    r.click("$EDITOR/nav/proton")
     r.send_msg(.Set { name: "ed-pp", value: "/custom/prefix" })
     r.a.out = []
-    r.click_in(EDITOR_BODY, "$EDITOR_BODY/proton/tools/b/run")
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/run/s/r/c/b")
     assert !says_proton(r, |x| x is .RunProgram(_))
     // Open shows the saved folder, so it waits too.
-    r.click_in(EDITOR_BODY, "$EDITOR_BODY/proton/prefix/r/o")
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/f/p/r/o")
     assert !says_proton(r, |x| x is .OpenPrefix(_))
     r.send_msg(.Set { name: "ed-pp", value: "" })
-    r.click_in(EDITOR_BODY, "$EDITOR_BODY/proton/prefix/r/o")
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/f/p/r/o")
     assert says_proton(r, |x| x is .OpenPrefix(k) && k == "manual:g1")
     r.send_msg(.Set { name: "ed-pp", value: "/custom/prefix" })
-    assert r.has("$EDITOR_BODY/proton/tools/why") && !r.has("$EDITOR_BODY/proton/tools/problem")
+    assert r.has("$EDITOR_BODY/prefix/why") && !r.has("$EDITOR_BODY/prefix/wt/p/problem")
     let bad = editor_snapshot(win_reg())
     bad.proton.problem = .Some(.PrefixBusy)
     r.a.show(bad)
     r.again()
-    assert r.has("$EDITOR_BODY/proton/tools/problem")
+    assert r.has("$EDITOR_BODY/prefix/wt/p/problem")
 }
 
 test "the game editor saves Proton options and refuses a variable without =" {
     let r = tall_rig(App {})
     r.a.show(editor_snapshot(win_reg()))
     r.send_msg(.Show(.LocalEditor("manual:g1")))
+    r.click("$EDITOR/nav/proton")
     // The switches are off when a program is not there, and say why.
-    assert r.has("$EDITOR_BODY/proton/gm/s/r/c/c")
+    assert r.has("$EDITOR_BODY/play/gm/s/r/c/c")
     assert r.a.t("drmFree.notInstalled") == "Not installed"
     r.a.out = []
-    r.click("$EDITOR_BODY/proton/gm/s/r/c/c")
+    r.click("$EDITOR_BODY/play/gm/s/r/c/c")
     assert r.a.value("ed-gm").is_empty()
     // A line without = is refused before the engine sees it.
     r.a.set_text("ed-vars#0", "DXVK_HUD")
@@ -525,7 +532,7 @@ test "the game editor saves Proton options and refuses a variable without =" {
     r.a.out = []
     r.click(SAVE)
     assert r.a.showing(.LocalEditor("manual:g1")) && !r.a.out.any(|c| c is .Local(.Save(_)))
-    assert r.has("$EDITOR_BODY/refused")
+    assert r.has("$EDITOR_ADVANCED/refused")
     // With = it goes, with the options in order.
     r.a.set_text("ed-vars#0", "DXVK_HUD=fps")
     r.a.values.insert("ed-vars#1", "1")
@@ -556,7 +563,7 @@ test "the game editor shows the reason of a refused variable and keeps the edito
     r.a.show(refused)
     r.again()
     assert r.a.showing(.LocalEditor("manual:g1"))
-    assert r.has("$EDITOR_BODY/refused")
+    assert r.has("$EDITOR_ADVANCED/refused")
     let text = local_error(r.a, bad)
     assert text.contains("WINEPREFIX") && !text.contains("BadVariable")
     assert !r.a.t("drmFree.problemPrefixUnusable").is_empty()
@@ -567,24 +574,25 @@ test "the game editor runs programs in the prefix, or says why it cannot" {
     let r = tall_rig(App {})
     r.a.show(editor_snapshot(win_reg()))
     r.send_msg(.Show(.LocalEditor("manual:g1")))
+    r.click("$EDITOR/nav/proton")
     r.a.out = []
-    r.click_in(EDITOR_BODY, "$EDITOR_BODY/proton/tools/b/run")
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/run/s/r/c/b")
     assert says_proton(r, |x| x is .RunProgram(k) && k == "manual:g1")
     r.a.out = []
-    r.click_in(EDITOR_BODY, "$EDITOR_BODY/proton/tools/b/wine")
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/wine/s/r/c/b")
     assert says_proton(r, |x| x is .RunTool { key, tool } && key == "manual:g1" && tool is .Configuration)
     r.a.set_text("ed-winetricks", "vcrun2022 corefonts")
     r.again()
     r.a.out = []
-    r.click_in(EDITOR_BODY, "$EDITOR_BODY/proton/tools/wt/i")
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/wt/p/r/i")
     assert says_proton(r, |x| x is .RunTool { key, tool } && tool is .Winetricks(t) && t == "vcrun2022 corefonts")
     // While the game runs they are off and say why.
     r.a.show(editor_snapshot(win_reg(), true))
     r.again()
-    assert r.has("$EDITOR_BODY/proton/tools/why")
+    assert r.has("$EDITOR_BODY/prefix/why")
     r.a.out = []
-    r.click_in(EDITOR_BODY, "$EDITOR_BODY/proton/tools/b/run")
-    r.click_in(EDITOR_BODY, "$EDITOR_BODY/proton/tools/b/wine")
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/run/s/r/c/b")
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/wine/s/r/c/b")
     assert !says_proton(r, |x| x is .RunProgram(_) | .RunTool { .. })
 }
 
@@ -594,12 +602,12 @@ test "the game editor hints when the program is an installer" {
     setup.executable = "/games/Setup/Setup.exe"
     r.a.show(editor_snapshot(setup))
     r.send_msg(.Show(.LocalEditor("manual:g1")))
-    assert r.has("$EDITOR_BODY/installer")
-    assert r.a.t("drmFree.installerHint").contains("Locate executable")
+    assert r.has("$EDITOR_GENERAL/installer")
+    assert r.a.t("drmFree.installerHint").contains("Executable")
     let normal = win_reg()
     r.a.show(editor_snapshot(normal))
     r.again()
-    assert !r.has("$EDITOR_BODY/installer")
+    assert !r.has("$EDITOR_GENERAL/installer")
 }
 
 // ---- Starting a game -----------------------------------------------------------------------------

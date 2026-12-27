@@ -297,8 +297,9 @@ fn source_line(a: App, mut v: ui.View<Msg>, s: gn.contract.ProtonSource, w: f32)
                 let about = source_about(a, s.id)
                 if !about.is_empty() { gn.uikit.para(mut v, "about", about, room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 }) }
                 gn.uikit.para(mut v, "status", source_status(a, s), room, gn.uikit.Ink { size: 12.0, color: if retry || s.state is .Limited { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_DIMMED }, lh: 17.0 })
+                if busy is .Some(r) { release_bar(mut v, r, room) }
             })
-            v.col("side", ui.Box { w: .Fixed { pt: side }, h: .Hug, gap: 8.0, align: .End }, |mut v| {
+            v.col("side", ui.Box { w: .Fixed { pt: side }, h: .Hug, align: .End }, |mut v| {
                 v.row("b", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
                     if has { gn.uikit.button(mut v, "all", all, gn.uikit.Btn { h: 32.0, kind: .Ghost }, .Show(.ProtonReleases(s.id.clone()))) }
                     else { gn.uikit.button(mut v, "page", a.t("settings.proton.projectPage"), gn.uikit.Btn { h: 32.0, kind: .Ghost }, .Do(.Proton(.OpenSource(s.id.clone())))) }
@@ -306,7 +307,6 @@ fn source_line(a: App, mut v: ui.View<Msg>, s: gn.contract.ProtonSource, w: f32)
                     else if retry { gn.uikit.button(mut v, "again", again, gn.uikit.Btn { h: 32.0 }, .Do(.Proton(.Refresh))) }
                     else if has { release_action(a, mut v, s.releases[0]) }
                 })
-                if busy is .Some(r) { release_bar(mut v, r, side) }
             })
         })
     })

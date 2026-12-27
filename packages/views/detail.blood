@@ -548,7 +548,7 @@ fn on_this_pc(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32)
 fn execution(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, e: gn.contract.ExecutionView, room: f32) {
     let native = e.mode is .Native
     let in_w = room - 22.0
-    let change: Msg = if gn.contract.is_manual_key(r.key) { .Show(.LocalEditor(r.key.clone())) } else { .Do(.Execution(.Open(r.key.clone()))) }
+    let change: Msg = if gn.contract.is_manual_key(r.key) { .All([.Show(.LocalEditor(r.key.clone())), .Set { name: "ed-part", value: "proton" }]) } else { .Do(.Execution(.Open(r.key.clone()))) }
     section_head(mut v, a.t("Detail::Execution"), if e.can_configure { a.t("Detail::Change…") } else { "" }, r.running, if e.can_configure { change } else { .None })
     v.col("b", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.all(10.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
         v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {

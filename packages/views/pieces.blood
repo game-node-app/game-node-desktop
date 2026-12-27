@@ -43,7 +43,7 @@ fn box_and_button(mut v: ui.View<Msg>, name: gn.uikit.IconName, text: str, w: ui
     let m = move msg
     v.row("r", ui.Box { h: .Hug, gap: 8.0, align: .End }, |mut v| {
         shown_text(mut v, "t", name, text, w, faint)
-        gn.uikit.button(mut v, "b", action, gn.uikit.Btn { disabled: off }, m.clone())
+        gn.uikit.button(mut v, "b", action, gn.uikit.Btn { h: 34.0, disabled: off }, m.clone())
     })
 }
 

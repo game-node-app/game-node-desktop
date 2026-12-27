@@ -119,7 +119,7 @@ fn with_button(a: App, mut v: ui.View<Msg>, key: str, label: str, name: str, hin
     let bw = gn.uikit.measure(mut v, a.t(action), gn.uikit.Ink { size: 14.0, weight: .Medium }) + 34.0
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .End }, |mut v| {
         labelled(a, mut v, "f", label, name, .None, a.t(hint), w - 8.0 - bw)
-        gn.uikit.button(mut v, "b", a.t(action), gn.uikit.Btn { disabled: off || a.text(name).trim().is_empty() }, m.clone())
+        gn.uikit.button(mut v, "b", a.t(action), gn.uikit.Btn { h: 34.0, disabled: off || a.text(name).trim().is_empty() }, m.clone())
     })
 }
 
@@ -190,7 +190,9 @@ fn saves(a: App, mut v: ui.View<Msg>, key: str) {
     let unknown = p is .None && emulator is .Some(x) && !x.known
     let first = store && p is .None && !unknown
     let on = if unknown { false } else if p is .Some(x) && x.automatic is .Some(b) { b } else { a.snap.local.settings.automatic }
-    let spec = gn.uikit.ModalSpec { title: a.t("drmFree.localSaveProtection"), subtitle: "$title · ${match emulator { .Some(x) => x.emulator.clone(), .None => if store { provider_name(a, gn.contract.provider_of(key)) } else { a.t("Detail::DRM-free") } }}", w: 580.0, h: 700.0, at: a.float("saves"), footer: true, close_label: a.t("drmFree.close") }
+    // Without a place there is nothing to protect yet: the window asks for it, and shows the rest when it has one.
+    let lost = p is .None && !first
+    let spec = gn.uikit.ModalSpec { title: a.t("drmFree.localSaveProtection"), subtitle: "$title · ${match emulator { .Some(x) => x.emulator.clone(), .None => if store { provider_name(a, gn.contract.provider_of(key)) } else { a.t("Detail::DRM-free") } }}", w: 580.0, h: if lost && copies.is_empty() && a.value("save-files") != "1" { 340.0 } else { 700.0 }, at: a.float("saves"), footer: true, close_label: a.t("drmFree.close") }
     let m = gn.uikit.modal(mut v, "saves", spec, close, |e| drag("saves", e))
     let w = m.w - 40.0
     v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
@@ -204,47 +206,60 @@ fn saves(a: App, mut v: ui.View<Msg>, key: str) {
         if emulator is .Some(x) && shared && !unknown { strip(mut v, "all", .Neutral, false, a.t1("Diary::All games of {} keep their saves together. Each copy has the saves of all of them.", x.emulator), w, 12.0) }
         if emulator is .Some(x) && unknown { strip(mut v, "where", .Warning, false, a.t1("Diary::Choose the folder where {} keeps its saves.", x.emulator), w, 12.0) }
         if first { strip(mut v, "first", .Neutral, false, a.t("Diary::The app looks for the saves after your next session. To look now, make a copy."), w, 12.0) }
-        let (support, tone) = if first { (a.t("Diary::Not looked for yet"), gn.uikit.Tone.Neutral) } else { support_text(a, if p is .Some(x) { .Some(x.support) } else { .None }) }
-        let pw = gn.uikit.measure(mut v, support, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 24.0
-        inset(mut v, "on", w, Inset { icon: if on { .ShieldCheck } else { .ShieldOff }, color: if on { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_MUTED }, title: a.t(if on { "drmFree.protectionOn" } else { "drmFree.protectionOff" }), text: a.t(if on { "drmFree.protectionOnDescription" } else { "drmFree.protectionOffDescription" }), side: pw + 46.0 }, |mut v| {
-            gn.uikit.pill(mut v, "p", support, tone)
-            gn.uikit.gap_h(mut v, "g", 0.1)
-            gn.uikit.switch_box(mut v, "s", a.t("drmFree.backUpThisGameAutomatically"), on, p is .None, if p is .Some(x) { .Do(.Local(.SetSaveProfile { profile: x.id.clone(), automatic: .Some(!on), retention: .None })) } else { .None })
-        })
-        gn.uikit.field(mut v, "folder", a.t("drmFree.saveFolder"), "", false, w, |mut v| {
-            box_and_button(mut v, .Folder, if p is .Some(x) && !x.files.is_empty() { x.files[0].clone() } else { a.t("drmFree.noSaveLocationsResolvedYet") }, .Fixed { pt: 219.0 }, false, a.t("drmFree.change"), false, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
-        })
-        let half = (w - 16.0) / 2.0
-        v.row("two", ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
-            gn.uikit.field(mut v, "k", a.t("drmFree.keep"), "", false, half, |mut v| { picker(a, mut v, "s", "keep:$id", a.tp("drmFree.mostRecentCopies", [("n", "${retention_of(a, p)}")]), p is .None, false, half) })
-            gn.uikit.field(mut v, "u", a.t("drmFree.spaceUsed"), "", false, half, |mut v| { shown_text(mut v, "t", .Database, a.tp("drmFree.spaceUsedValue", [("size", bytes_text(a, total)), ("n", "${copies.len()}")]), .Fill, false) })
-        })
-        v.col("hist", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
-            caps_label(mut v, "l", a.t("drmFree.backupHistory"))
-            gn.uikit.para(mut v, "d", a.t("drmFree.backupHistoryDescription"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
-            if job is .Some(j) {
-                v.row("j", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
-                    let (text, look) = job_text(a, j.state)
-                    gn.uikit.pill(mut v, "p", text, look)
-                    if j.error is .Some(e) { gn.uikit.txt_fill(mut v, "e", local_error(a, e), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER }) }
-                })
-            }
-        })
-        v.col("list", ui.Box { h: .Hug, style: v.style(ui.Style { pad: ui.Insets.all(1.0), radius: gn.uikit.RADIUS_MD, border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), clip_children: true }) }, |mut v| {
-            if copies.is_empty() { v.row("no", ui.Box { h: .Fixed { pt: 48.8 }, align: .Center, justify: .Center }, |mut v| { gn.uikit.txt(mut v, "t", a.t("drmFree.noCopiesYet"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }) }
-            for n in 0..copies.len() { copy_row(a, mut v, n, copies[n], n + 1u64 == copies.len()) }
-        })
+        if lost {
+            let choose = a.t("drmFree.chooseSaveFolder")
+            let choose_w = btn_w(mut v, choose, false)
+            inset(mut v, "lost", w, Inset { icon: .FolderSearch, color: gn.uikit.COLOR_WARNING, title: a.t("drmFree.savesUnknown"), text: if unknown { "" } else { a.t("drmFree.savesUnknownHelp") }, side: choose_w }, |mut v| {
+                act(mut v, "b", choose, gn.uikit.Btn { kind: .Primary }, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
+            })
+        } else {
+            let (support, tone) = if first { (a.t("Diary::Not looked for yet"), gn.uikit.Tone.Neutral) } else { support_text(a, if p is .Some(x) { .Some(x.support) } else { .None }) }
+            let pw = gn.uikit.measure(mut v, support, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 24.0
+            inset(mut v, "on", w, Inset { icon: if on { .ShieldCheck } else { .ShieldOff }, color: if on { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_MUTED }, title: a.t(if on { "drmFree.protectionOn" } else { "drmFree.protectionOff" }), text: a.t(if on { "drmFree.protectionOnDescription" } else { "drmFree.protectionOffDescription" }), side: pw + 46.0 }, |mut v| {
+                gn.uikit.pill(mut v, "p", support, tone)
+                gn.uikit.gap_h(mut v, "g", 0.1)
+                gn.uikit.switch_box(mut v, "s", a.t("drmFree.backUpThisGameAutomatically"), on, p is .None, if p is .Some(x) { .Do(.Local(.SetSaveProfile { profile: x.id.clone(), automatic: .Some(!on), retention: .None })) } else { .None })
+            })
+            gn.uikit.field(mut v, "folder", a.t("drmFree.saveFolder"), "", false, w, |mut v| {
+                let change = a.t("drmFree.change")
+                let place = if p is .Some(x) && !x.files.is_empty() { x.files[0].clone() } else { a.t("drmFree.noSaveLocationsResolvedYet") }
+                let rest = w - 8.0 - btn_w(mut v, change, false)
+                box_and_button(mut v, .Folder, place, .Fixed { pt: rest }, p is .None, change, false, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
+            })
+        }
+        if !lost || !copies.is_empty() {
+            let half = (w - 16.0) / 2.0
+            v.row("two", ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
+                gn.uikit.field(mut v, "k", a.t("drmFree.keep"), "", false, half, |mut v| { picker(a, mut v, "s", "keep:$id", a.tp("drmFree.mostRecentCopies", [("n", "${retention_of(a, p)}")]), p is .None, false, half) })
+                gn.uikit.field(mut v, "u", a.t("drmFree.spaceUsed"), "", false, half, |mut v| { shown_text(mut v, "t", .Database, a.tp("drmFree.spaceUsedValue", [("size", bytes_text(a, total)), ("n", "${copies.len()}")]), .Fill, false) })
+            })
+            v.col("hist", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+                caps_label(mut v, "l", a.t("drmFree.backupHistory"))
+                gn.uikit.para(mut v, "d", a.t("drmFree.backupHistoryDescription"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+                if job is .Some(j) {
+                    v.row("j", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+                        let (text, look) = job_text(a, j.state)
+                        gn.uikit.pill(mut v, "p", text, look)
+                        if j.error is .Some(e) { gn.uikit.txt_fill(mut v, "e", local_error(a, e), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER }) }
+                    })
+                }
+            })
+            v.col("list", ui.Box { h: .Hug, style: v.style(ui.Style { pad: ui.Insets.all(1.0), radius: gn.uikit.RADIUS_MD, border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), clip_children: true }) }, |mut v| {
+                if copies.is_empty() { v.row("no", ui.Box { h: .Fixed { pt: 48.8 }, align: .Center, justify: .Center }, |mut v| { gn.uikit.txt(mut v, "t", a.t("drmFree.noCopiesYet"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }) }
+                for n in 0..copies.len() { copy_row(a, mut v, n, copies[n], n + 1u64 == copies.len()) }
+            })
+        }
         let open = a.value("save-files") == "1"
         v.col("more", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
-            unfold(mut v, "u", a.t("drmFree.protectedFiles"), open, false, .Set { name: "save-files", value: if open { "" } else { "1" } })
+            unfold(mut v, "u", a.t(if lost { "drmFree.otherSavePlaces" } else { "drmFree.protectedFiles" }), open, false, .Set { name: "save-files", value: if open { "" } else { "1" } })
             if open { protected_files(a, mut v, id, p, w) }
         })
     })
     let folder = if copies.is_empty() { a.snap.local.settings.destination.clone() } else { copies[0].destination.clone() }
     gn.uikit.modal_end(mut v, move m, |e| drag("saves", e), |mut v| {
-        gn.uikit.button(mut v, "now", a.t("drmFree.backUpNow"), gn.uikit.Btn { h: 32.0, icon: .Some(.Archive), disabled: (p is .None && !first) || busy || a.snap.local.restore is .Some(_) }, .Do(.Local(.BackUp(id.clone()))))
         gn.uikit.button(mut v, "open", a.t("drmFree.openFolder"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.FolderOpen), disabled: folder.is_empty() }, .Do(.Local(.OpenBackups(id.clone()))))
         gn.uikit.flex(mut v, "x")
-        gn.uikit.button(mut v, "ok", a.t("drmFree.close"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, close.clone())
+        gn.uikit.button(mut v, "ok", a.t("drmFree.close"), gn.uikit.Btn { h: 32.0 }, close.clone())
+        gn.uikit.button(mut v, "now", a.t("drmFree.backUpNow"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Archive), disabled: (p is .None && !first) || busy || a.snap.local.restore is .Some(_) }, .Do(.Local(.BackUp(id.clone()))))
     })
 }

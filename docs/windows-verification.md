@@ -336,14 +336,31 @@ Verified:
 Not verified in this run: connection reuse counts against a local server, interactive mouse/keyboard scrolling and bulk
 changes in the live window, sleep/hibernate reconnects, and `pluginlab` on Windows.
 
-## The `ui` package of Blood 0.0.24 — not run on Windows yet
+## The `ui` package of Blood 0.0.24, and a Windows without the VC runtime — 2026-12-27
 
-Only the cross-build was done (`scripts/gnb build gamenode --windows`); the four C files of `vendor/ui/win` give no warning with
-`-Wall -Wextra`. The window and Direct3D code changed much in this version, so check on Windows:
+The release setup (`scripts/gnb stage --windows --release --archive`) and `gn.demo` ran on a new Windows 11 Pro 25H2
+(build 26200) in a virtual machine (WinBoat, QEMU/KVM), driven with an emulated mouse and keyboard. The machine has no
+GPU, so Direct3D draws in software: this run says nothing about speed or about the drivers of real GPUs.
 
-- The title bar of the app: drag, double press, the resize borders, snapping, maximize, and the shadow and round corners.
-- A start with the window maximized, a start in the tray, and the window that comes back at its saved place.
-- The right and middle buttons, and a drag that leaves the window.
-- The distance of one wheel notch, also with another number of lines in the Windows settings.
-- Text and covers while a large library scrolls, at 100 % and at 150 %, and after a move to a screen of another scale.
-- The icon in the task bar and in Alt+Tab, which Blood now loads itself.
+Found and corrected: neither this build nor the published 0.6.0 setup started there (`0xC0000135`, a DLL is missing).
+Every program needed `VCRUNTIME140.dll`, which a new Windows does not have; games and other programs usually install it.
+The link now takes the static VC runtime and keeps the Universal CRT of Windows, and `stage` stops when a program needs
+that DLL.
+
+Verified, with the corrected build:
+
+- The quiet setup installs. The app, the sign-in program, the hash program and the four plugins start, and the first
+  library check gets an answer from every store. The quiet uninstall removes the folder, the shortcuts and the registry key.
+- The title bar moves the window; a double press maximizes and restores; a drag to the top edge maximizes and a drag down
+  restores. The right and top borders and the bottom right corner resize; Win+Left snaps. The window has its shadow.
+- Alt+F4 leaves the app in the tray (44 MB working set, 73 MB private), a second start shows the same window, `--background`
+  shows no window, and the tray menu opens. The size, the place and the maximized state come back after a restart.
+- The icon is right in the task bar, in the tray and in Alt+Tab.
+- In a library of 328 games: one wheel notch moves 100 points with 3 lines in the Windows settings and 200 with 6; the
+  right button opens the menu of the game; the scroll bar follows a drag that ends outside the window; the middle button
+  does nothing; typed text filters the list.
+- The scale changed from 100 to 125 and 150 % and back to 100 % with the window open. Text, icons and covers are sharp and
+  in place, also after scrolling.
+
+Not verified in this run: a real GPU, frame times, a move between two screens of different scale, round corners (this
+machine draws none for any window), a real sign-in, and the `.msi`.

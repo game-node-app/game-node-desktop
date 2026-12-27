@@ -1,6 +1,6 @@
 # Development
 
-GameNode Desktop is written in [Blood](https://github.com/anomalyco/blood) 0.0.23. It runs on Windows and
+GameNode Desktop is written in [Blood](https://github.com/anomalyco/blood) 0.0.24. It runs on Windows and
 Linux from the same source, in `packages/`.
 
 ## Scope
@@ -26,7 +26,7 @@ scripts/gnb stage --windows                  # dist/windows/GameNode
 scripts/gnb stage --release --archive        # also the .AppImage; with --windows, the .exe and the .msi
 ```
 
-A release build takes about two minutes. Requirements: Blood 0.0.23 in `~/.blood`, Clang 16 or newer, and
+A release build takes about two minutes. Requirements: Blood 0.0.24 in `~/.blood`, Clang 16 or newer, and
 on Linux the development files of GTK 3, WebKitGTK 4.1, libsoup 3, FreeType, HarfBuzz, Fontconfig,
 Wayland, XCB and xkbcommon. The Windows build is a cross-build from Linux, and also needs `lld` and
 `llvm-rc`. Downloads need `curl`; the SHA-256 of each file is checked before its use.
@@ -102,7 +102,7 @@ starts `gn.dev` (`packages/devtool`), where all the tasks of the repository are.
 own copy of the sources, so that an error in one package does not stop work on another.
 
 Each copy ("view") is in `~/.cache/gamenode-blood`. Its compiled objects are in the cache of Blood, in
-`~/.cache/blood/v1/ws`. Blood 0.0.23 does not limit that folder. `scripts/gnb gc` removes the views of packages and
+`~/.cache/blood/v1/ws`. Blood 0.0.24 does not limit that folder. `scripts/gnb gc` removes the views of packages and
 worktrees that are gone and their objects, the objects with no use for a week, and then the oldest objects above
 20 GB (`--max-gb N`). It also removes each `.blood` that an older Blood left in a view. `--dry-run` only tells the
 sizes. A worktree with its own views sets
@@ -224,7 +224,7 @@ The memory while the files are read was not measured on Windows.
 
 What keeps it low: workers, picture readers and the database exist only while there is work; the library view
 is dropped while no window shows it (`Command.Watch`); achievement lists are read on demand; at most 96
-pictures stay on the GPU, and only pictures that the screen wants now wait for a reader (`packages/app/loader.blood`);
+pictures stay on the GPU when the screen does not need more (it can ask for 240), and only pictures that the screen wants now wait for a reader (`packages/app/loader.blood`);
 a large JPEG capture is decoded at 1/8 or 1/4 (`load_capture`); the manifest selects the segment heap. Linux memory was not optimized or measured on
 a real GPU.
 

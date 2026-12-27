@@ -1407,6 +1407,15 @@ UI_LINUX_INTERNAL uint32_t x11_pointer_mods(const LinuxShell *s, uint16_t state)
          | ((mods & XCB_MOD_MASK_4) ? MOD_SUPER : 0u);
 }
 
+static inline bool x11_button_code(uint8_t detail, uint32_t *out) {
+    switch (detail) {
+        case 1u: *out = UI_BUTTON_LEFT; return true;
+        case 3u: *out = UI_BUTTON_RIGHT; return true;
+        case 2u: *out = UI_BUTTON_MIDDLE; return true;
+        default: return false;
+    }
+}
+
 UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
     X11ClipState *cs = x11_clip_find(s);
     xcb_generic_event_t *ev;
@@ -1498,11 +1507,12 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                 }
                 uint32_t edge = bp->detail == 1 && type == XCB_BUTTON_PRESS
                     ? frameless_edge(s, bp->event_x / effective_scale(s), bp->event_y / effective_scale(s)) : 0u;
+                uint32_t btn = 0u;
                 if (edge != 0u && x11_start_move_resize(s, x11_edge_direction(edge))) {
                     // The window manager owns this press now.
-                } else if (bp->detail >= 1 && bp->detail <= 3) {
-                    push_button(s, type == XCB_BUTTON_PRESS,
-                        x11_pointer_mods(s, bp->state) | (bp->detail == 3 ? UI_MOD_BUTTON_RIGHT : bp->detail == 2 ? UI_MOD_BUTTON_MIDDLE : 0u), bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+                } else if (x11_button_code(bp->detail, &btn)) {
+                    push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state) | (btn << UI_BUTTON_SHIFT),
+                        bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
                 } else if (type == XCB_BUTTON_PRESS && bp->detail >= 4 && bp->detail <= 7) {
                     // EV_SCROLL carries no point; emit EV_MOVE first with the same timestamp so
                     // the wheel hits the event's logical position with no tick in between.

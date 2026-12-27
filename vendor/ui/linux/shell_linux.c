@@ -43,6 +43,7 @@ _Static_assert(EV_SCROLL == UI_INBOX_EV_SCROLL, "EV_SCROLL must match UI_INBOX_E
 _Static_assert(EV_KEY == UI_INBOX_EV_KEY, "EV_KEY must match UI_INBOX_EV_KEY");
 _Static_assert(EV_TEXT == UI_INBOX_EV_TEXT, "EV_TEXT must match UI_INBOX_EV_TEXT");
 _Static_assert(EV_QUIT == UI_INBOX_EV_QUIT, "EV_QUIT must match UI_INBOX_EV_QUIT");
+_Static_assert((UI_BUTTON_MASK & (MOD_PRIMARY | MOD_SHIFT | MOD_ALT | MOD_SUPER | MOD_REPEAT)) == 0u, "UI_BUTTON_MASK/MOD_* overlap");
 
 static UiHostTable g_shells = UI_HOST_TABLE_INIT;
 
@@ -393,17 +394,12 @@ UI_LINUX_INTERNAL void push_point(LinuxShell *s, uint32_t kind, uint32_t mods, d
     push(s, (HostEvent){ .kind = kind, .mods = mods, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
 }
 
-// `mods` also carries the button (UI_MOD_BUTTON_*).
-UI_LINUX_INTERNAL void push_button(LinuxShell *s, bool down, uint32_t mods, double x_pt, double y_pt) {
-    push_point(s, down ? EV_DOWN : EV_UP, mods, x_pt, y_pt);
-}
-
 // Nothing is under a pointer that has left: the scene sees it move outside the window. As on macOS,
 // not while the button is down, when the move would drag what it holds there.
 UI_LINUX_INTERNAL void push_pointer_left(LinuxShell *s) {
-    bool dragging = s->ptr_down;
+    bool dragging = s->ptr_buttons != 0u;
     s->ptr_inside = false;
-    s->ptr_down = false;
+    s->ptr_buttons = 0u;
     if (!dragging) push_point(s, EV_MOVE, pointer_mods(s), -1.0, -1.0);
 }
 
@@ -504,6 +500,14 @@ static void compute_wayland_gpu_dims(
 }
 
 static void wayland_gpu_dims(LinuxShell *s, float es, uint32_t *gw_out, uint32_t *gh_out, float *es_out) {
+    if (s->viewport) {
+        // Any pixel size fits a viewport, so nothing is snapped. It counts from the next commit on.
+        *gw_out = s->w_pt < 1u ? 1u : s->w_pt;
+        *gh_out = s->h_pt < 1u ? 1u : s->h_pt;
+        *es_out = es;
+        wp_viewport_set_destination(s->viewport, (int32_t)*gw_out, (int32_t)*gh_out);
+        return;
+    }
     int32_t want_bs = 1;
     compute_wayland_gpu_dims(s->w_pt, s->h_pt, es, s->wl_comp_ver, s->scale, ui_gpu_max_dim(s->gpu), gw_out, gh_out, es_out, &want_bs);
     if (s->wl_surf && s->wl_comp_ver >= 3u && s->wl_buffer_scale != want_bs) {
@@ -2200,7 +2204,7 @@ uint64_t blood_ui_window_command(uint64_t host, uint64_t command) {
         s->drag_x = x;
         s->drag_y = y;
         // The desktop takes the pointer and its release: finish the click for the app here.
-        s->ptr_down = false;
+        s->ptr_buttons = 0u;
         push_point(s, EV_UP, pointer_mods(s), x, y);
         if (again) command = s->maximized ? UI_WINDOW_CMD_RESTORE : UI_WINDOW_CMD_MAXIMIZE;
     }
@@ -2345,10 +2349,12 @@ float blood_ui_measure_text(
     const uint8_t *family, uint64_t family_len
 ) {
     BORROW_SHELL(s, host);
-    if (!s || !s->gpu) return 0.0f;
+    if (!s || !s->gpu || weight > (uint64_t)UINT32_MAX) return 0.0f;
+    // Font.measure_key() packs feature bits (0x7ff00) above the 8-bit face slot.
+    _Static_assert(UI_FACE_SLOTS == 256u, "8-bit face slot mask requires 256 slots");
     return ui_text_measure(
         ui_gpu_text(s->gpu), effective_scale(s), text, text_len, size_pt,
-        (uint32_t)(weight < UI_FACE_SLOTS ? weight : 0u), family, family_len
+        (uint32_t)(weight & 255u), family, family_len
     );
 }
 uint64_t blood_ui_font_metrics(uint64_t host, float size_pt, uint64_t face, float *out, uint64_t out_cap) {

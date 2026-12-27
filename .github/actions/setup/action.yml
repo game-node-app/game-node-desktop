@@ -50,10 +50,10 @@ runs:
     - name: Install Blood
       shell: bash
       env:
-        BLOOD_VERSION: 0.0.23
-        BLOOD_COMMIT: f3fc22cb0beab5bef698feaf274a7d472deb61af
-        INSTALLER_SHA256: efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3
-        ARCHIVE_SHA256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+        BLOOD_VERSION: 0.0.24
+        BLOOD_COMMIT: 41b020de0f8213cccfbd1d538d937ca0eb4b9c1a
+        INSTALLER_SHA256: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
+        ARCHIVE_SHA256: e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94
       run: |
         dir=$(mktemp -d)
         archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
@@ -69,7 +69,7 @@ runs:
         echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
         "$HOME/.blood/bin/blood" -V
 
-    # Blood 0.0.23 stores compiled objects, fetched packages, and workspace verdicts under ~/.cache/blood.
+    # Blood 0.0.24 stores compiled objects, fetched packages, and workspace verdicts under ~/.cache/blood.
     # Blood and `scripts/gnb` compare source contents, so a restored cache only skips unchanged work.
     - name: Restore the build cache
       if: inputs.cache == 'true'
@@ -80,8 +80,8 @@ runs:
           ~/.cache/blood/objs
           ~/.cache/blood/v1/pkgs
           ~/.cache/blood/v1/ws
-        key: gnb-0.0.23-v2-${{ inputs.name }}-${{ github.sha }}
-        restore-keys: gnb-0.0.23-v2-${{ inputs.name }}-
+        key: gnb-0.0.24-v2-${{ inputs.name }}-${{ github.sha }}
+        restore-keys: gnb-0.0.24-v2-${{ inputs.name }}-
 
     - name: Bound Blood object cache
       if: inputs.cache == 'true'

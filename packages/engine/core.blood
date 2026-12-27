@@ -717,7 +717,7 @@ fn compat_listed(mut c: Core, op: u64, result: Result<gn.plugin.CompatListAnswer
     match result {
         .Ok(ans) => {
             let tools = [gn.contract.CompatToolView { id: t.id.clone(), name: t.name.clone(), kind: t.kind.clone(), version: t.version.clone(), custom: t.custom } for t in ans.tools]
-            c.snap.execution_editor = .Some(gn.contract.ExecutionEditorView { loading: false, client_running: ans.client_running, tools, current: ans.current.clone(), selected: ans.current, error: .None, ..ed })
+            c.snap.execution_editor = .Some(gn.contract.ExecutionEditorView { loading: false, client_running: ans.client_running, tools, current: ans.current.clone(), selected: ans.current.clone(), error: .None, ..ed })
         }
         .Err(err) => {
             c.snap.execution_editor = .Some(gn.contract.ExecutionEditorView { loading: false, error: .Some(err), ..ed })

@@ -7,12 +7,16 @@ Integrate GameNode Desktop into Windows and Linux as a per-user application with
 ## Requirements
 
 ### Requirement: Installable Windows and Linux builds
-CI SHALL produce unsigned, per-user-installable application artifacts for Windows and Linux. Installation SHALL provide the binary, bundled assets and license notices, and an application entry point without requiring administrator privileges. The installed application SHALL register itself for `app.gamenode://` when a sign-in starts.
+CI SHALL produce unsigned, per-user-installable application artifacts for Windows and Linux. Installation SHALL provide the binary, bundled assets and license notices, and an application entry point without requiring administrator privileges. The Windows programs SHALL need only libraries that Windows includes or that the package brings. The installed application SHALL register itself for `app.gamenode://` when a sign-in starts.
 
 #### Scenario: Install a CI artifact
 - **WHEN** a user installs the Windows or Linux CI artifact
 - **THEN** they can open the application from its registered entry point, and during a sign-in the OS can deliver a GameNode scheme URL to it
 - **AND** fonts, logos, translations, and About/license information are present in the installed application
+
+#### Scenario: Windows without the Visual C++ runtime
+- **WHEN** a user runs the setup on a Windows that does not have `VCRUNTIME140.dll`
+- **THEN** the setup, the application and its plugins start
 
 ### Requirement: One running application instance
 The application SHALL permit one running instance per OS user. A later ordinary launch SHALL request that the existing instance show its window and then exit without initializing a second application session.

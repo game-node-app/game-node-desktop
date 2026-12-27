@@ -13,8 +13,8 @@ en: You can now sort the library by size.
 pt: Agora você pode ordenar a biblioteca por tamanho.
 ```
 
-- `release` is `patch` for a fix, `minor` for something new, and `major` for a change that breaks something. **Before
-  1.0.0, use `minor` for a breaking change**: `major` would release 1.0.0, and `change-check` and `release-plan` refuse
+- `release` is `patch` for a fix, `minor` for something new, and `major` for a change that breaks something. **The app is not
+  ready for 1.0.0, and only the maintainer decides when it is. Until then, use `minor` for a breaking change**: `major` would release 1.0.0, and `change-check` and `release-plan` refuse
   it while the last stable tag is 0.x.
 - Use one or more pairs of an `en:` line and a `pt:` line. The app and the release page show them, so write for the
   person who uses the app.

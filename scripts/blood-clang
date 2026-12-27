@@ -44,6 +44,18 @@ if [[ $link == 1 ]]; then
         done
         set -- "${args[@]}" "$GNB_RESOURCE"
     fi
+    # A clean Windows has the Universal CRT, but not VCRUNTIME140.dll: a program that needs it does not start.
+    # Blood always links that DLL, so take the static start code and VC runtime and keep the Universal CRT.
+    args=()
+    for arg in "$@"; do
+        case "$arg" in
+            -lmsvcrt) arg=-llibcmt ;;
+            -lvcruntime) arg=-llibvcruntime ;;
+            -Wl,/NODEFAULTLIB:libcmt) arg=-Wl,/NODEFAULTLIB:msvcrt,/NODEFAULTLIB:vcruntime,/NODEFAULTLIB:libucrt ;;
+        esac
+        args+=("$arg")
+    done
+    set -- "${args[@]}"
     extra=()
     [[ ${GNB_RELEASE:-0} == 1 ]] && extra+=("-Wl,/OPT:REF,/OPT:ICF")
     exec "$clang" "-L$xwin/crt/lib/x86_64" "-L$xwin/sdk/lib/um/x86_64" "-L$xwin/sdk/lib/ucrt/x86_64" "${extra[@]}" "$@"

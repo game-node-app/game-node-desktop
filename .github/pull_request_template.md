@@ -23,7 +23,7 @@ Platforms affected:
 ## Specification and release note
 
 - [ ] OpenSpec updated (change id: `...`), or this is not a behaviour/specification change
-- [ ] `.changeset` note added in English and Portuguese (`release: patch|minor|major|none`)
+- [ ] `.changeset` note added in English and Portuguese (`release: patch|minor|none`; no `major`, the app stays 0.x for now)
 - [ ] No release note is needed (documentation only, CI, refactoring)
 
 ## Checks

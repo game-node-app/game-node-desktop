@@ -6,6 +6,9 @@ namespace gn.app
 
 /// How many pictures stay on the GPU. The renderer has 256 places; pictures on the screen always stay.
 pub const KEEP: u64 = 96
+/// How many pictures the screen can ask for. A turn uploads before it frees, so `UPLOADS` more must fit in the 256
+/// places: when all are taken, no upload works, and only an upload makes room.
+pub const MOST: u64 = 240
 /// How many threads read pictures.
 pub const READERS: u64 = 2
 /// How many pictures one turn uploads, to keep the turn short.
@@ -107,9 +110,13 @@ pub fn Loader.want(mut l: Loader, d: Desk, wants: Vec<gn.views.Want>, signin: st
     let was = l.missing
     l.missing = 0u64
     let next: Vec<Job> = []
+    let taken: u64 = 0
     for want in wants {
         let s = l.slots.lookup(want.file) ?? Slot {}
         if s.used == l.round { continue }
+        // A very large window can want more than there is room for; the first ones matter most.
+        if taken == MOST { break }
+        taken += 1u64
         s.used = l.round
         if s.id.is_none() && !s.asked && (s.failed_at == 0 || now - s.failed_at > PAUSE) {
             s.asked = true

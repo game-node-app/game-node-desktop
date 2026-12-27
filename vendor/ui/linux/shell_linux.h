@@ -11,6 +11,8 @@
 #include "third_party/xdg-shell-client-protocol.h"
 #include "third_party/xdg-decoration-unstable-v1-client-protocol.h"
 #include "third_party/cursor-shape-v1-client-protocol.h"
+#include "third_party/viewporter-client-protocol.h"
+#include "third_party/fractional-scale-v1-client-protocol.h"
 #if UI_LINUX_HAS_TEXT_INPUT
 #include "third_party/text-input-unstable-v3-client-protocol.h"
 #endif
@@ -149,6 +151,12 @@ typedef struct LinuxShell {
     uint32_t              wl_comp_ver;
     int32_t               wl_buffer_scale;
     bool                  wl_scale_pending; // a new buffer scale waits for a buffer that fits it
+    // Both or neither. With them the buffer has the exact pixels of a scale such as 1.5, buffer_scale
+    // stays 1, and the viewport gives the surface its size in points.
+    struct wp_viewporter *viewporter;
+    struct wp_fractional_scale_manager_v1 *frac_mgr;
+    struct wp_viewport   *viewport;
+    struct wp_fractional_scale_v1 *frac;
     struct xdg_wm_base   *xdg_base;
     struct zxdg_decoration_manager_v1 *deco_mgr;
     struct zxdg_toplevel_decoration_v1 *deco;
@@ -161,7 +169,7 @@ typedef struct LinuxShell {
     uint32_t              cur_kind; // UI_CURSOR_* the app asked for, on X11 too
     uint32_t              ptr_serial;
     bool                  ptr_inside;
-    bool                  ptr_down;
+    uint8_t               ptr_buttons; // bit 0 left, bit 1 right, bit 2 middle
     struct wl_output     *wl_out[MAX_OUTPUTS];
     int32_t               out_x[MAX_OUTPUTS];
     int32_t               out_y[MAX_OUTPUTS];
@@ -321,7 +329,6 @@ UI_LINUX_INTERNAL void     drain_wake(LinuxShell *s);
 UI_LINUX_INTERNAL void     set_focus(LinuxShell *s, bool on);
 UI_LINUX_INTERNAL int32_t  clamp_fp16(double v);
 UI_LINUX_INTERNAL void     push_point(LinuxShell *s, uint32_t kind, uint32_t mods, double x_pt, double y_pt);
-UI_LINUX_INTERNAL void     push_button(LinuxShell *s, bool down, uint32_t mods, double x_pt, double y_pt);
 UI_LINUX_INTERNAL uint32_t pointer_mods(const LinuxShell *s);
 UI_LINUX_INTERNAL float    ui_scale_of(const LinuxShell *s);
 UI_LINUX_INTERNAL float    effective_scale(const LinuxShell *s);

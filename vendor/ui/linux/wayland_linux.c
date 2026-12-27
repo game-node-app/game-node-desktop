@@ -54,11 +54,13 @@ uint64_t blood_linux_layer_active(uint64_t handle) {
 }
 #endif
 
-#define WL_CLIP_MAX              (4u * 1024u * 1024u)
-#define WL_CLIP_TIMEOUT_NS       100000000uLL
-#define WL_CLIP_HARD_TIMEOUT_NS  500000000uLL
-#define WL_CLIP_WRITE_TIMEOUT_NS 200000000uLL
-#define WL_CLIP_PEND_TTL_NS      1000000000uLL
+#define WL_CLIP_MAX                   (4u * 1024u * 1024u)
+#define WL_CLIP_TIMEOUT_NS            100000000uLL
+#define WL_CLIP_HARD_TIMEOUT_NS       500000000uLL
+#define WL_CLIP_WRITE_TIMEOUT_NS      500000000uLL
+#define WL_CLIP_WRITE_HARD_TIMEOUT_NS 2000000000uLL
+#define WL_CLIP_POLL_SLICE_MS         50uLL
+#define WL_CLIP_PEND_TTL_NS           1000000000uLL
 #define WL_CLIP_MIME_CAP         128u
 #define WL_CLIP_PENDING_CAP      8u
 
@@ -303,6 +305,32 @@ static const struct wl_data_device_listener wl_clip_dd_l = {
     .selection = wl_clip_dd_selection,
 };
 
+static inline uint64_t wl_clip_add_ns(uint64_t base, uint64_t delta) {
+    return base <= UINT64_MAX - delta ? base + delta : UINT64_MAX;
+}
+
+// Waits for fd readiness in bounded slices until deadline (CLOCK_MONOTONIC ns).
+// Returns 1 with *revents_out set when ready, 0 on deadline, or -1 on poll error.
+static int wl_clip_poll_fd(int fd, short events, uint64_t deadline, short *revents_out) {
+    if (revents_out) *revents_out = 0;
+    for (;;) {
+        uint64_t now = mono_ns();
+        if (now >= deadline) return 0;
+        uint64_t rem_ns = deadline - now;
+        uint64_t rem_ms = rem_ns / 1000000uLL + ((rem_ns % 1000000uLL) != 0uLL ? 1uLL : 0uLL);
+        int rem = rem_ms > WL_CLIP_POLL_SLICE_MS ? (int)WL_CLIP_POLL_SLICE_MS : (int)rem_ms;
+        struct pollfd pfd = { .fd = fd, .events = events };
+        int pr = poll(&pfd, 1, rem);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (pr == 0 || pfd.revents == 0) continue;
+        if (revents_out) *revents_out = pfd.revents;
+        return 1;
+    }
+}
+
 static void wl_clip_write_fd(int fd, const uint8_t *data, size_t nbytes) {
     if (fd < 0 || !data || nbytes == 0u) return;
     int fl = fcntl(fd, F_GETFL, 0);
@@ -315,24 +343,31 @@ static void wl_clip_write_fd(int fd, const uint8_t *data, size_t nbytes) {
     bool masked = pthread_sigmask(SIG_BLOCK, &pset, &old_set) == 0;
     bool had_pend = masked && sigpending(&pend_before) == 0 && sigismember(&pend_before, SIGPIPE) == 1;
     bool got_epipe = false;
-    uint64_t deadline = mono_ns() + WL_CLIP_WRITE_TIMEOUT_NS;
+    uint64_t start_ns = mono_ns();
+    uint64_t deadline = wl_clip_add_ns(start_ns, WL_CLIP_WRITE_TIMEOUT_NS);
+    uint64_t hard_end = wl_clip_add_ns(start_ns, WL_CLIP_WRITE_HARD_TIMEOUT_NS);
+    bool progressed = false;
     size_t off = 0u;
     while (off < nbytes) {
+        if (mono_ns() >= hard_end) break;
         ssize_t wr = write(fd, data + off, nbytes - off);
         if (wr > 0) {
             off += (size_t)wr;
+            progressed = true;
             continue;
         }
         if (wr < 0 && errno == EINTR) continue;
         if (wr < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            uint64_t now = mono_ns();
-            if (now >= deadline) break;
-            int rem = (int)((deadline - now + 999999uLL) / 1000000uLL);
-            if (rem > 50) rem = 50;
-            struct pollfd pfd = { .fd = fd, .events = POLLOUT };
-            int pr = poll(&pfd, 1, rem);
-            if (pr < 0 && errno == EINTR) continue;
-            if (pr <= 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) break;
+            if (progressed) {
+                uint64_t ext = wl_clip_add_ns(mono_ns(), WL_CLIP_WRITE_TIMEOUT_NS);
+                deadline = ext < hard_end ? ext : hard_end;
+                progressed = false;
+            }
+            short revents = 0;
+            if (wl_clip_poll_fd(fd, POLLOUT, deadline, &revents) <= 0
+                || (revents & (POLLERR | POLLHUP | POLLNVAL))) {
+                break;
+            }
             continue;
         }
         if (wr < 0 && errno == EPIPE) got_epipe = true;
@@ -345,6 +380,91 @@ static void wl_clip_write_fd(int fd, const uint8_t *data, size_t nbytes) {
         }
         (void)pthread_sigmask(SIG_SETMASK, &old_set, NULL);
     }
+}
+
+static uint8_t *wl_clip_read_fd(int fd, size_t *out_len) {
+    if (out_len) *out_len = 0u;
+    if (fd < 0 || !out_len) return NULL;
+    uint8_t *tmp = NULL;
+    size_t got_len = 0u, got_cap = 0u;
+    bool eof = false, failed = false;
+    uint64_t start_ns = mono_ns();
+    uint64_t deadline = wl_clip_add_ns(start_ns, WL_CLIP_TIMEOUT_NS);
+    uint64_t hard_end = wl_clip_add_ns(start_ns, WL_CLIP_HARD_TIMEOUT_NS);
+    while (!eof && !failed) {
+        short revents = 0;
+        if (wl_clip_poll_fd(fd, POLLIN, deadline, &revents) <= 0) break;
+        if (revents & (POLLERR | POLLNVAL)) { failed = true; break; }
+        if (revents & (POLLIN | POLLHUP)) {
+            bool grew = false;
+            for (;;) {
+                if (mono_ns() >= hard_end) break;
+                if (got_len == WL_CLIP_MAX) {
+                    uint8_t extra = 0u;
+                    ssize_t er = read(fd, &extra, 1u);
+                    if (er == 0) { eof = true; break; }
+                    if (er > 0) { failed = true; break; }
+                    if (errno == EINTR) continue;
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                    failed = true;
+                    break;
+                }
+                if (got_cap < WL_CLIP_MAX && got_cap - got_len < 4096u) {
+                    size_t ncap = got_cap > 0u ? got_cap * 2u : 4096u;
+                    if (ncap > WL_CLIP_MAX) ncap = WL_CLIP_MAX;
+                    uint8_t *nbuf = realloc(tmp, ncap);
+                    if (!nbuf) { failed = true; break; }
+                    tmp = nbuf;
+                    got_cap = ncap;
+                }
+                ssize_t rd = read(fd, tmp + got_len, got_cap - got_len);
+                if (rd > 0) {
+                    got_len += (size_t)rd;
+                    grew = true;
+                    continue;
+                }
+                if (rd == 0) { eof = true; break; }
+                if (errno == EINTR) continue;
+                if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                failed = true;
+                break;
+            }
+            if (grew) {
+                uint64_t ext = wl_clip_add_ns(mono_ns(), WL_CLIP_TIMEOUT_NS);
+                deadline = ext < hard_end ? ext : hard_end;
+            }
+        }
+    }
+    if (failed || !eof || !tmp || got_len == 0u) {
+        free(tmp);
+        return NULL;
+    }
+    *out_len = got_len;
+    return tmp;
+}
+
+static bool wl_clip_flush_receive(LinuxShell *s, int read_fd) {
+    uint64_t flush_deadline = 0uLL;
+    bool has_flush_deadline = false;
+    while (wl_display_flush(s->wl_dpy) < 0) {
+        if (errno != EAGAIN) {
+            close(read_fd);
+            shell_die(s);
+            return false;
+        }
+        if (!has_flush_deadline) {
+            flush_deadline = wl_clip_add_ns(mono_ns(), WL_CLIP_TIMEOUT_NS);
+            has_flush_deadline = true;
+        }
+        short revents = 0;
+        if (wl_clip_poll_fd(wl_display_get_fd(s->wl_dpy), POLLOUT, flush_deadline, &revents) <= 0
+            || (revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            close(read_fd);
+            if (revents & (POLLERR | POLLHUP | POLLNVAL)) shell_die(s);
+            return false;
+        }
+    }
+    return true;
 }
 
 static void wl_clip_ds_target(void *d, struct wl_data_source *src, const char *mime) { (void)d; (void)src; (void)mime; }
@@ -553,6 +673,8 @@ static const char *const k_cursor_names[8][3] = {
 static void themed_cursor(LinuxShell *s, uint32_t kind) {
     if (!s->wl_shm || !s->wl_comp || !wl_cursor_api_ready()) return;
     int32_t bs = s->wl_buffer_scale > 0 ? s->wl_buffer_scale : 1;
+    // The pointer has a surface of its own with an integer scale; the next larger one stays sharp.
+    if (s->viewport) bs = (int32_t)ceilf(s->scale);
     if (s->wl_cursors && s->wl_cursor_scale != bs) {
         // The window moved to an output with another scale: the old pictures may not divide by it.
         g_wl_cursor_api.theme_destroy(s->wl_cursors);
@@ -640,6 +762,7 @@ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_sur
     s->ptr_y = wl_fixed_to_double(y) / us;
     s->cursor_shown = UINT32_MAX; // every enter starts with an undefined cursor
     (void)ptr_refresh_cursor(s);
+    // Report the entry point so hover and a wheel before motion hit what is under the pointer.
     push_point(s, EV_MOVE, pointer_mods(s), s->ptr_x, s->ptr_y);
 }
 static void ptr_leave(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf) {
@@ -657,11 +780,20 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, 
     (void)ptr_refresh_cursor(s);
     push_point(s, EV_MOVE, pointer_mods(s), s->ptr_x, s->ptr_y);
 }
+static inline bool wayland_button_code(uint32_t button, uint32_t *out) {
+    switch (button) {
+        case 0x110u: *out = UI_BUTTON_LEFT; return true;
+        case 0x111u: *out = UI_BUTTON_RIGHT; return true;
+        case 0x112u: *out = UI_BUTTON_MIDDLE; return true;
+        default: return false;
+    }
+}
 // A press and a release carry the point they happened at, so the host can tell a click from a drag.
 static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, uint32_t button, uint32_t state) {
     (void)p; (void)t;
     LinuxShell *s = d;
-    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+    bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (pressed) {
         wl_clip_set_serial(s, ser);
         s->ptr_button_serial = ser;
         uint32_t edge = button == 0x110u ? frameless_edge(s, s->ptr_x, s->ptr_y) : 0u;
@@ -670,10 +802,12 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, 
             return;
         }
     }
-    if (button == 0x110u) s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
-    // 0x110 left, 0x111 right, 0x112 middle
-    if (button >= 0x110u && button <= 0x112u) push_button(s, state == WL_POINTER_BUTTON_STATE_PRESSED,
-        pointer_mods(s) | (button == 0x111u ? UI_MOD_BUTTON_RIGHT : button == 0x112u ? UI_MOD_BUTTON_MIDDLE : 0u), s->ptr_x, s->ptr_y);
+    uint32_t btn = 0u;
+    if (wayland_button_code(button, &btn)) {
+        uint8_t bit = (uint8_t)(1u << btn);
+        if (pressed) s->ptr_buttons |= bit; else s->ptr_buttons &= (uint8_t)~bit;
+        push_point(s, pressed ? EV_DOWN : EV_UP, pointer_mods(s) | (btn << UI_BUTTON_SHIFT), s->ptr_x, s->ptr_y);
+    }
 }
 // Wayland scrolls down by positive points; the Mac's deltas run the other way. A wheel
 // notch is about 10 of its points and scrolls 60 here, as WebKitGTK does; a touchpad is 1:1.
@@ -759,7 +893,8 @@ static void out_mode(void *d, struct wl_output *o, uint32_t flags, int32_t w, in
 }
 // As sharp as the sharpest output the window is on; on none, it keeps the scale it has.
 static void follow_output_scale(LinuxShell *s) {
-    if (s->wl_comp_ver < 3u) return;
+    // The compositor tells the exact scale itself.
+    if (s->wl_comp_ver < 3u || s->frac) return;
     int32_t sc = 0;
     for (uint32_t i = 0; i < s->out_n; i++) if (s->out_shows[i] && s->out_scale[i] > sc) sc = s->out_scale[i];
     if (sc > 4) sc = 4;
@@ -768,6 +903,30 @@ static void follow_output_scale(LinuxShell *s) {
     if (!s->gpu) return;
     resize_gpu_for_shell(s);
     ui_linux_request_repaint(s);
+}
+static void frac_scale(void *d, struct wp_fractional_scale_v1 *f, uint32_t scale_120) {
+    (void)f;
+    LinuxShell *s = d;
+    float sc = (float)scale_120 / 120.0f;
+    if (sc < 0.5f) sc = 0.5f;
+    if (sc > 4.0f) sc = 4.0f;
+    if (sc == s->scale) return;
+    s->scale = sc;
+    if (!s->gpu) return;
+    resize_gpu_for_shell(s);
+    ui_linux_request_repaint(s);
+}
+static const struct wp_fractional_scale_v1_listener frac_l = { .preferred_scale = frac_scale };
+
+// After this the surface keeps buffer_scale 1. Without both globals the integer scale stays in use.
+static void use_fractional_scale(LinuxShell *s) {
+    if (!s->viewporter || !s->frac_mgr) return;
+    s->viewport = wp_viewporter_get_viewport(s->viewporter, s->wl_surf);
+    if (!s->viewport) return;
+    s->frac = wp_fractional_scale_manager_v1_get_fractional_scale(s->frac_mgr, s->wl_surf);
+    if (s->frac) { wp_fractional_scale_v1_add_listener(s->frac, &frac_l, s); return; }
+    wp_viewport_destroy(s->viewport);
+    s->viewport = NULL;
 }
 static void out_done(void *d, struct wl_output *o) { (void)o; follow_output_scale(d); }
 static void out_scale(void *d, struct wl_output *o, int32_t factor) {
@@ -1013,6 +1172,10 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
         s->deco_mgr = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0 && !s->cur_mgr) {
         s->cur_mgr = wl_registry_bind(reg, name, &wp_cursor_shape_manager_v1_interface, 1);
+    } else if (strcmp(iface, wp_viewporter_interface.name) == 0 && !s->viewporter) {
+        s->viewporter = wl_registry_bind(reg, name, &wp_viewporter_interface, 1);
+    } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0 && !s->frac_mgr) {
+        s->frac_mgr = wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1);
 #if UI_LINUX_HAS_TEXT_INPUT
     } else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0 && !s->ti_mgr) {
         s->ti_mgr = wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
@@ -1151,7 +1314,11 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
     }
     destroy_toplevel(s);
     wayland_drop_frame(s);
+    if (s->frac) { wp_fractional_scale_v1_destroy(s->frac); s->frac = NULL; }
+    if (s->viewport) { wp_viewport_destroy(s->viewport); s->viewport = NULL; }
     if (s->wl_surf) { wl_surface_destroy(s->wl_surf); s->wl_surf = NULL; }
+    if (s->frac_mgr) { wp_fractional_scale_manager_v1_destroy(s->frac_mgr); s->frac_mgr = NULL; }
+    if (s->viewporter) { wp_viewporter_destroy(s->viewporter); s->viewporter = NULL; }
     release_wl_keyboard(s);
     release_wl_pointer(s);
     if (s->cur_mgr) { wp_cursor_shape_manager_v1_destroy(s->cur_mgr); s->cur_mgr = NULL; }
@@ -1210,7 +1377,8 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
     s->wl_surf = wl_compositor_create_surface(s->wl_comp);
     if (!s->wl_surf) goto fail;
     wl_surface_add_listener(s->wl_surf, &wl_surf_l, s);
-    if (s->wl_comp_ver >= 3u) {
+    use_fractional_scale(s);
+    if (s->wl_comp_ver >= 3u && !s->viewport) {
         wl_surface_set_buffer_scale(s->wl_surf, sc);
         s->wl_buffer_scale = sc;
     }
@@ -1471,6 +1639,8 @@ UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMe
         h_px = tmp;
     }
     float sc = s->out_scale[idx] > 0 ? (float)s->out_scale[idx] : 1.0f;
+    // wl_output only has whole numbers; the window knows the exact scale of the output it is on.
+    if (s->viewport && s->out_shows[idx]) sc = s->scale;
     float w_pt = (float)w_px / sc;
     float h_pt = (float)h_px / sc;
     memset(out, 0, sizeof(*out));
@@ -1595,68 +1765,11 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, u
     }
     wl_data_offer_receive(cs->sel_offer, cs->sel_mime, fds[1]);
     close(fds[1]);
-    if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) {
-        close(fds[0]);
-        shell_die(s);
-        return 0uLL;
-    }
-    uint8_t *tmp = NULL;
-    size_t got_len = 0u, got_cap = 0u;
-    bool eof = false, failed = false;
-    uint64_t start_ns = mono_ns();
-    uint64_t deadline = start_ns + WL_CLIP_TIMEOUT_NS;
-    uint64_t hard_end = start_ns + WL_CLIP_HARD_TIMEOUT_NS;
-    while (!eof && !failed) {
-        uint64_t now = mono_ns();
-        if (now >= deadline) break;
-        int rem = (int)((deadline - now + 999999uLL) / 1000000uLL);
-        if (rem > 50) rem = 50;
-        struct pollfd pfd = { .fd = fds[0], .events = POLLIN };
-        int pr = poll(&pfd, 1, rem);
-        if (pr < 0 && errno == EINTR) continue;
-        if (pr <= 0) break;
-        if (pfd.revents & (POLLERR | POLLNVAL)) { failed = true; break; }
-        if (pfd.revents & (POLLIN | POLLHUP)) {
-            bool grew = false;
-            for (;;) {
-                if (got_len == WL_CLIP_MAX) {
-                    uint8_t extra = 0u;
-                    ssize_t er = read(fds[0], &extra, 1u);
-                    if (er == 0) { eof = true; break; }
-                    if (er > 0) { failed = true; break; }
-                    if (errno == EINTR) continue;
-                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-                    failed = true;
-                    break;
-                }
-                if (got_cap - got_len < 4096u) {
-                    size_t ncap = got_cap > 0u ? got_cap * 2u : 4096u;
-                    if (ncap > WL_CLIP_MAX) ncap = WL_CLIP_MAX;
-                    uint8_t *nbuf = realloc(tmp, ncap);
-                    if (!nbuf) { failed = true; break; }
-                    tmp = nbuf;
-                    got_cap = ncap;
-                }
-                ssize_t rd = read(fds[0], tmp + got_len, got_cap - got_len);
-                if (rd > 0) {
-                    got_len += (size_t)rd;
-                    grew = true;
-                    continue;
-                }
-                if (rd == 0) { eof = true; break; }
-                if (errno == EINTR) continue;
-                if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-                failed = true;
-                break;
-            }
-            if (grew) {
-                uint64_t ext = mono_ns() + WL_CLIP_TIMEOUT_NS;
-                deadline = ext < hard_end ? ext : hard_end;
-            }
-        }
-    }
+    if (!wl_clip_flush_receive(s, fds[0])) return 0uLL;
+    size_t got_len = 0u;
+    uint8_t *tmp = wl_clip_read_fd(fds[0], &got_len);
     close(fds[0]);
-    if (failed || !eof || !tmp || got_len == 0u) {
+    if (!tmp || got_len == 0u) {
         free(tmp);
         return 0uLL;
     }

@@ -233,3 +233,25 @@ test "readers start for work and end after it" {
         Desk.release(move d)
     }
 }
+
+fn huge(from: u64) -> Vec<gn.views.Want> { [gn.views.Want { file: "c$n", path: "c$n.jpg", w: 360u32, h: 480u32 } for n in from..from + 400u64] }
+
+test "a window that wants more pictures than there is room for still gets new ones" {
+    let d = Desk.new()
+    let x = Lab {}
+    // 5160x2160 points: more covers with their overscan than places on the graphics card.
+    for from in [0u64, 400u64, 800u64] {
+        x.want(d, huge(from))
+        for _ in 0..200u64 {
+            if x.l.missing == 0u64 { break }
+            x.read(d, UPLOADS)
+            x.turn(d)
+            // What the next turn uploads must fit before it frees anything.
+            assert x.l.held + UPLOADS <= 256u64
+        }
+        assert x.l.missing == 0u64
+        // The first ones are those on the screen.
+        assert x.shows(huge(from)[0u64..MOST].to_vec())
+    }
+    Desk.release(move d)
+}

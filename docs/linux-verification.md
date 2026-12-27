@@ -156,3 +156,31 @@ instance, and atlas caches and calls `malloc_trim(0)` (`vendor/ui/PATCHES.md`).
 Not verified: native Linux GPU RSS (where the earlier 383 MiB figure was measured), tray icon menu click and
 close-to-tray reopen in a native desktop session, Ludusavi live backup execution on Linux, Epic Linux AppImage launch,
 and Steam `config.vdf` edits against a live Steam installation.
+
+## Exact scale on Wayland — 2026-12-27
+
+Release build with a frame timer, on CachyOS (KDE, Mesa 26.3.3, Radeon RX 9060 XT), in a virtual KWin (`kwin_wayland --virtual`)
+of 3440x1440 at 60 Hz and 150 %. The library was a copy with 1353 games and their covers, as a guest.
+
+| | Whole scale (before) | Exact scale |
+|---|---|---|
+| Scale of the window, 2293x960 points | 2.00 | 1.50 |
+| Video memory, library open | 315 MB | 271 MB |
+
+- The scale changed to 125, 200, 100 and 150 % while the app ran; the window followed each time.
+- A window of 5160x2160 points asked for more covers than the 256 places of the renderer. While the list scrolled, all uploads
+  failed from then on. `Loader.want` now takes 240 at most, and the uploads continued in the same run. A test in
+  `loader_tests.blood` has this case.
+
+Not verified: the sharpness by eye, a real screen at 160 Hz, two screens with different scales, and a compositor without the
+two protocols.
+
+### Again with Blood 0.0.24
+
+The staged build (`scripts/gnb stage`) with the `ui` package of Blood 0.0.24, in a virtual KWin with an empty data folder:
+
+- The app started at 150 % and followed 125, 200 and 150 % while it ran. The log of the Wayland messages has no protocol error.
+- Ten `gn.demo --shot` runs, compared with the former `ui` package: at most 383 pixels of a picture differ, on the edges of
+  letters and icons.
+
+Not verified: the X11 window, and the mouse, the wheel and the keyboard in a live window.

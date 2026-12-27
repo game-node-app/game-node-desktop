@@ -54,7 +54,7 @@ Uninstalling keeps your data.
 
 ## Build
 
-You need Linux, Blood 0.0.23 and [some system packages](docs/development.md#build-and-run). The Windows program is
+You need Linux, Blood 0.0.24 and [some system packages](docs/development.md#build-and-run). The Windows program is
 built from Linux too.
 
 ```sh

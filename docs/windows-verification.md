@@ -335,3 +335,15 @@ Verified:
 
 Not verified in this run: connection reuse counts against a local server, interactive mouse/keyboard scrolling and bulk
 changes in the live window, sleep/hibernate reconnects, and `pluginlab` on Windows.
+
+## The `ui` package of Blood 0.0.24 — not run on Windows yet
+
+Only the cross-build was done (`scripts/gnb build gamenode --windows`); the four C files of `vendor/ui/win` give no warning with
+`-Wall -Wextra`. The window and Direct3D code changed much in this version, so check on Windows:
+
+- The title bar of the app: drag, double press, the resize borders, snapping, maximize, and the shadow and round corners.
+- A start with the window maximized, a start in the tray, and the window that comes back at its saved place.
+- The right and middle buttons, and a drag that leaves the window.
+- The distance of one wheel notch, also with another number of lines in the Windows settings.
+- Text and covers while a large library scrolls, at 100 % and at 150 %, and after a move to a screen of another scale.
+- The icon in the task bar and in Alt+Tab, which Blood now loads itself.

@@ -174,3 +174,13 @@ of 3440x1440 at 60 Hz and 150 %. The library was a copy with 1353 games and thei
 
 Not verified: the sharpness by eye, a real screen at 160 Hz, two screens with different scales, and a compositor without the
 two protocols.
+
+### Again with Blood 0.0.24
+
+The staged build (`scripts/gnb stage`) with the `ui` package of Blood 0.0.24, in a virtual KWin with an empty data folder:
+
+- The app started at 150 % and followed 125, 200 and 150 % while it ran. The log of the Wayland messages has no protocol error.
+- Ten `gn.demo --shot` runs, compared with the former `ui` package: at most 383 pixels of a picture differ, on the edges of
+  letters and icons.
+
+Not verified: the X11 window, and the mouse, the wheel and the keyboard in a live window.

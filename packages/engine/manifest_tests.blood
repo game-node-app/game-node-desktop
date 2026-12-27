@@ -48,6 +48,88 @@ test "names say what a program is" {
     assert best_program("C:\\G", ["C:\\G\\a.exe", "C:\\G\\sub\\b.exe"], ["<base>/sub/b.exe"]) == Option.Some("C:\\G\\sub\\b.exe")
 }
 
+test "malicious manifest file and registry rules are rejected" {
+    // Path traversal, UNC, dangerous roots, sensitive folders, browsers, and GameNode data dir.
+    for bad in [
+        "<home>/../etc/passwd"
+        "<base>/../../.ssh/id_rsa"
+        "\\\\attacker.example\\share\\save.bin"
+        "//attacker.example/share/save.bin"
+        "<home>/.ssh/**"
+        "<home>/.gnupg/*"
+        "<home>/.aws/credentials"
+        "<home>/.kube/config"
+        "<home>/.mozilla/firefox/**"
+        "<winAppData>/Mozilla/Firefox/Profiles"
+        "<winLocalAppData>/Google/Chrome/User Data"
+        "<winLocalAppData>/Microsoft/Edge/User Data"
+        "<winAppData>/GameNode Desktop/private/**"
+        "<xdgData>/gamenode/private/**"
+        "/etc/shadow"
+        "/usr/bin/sh"
+        "C:/Windows/System32/drivers/etc/hosts"
+        "C:/Windows/win.ini"
+        "<winDir>/System32/cmd.exe"
+        "<home>/**"
+        "<winAppData>/*"
+        "/"
+        "C:/"
+        "C:relative/save.bin"
+        "/tmp/custom-data/private/session-token"
+    ] {
+        assert !safe_file_rule(bad, "/tmp/custom-data")
+    }
+    for good in [
+        "<base>/Save [1]/*.sav"
+        "<winAppData>/MyGame/saves/**"
+        "<home>/.local/share/MyGame/slot1.sav"
+        "/tmp/gn-saves/slot1.sav"
+        "C:/Games/Hades/SavedGames/**"
+    ] {
+        assert safe_file_rule(good, "/tmp/custom-data")
+    }
+
+    // Registry rules: only safe subtrees under HKEY_CURRENT_USER\Software\... are allowed.
+    for bad in [
+        "HKEY_LOCAL_MACHINE\\Software\\MyGame"
+        "HKLM\\Software\\MyGame"
+        "HKEY_CLASSES_ROOT\\exefile"
+        "HKEY_CURRENT_USER\\Environment"
+        "HKEY_CURRENT_USER\\Software"
+        "HKEY_CURRENT_USER\\Software\\*"
+        "HKEY_CURRENT_USER\\Software\\Classes\\app.gamenode"
+        "HKEY_CURRENT_USER\\Software\\Policies\\Microsoft"
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce"
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders"
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders"
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon"
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Command Processor"
+        "HKEY_CURRENT_USER\\Software\\Game\\..\\Microsoft\\Windows\\CurrentVersion\\Run"
+        "HKEY_CURRENT_USER\\Software\\GameNode Desktop"
+    ] {
+        assert !safe_registry_rule(bad)
+    }
+    for good in [
+        "HKEY_CURRENT_USER\\Software\\Team Cherry\\Hollow Knight"
+        "HKCU\\Software\\Supergiant Games\\Hades"
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Microsoft Games\\Halo"
+    ] {
+        assert safe_registry_rule(good)
+    }
+
+    // Mixed manifest strips malicious entries while preserving legitimate rules.
+    let mixed = "files:\n  \"<home>/.ssh/**\":\n    tags:\n      - save\n  \"<base>/saves/*.sav\":\n    tags:\n      - save\nregistry:\n  \"HKEY_CURRENT_USER\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\": {}\n  \"HKEY_CURRENT_USER\\\\Software\\\\Team Cherry\\\\Hollow Knight\":\n    tags:\n      - config\n"
+    let rules = execution_rules("Hollow Knight", mixed, "/games/hk", "/home/ana/.local/share/gamenode") ?? ""
+    assert rules.contains("/games/hk/saves/*.sav")
+    assert rules.contains("Team Cherry")
+    assert !rules.contains(".ssh") && !rules.contains("CurrentVersion")
+
+    // When every rule in a definition is malicious, execution_rules refuses it completely.
+    let all_bad = "files:\n  \"<home>/.aws/**\": {}\nregistry:\n  \"HKEY_CURRENT_USER\\\\Software\\\\Classes\\\\.exe\": {}\n"
+    assert execution_rules("Evil", all_bad, "/games/evil", "/home/ana/.local/share/gamenode") is .None
+}
+
 test "the real manifest is read whole" {
     provide { std.sys.Host } {
         // Prepared by `scripts/gnb stage --windows`; a checkout without it has nothing to read.

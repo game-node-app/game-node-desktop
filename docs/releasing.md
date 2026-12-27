@@ -49,13 +49,12 @@ message while `update_keys.blood` has no public key or the environment `release`
    ```
 3. Keep a copy of the private key in a safe place that is not this computer, for example a password manager.
    **Never commit it, and never put it in a chat or a log.** Who has it can give every user a program.
-4. On GitHub, open *Settings > Environments* and make two environments, `release` and `nightly`. Let only the branch
-   `main` use them, and add the secret `GAMENODE_UPDATE_KEY` with the whole text of the key file to both. `nightly`
-   must not have a required reviewer, or nightly builds wait like stable ones. For example:
+4. On GitHub, open *Settings > Environments*, make the environment `release`, let only the branch `main` use it, and
+   add the secret `GAMENODE_UPDATE_KEY` with the whole text of the key file. Both nightly and stable workflows use this
+   environment. For example:
 
    ```sh
    gh secret set GAMENODE_UPDATE_KEY --env release < ~/gamenode-keys/update-key.json
-   gh secret set GAMENODE_UPDATE_KEY --env nightly < ~/gamenode-keys/update-key.json
    ```
 
 ### Another key
@@ -99,8 +98,8 @@ mv "$1.signed" "$1"
 ```
 
 Do not write a password in the command. On GitHub, the secret is `GAMENODE_SIGN_COMMAND` in the environment
-`release` and in the environment `nightly`, and the variable `SIGN_WINDOWS` of the repository must be `true`. The
-computer there must also have the signing program.
+`release`, and the variable `SIGN_WINDOWS` of the repository must be `true`. The computer there must also have the signing
+program.
 
 `stage --archive` signs the .msi too. The setup program has its package at its end, and a signature comes after that. The setup program finds the package
 in front of the signature. No real certificate was used yet to check this.
@@ -110,8 +109,10 @@ in front of the signature. No real certificate was used yet to check this.
 Nobody changes the version by hand.
 
 1. Each pull request adds a note in `.changeset`, in English and Portuguese, with the size of the change: `patch`, `minor`,
-   `major`, or `none` for no release. [.changeset/README.md](../.changeset/README.md) has the format, and the CI stops
-   without a note. To check it: `scripts/gnb change-check origin/main`.
+   `major`, or `none` for no release. While the app is 0.x, a breaking change is `minor`; `major` would release 1.0.0 and
+   is refused by `change-check` and `release-plan` until the last stable tag is 1.0.0 or later.
+   [.changeset/README.md](../.changeset/README.md) has the format, and the CI stops without a note. To check it:
+   `scripts/gnb change-check origin/main`.
 2. Every push on `main` starts the workflow `Nightly`. It runs the tests, `scripts/gnb release-plan --nightly` takes the
    notes since the last stable tag and makes the nightly version, then it builds the three files, signs the update
    information with the nightly domain, and updates the rolling `nightly` pre-release. The `nightly` tag moves only after
@@ -126,8 +127,8 @@ Nobody changes the version by hand.
 A manual start of `Release` without `publish` only rehearses the build: it makes no release and uses no secret. An
 emergency stable release is `gh workflow run release.yml -f publish=true`.
 
-While the environment `release` has a required reviewer, the stable publish waits before the signature until that person
-approves the run. `nightly` has no reviewer so nightly builds stay automatic.
+Both workflows use the environment `release`. While it has a required reviewer, both publishes wait before the signature
+until that person approves the run; keep it without a required reviewer for automatic nightly builds.
 
 The first release has the version in `packages/devtool/stage.blood` and the notes in `release-notes/`. After that, the version
 and the notes of a stable release are only in the commit of its tag, such as `v0.2.0`; `main` keeps the first ones. So a build

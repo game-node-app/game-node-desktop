@@ -28,9 +28,23 @@ fn read_request(c: std.os.Fd) -> (str, str, str, str) needs { std.sys.Net } fail
 }
 
 /// Answers one request, and says whether there was one.
-fn answer(c: std.os.Fd) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+fn answer(c: std.os.Fd) -> bool needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
     let (method, path, one, sent) = read_request(c)?
     if method.is_empty() { return false }
+    if path == "/partial" {
+        std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n0123456789"))?
+        let rest = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv_upto(c, mut rest, 1u64)?
+        return true
+    }
+    if path == "/trickle" {
+        std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n"))?
+        for n in 0u64..4u64 {
+            std.sys.Net.send(c, std.bytes.of_str("12345"))?
+            try { std.tasks.sleep(std.time.millis(120))? } catch { _ => {} }
+        }
+        return true
+    }
     let (status, more, body): (str, str, Vec<u8>) = match path {
         "/gzip" => ("200 OK", "Content-Encoding: gzip\r\n", PACKED.to_vec())
         "/big" => ("200 OK", "", [120u8 for _ in 0u64..2_000_000u64])
@@ -45,7 +59,7 @@ fn answer(c: std.os.Fd) -> bool needs { std.sys.Net } fails { std.sys.IoError } 
 }
 
 /// Answers requests until a client says nothing. A client that leaves early is a part of the tests.
-fn serve(l: std.os.Fd) needs { std.sys.Net } {
+fn serve(l: std.os.Fd) needs { std.sys.Net, std.tasks.Tasks } {
     loop {
         let c = try { std.sys.Net.accept(l)? } catch { _ => return }
         let more = try { answer(c)? } catch { _ => true }
@@ -111,6 +125,24 @@ test "limits, time and redirects are enforced" {
             assert closed == .Some(.Connect) || closed == .Some(.Timeout)
             assert Http.send(Request { url: "$at/go" })?.status == 302u32
             assert Http.send(Request { url: "$at/go", redirects: 2 })?.text() == "GET  "
+        }
+    } }
+}
+
+test "a transfer ends after a time without new bytes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native } { provide { Http.Live } {
+        let l = listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let at = address(l)?
+        scope {
+            let server = fork { serve(l) }
+            defer { stop(l); server.join_ok() }
+            // Bytes come now and then, with a rest shorter than the idle limit.
+            assert Http.send(Request { url: "$at/trickle", total_ms: 0, idle_ms: 400 })?.body.len() == 20u64
+            // The body stops: the idle limit ends it, not the total time.
+            let from = std.sys.Clock.now()
+            assert why(Request { url: "$at/partial", total_ms: 0, idle_ms: 300 }) == .Some(.Timeout)
+            assert std.sys.Clock.now() - from < 3_000_000_000u64
         }
     } }
 }

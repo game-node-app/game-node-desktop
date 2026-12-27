@@ -48,17 +48,24 @@ pub struct Updates {
     waits: bool = false
 }
 
+fn channel_keys(c: Core, channel: gn.contract.UpdateChannel) -> Vec<str> {
+    let raw = match channel { .Stable => c.setup.update_keys, .Nightly => c.setup.nightly_update_keys }
+    raw.filter(|k| !k.is_empty())
+}
+
 fn update_ask(c: Core) -> UpdateAsk {
     let s = c.setup.clone()
     let channel = c.settings.preferences.update_channel
     let base = if s.updates.is_empty() { update_base(channel) } else { s.updates.clone() }
-    UpdateAsk { base, channel, keys: s.update_keys.filter(|k| !k.is_empty()), version: s.info.version.clone(), windows: s.windows, exe: s.exe, image: s.image, paths: s.paths }
+    UpdateAsk { base, channel, keys: channel_keys(c, channel), version: s.info.version.clone(), windows: s.windows, exe: s.exe, image: s.image, paths: s.paths }
 }
 
-fn updates_on(c: Core) -> bool { c.setup.update_keys.any(|k| !k.is_empty()) }
+fn updates_on(c: Core) -> bool { !channel_keys(c, c.settings.preferences.update_channel).is_empty() }
+
+fn any_updates_on(c: Core) -> bool { c.setup.update_keys.any(|k| !k.is_empty()) || c.setup.nightly_update_keys.any(|k| !k.is_empty()) }
 
 fn update_boot(mut c: Core, later: str, until: i64) {
-    if !updates_on(c) { return }
+    if !any_updates_on(c) { return }
     c.updates.later = later.clone()
     c.updates.later_until = until
     c.updates.next_check = c.now + UPDATE_FIRST

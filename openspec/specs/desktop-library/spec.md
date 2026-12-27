@@ -99,6 +99,14 @@ shared, favourite and hidden.
 - **THEN** the covers on the screen load first, without a wait for covers that went by, and they load
   also while the pointer rests on the bar
 
+#### Scenario: Very large window
+- **WHEN** the window is so large that it wants more covers than the renderer has places for
+- **THEN** the covers on the screen load first, and new covers continue to load while the user scrolls
+
+#### Scenario: Fractional display scale on Wayland
+- **WHEN** the compositor supports fractional scaling and the display uses a scale such as 150 %
+- **THEN** the window is drawn at that exact scale, also after the scale changes while the application runs
+
 #### Scenario: A cover that cannot be read
 - **WHEN** the file of a visible cover is missing or damaged
 - **THEN** the tile keeps its placeholder, the cover is not read again for one minute, and the idle

@@ -17,6 +17,8 @@
   perform those actions only when requested.
 - Each pull request adds a note in `.changeset` ([format](.changeset/README.md)), in English and Portuguese. A push on
   `main` with a new note makes a release. Use `release: none` when users see no change.
+- **GameNode Desktop is not ready for 1.0.0.** Every release stays 0.x until the maintainer decides otherwise. Never use
+  `release: major`, and use `release: minor` for a breaking change.
 
 ## Specification changes
 

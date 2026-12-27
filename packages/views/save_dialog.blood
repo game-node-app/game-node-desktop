@@ -127,8 +127,11 @@ fn protected_files(a: App, mut v: ui.View<Msg>, id: str, p: Option<gn.contract.S
     gn.uikit.card(mut v, "files", .Fixed { pt: w }, 12.0, 13.0, |mut v| { save_places(a, mut v, id, p, w - 26.0) })
 }
 
+fn from_emulator(id: str) -> bool { gn.contract.is_emulated_key(id) || id.starts_with("emulator:") }
+
 fn save_places(a: App, mut v: ui.View<Msg>, id: str, p: Option<gn.contract.SaveProfile>, room: f32) {
-    let off = p is .None
+    // A game that the list of saves does not know gets its first rule here. The places of an emulator come from it.
+    let off = p is .None && from_emulator(id)
     gn.uikit.para(mut v, "d", a.t("drmFree.protectedFilesDescription"), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
     v.col("f", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
         caps_label(mut v, "l", a.t("drmFree.saveFoldersFiles"))
@@ -149,7 +152,7 @@ fn save_places(a: App, mut v: ui.View<Msg>, id: str, p: Option<gn.contract.SaveP
     caps_label(mut v, "o", a.t("drmFree.saveLocationProfileOverride"))
     with_button(a, mut v, "path", "drmFree.savePathPlaceholder", "save-path", "drmFree.savePathPlaceholder", "drmFree.useThisSaveLocation", room, off, .Do(.Local(.SetSaveLocation { installation: id.clone(), path: a.text("save-path").trim().clone() })))
     // The list of titles has games of computers only.
-    if gn.contract.is_emulated_key(id) || id.starts_with("emulator:") { return }
+    if from_emulator(id) { return }
     with_button(a, mut v, "title", "drmFree.saveProfile", "save-title", "drmFree.saveProfileTitlePlaceholder", "drmFree.changeSaveProfile", room, off, .Do(.Local(.ChooseSaveProfile { installation: id.clone(), title: a.text("save-title").trim().clone() })))
 }
 
@@ -209,7 +212,7 @@ fn saves(a: App, mut v: ui.View<Msg>, key: str) {
             gn.uikit.switch_box(mut v, "s", a.t("drmFree.backUpThisGameAutomatically"), on, p is .None, if p is .Some(x) { .Do(.Local(.SetSaveProfile { profile: x.id.clone(), automatic: .Some(!on), retention: .None })) } else { .None })
         })
         gn.uikit.field(mut v, "folder", a.t("drmFree.saveFolder"), "", false, w, |mut v| {
-            box_and_button(mut v, .Folder, if p is .Some(x) && !x.files.is_empty() { x.files[0].clone() } else { a.t("drmFree.noSaveLocationsResolvedYet") }, .Fixed { pt: 219.0 }, false, a.t("drmFree.change"), p is .None && !store, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
+            box_and_button(mut v, .Folder, if p is .Some(x) && !x.files.is_empty() { x.files[0].clone() } else { a.t("drmFree.noSaveLocationsResolvedYet") }, .Fixed { pt: 219.0 }, false, a.t("drmFree.change"), false, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
         })
         let half = (w - 16.0) / 2.0
         v.row("two", ui.Box { h: .Hug, gap: 16.0 }, |mut v| {

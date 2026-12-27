@@ -141,3 +141,8 @@ test "the real manifest is read whole" {
         } else { assert !(std.sys.Fs.exists(path) ?? false) }
     }
 }
+
+test "a folder of the user is the folder itself, so that the files in it are copied too" {
+    assert own_rules("/home/u/My Saves") == "files:\n  \"/home/u/My Saves\": {}\n"
+    assert !own_rules("/home/u/My Saves").contains("*")
+}

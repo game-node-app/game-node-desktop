@@ -328,7 +328,7 @@ fn make_one(g: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool) ->
             let place = match folder { .Some(f) => f.clone(), .None => try { gn.os.Desk.inspect(path)?.path } catch { _ => fail LocalError { text: bad_target() } } }
             let why = overlap(dest, [place.clone(), g.r.root.clone()])
             if !why.is_empty() { fail LocalError { text: why } }
-            let s = gn.store.Save { p: gn.contract.SaveProfile { id: random_text(16u64), installation: g.r.id.clone(), title: g.r.title.clone() }, hash: "custom", definition: own_rules(place, whole) }
+            let s = gn.store.Save { p: gn.contract.SaveProfile { id: random_text(16u64), installation: g.r.id.clone(), title: g.r.title.clone() }, hash: "custom", definition: own_rules(place) }
             preview(tool, g, s, dest)?
         }
     }

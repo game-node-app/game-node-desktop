@@ -462,8 +462,9 @@ pub fn execution_rules(title: str, definition: str, root: str, data_dir: str = "
     .Some(out)
 }
 
-/// The rules for one folder or file that the user picked.
-pub fn own_rules(path: str, folder: bool) -> str { "files:\n  ${quoted(if folder { "${literal_path(path)}/**" } else { literal_path(path) })}: {}\n" }
+/// The rules for one folder or file that the user picked. Ludusavi takes a folder with everything in it, but
+/// `folder/**` names only the folders below it and leaves out the files that lie in the folder itself.
+pub fn own_rules(path: str) -> str { "files:\n  ${quoted(literal_path(path))}: {}\n" }
 
 /// Where the manifest is: a newer copy in the data folder, else the one that came with the program.
 @derive(Eq)

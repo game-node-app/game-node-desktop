@@ -30,6 +30,15 @@ test "a change moves one number and clears the ones after it" {
     assert next_version("v0.1.9", .Major) == "1.0.0"
 }
 
+test "a major release is refused before 1.0.0" {
+    assert major_problem("v0.5.3", .Major).contains("release: minor")
+    assert major_refused("v0.5.3", .Major)
+    assert major_problem("v0.5.3", .Minor).is_empty() && major_problem("v0.5.3", .Patch).is_empty() && major_problem("v0.5.3", .None).is_empty()
+    assert !major_refused("v0.5.3", .Minor)
+    assert major_problem("v1.0.0", .Major).is_empty() && !major_refused("v1.0.0", .Major)
+    assert major_problem("", .Major).contains("release: minor")
+}
+
 test "a nightly version is a pre-release of the next stable version" {
     assert nightly_version("v0.5.3", .Patch, "20261226120000") == "0.5.4-nightly.20261226120000"
     assert nightly_version("v0.5.3", .Minor, "20261226120000") == "0.6.0-nightly.20261226120000"

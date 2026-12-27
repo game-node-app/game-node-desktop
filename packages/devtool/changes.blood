@@ -92,6 +92,21 @@ fn nightly_stamp() -> str needs { std.sys.Env, std.sys.Clock } {
     out
 }
 
+/// Whether a major bump is refused because the last stable release is still 0.x.
+pub fn major_refused(tag: str, bump: Bump) -> bool {
+    if bump != Bump.Major { return false }
+    let version = if tag.is_empty() { "v$VERSION" } else { tag.clone() }
+    let n = numbers_of(version) ?? [0u64; 3]
+    n[0] == 0u64
+}
+
+/// Why a major bump is refused while the app is 0.x; "" when it is allowed.
+pub fn major_problem(tag: str, bump: Bump) -> str {
+    if !major_refused(tag, bump) { return "" }
+    let at = if tag.is_empty() { VERSION.clone() } else { tag[1u64..tag.len()].clone() }
+    "release: major is refused while the app is $at (before 1.0.0); use release: minor for a breaking change"
+}
+
 /// The version after the one of `tag`, without the `v`.
 pub fn next_version(tag: str, bump: Bump) -> str {
     let v = numbers_of(tag) ?? [0u64; 3]
@@ -158,6 +173,11 @@ fn change_check(base: str) -> () needs { std.sys.Env, std.sys.Process, std.sys.S
     let top = root()
     let found = new_changes(top, run(["git", "merge-base", base.clone(), "HEAD"], top)?.trim())?
     if found.is_empty() { fail stop("this change needs a note in $CHANGES; see $CHANGES/README.md. For a change that needs no release, use release: none") }
+    let tag = last_tag(run(["git", "tag", "--list", "v*"], top)?)
+    for c in found {
+        let why = major_problem(tag.clone(), c.bump)
+        if !why.is_empty() { fail stop(why) }
+    }
     say("${found.len()} new in $CHANGES")
 }
 
@@ -173,6 +193,8 @@ fn release_plan(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.P
         let changes = if tag.is_empty() { all_changes(top)? } else { new_changes(top, tag)? }
         let bump: Bump = .None
         for c in changes { if size_of(c.bump) > size_of(bump) { bump = c.bump } }
+        let why = major_problem(tag.clone(), bump)
+        if !why.is_empty() { fail stop(why) }
         let version = nightly_version(tag, bump, nightly_stamp())
         let en = app_notes(changes, false)
         let pt = app_notes(changes, true)
@@ -186,10 +208,20 @@ fn release_plan(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.P
         say("version=$version\nprevious=$tag\npending=true")
         return
     }
-    if tag.is_empty() { say("version=$VERSION\nprevious=\npending=true"); return }
+    if tag.is_empty() {
+        let changes = all_changes(top)?
+        let bump: Bump = .None
+        for c in changes { if size_of(c.bump) > size_of(bump) { bump = c.bump } }
+        let why = major_problem(tag.clone(), bump)
+        if !why.is_empty() { fail stop(why) }
+        say("version=$VERSION\nprevious=\npending=true")
+        return
+    }
     let changes = new_changes(top, tag)?
     let bump: Bump = .None
     for c in changes { if size_of(c.bump) > size_of(bump) { bump = c.bump } }
+    let why = major_problem(tag.clone(), bump)
+    if !why.is_empty() { fail stop(why) }
     let version = next_version(tag, bump)
     if bump is .None { say("version=$version\nprevious=$tag\npending=false"); return }
     let source = text_of("$top/$VERSION_FILE")?

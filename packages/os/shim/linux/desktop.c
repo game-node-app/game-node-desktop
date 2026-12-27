@@ -15,6 +15,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -378,6 +379,7 @@ typedef struct {
 
 #define ID_ROOM 65
 #define NAME_ROOM 258
+#define PROC_TEXT_ROOM 262144
 
 static Rule read_rule(char *text) {
     Rule r = {text, text + strlen(text)};
@@ -394,10 +396,43 @@ static const char *rule_next(const Rule *r, char kind, const char *last) {
 }
 
 static int rule_wants(const Rule *r, const char *exe) {
-    for (const char *f = NULL; (f = rule_next(r, 'f', f)) != NULL;)
+    int named = 0;
+    for (const char *f = NULL; (f = rule_next(r, 'f', f)) != NULL;) {
+        named = 1;
         if (strstr(exe, f) != NULL) return 1;
-    for (const char *p = NULL; (p = rule_next(r, 'p', p)) != NULL;)
+    }
+    for (const char *p = NULL; (p = rule_next(r, 'p', p)) != NULL;) {
+        named = 1;
         if (strcmp(base_name(exe), p) == 0) return 1;
+    }
+    return !named && rule_next(r, 'v', NULL) != NULL;
+}
+
+static int folded_char(unsigned char c) {
+    if (c == '\\') c = '/';
+    return c >= 'A' && c <= 'Z' ? c + 32 : c;
+}
+
+/* Whether `text` contains `part`, ignoring case and taking a backslash as a slash. */
+static int part_in(const char *text, const char *part) {
+    size_t plen = strlen(part);
+    if (plen == 0) return 0;
+    for (size_t at = 0; text[at] != 0; at++) {
+        size_t k = 0;
+        while (k < plen && text[at + k] != 0 && folded_char((unsigned char)text[at + k]) == folded_char((unsigned char)part[k])) k++;
+        if (k == plen) return 1;
+    }
+    return 0;
+}
+
+/* A process that `skip` names gives no answer for this rule. `line` has PROC_TEXT_ROOM bytes. */
+static int rule_skipped(const Rule *r, int pid, char *line) {
+    const char *first = rule_next(r, 's', NULL);
+    if (first == NULL) return 0;
+    size_t len = read_proc(pid, "cmdline", line, PROC_TEXT_ROOM);
+    if (len == 0) return 0;
+    for (const char *s = NULL; (s = rule_next(r, 's', s)) != NULL;)
+        if (part_in(line, s)) return 1;
     return 0;
 }
 
@@ -438,9 +473,9 @@ static int rule_name(const Rule *r, const char *text, size_t len, char out[NAME_
     return 0;
 }
 
-static int rule_answer(const Rule *r, int pid, char out[NAME_ROOM]) {
-    static _Thread_local char text[65536];
-    size_t len = read_proc(pid, "environ", text, sizeof text);
+/* `text` and `line` have PROC_TEXT_ROOM bytes. */
+static int rule_answer(const Rule *r, int pid, char *text, char *line, char out[NAME_ROOM]) {
+    size_t len = read_proc(pid, "environ", text, PROC_TEXT_ROOM);
     for (const char *v = NULL; (v = rule_next(r, 'v', v)) != NULL;)
         for (size_t at = 0; at < len; at += strlen(text + at) + 1) {
             const char *value = value_of(text + at, v);
@@ -458,8 +493,7 @@ static int rule_answer(const Rule *r, int pid, char out[NAME_ROOM]) {
         }
     const char *marker = rule_next(r, 'm', NULL), *argument = rule_next(r, 'a', NULL);
     if (marker == NULL || argument == NULL) return rule_name(r, text, len, out);
-    static _Thread_local char line[65536];
-    size_t size = read_proc(pid, "cmdline", line, sizeof line);
+    size_t size = read_proc(pid, "cmdline", line, PROC_TEXT_ROOM);
     int marked = 0;
     for (size_t at = 0; at < size; at += strlen(line + at) + 1) marked |= strcmp(line + at, marker) == 0;
     size_t skip = strlen(argument);
@@ -482,6 +516,14 @@ static long long cached_boot_time(void) {
     return v;
 }
 
+static int parse_stat(const char *text, int *parent, unsigned long long *started) {
+    const char *rest = strrchr(text, ')');
+    if (rest == NULL) return 0;
+    return sscanf(rest + 1,
+                  " %*c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %llu",
+                  parent, started) == 2;
+}
+
 /* One line per process: pid, parent, start time in milliseconds, `name:id` of each rule that found an id (or
  * `name:=` and the name of the game) with \x1f between them, and the executable. */
 static int32_t processes(char **arg, int count, GnosBuffer *out) {
@@ -493,6 +535,14 @@ static int32_t processes(char **arg, int count, GnosBuffer *out) {
     DIR *dir = opendir("/proc");
     if (dir == NULL || boot == 0) {
         if (dir != NULL) closedir(dir);
+        return GNOS_ERR_FAILED;
+    }
+    /* On the heap: every thread of the program would get its own copy of a thread-local one. */
+    char *env = malloc(PROC_TEXT_ROOM), *line = malloc(PROC_TEXT_ROOM);
+    if (env == NULL || line == NULL) {
+        free(env);
+        free(line);
+        closedir(dir);
         return GNOS_ERR_FAILED;
     }
     struct dirent *item;
@@ -509,13 +559,9 @@ static int32_t processes(char **arg, int count, GnosBuffer *out) {
         /* One bad name must not make the whole answer unreadable. */
         if (strchr(exe, '\n') != NULL || strchr(exe, '\t') != NULL || !g_utf8_validate(exe, -1, NULL)) continue;
         if (read_proc(pid, "stat", text, sizeof text) == 0) continue;
-        char *rest = strrchr(text, ')');
         int parent = 0;
         unsigned long long started = 0;
-        if (rest == NULL || sscanf(rest + 1,
-                                   " %*c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %llu",
-                                   &parent, &started) != 2)
-            continue;
+        if (!parse_stat(text, &parent, &started)) continue;
         char head[96];
         snprintf(head, sizeof head, "%d\t%d\t%lld\t", pid, parent,
                  boot * 1000 + (long long)(started * 1000 / (unsigned long long)ticks));
@@ -524,7 +570,7 @@ static int32_t processes(char **arg, int count, GnosBuffer *out) {
         for (int n = 0; n < count; n++) {
             char id[NAME_ROOM];
             const char *name = rule_next(&rules[n], 'n', NULL);
-            if (name == NULL || !rule_wants(&rules[n], exe) || !rule_answer(&rules[n], pid, id)) continue;
+            if (name == NULL || !rule_wants(&rules[n], exe) || rule_skipped(&rules[n], pid, line) || !rule_answer(&rules[n], pid, env, line, id)) continue;
             if (found++ > 0) gnos_buffer_text(out, "\x1f");
             gnos_buffer_text(out, name);
             gnos_buffer_text(out, ":");
@@ -534,6 +580,8 @@ static int32_t processes(char **arg, int count, GnosBuffer *out) {
         gnos_buffer_text(out, exe);
         gnos_buffer_text(out, "\n");
     }
+    free(env);
+    free(line);
     closedir(dir);
     return GNOS_OK;
 }
@@ -594,8 +642,12 @@ static int32_t run_program(char **arg, int count, GnosBuffer *out) {
         return status;
     }
     GnosBuffer text = {0};
-    int code = 0, ended = 0, late = 0;
+    int code = 0, ended = 0, late = 0, cancelled = 0;
     for (;;) {
+        if (gnos_work_cancelled()) {
+            cancelled = 1;
+            break;
+        }
         pid_t got = waitpid(pid, &code, WNOHANG);
         if (got == pid) {
             ended = 1;
@@ -622,15 +674,15 @@ static int32_t run_program(char **arg, int count, GnosBuffer *out) {
     }
     if (from >= 0) close(from);
     if (!ended) {
-        if (late) {
+        if (late || cancelled) {
             kill(-pid, SIGKILL);
             kill(pid, SIGKILL);
         }
         while (waitpid(pid, &code, 0) < 0 && errno == EINTR) {}
     }
     g_spawn_close_pid(pid);
-    int32_t status = late ? GNOS_ERR_TIMED_OUT : GNOS_OK;
-    if (!late) {
+    int32_t status = cancelled ? GNOS_ERR_CANCELLED : late ? GNOS_ERR_TIMED_OUT : GNOS_OK;
+    if (!late && !cancelled) {
         char head[24];
         snprintf(head, sizeof head, "%d\n", ended && WIFEXITED(code) ? WEXITSTATUS(code) : -1);
         gnos_buffer_text(out, head);
@@ -645,25 +697,214 @@ static void own_session(gpointer data) {
     setsid();
 }
 
-/* Starts a program that outlives this one. The answer is its process id. */
-static int32_t spawn_program(char **arg, int count, GnosBuffer *out) {
-    char *argv[258] = {0};
-    for (int n = 1; n < count; n++) argv[n - 1] = arg[n];
+static int32_t spawn_status(GError *error) {
+    int32_t status = g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_NOENT)   ? GNOS_ERR_NOT_FOUND
+                     : g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_ACCES) ? GNOS_ERR_DENIED
+                                                                                  : GNOS_ERR_FAILED;
+    g_clear_error(&error);
+    return status;
+}
+
+static int32_t log_status(int err) {
+    if (err == ENOENT) return GNOS_ERR_NOT_FOUND;
+    if (err == EACCES || err == EPERM || err == ELOOP || err == EISDIR) return GNOS_ERR_DENIED;
+    return GNOS_ERR_FAILED;
+}
+
+/* Starts a program in its own session, with `env`, and puts its output in `log` when that is not empty. The answer
+ * is its process id. */
+static int32_t spawn_common(const char *dir, const char *log, char **argv, gchar **env, GnosBuffer *out) {
+    int log_fd = -1;
+    int none_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (none_fd < 0) {
+        g_strfreev(env);
+        return GNOS_ERR_FAILED;
+    }
+    if (log[0] != 0) {
+        log_fd = open(log, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (log_fd < 0) {
+            int32_t status = log_status(errno);
+            close(none_fd);
+            g_strfreev(env);
+            return status;
+        }
+        (void)fchmod(log_fd, 0600);
+    }
+    int output_fd = log_fd >= 0 ? log_fd : none_fd;
     GPid pid = 0;
     GError *error = NULL;
-    if (!g_spawn_async(arg[0][0] != 0 ? arg[0] : NULL, argv, NULL,
-                       G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL | G_SPAWN_SEARCH_PATH, own_session, NULL,
-                       &pid, &error)) {
-        int32_t status = g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_NOENT)   ? GNOS_ERR_NOT_FOUND
-                         : g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_ACCES) ? GNOS_ERR_DENIED
-                                                                                      : GNOS_ERR_FAILED;
-        g_clear_error(&error);
+    gboolean ok = g_spawn_async_with_fds(dir[0] != 0 ? dir : NULL, argv, env, G_SPAWN_SEARCH_PATH, own_session, NULL,
+                                         &pid, none_fd, output_fd, output_fd, &error);
+    if (log_fd >= 0) close(log_fd);
+    close(none_fd);
+    if (!ok) {
+        int32_t status = spawn_status(error);
+        g_strfreev(env);
         return status;
     }
+    g_strfreev(env);
     char head[24];
     snprintf(head, sizeof head, "%d", (int)pid);
     gnos_buffer_text(out, head);
     return GNOS_OK;
+}
+
+/* Starts a program that outlives this one. The answer is its process id. */
+static int32_t spawn_program(char **arg, int count, GnosBuffer *out) {
+    char *argv[258] = {0};
+    for (int n = 1; n < count && n - 1 < 257; n++) argv[n - 1] = arg[n];
+    return spawn_common(arg[0], "", argv, g_get_environ(), out);
+}
+
+/* `arg[0]` is the log, `arg[1]` the folder, `arg[2]` the count of variable pairs, then their names and values, then
+ * the program and its arguments. */
+static int32_t spawn_with_program(char **arg, int count, GnosBuffer *out) {
+    if (count < 4) return GNOS_ERR_FAILED;
+    char *rest = NULL;
+    errno = 0;
+    long pairs = strtol(arg[2], &rest, 10);
+    if (rest == arg[2] || *rest != 0 || errno != 0 || pairs < 0 || pairs > 200) return GNOS_ERR_FAILED;
+    int at = 3 + (int)pairs * 2;
+    if (at >= count) return GNOS_ERR_FAILED;
+    char *argv[258] = {0};
+    int n = 0;
+    for (int i = at; i < count && n < 257; i++) argv[n++] = arg[i];
+    gchar **env = g_get_environ();
+    for (int i = 0; i < (int)pairs; i++) {
+        const char *name = arg[3 + 2 * i], *value = arg[4 + 2 * i];
+        if (name[0] == 0 || strchr(name, '=') != NULL) {
+            g_strfreev(env);
+            return GNOS_ERR_FAILED;
+        }
+        env = g_environ_setenv(env, name, value, TRUE);
+    }
+    return spawn_common(arg[1], arg[0], argv, env, out);
+}
+
+/* --- stopping processes by a variable ---------------------------------------------------------- */
+
+static int open_pidfd(pid_t pid) {
+#ifdef SYS_pidfd_open
+    return (int)syscall(SYS_pidfd_open, pid, 0);
+#else
+    errno = ENOSYS;
+    (void)pid;
+    return -1;
+#endif
+}
+
+static int send_pidfd(int fd, int sig) {
+#ifdef SYS_pidfd_send_signal
+    return (int)syscall(SYS_pidfd_send_signal, fd, sig, NULL, 0);
+#else
+    errno = ENOSYS;
+    (void)fd, (void)sig;
+    return -1;
+#endif
+}
+
+/* Whether the environment of `pid` has `entry` as one whole item. */
+static int has_env_entry(int pid, const char *entry, size_t elen, char *text, size_t room) {
+    size_t len = read_proc(pid, "environ", text, room);
+    for (size_t at = 0; at < len;) {
+        size_t n = strnlen(text + at, len - at);
+        if (n == len - at) break;
+        if (n == elen && memcmp(text + at, entry, elen) == 0) return 1;
+        at += n + 1;
+    }
+    return 0;
+}
+
+/* Sends `sig` to every process of this user, not this one, with `entry` in its environment. Returns how many such
+ * processes were seen, or -1 when /proc cannot be read. */
+static int scan_marked(const char *entry, size_t elen, int sig, int self, char *text, size_t room) {
+    DIR *dir = opendir("/proc");
+    if (dir == NULL) return -1;
+    int found = 0;
+    struct dirent *item;
+    uid_t uid = getuid();
+    while ((item = readdir(dir)) != NULL) {
+        int pid = atoi(item->d_name);
+        if (pid <= 0 || pid == self) continue;
+        char where[64];
+        struct stat st;
+        snprintf(where, sizeof where, "/proc/%d", pid);
+        if (stat(where, &st) != 0 || st.st_uid != uid) continue;
+        char info[4096];
+        int parent = 0;
+        unsigned long long started = 0;
+        if (read_proc(pid, "stat", info, sizeof info) == 0 || !parse_stat(info, &parent, &started)) continue;
+        if (!has_env_entry(pid, entry, elen, text, room)) continue;
+        int fd = open_pidfd(pid);
+        if (fd >= 0) {
+            unsigned long long again = 0;
+            if (read_proc(pid, "stat", info, sizeof info) > 0 && parse_stat(info, &parent, &again) && again == started) {
+                found++;
+                (void)send_pidfd(fd, sig);
+            }
+            close(fd);
+        } else {
+            unsigned long long again = 0;
+            if (read_proc(pid, "stat", info, sizeof info) > 0 && parse_stat(info, &parent, &again) && again == started) {
+                found++;
+                (void)kill((pid_t)pid, sig);
+            }
+        }
+    }
+    closedir(dir);
+    return found;
+}
+
+static int32_t stop_marked(const char *name, const char *value) {
+    if (name[0] == 0 || strchr(name, '=') != NULL) return GNOS_ERR_FAILED;
+    size_t nlen = strlen(name), vlen = strlen(value), elen = nlen + 1 + vlen;
+    char *entry = malloc(elen + 1);
+    char *text = malloc(PROC_TEXT_ROOM);
+    if (entry == NULL || text == NULL) {
+        free(entry);
+        free(text);
+        return GNOS_ERR_FAILED;
+    }
+    memcpy(entry, name, nlen);
+    entry[nlen] = '=';
+    memcpy(entry + nlen + 1, value, vlen);
+    entry[elen] = 0;
+    int self = (int)getpid();
+    int32_t status = GNOS_OK;
+    gint64 deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+    int left = 0;
+    for (;;) {
+        int found = scan_marked(entry, elen, SIGTERM, self, text, PROC_TEXT_ROOM);
+        if (found < 0) {
+            status = GNOS_ERR_FAILED;
+            break;
+        }
+        if (found == 0) {
+            left = 0;
+            break;
+        }
+        if (g_get_monotonic_time() >= deadline) {
+            left = found;
+            break;
+        }
+        g_usleep(200000);
+    }
+    if (status == GNOS_OK && left > 0) {
+        gint64 end = g_get_monotonic_time() + 2 * G_USEC_PER_SEC;
+        for (;;) {
+            int found = scan_marked(entry, elen, SIGKILL, self, text, PROC_TEXT_ROOM);
+            if (found < 0) {
+                status = GNOS_ERR_FAILED;
+                break;
+            }
+            if (found == 0) break;
+            if (g_get_monotonic_time() >= end) break;
+            g_usleep(50000);
+        }
+    }
+    free(entry);
+    free(text);
+    return status;
 }
 
 /* --- clipboard -------------------------------------------------------------------------------- */
@@ -757,6 +998,8 @@ int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
     if (op == GNOS_OP_PROGRAMS && count == 1) return gnos_programs(arg[0], out);
     if (op == GNOS_OP_RUN && count > 2) return run_program(arg, count, out);
     if (op == GNOS_OP_SPAWN && count > 1) return spawn_program(arg, count, out);
+    if (op == GNOS_OP_SPAWN_WITH && count > 3) return spawn_with_program(arg, count, out);
+    if (op == GNOS_OP_STOP_MARKED && count == 2) return stop_marked(arg[0], arg[1]);
     if (op == GNOS_OP_GIVE && count > 1) return give_text(arg, count);
     if (op == GNOS_OP_OPEN) return gnos_open((const uint8_t *)arg[0], strlen(arg[0]), 1);
     GMainContext *context = g_main_context_new();

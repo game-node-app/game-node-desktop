@@ -99,7 +99,7 @@ static void add_version(GnosBuffer *out, const wchar_t *path) {
     free(data);
 }
 
-/* One record: path, identity, size, time, program or not, product, description, original name. */
+/* One record: path, identity, size, time, program or not, product, description, original name, program for Windows or not. */
 static int add_file(GnosBuffer *out, const wchar_t *path) {
     HANDLE file = open_any(path, GENERIC_READ);
     BY_HANDLE_FILE_INFORMATION info;
@@ -110,13 +110,15 @@ static int add_file(GnosBuffer *out, const wchar_t *path) {
         uint64_t size = (uint64_t)info.nFileSizeHigh << 32 | info.nFileSizeLow;
         uint64_t time = (uint64_t)info.ftLastWriteTime.dwHighDateTime << 32 | info.ftLastWriteTime.dwLowDateTime;
         const wchar_t *end = wcsrchr(full, L'.');
+        int program = end != NULL && _wcsicmp(end, L".exe") == 0 && is_program(file, size);
         char numbers[160];
         text_of(out, full, (int)wcslen(full));
         snprintf(numbers, sizeof numbers, "\x1f%lu:%lu:%lu\x1f%llu\x1f%llu\x1f%d", (unsigned long)info.dwVolumeSerialNumber,
                  (unsigned long)info.nFileIndexHigh, (unsigned long)info.nFileIndexLow, (unsigned long long)size, (unsigned long long)time,
-                 end != NULL && _wcsicmp(end, L".exe") == 0 && is_program(file, size));
+                 program);
         gnos_buffer_text(out, numbers);
         add_version(out, full);
+        gnos_buffer_text(out, program ? "\x1f" "1" : "\x1f" "0");
     }
     free(full);
     CloseHandle(file);

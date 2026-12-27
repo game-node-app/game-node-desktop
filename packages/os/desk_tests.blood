@@ -338,3 +338,209 @@ test "the arguments of a program come back as they were given" {
         }
     }
 }
+
+fn pe_bytes() -> Vec<u8> {
+    let b: Vec<u8> = Vec.zeroed_u8(128u64)
+    b[0] = 'M'
+    b[1] = 'Z'
+    b[60] = 64u8
+    b[64] = 'P'
+    b[65] = 'E'
+    b
+}
+
+test "a Windows program is known by its marks" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-exe")?
+        defer dir.close()?
+        let game = dir.join("Game")?
+        std.sys.Fs.make_dir_all("$game/bin")?
+        std.sys.Fs.write("$game/bin/play.exe", pe_bytes())?
+        std.sys.Fs.write("$game/bin/other.EXE", pe_bytes())?
+        std.sys.Fs.write("$game/bin/note.exe", std.bytes.of_str("not a program"))?
+        std.sys.Fs.write("$game/bin/cut.exe", pe_bytes()[0..64].to_vec())?
+        let absurd = pe_bytes()
+        absurd[60] = 255u8
+        absurd[61] = 255u8
+        absurd[62] = 255u8
+        absurd[63] = 255u8
+        std.sys.Fs.write("$game/bin/absurd.exe", absurd)?
+        let shell = std.sys.Fs.read("/bin/sh")?
+        std.sys.Fs.write("$game/bin/runner", shell)?
+        let _ = Native.chmod("$game/bin/runner", 448u32)
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop tests") } {
+            let a = Desk.inspect("$game/bin/play.exe")?
+            assert a.program && a.windows
+            let b = Desk.inspect("$game/bin/other.EXE")?
+            assert b.program && b.windows
+            let c = Desk.inspect("$game/bin/note.exe")?
+            assert !c.program && !c.windows
+            let d = Desk.inspect("$game/bin/cut.exe")?
+            assert !d.program && !d.windows
+            let e = Desk.inspect("$game/bin/absurd.exe")?
+            assert !e.program && !e.windows
+            let f = Desk.inspect("$game/bin/runner")?
+            assert f.program && !f.windows
+            let (list, cut) = Desk.programs(game)?
+            assert !cut
+            assert list.any(|x| x.path.ends_with("play.exe") && x.program && x.windows)
+            assert list.any(|x| x.path.ends_with("other.EXE") && x.program && x.windows)
+            assert list.any(|x| x.path.ends_with("runner") && x.program && !x.windows)
+            assert !list.any(|x| x.path.ends_with("note.exe") || x.path.ends_with("cut.exe") || x.path.ends_with("absurd.exe"))
+        }
+    }
+}
+
+test "spawn_with gives variables and a log, and refuses a log that is a link" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-spawn")?
+        defer dir.close()?
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop tests") } {
+            let log = dir.join("out.log")?
+            let args: Vec<str> = ["sh", "-c", "printf '%s|%s|%s|%s' \"$$GN_A\" \"$$GN_B\" \"$$GN_C\" \"$$LD_LIBRARY_PATH\"; echo err >&2"]
+            let env: Vec<(str, str)> = [("GN_A", "first"), ("GN_B", "two"), ("GN_A", "last")]
+            let pid = Desk.spawn_with(dir.path(), args, env, log.clone())?
+            assert pid > 0u32
+            let text = ""
+            for _ in 0..500u64 {
+                text = try { std.sys.Fs.read_text(log.clone())? } catch { _ => "" }
+                if text.contains("err\n") { break }
+                std.tasks.sleep(std.time.millis(10))?
+            }
+            let _ = try { Desk.stop(pid)?; true } catch { _ => false }
+            // The rest of the environment is the one of the app.
+            assert text == "last|two||${std.os.env("LD_LIBRARY_PATH") ?? ""}err\n"
+            assert std.sys.Fs.stat(log.clone())?.mode & 0o777u16 == 0o600u16
+            assert Desk.spawn_with("/", ["true"], [], "")? > 0u32
+            let target = dir.join("target.log")?
+            std.sys.Fs.write(target.clone(), std.bytes.of_str("keep"))?
+            let link = dir.join("link.log")?
+            std.sys.Fs.symlink(target.clone(), link.clone())?
+            let refused = try { let _ = Desk.spawn_with(dir.path(), ["sh", "-c", "echo changed"], [], link.clone())?; false } catch { DeskError.Denied => true, DeskError.Failed => true, _ => false }
+            assert refused
+            assert std.sys.Fs.read_text(target)? == "keep"
+        }
+    }
+}
+
+test "stop_marked stops only the marked processes and their children" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-mark")?
+        defer dir.close()?
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop tests") } {
+            let child_file = dir.join("child")?
+            let script = "setsid sh -c 'echo $$$$ > \"$$1\"; sleep 10' x \"$$1\" & sleep 10"
+            let parent = Desk.spawn("/", ["env", "GN_MARK=abc", "sh", "-c", script, "x", child_file.clone()])?
+            let decoy = Desk.spawn("/", ["env", "GN_MARK=abcd", "sleep", "10"])?
+            let other = Desk.spawn("/", ["env", "GN_MARKX=abc", "sleep", "10"])?
+            let child: u32 = 0u32
+            for _ in 0..500u64 {
+                let t = try { std.sys.Fs.read_text(child_file.clone())? } catch { _ => "" }
+                if !t.trim().is_empty() {
+                    child = try { std.num.parse_u64(t.trim())?.to_u32() } catch { _ => 0u32 }
+                    if child > 0u32 { break }
+                }
+                std.tasks.sleep(std.time.millis(10))?
+            }
+            assert child > 0u32
+            let seen = false
+            for _ in 0..300u64 {
+                let list = Desk.processes([])?
+                if list.any(|p| p.pid == parent) && list.any(|p| p.pid == child) { seen = true; break }
+                std.tasks.sleep(std.time.millis(10))?
+            }
+            assert seen
+            Desk.stop_marked("GN_MARK", "abc")?
+            let after = Desk.processes([])?
+            assert !after.any(|p| p.pid == parent || p.pid == child)
+            assert after.any(|p| p.pid == decoy) && after.any(|p| p.pid == other)
+            for p in [decoy, other] { let _ = try { Desk.stop(p)?; true } catch { _ => false } }
+        }
+    }
+}
+
+test "a rule can skip a program by its first argument and can look at every process" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-skip")?
+        defer dir.close()?
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop tests") } {
+            let skip_pid = Desk.spawn("/", ["env", "GN_GAME=skipcase", "bash", "-c", "exec -a 'C:\\windows\\system32\\x.exe' sleep 20"])?
+            let xalia_pid = Desk.spawn("/", ["env", "GN_GAME=xaliacase", "bash", "-c", "exec -a 'Z:\\share\\wine/../xalia/xalia.exe' sleep 20"])?
+            let game_pid = Desk.spawn("/", ["env", "GN_GAME=gamecase", "bash", "-c", "exec -a 'S:\\path\\Game.exe' sleep 20"])?
+            let all_args: Vec<str> = ["env"]
+            for n in 0..200u64 { all_args.push("PAD_$n=abcdefghijklmnopqrstuvwxyz0123456789") }
+            all_args.push("GN_ALL=42")
+            all_args.push("sleep")
+            all_args.push("20")
+            let all_pid = Desk.spawn("/", all_args)?
+            let pids: Vec<u32> = [skip_pid, xalia_pid, game_pid, all_pid]
+            let rules: Vec<ProcessRule> = [
+                ProcessRule { name: "wine", programs: ["sleep"], variables: ["GN_GAME"], skip: [":/windows/", "/xalia.exe"] }
+                ProcessRule { name: "all", variables: ["GN_ALL"] }
+            ]
+            let list: Vec<Process> = []
+            for _ in 0..300u64 {
+                list = Desk.processes(rules)?
+                let seen = list.filter(|p| pids.contains(p.pid))
+                let game = seen.filter(|p| p.pid == game_pid && p.apps.contains("wine:gamecase"))
+                let all = seen.filter(|p| p.pid == all_pid && p.apps.contains("all:42"))
+                if seen.len() == 4u64 && game.len() == 1u64 && all.len() == 1u64 { break }
+                std.tasks.sleep(std.time.millis(10))?
+            }
+            let plain = Desk.processes([])?
+            for p in plain { if pids.contains(p.pid) { let _ = try { Desk.stop(p.pid)?; true } catch { _ => false } } }
+            let skipped = list.filter(|p| p.pid == skip_pid)
+            let xalia = list.filter(|p| p.pid == xalia_pid)
+            let game = list.filter(|p| p.pid == game_pid)
+            let all = list.filter(|p| p.pid == all_pid)
+            assert skipped.len() == 1u64 && skipped[0].apps.is_empty()
+            assert xalia.len() == 1u64 && xalia[0].apps.is_empty()
+            assert game.len() == 1u64 && game[0].apps == ["wine:gamecase"]
+            assert all.len() == 1u64 && all[0].apps == ["all:42"]
+        }
+    }
+}
+
+test "cancelling a run stops the program and its child" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-cancel")?
+        defer dir.close()?
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop tests") } {
+            let pids = dir.join("pids")?
+            let work_dir = dir.path()
+            let script = "echo $$$$ > pids; sleep 15 & echo $$! >> pids; wait"
+            let shell_pid: u32 = 0u32
+            let child_pid: u32 = 0u32
+            scope {
+                let task = fork {
+                    try { let _ = Desk.run(work_dir.clone(), ["sh", "-c", script.clone()], 0u64)?; true } catch { _ => false }
+                }
+                for _ in 0..500u64 {
+                    let t = try { std.sys.Fs.read_text(pids.clone())? } catch { _ => "" }
+                    let lines = t.trim().split("\n").filter(|x| !x.is_empty())
+                    if lines.len() >= 2u64 {
+                        shell_pid = try { std.num.parse_u64(lines[0].trim())?.to_u32() } catch { _ => 0u32 }
+                        child_pid = try { std.num.parse_u64(lines[1].trim())?.to_u32() } catch { _ => 0u32 }
+                        if shell_pid > 0u32 && child_pid > 0u32 { break }
+                    }
+                    let _ = try { std.tasks.sleep(std.time.millis(10))?; true } catch { _ => false }
+                }
+                assert shell_pid > 0u32 && child_pid > 0u32
+                std.tasks.Task.cancel(move task)
+            }
+            let alive = true
+            for _ in 0..300u64 {
+                let list = Desk.processes([])?
+                if !list.any(|p| p.pid == shell_pid || p.pid == child_pid) { alive = false; break }
+                std.tasks.sleep(std.time.millis(10))?
+            }
+            for p in [shell_pid, child_pid] { let _ = try { Desk.stop(p)?; true } catch { _ => false } }
+            assert !alive
+        }
+    }
+}

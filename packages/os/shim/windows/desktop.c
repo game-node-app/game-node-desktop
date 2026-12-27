@@ -472,6 +472,7 @@ int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
     if (op == GNOS_OP_PROGRAMS && count == 1) return gnos_programs(arg[0], out);
     if (op == GNOS_OP_RUN && count > 2) return run_program(arg, count, out);
     if (op == GNOS_OP_SPAWN && count > 1) return spawn_program(arg, count, out);
+    if (op == GNOS_OP_SPAWN_WITH || op == GNOS_OP_STOP_MARKED) return GNOS_ERR_UNSUPPORTED;
     if (op == GNOS_OP_COPY && count == 1) return copy_text(arg[0]);
     if (op == GNOS_OP_OPEN && count == 1) {
         HRESULT started = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);

@@ -1,6 +1,18 @@
 namespace gn.engine
 
-fn put(path: str, text: str, run: bool) needs { std.sys.Fs, gn.os.Native } { let _ = try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(path, std.bytes.of_str(text))?; true } catch { _ => false }; if run { let _ = gn.os.Native.chmod(path, 493u32) } }
+fn put_bytes(path: str, bytes: Vec<u8>, run: bool) needs { std.sys.Fs, gn.os.Native } { let _ = try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(path, bytes)?; true } catch { _ => false }; if run { let _ = gn.os.Native.chmod(path, 493u32) } }
+fn pe_bytes(mark: str) -> Vec<u8> {
+    let b = Vec.zeroed_u8(128);
+    if b.len() >= 128u64 {
+        b[0] = 'M'; b[1] = 'Z'; b[60] = 64u8; b[64] = 'P'; b[65] = 'E'
+        if !mark.is_empty() { b[80] = mark.byte(0) }
+    }
+    b
+}
+fn put(path: str, text: str, run: bool) needs { std.sys.Fs, gn.os.Native } {
+    if path.ends_with(".exe") { put_bytes(path, pe_bytes(text), run) }
+    else { put_bytes(path, std.bytes.of_str(text), run) }
+}
 fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
 
 /// Signs in with the memory server, so that the library is open.

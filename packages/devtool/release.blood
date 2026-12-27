@@ -7,8 +7,11 @@ namespace gn.dev
 /// `gn.engine` has the same text. Nightly builds use their own domain, so a stable app never accepts one.
 pub const UPDATE_DOMAIN: str = "GameNode/app-update/v1\0"
 pub const NIGHTLY_DOMAIN: str = "GameNode/app-update/v1\0nightly"
+pub const CHECKSUMS_DOMAIN: str = "GameNode/release-checksums/v1\0"
+pub const NIGHTLY_CHECKSUMS_DOMAIN: str = "GameNode/release-checksums/v1\0nightly"
 
 pub fn channel_domain(channel: str) -> str { if channel == "nightly" { NIGHTLY_DOMAIN.clone() } else { UPDATE_DOMAIN.clone() } }
+pub fn checksums_domain(channel: str) -> str { if channel == "nightly" { NIGHTLY_CHECKSUMS_DOMAIN.clone() } else { CHECKSUMS_DOMAIN.clone() } }
 
 /// The version of this build: `GNB_VERSION` overrides the source constant for nightly builds.
 pub fn version() -> str needs { std.sys.Env } { let given = std.os.env("GNB_VERSION") ?? ""; if given.is_empty() { VERSION.clone() } else { given } }
@@ -164,12 +167,42 @@ fn release_info(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.S
     let top = root()
     let seed = update_key(key)?
     let public = public_of(seed)
-    // An app that does not know this key would refuse the update, and nobody would see it here.
-    if !text_of("$top/$KEYS_FILE")?.contains("\"$public\"") { fail stop("$KEYS_FILE does not have the public key of this private key: $public") }
+    // An app on this channel that does not know this key would refuse the update, and nobody would see it here.
+    let allowed = channel_keys_in(text_of("$top/$KEYS_FILE")?, channel)
+    if !allowed.contains(public) { fail stop("$KEYS_FILE does not have the public key of this private key for channel $channel: $public") }
     let text = release_text("$top/dist", "$top/release-notes", today())?
     save("$top/dist/update.json", std.bytes.of_str(text))?
     save("$top/dist/update.json.sig", std.bytes.of_str(signature_with(text, seed, channel_domain(channel))))?
     say("$top/dist/update.json\n$top/dist/update.json.sig")
+}
+
+/// Signs a checksums file (such as `SHA256SUMS.txt`) with the Ed25519 key of `channel`, writing `<file>.sig`.
+fn release_sign_sums(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let key = ""
+    let channel = "stable"
+    let target = ""
+    let n = 0u64
+    while n < rest.len() {
+        if rest[n] == "--key" && n + 1u64 < rest.len() { key = rest[n + 1u64].clone(); n += 2u64 }
+        else if rest[n] == "--channel" && n + 1u64 < rest.len() { channel = rest[n + 1u64].clone(); n += 2u64 }
+        else if !rest[n].starts_with("-") && target.is_empty() { target = rest[n].clone(); n += 1u64 }
+        else { fail stop("unknown option ${rest[n]}\n$USE") }
+    }
+    if channel != "stable" && channel != "nightly" { fail stop("the channel must be stable or nightly") }
+    if target.is_empty() { fail stop("release-sign-sums needs a file path\n$USE") }
+    let here = std.os.env("GNB_HERE") ?? "."
+    if !key.is_empty() && !key.starts_with("/") { key = "$here/$key" }
+    let full = if target.starts_with("/") { target } else { "$here/$target" }
+    let top = root()
+    let seed = update_key(key)?
+    let public = public_of(seed)
+    let allowed = channel_keys_in(text_of("$top/$KEYS_FILE")?, channel)
+    if !allowed.contains(public) { fail stop("$KEYS_FILE does not have the public key of this private key for channel $channel: $public") }
+    let text = text_of(full)?
+    if text.trim().is_empty() { fail stop("$full is empty") }
+    let sig_path = "$full.sig"
+    save(sig_path, std.bytes.of_str(signature_with(text, seed, checksums_domain(channel))))?
+    say(sig_path)
 }
 
 /// The words that sign one file, or none without a command.
@@ -187,10 +220,10 @@ fn sign_programs(files: Vec<str>, top: str) -> bool needs { std.sys.Env, std.sys
     true
 }
 
-/// The public keys in the text of `update_keys.blood`, without the empty ones.
-pub fn keys_in(text: str) -> Vec<str> {
+fn const_keys_in(text: str, name: str) -> Vec<str> {
+    let prefix = "pub const $name"
     for line in text.lines() {
-        if !line.trim().starts_with("pub const UPDATE_KEYS") { continue }
+        if !line.trim().starts_with(prefix) { continue }
         let parts = line.split("\"")
         // The texts are between the quotes, in the parts with an odd number.
         return [parts[n].clone() for n in 0..parts.len() if n % 2u64 == 1u64 && !parts[n].trim().is_empty()]
@@ -198,16 +231,28 @@ pub fn keys_in(text: str) -> Vec<str> {
     []
 }
 
+/// The stable public keys in the text of `update_keys.blood`, without the empty ones.
+pub fn keys_in(text: str) -> Vec<str> { const_keys_in(text, "UPDATE_KEYS") }
+
+/// The public keys in `update_keys.blood` for `channel` (`"stable"` or `"nightly"`).
+pub fn channel_keys_in(text: str, channel: str) -> Vec<str> {
+    if channel == "nightly" { const_keys_in(text, "NIGHTLY_UPDATE_KEYS") } else { const_keys_in(text, "UPDATE_KEYS") }
+}
+
 /// An Ed25519 public key in base64.
 pub fn good_key(key: str) -> bool { (std.enc.base64_decode_vec(std.bytes.of_str(key), .Standard) ?? []).len() == 32u64 }
 
-/// Why a release cannot be made from this source; "" when it can. `notes` are the paths and texts of the notes,
-/// with "" for a file that is not there.
-pub fn release_problem(keys_text: str, notes: [(str, str)]) -> str {
-    let keys = keys_in(keys_text)
-    // A copy without a key never asks for an update. Nobody can give it one later.
-    if keys.is_empty() { return "$KEYS_FILE has no public key, so the copies of this release could never update themselves. Make the key first: docs/releasing.md, \"Once: make the key\"" }
-    for k in keys { if !good_key(k) { return "$KEYS_FILE has a text that is not an Ed25519 public key in base64" } }
+/// Why a release for `channel` cannot be made from this source; "" when it can. `notes` are the paths and texts
+/// of the notes, with "" for a file that is not there.
+pub fn release_problem_for(keys_text: str, channel: str, notes: [(str, str)]) -> str {
+    let stable = const_keys_in(keys_text, "UPDATE_KEYS")
+    let nightly = const_keys_in(keys_text, "NIGHTLY_UPDATE_KEYS")
+    for k in stable { if !good_key(k) { return "$KEYS_FILE has a text that is not an Ed25519 public key in base64" } }
+    for k in nightly { if !good_key(k) { return "$KEYS_FILE has a text that is not an Ed25519 public key in base64" } }
+    for k in stable { if nightly.contains(k) { return "$KEYS_FILE must not share a public key between UPDATE_KEYS and NIGHTLY_UPDATE_KEYS" } }
+    let keys = if channel == "nightly" { nightly } else { stable }
+    // A copy without a key for its channel never asks for an update. Nobody can give it one later.
+    if keys.is_empty() { return "$KEYS_FILE has no public key for channel $channel, so the copies of this release could never update themselves. Make the key first: docs/releasing.md, \"Once: make the key\"" }
     for (path, text) in notes {
         if text.is_empty() { return "$path is not there" }
         let why = try { let _ = notes_text(text, path)?; "" } catch { Stop { why, .. } => why }
@@ -216,9 +261,18 @@ pub fn release_problem(keys_text: str, notes: [(str, str)]) -> str {
     ""
 }
 
-/// What the workflow checks before it builds a release: the source has a key for the updates, and the notes.
+/// Why a stable release cannot be made from this source; "" when it can.
+pub fn release_problem(keys_text: str, notes: [(str, str)]) -> str { release_problem_for(keys_text, "stable", notes) }
+
+/// What the workflow checks before it builds a release: the source has a key for the channel, and the notes.
 fn release_check(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Stop } {
-    only(rest, [])?
+    let channel = "stable"
+    let n = 0u64
+    while n < rest.len() {
+        if rest[n] == "--channel" && n + 1u64 < rest.len() { channel = rest[n + 1u64].clone(); n += 2u64 }
+        else { fail stop("unknown option ${rest[n]}\n$USE") }
+    }
+    if channel != "stable" && channel != "nightly" { fail stop("the channel must be stable or nightly") }
     let top = root()
     let notes: Vec<(str, str)> = []
     let v = version()
@@ -226,7 +280,7 @@ fn release_check(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.
         let path = "release-notes/$v.$language.txt"
         notes.push((path.clone(), if there("$top/$path") { text_of("$top/$path")? } else { "" }))
     }
-    let why = release_problem(text_of("$top/$KEYS_FILE")?, notes)
+    let why = release_problem_for(text_of("$top/$KEYS_FILE")?, channel, notes)
     if !why.is_empty() { fail stop(why) }
-    say("the source is ready for the release $v")
+    say("the source is ready for the $channel release $v")
 }

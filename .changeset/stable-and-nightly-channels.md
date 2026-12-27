@@ -1,5 +1,5 @@
 ---
-release: minor
+release: patch
 ---
 
 en: GameNode Desktop now has stable and nightly update channels in Settings > About. Nightly builds come from main after every change; stable releases come every Monday and can be started by hand.

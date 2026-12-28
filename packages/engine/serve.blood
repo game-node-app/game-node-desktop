@@ -79,6 +79,9 @@ fn tray_after(menu: gn.os.TrayMenu, line: str) -> gn.os.TrayMenu {
     if line == "tray on" { gn.os.TrayMenu {} } else { menu }
 }
 
+/// Whether the user waits for what this message changes. It shows at once, and not with the next quiet moment.
+fn waited_for(m: Msg) -> bool { m is .Command(_) | .Boot(_) | .Library { .. } | .Outside(_) | .Insights { .. } }
+
 /// The snapshot for the interface. The library goes with it: a copy of all rows stays in no other place.
 fn hand_over(mut c: Core) -> gn.contract.Snapshot {
     let library = std.mem.take(mut c.snap.library)
@@ -105,7 +108,7 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
         c.now = seconds()
         let asked = false
         for m in move batch {
-            if m is .Command(_) | .Boot(_) | .Library { .. } | .Outside(_) { asked = true }
+            if waited_for(m) { asked = true }
             if c.nonce.is_empty() { c.nonce = random_text(16u64) }
             c.handle(move m)
         }

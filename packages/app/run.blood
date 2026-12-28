@@ -116,7 +116,9 @@ fn show(o: Options, desk: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bel
             if a.raising { a.raising = false; let _ = r.send(mut a, ui.app.MAIN, .Raise, gn.views.on) }
             notices(o.notices, mut a, mut asked_notices, desk)
             pictures("${o.assets}/signin", mut r, mut a, mut loader, desk, now)
-            if loader.hurry() { r.set_idle_wait_ms(QUICK_MS) }
+            // The answer for an open page comes in some milliseconds, and nothing else wakes the window for it.
+            let counting = a.snap.insights is .Some(x) && x.state is .Loading
+            if loader.hurry() || counting { r.set_idle_wait_ms(QUICK_MS) }
             if desk.new_reader() is .Some(count) {
                 if count == 0u64 { while hands.len() > 0u64 { try { std.tasks.Task.join_ok(hands.pop()?) } catch { std.NotFound { .. } => break } } }
                 hands.push(fork { work(todo, bell, done) })

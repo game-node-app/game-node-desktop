@@ -408,3 +408,8 @@ test "insights: the pace needs ten unlocks, and each part has its own answer" {
         }
     }
 }
+
+test "the answer for the open page does not wait for a quiet moment" {
+    assert waited_for(.Insights { request: 1u64, answer: .Failed })
+    assert !waited_for(.LogLines(.None))
+}

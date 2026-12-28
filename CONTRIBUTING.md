@@ -4,7 +4,7 @@ These conventions apply to developers and AI agents contributing to GameNode Des
 
 ## Build
 
-The app is written in [Blood](https://github.com/anomalyco/blood). You need Linux, Blood 0.0.24 and
+The app is written in [Blood](https://github.com/anomalyco/blood). You need Linux, Blood 0.0.25 and
 [some system packages](docs/development.md#build-and-run). The Windows program is built from Linux too.
 
 ```sh

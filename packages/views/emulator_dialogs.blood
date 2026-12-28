@@ -111,7 +111,7 @@ fn console_chips(a: App, mut v: ui.View<Msg>, w: f32) {
 }
 
 fn emulator_form(a: App, mut v: ui.View<Msg>) {
-    let spec = gn.uikit.ModalSpec { title: a.t("settings.emulators.form"), subtitle: a.t("settings.emulators.formHelp"), w: 640.0, h: 640.0, at: a.float("emulator"), footer: true, close_label: a.t("Close") }
+    let spec = gn.uikit.ModalSpec { title: a.t("settings.emulators.form"), w: 640.0, h: 640.0, at: a.float("emulator"), footer: true, close_label: a.t("Close") }
     let m = gn.uikit.modal(mut v, "emulator", spec, Msg.Hide, |e| drag("emulator", e))
     let w = m.w - 40.0
     v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {

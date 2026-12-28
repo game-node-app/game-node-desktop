@@ -26,6 +26,7 @@ fn open_summary(mut a: App, p: Option<gn.contract.Period>) {
     let from = if a.page is .Diary { a.before_diary } else { a.page }
     if !(from is .Summary) && !(from is .Insights && a.before_insights is .Summary) { a.before_summary = if from is .SignIn { .Home } else { from } }
     let next = p ?? month_now(a)
+    if !(a.page is .Summary) { let _ = a.values.remove("insights-about") }
     a.page = .Summary
     a.summary_open = true
     a.summary_at = .Some(next)
@@ -90,11 +91,11 @@ pub fn summary_page(a: App, mut v: ui.View<Msg>) {
                     act(mut v, "save", a.t("Summary::Save image…"), gn.uikit.Btn { icon: .Some(.Download) }, .Do(.Summary(.SaveImage(summary_card(a, x)))))
                 }
             })
-            v.row("head", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .End }, |mut v| {
-                v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, |mut v| {
-                    let label = a.t(if p.month == 0u64 { "Summary::Your year" } else { "Summary::Your month" })
-                    gn.uikit.txt_fill(mut v, "k", if a.snap.summary is .Some(x) && x.running { "$label · ${a.t("Summary::so far")}" } else { label }, gn.uikit.Ink { size: 12.0, weight: .SemiBold, color: gn.uikit.COLOR_BRAND })
-                    gn.uikit.txt_fill(mut v, "n", period_title(a, p), gn.uikit.Ink { size: 24.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 30.0 })
+            v.row("head", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                v.row("t", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                    gn.uikit.txt(mut v, "n", period_title(a, p), gn.uikit.Ink { size: 24.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 30.0 })
+                    if a.snap.summary is .Some(x) && x.running { gn.uikit.txt(mut v, "k", a.t("Summary::so far"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
+                    if ready && a.snap.summary is .Some(x) { about_button(a, mut v, "summary", summary_about(a, x)) }
                 })
                 gn.uikit.icon_button(mut v, "prev", .ChevronLeft, a.t("Summary::Earlier"), gn.uikit.IconBtn { size: 34.0, disabled: !back }, .Summary(.Some(p.previous())))
                 gn.uikit.icon_button(mut v, "next", .ChevronRight, a.t("Summary::Later"), gn.uikit.IconBtn { size: 34.0, disabled: !next }, .Summary(.Some(p.next())))
@@ -108,10 +109,10 @@ pub fn summary_page(a: App, mut v: ui.View<Msg>) {
                 gn.uikit.notice(mut v, "empty", .Clock, false, a.t1("Summary::No sessions in {}", period_name(a, p)), a.t("Summary::This page counts the sessions that GameNode sees on this computer."), 420.0)
                 return
             }
+            about_text_of(a, mut v, "summary", summary_about(a, x), w)
             summary_time(a, mut v, x, w)
             summary_games(a, mut v, x, w)
             summary_best(a, mut v, x, w)
-            summary_notes(a, mut v, x, w)
         })
     })
 }
@@ -198,12 +199,12 @@ fn summary_best(a: App, mut v: ui.View<Msg>, x: gn.contract.SummaryView, w: f32)
 }
 
 /// What the numbers are, and what they are not.
-fn summary_notes(a: App, mut v: ui.View<Msg>, x: gn.contract.SummaryView, w: f32) {
+fn summary_about(a: App, x: gn.contract.SummaryView) -> str {
     let since_text: Option<str> = if x.since_day is .Some(day) { .Some(day_date_text(a, day)) } else if x.since is .Some(at) { .Some(date_text(a, at)) } else { .None }
     let lines: Vec<str> = [if since_text is .Some(when) { a.t1("Summary::The play time is from the sessions that GameNode saw on this computer, since {}.", when) } else { a.t("Summary::This page counts the sessions that GameNode sees on this computer.") }]
     if x.fresh > 0u64 { lines.push(a.t("Summary::A game is new when its first session here is in this period and no store counts older play.")) }
     if x.unlocks > 0u64 { lines.push(a.t("Summary::Achievements have the date of their store, and can come from another computer.")) }
-    v.row("notes", ui.Box { w: .Fixed { pt: w }, h: .Hug }, |mut v| { gn.uikit.para(mut v, "t", std.text.join(lines, " "), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
+    std.text.join(lines, " ")
 }
 
 /// A quiet card on Home in the first days of a month. It waits while the app has something to say there.

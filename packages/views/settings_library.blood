@@ -141,7 +141,7 @@ fn store_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoreAccountView, w: f
         let out = a.snap.preferences.shared_excluded.clone()
         let on = !out.contains(x.provider)
         if on { out.push(x.provider.clone()) } else { let id = x.provider.clone(); out.retain(|p| p != id) }
-        line(a, mut v, "shared", inner, SettingLine { low: true, label: a.t("settings.stores.includeShared"), help: a.tp("settings.stores.includeSharedHelp", [("sharedLabel", who.clone())]) }, |mut v| {
+        line(a, mut v, "shared", inner, SettingLine { low: true, label: a.t("settings.stores.includeShared") }, |mut v| {
             gn.uikit.switch_box(mut v, "c", a.t("settings.stores.includeShared"), on, false, .Do(.Preference(.SharedExcluded(out.clone()))))
         })
     }
@@ -253,8 +253,8 @@ fn local_page(a: App, mut v: ui.View<Msg>, w: f32) {
     let ignored: u64 = 0
     for c in l.candidates { if c.ignored { ignored += 1u64 } }
     group(mut v, "disc", a.t("settings.drmFree.discovery"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
-        switch_line(a, mut v, "a", w, "settings.drmFree.discovery.onStart", a.t("settings.drmFree.discovery.onStartHelp"), p.discovery_on_start, .Do(.Preference(.DiscoveryOnStart(!p.discovery_on_start))))
-        switch_line(a, mut v, "b", w, "settings.drmFree.discovery.realtime", a.t("settings.drmFree.discovery.realtimeHelp"), p.discovery_realtime, .Do(.Preference(.DiscoveryRealtime(!p.discovery_realtime))))
+        switch_line(a, mut v, "a", w, "settings.drmFree.discovery.onStart", "", p.discovery_on_start, .Do(.Preference(.DiscoveryOnStart(!p.discovery_on_start))))
+        switch_line(a, mut v, "b", w, "settings.drmFree.discovery.realtime", "", p.discovery_realtime, .Do(.Preference(.DiscoveryRealtime(!p.discovery_realtime))))
         let label = a.t("settings.drmFree.resetIgnored")
         let side_c = btn_w(mut v, label, true)
         line(a, mut v, "c", w, SettingLine { label: a.t("settings.drmFree.ignored"), help: a.count("settings.drmFree.ignored", ignored), side: side_c }, |mut v| {
@@ -264,7 +264,7 @@ fn local_page(a: App, mut v: ui.View<Msg>, w: f32) {
     group(mut v, "add", a.t("settings.drmFree.addManually"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
         let label = a.t("settings.drmFree.chooseExecutable")
         let side_l = btn_w(mut v, label, true)
-        line(a, mut v, "l", w, SettingLine { icon: .Some(.Plus), label: a.t("settings.drmFree.addFromExecutable"), help: a.t("settings.drmFree.addFromExecutableHelp"), side: side_l }, |mut v| {
+        line(a, mut v, "l", w, SettingLine { icon: .Some(.Plus), label: a.t("settings.drmFree.addFromExecutable"), side: side_l }, |mut v| {
             act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.FileText), disabled: l.busy }, .Do(.Local(.PickGame)))
         })
     })

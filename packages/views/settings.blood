@@ -2,7 +2,7 @@
 namespace gn.views
 
 @derive(Eq)
-struct TopicInfo { topic: Topic, icon: gn.uikit.IconName, title: str, note: str, rows: Vec<str> }
+struct TopicInfo { topic: Topic, icon: gn.uikit.IconName, title: str, note: str = "", rows: Vec<str> }
 
 const NAV_W: f32 = 232.0
 
@@ -19,22 +19,22 @@ fn joined(parts: Vec<Vec<str>>) -> Vec<str> {
 fn topics(a: App) -> Vec<(str, Vec<TopicInfo>)> {
     let lib: Vec<TopicInfo> = []
     lib.push(TopicInfo { topic: .Stores, icon: .DeviceGamepad2, title: "settings.nav.stores", note: "settings.stores.description", rows: ["settings.stores.includeShared", "settings.stores.credentials", "settings.stores.detected", "settings.stores.rescan", "settings.stores.showHidden"] })
-    lib.push(TopicInfo { topic: .DrmFree, icon: .Folder, title: "settings.nav.drmFree", note: "settings.drmFree.description", rows: rows_if(a, .Local, ["settings.drmFree.checkAll", "settings.drmFree.watchedFolders", "settings.drmFree.addFolder", "settings.drmFree.discovery.onStart", "settings.drmFree.discovery.realtime", "settings.drmFree.ignored", "settings.drmFree.addFromExecutable"]) })
+    lib.push(TopicInfo { topic: .DrmFree, icon: .Folder, title: "settings.nav.drmFree", rows: rows_if(a, .Local, ["settings.drmFree.checkAll", "settings.drmFree.watchedFolders", "settings.drmFree.addFolder", "settings.drmFree.discovery.onStart", "settings.drmFree.discovery.realtime", "settings.drmFree.ignored", "settings.drmFree.addFromExecutable"]) })
     if a.snap.proton.offered {
         lib.push(TopicInfo { topic: .Proton, icon: .Bolt, title: "settings.nav.proton", note: "settings.proton.description", rows: ["settings.proton.installed", "settings.proton.default", "settings.proton.automatic", "settings.proton.get", "settings.proton.install", "settings.proton.folders", "settings.proton.addFolder", "settings.proton.removeFolder"] })
     }
-    lib.push(TopicInfo { topic: .Emulators, icon: .DeviceGamepad, title: "settings.nav.emulators", note: "settings.emulators.description", rows: ["settings.emulators.list", "settings.emulators.chooseProgram", "settings.emulators.folders", "settings.emulators.addFolder", "settings.emulators.consoles"] })
-    lib.push(TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", note: "settings.backups.description", rows: joined([rows_if(a, .Local, ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed"]), rows_if(a, .Cloud, ["Cloud::Cloud", "Cloud::Google Drive"]), ["copies.lastLabel", "copies.restoreLabel", "copies.folderLabel"]]) })
+    lib.push(TopicInfo { topic: .Emulators, icon: .DeviceGamepad, title: "settings.nav.emulators", rows: ["settings.emulators.list", "settings.emulators.chooseProgram", "settings.emulators.folders", "settings.emulators.addFolder", "settings.emulators.consoles"] })
+    lib.push(TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", rows: joined([rows_if(a, .Local, ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed"]), rows_if(a, .Cloud, ["Cloud::Cloud", "Cloud::Google Drive"]), ["copies.lastLabel", "copies.restoreLabel", "copies.folderLabel"]]) })
     [
         ("settings.shell.navGroup.account", [
-            TopicInfo { topic: .Account, icon: .User, title: "settings.nav.accountSync", note: "settings.account.description", rows: ["settings.account.syncWithGamenode", "settings.account.playtimeSource", "settings.account.lastSync", "settings.account.whatIsSynced", "settings.account.openProfile"] }
+            TopicInfo { topic: .Account, icon: .User, title: "settings.nav.accountSync", rows: ["settings.account.syncWithGamenode", "settings.account.playtimeSource", "settings.account.lastSync", "settings.account.whatIsSynced", "settings.account.openProfile"] }
         ])
         ("settings.shell.navGroup.library", lib)
         ("settings.shell.navGroup.app", [
-            TopicInfo { topic: .General, icon: .Settings, title: "settings.nav.general", note: "settings.general.description", rows: joined([rows_if(a, .Background, [if a.snap.info.windows { "settings.general.startWithWindows" } else { "settings.general.startAtLogin" }, "settings.general.startMinimized", "settings.general.closeToTray"]), ["settings.general.sessionRecap", "settings.general.defaultView", "settings.general.coverSize", "settings.general.combineDuplicates", "settings.general.openIn", "settings.general.showStatusBar", "settings.general.language", "settings.general.shortcuts"]]) }
-            TopicInfo { topic: .Tools, icon: .Tool, title: "settings.nav.tools", note: "settings.tools.description", rows: ["settings.tools.supportedTools", "settings.tools.autoCheck", "settings.tools.defaultChannel", "settings.tools.downloadCache", "settings.tools.clearCache"] }
-            TopicInfo { topic: .Plugins, icon: .Puzzle, title: "settings.nav.plugins", note: "settings.plugins.description", rows: ["settings.plugins.filter.all", "settings.plugins.permissions", "settings.plugins.details", "settings.plugins.communityNote"] }
-            TopicInfo { topic: .About, icon: .InfoCircle, title: "settings.nav.about", note: "settings.about.description", rows: ["updates.title", "updates.check", "updates.auto", "updates.channel", "settings.about.diagnostics", "settings.about.recentLog", "settings.about.systemInfo", "settings.about.licenses", "settings.about.showLicenseNotices", "settings.about.links.website"] }
+            TopicInfo { topic: .General, icon: .Settings, title: "settings.nav.general", rows: joined([rows_if(a, .Background, [if a.snap.info.windows { "settings.general.startWithWindows" } else { "settings.general.startAtLogin" }, "settings.general.startMinimized", "settings.general.closeToTray"]), ["settings.general.sessionRecap", "settings.general.defaultView", "settings.general.coverSize", "settings.general.combineDuplicates", "settings.general.openIn", "settings.general.showStatusBar", "settings.general.language", "settings.general.shortcuts"]]) }
+            TopicInfo { topic: .Tools, icon: .Tool, title: "settings.nav.tools", rows: ["settings.tools.supportedTools", "settings.tools.autoCheck", "settings.tools.defaultChannel", "settings.tools.downloadCache", "settings.tools.clearCache"] }
+            TopicInfo { topic: .Plugins, icon: .Puzzle, title: "settings.nav.plugins", rows: ["settings.plugins.filter.all", "settings.plugins.permissions", "settings.plugins.details", "settings.plugins.communityNote"] }
+            TopicInfo { topic: .About, icon: .InfoCircle, title: "settings.nav.about", rows: ["updates.title", "updates.check", "updates.auto", "updates.channel", "settings.about.diagnostics", "settings.about.recentLog", "settings.about.systemInfo", "settings.about.licenses", "settings.about.showLicenseNotices", "settings.about.links.website"] }
         ])
     ]
 }
@@ -47,7 +47,7 @@ fn App.count(a: App, key: str, n: u64) -> str { a.tp(if n == 1u64 { "$key.one" }
 fn App.settings_query(a: App) -> str { gn.text.fold(a.text("settings-search")).trim().clone() }
 
 fn topic_matches(a: App, t: TopicInfo, q: str) -> bool {
-    if q.is_empty() || gn.text.fold(a.t(t.title)).contains(q) || gn.text.fold(a.t(t.note)).contains(q) { return true }
+    if q.is_empty() || gn.text.fold(a.t(t.title)).contains(q) || !t.note.is_empty() && gn.text.fold(a.t(t.note)).contains(q) { return true }
     t.rows.any(|r| gn.text.fold(a.t(r)).contains(q))
 }
 
@@ -276,7 +276,7 @@ fn page(a: App, mut v: ui.View<Msg>, w: f32) {
         let room = w - (if check { btn_w(mut v, a.t("settings.drmFree.checkAll"), true) + 12.0 } else if look { btn_w(mut v, a.t("settings.emulators.searchAgain"), true) + 12.0 } else if all { let names = plugin_filters(a); segment_w(mut v, names) + 16.0 } else { 0.0 })
         v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 4.0 }, |mut v| {
             gn.uikit.txt_fill(mut v, "t", title, gn.uikit.Ink { size: 22.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 26.0 })
-            gn.uikit.para(mut v, "n", note, room, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 })
+            if !note.is_empty() { gn.uikit.para(mut v, "n", note, room, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 }) }
         })
         if all { gn.uikit.flex(mut v, "f") }
         if check { act(mut v, "c", a.t("settings.drmFree.checkAll"), gn.uikit.Btn { icon: .Some(.Refresh), loading: checking, disabled: a.snap.local.busy || checking }, .Do(.Local(.CheckWatches))) }
@@ -298,7 +298,7 @@ fn page(a: App, mut v: ui.View<Msg>, w: f32) {
 }
 
 fn topic_text(a: App) -> (str, str) {
-    for g in topics(a) { for t in g.1 { if t.topic == a.topic { return (a.t(t.title), a.t(t.note)) } } }
+    for g in topics(a) { for t in g.1 { if t.topic == a.topic { return (a.t(t.title), if t.note.is_empty() { "" } else { a.t(t.note) }) } } }
     ("", "")
 }
 
@@ -410,7 +410,7 @@ fn general_page(a: App, mut v: ui.View<Msg>, w: f32) {
     if has_background(a) {
         group(mut v, "start", a.t("settings.general.startup"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
             let start_label = if a.snap.info.windows { "settings.general.startWithWindows" } else { "settings.general.startAtLogin" }
-            let start_help = if a.snap.info.windows { "${a.t("settings.general.startWithWindowsHelp")} ${a.t("settings.general.startWithWindowsInstalledOnly")}" } else { a.t("settings.general.startWithWindowsHelp") }
+            let start_help = if a.snap.info.windows { a.t("settings.general.startWithWindowsInstalledOnly") } else { "" }
             switch_line(a, mut v, "a", w, start_label, start_help, p.start_with_windows, .Do(.Preference(.StartWithWindows(!p.start_with_windows))))
             switch_line(a, mut v, "b", w, "settings.general.startMinimized", "", p.start_minimized, .Do(.Preference(.StartMinimized(!p.start_minimized))))
             switch_line(a, mut v, "c", w, "settings.general.closeToTray", a.t(if p.close_to_tray { "settings.general.closeToTrayHelp" } else { "settings.general.closeToTrayHelpOff" }), p.close_to_tray, .Do(.Preference(.CloseToTray(!p.close_to_tray))))
@@ -447,7 +447,7 @@ fn general_page(a: App, mut v: ui.View<Msg>, w: f32) {
         })
         let label = a.t("settings.general.viewShortcuts")
         let side_k = btn_w(mut v, label, true) + 38.0
-        line(a, mut v, "k", w, SettingLine { label: a.t("settings.general.shortcuts"), help: a.t("settings.general.shortcutsHelp"), side: side_k }, |mut v| {
+        line(a, mut v, "k", w, SettingLine { label: a.t("settings.general.shortcuts"), side: side_k }, |mut v| {
             gn.uikit.kbd_text(mut v, "k", "?")
             act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.Keyboard) }, .Show(.Shortcuts))
         })
@@ -534,7 +534,7 @@ fn about_page(a: App, mut v: ui.View<Msg>, w: f32) {
     group(mut v, "lic", a.t("settings.about.licenses"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
         let show = a.t("settings.about.showLicenseNotices")
         let side_l = btn_w(mut v, show, true)
-        line(a, mut v, "l", w, SettingLine { icon: .Some(.FileText), label: a.t("settings.about.licenseNotices"), help: "${a.t("GameNode artwork: GPL-3.0-only · Roboto: SIL Open Font License 1.1")}. ${a.t("settings.about.licensesHelp")}", side: side_l }, |mut v| {
+        line(a, mut v, "l", w, SettingLine { icon: .Some(.FileText), label: a.t("settings.about.licenseNotices"), help: a.t("GameNode artwork: GPL-3.0-only · Roboto: SIL Open Font License 1.1"), side: side_l }, |mut v| {
             act(mut v, "s", show, gn.uikit.Btn { icon: .Some(.FileText) }, .Show(.Licenses))
         })
     })

@@ -99,7 +99,7 @@ fn show_in_library(mut a: App, key: str) {
     a.page = .Library
 }
 
-const CATALOG_HEAD: f32 = 121.5
+const CATALOG_HEAD: f32 = 101.5
 fn catalog_view_h(a: App) -> f32 { std.num.max<f32>(60.0, a.body_height() - CATALOG_HEAD) }
 
 fn catalog_page(a: App, mut v: ui.View<Msg>) {
@@ -117,9 +117,8 @@ fn catalog_page(a: App, mut v: ui.View<Msg>) {
         v.key(.F { n: 10u8 }, ui.Mods { shift: true }, .CatalogKey(.Menu))
     }
     v.col("catalog", ui.Box { w: .Fixed { pt: w }, h: .Fill }, |mut v| {
-        v.col("h", ui.Box { h: .Fixed { pt: 87.5 }, gap: 3.0, pad: ui.Insets { left: PAD, top: 22.0, right: PAD, bottom: 0.0, specified: true } }, |mut v| {
+        v.col("h", ui.Box { h: .Fixed { pt: 67.5 }, pad: ui.Insets { left: PAD, top: 22.0, right: PAD, bottom: 0.0, specified: true } }, |mut v| {
             gn.uikit.txt_fill(mut v, "t", a.t("Catalog::Explore GameNode"), gn.uikit.Ink { size: 22.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 28.0 })
-            gn.uikit.txt_fill(mut v, "s", a.t("Catalog::Find games that aren't on this PC and add them to your GameNode library."), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
         })
         v.row("f", ui.Box { h: .Fixed { pt: 34.0 }, pad: ui.Insets.xy(PAD, 0.0) }, |mut v| {
             v.row("box", ui.Box { w: .Fixed { pt: std.num.min<f32>(480.0, w - PAD * 2.0) }, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_CONTROL, ring(a, "catalog", gn.uikit.COLOR_BORDER_SUBTLE)) }) }, |mut v| {

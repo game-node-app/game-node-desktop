@@ -191,7 +191,7 @@ Insights (`packages/engine/insights.blood`) works in the same way: the storage w
 them (`packages/store/insights.blood`), and the core only names, chooses and rounds. An answer with an old number is
 dropped, and the results leave the memory with the page. The storage worker gets the saved store
 accounts, not only the confirmed ones, so that achievements count without a connection. `gn.demo --go insights[:achievements|:backlog]
---insights few|loading|failed` shows the states.
+--insights few|loading|failed` shows the states, and `--insights ready` its card on Home.
 
 ## Memory
 

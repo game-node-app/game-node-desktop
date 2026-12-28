@@ -155,7 +155,7 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
   At the right, one state tells if the app is syncing, checking or up to date. It has a fixed width, and it opens a
   popover with the check of each store and folder. Background work shows there and in the status bar, not in the page.
 - **Sidebar and detail pane.** The user can resize both; the engine keeps the widths in the layout.
-- **Pages.** Home, library, catalog and sign-in take the same place in the middle. The app opens with Home, unless
+- **Pages.** Home, library, Insights and sign-in take the same place in the middle. The app opens with Home, unless
   the user chose a part of the library in the settings. Home shows the last game first, then the draw ("What do I
   play now?"), then the last games. It has one Primary button: Play of the last game.
 - **Wide windows.** More room shows more parts side by side; it never makes a part larger. Home has one column, two
@@ -169,7 +169,7 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
   longest bar has its number. The info button beside the title tells that it counts the sessions of this computer, and since when. "More than" and
   "less than" compare whole periods only. In the first week of a month Home offers the last one in one quiet card
   below the last game.
-- **Insights** (`views/insights.blood`). `segments` choose Stories, Achievements or Backlog; each part starts with one large card on one flat colour, and two cards stand side by side when there is room.
+- **Insights** (`views/insights.blood`). It stands below Home in the sidebar. Home links to it from the last 7 days, and offers it once in the quiet card of the summary when there is enough play. `segments` choose Stories, Achievements or Backlog; each part starts with one large card on one flat colour, and two cards stand side by side when there is room.
   The answer comes first, as a picture and a few words: covers on a shelf, one square for each achievement or week, a cover
   on its way to the end of its story, a tile as wide as its game is large. What a card counts and leaves out opens
   from its info button. With too little data a card says what it needs, with a bar for what is there, and shows no result.
@@ -182,7 +182,7 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
 - **Grid.** Tiles are 140, 172 or 216 px wide (small, medium, large), with a cover of 227, 270 or 329 px
   (about 10:16) and 16 px between them.
 - **List.** Rows are 52 px high. The table scrolls sideways when the window is narrower than its columns.
-- **Virtual rows.** The library, the catalog and long lists draw only the rows that the window shows.
+- **Virtual rows.** The library and long lists draw only the rows that the window shows.
 
 ---
 

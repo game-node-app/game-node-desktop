@@ -291,3 +291,17 @@ Verified:
 Verified only in `gn.demo`, with fictional data: too little data, Portuguese, and a window of 760 px.
 
 Not verified: the keyboard in a live window, and Windows.
+
+### The ways to Insights, and database version 21 — 2026-12-28
+
+The same branch, box and kind of data, with a new staged build and a database of version 20.
+
+Verified:
+
+- The app moved the database from version 20 to 21. It made a copy first, the 1,388 games and 460 sessions stayed, and the integrity check of SQLite was good.
+- Home showed the card of Insights. The item in the sidebar opened the page, `insights_seen` was saved, and the card was gone from Home.
+- The sidebar has no item for the catalog, and no empty "Browse" part.
+
+Verified only in tests or in `gn.demo`: the buttons of the card, the link in the week card, and Portuguese.
+
+Not verified: a restart after the card was seen, the keyboard in a live window, and Windows.

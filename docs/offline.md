@@ -84,7 +84,7 @@ Favorites, play time and matches had their own saved queues before; they now fol
 ## What still needs a connection
 
 - Signing in, and connecting a store.
-- Search in the GameNode catalog and matching a game for the first time.
+- Matching a game for the first time.
 - Making a collection: its id comes from the server.
 - Sending captures, which can be large and which the user starts by hand.
 - Undoing an addition that GameNode already has.

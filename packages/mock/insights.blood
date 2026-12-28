@@ -1,0 +1,55 @@
+/// Made-up habits.
+namespace gn.mock
+
+fn insights_input(mut w: World, x: gn.contract.InsightsInput) {
+    match x {
+        .Open(part) => {
+            let state: gn.contract.InsightsState = match w.s.insights { "loading" => .Loading, "failed" => .Failed, "few" => .Stories(few_stories()), _ => .Stories(full_stories(w)) }
+            w.snap.insights = .Some(gn.contract.InsightsView { part, state })
+        }
+        .Close => { w.snap.insights = .None }
+    }
+}
+
+fn few_stories() -> gn.contract.StoriesView {
+    gn.contract.StoriesView {
+        since: .Some(gn.contract.Period { year: 2026, month: 11 })
+        fingerprint: .TooLittle(gn.contract.TooLittle { seconds: 7200, days: 3 }), eras: .TooLittle(gn.contract.TooLittle { seconds: 7200 }), relationships: .TooLittle(gn.contract.TooLittle { seconds: 5400, plays: 2 })
+        comebacks: .TooLittle(gn.contract.TooLittle { days: 12 }), again: .TooLittle(gn.contract.TooLittle { plays: 2 })
+    }
+}
+
+fn full_stories(w: World) -> gn.contract.StoriesView {
+    let games: Vec<gn.contract.InsightGame> = []
+    if w.snap.library is .Some(l) { for r in l.rows { if games.len() == 2u64 { games.push(gn.contract.InsightGame { key: "gone:1", title: "The Lighthouse at the End", gone: true }) }; if games.len() < 12u64 { games.push(gn.contract.InsightGame { key: r.key.clone(), title: r.title.clone(), cover_file: r.cover_file.clone() }) } } }
+    games.push(gn.contract.InsightGame { key: "gone:2", gone: true })
+    games.retain(|g| !w.m.hidden.contains(g.key))
+    let grid: Vec<i64> = []
+    let sum: i64 = 0
+    for day in 0i64..7 {
+        for hour in 0i64..24 {
+            let weekend = day == 0 || day == 6
+            let peak = if hour >= 19 { 9 - (22 - hour) * (22 - hour) / 2 } else if hour < 3 { 8 - hour * 2 } else if weekend && hour >= 13 { 3 } else { 0 }
+            let s = std.num.max<i64>(0, peak) * (if weekend { 2600 } else { 1300 }) + (if peak > 0 { (day * 31 + hour * 17) % 11 * 240 } else { 0 })
+            grid.push(s)
+            sum += s
+        }
+    }
+    let now = gn.contract.Period.month_at(w.snap.now, w.snap.info.utc_offset)
+    let eras: Vec<gn.contract.Era> = []
+    let last = now
+    for n in 0u64..15u64 {
+        let first = if n % 3u64 == 1u64 { last.previous() } else { last }
+        let kind: gn.contract.EraKind = if n % 5u64 == 3u64 { .Quiet } else if n % 7u64 == 2u64 { .Mixed } else { .Game(games[n % games.len()].clone()) }
+        eras.push(gn.contract.Era { kind, first, last, seconds: if n % 5u64 == 3u64 { 5400 } else { 40000 + n.to_i64() * 3700 }, share: 45u64 + n * 3u64, so_far: n == 0u64 })
+        last = first.previous()
+    }
+    let kinds: [gn.contract.Relation; 6] = [.New, .Steady, .Finished, .OnAndOff, .LeftBehind, .Honeymoon]
+    let related = [gn.contract.Relationship { game: games[n].clone(), relation: kinds[n % 6u64], plays: 60u64 - n * 4u64, seconds: 400000 - n.to_i64() * 31000 } for n in 0..games.len()]
+    let backs = [gn.contract.Comeback { game: games[n].clone(), at: w.snap.now - (n.to_i64() + 1) * 5_000_000, days: 412u64 - n * 70u64, seconds: 21600 - n.to_i64() * 4000 } for n in 0..std.num.min<u64>(3u64, games.len())]
+    let again = [gn.contract.AgainGame { game: games[n].clone(), percent: 40u64 - n * 10u64, again: 20u64 - n * 5u64, plays: 50u64 } for n in 0..std.num.min<u64>(3u64, games.len())]
+    gn.contract.StoriesView {
+        since: .Some(last.next()), fingerprint: .Ready(gn.contract.Fingerprint { weekend: true, part: .Evening, mood: .Some(.Story), grid, seconds: sum, days: 143 })
+        eras: .Ready(eras), relationships: .Ready(related), comebacks: .Ready(backs), again: .Ready(again)
+    }
+}

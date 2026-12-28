@@ -254,9 +254,10 @@ pub fn notices(mut a: App, s: gn.contract.Snapshot) {
         a.seen.hidden = hidden
         if x.hidden && !x.keys.is_empty() {
             let id = "hidden-$hidden"
-            let title = a.t1("Notify::{} hidden from the library", "${x.keys.len()}")
+            let out = x.keys == [a.left_out.clone()]
+            let title = if out { a.t("Insights::Left out of statistics") } else { a.t1("Notify::{} hidden from the library", "${x.keys.len()}") }
             let again: Msg = .All([.DropToast(id.clone()), .Lib(.SetHidden { keys: x.keys.clone(), hidden: false })])
-            let label = a.t("Notify::Show again")
+            let label = a.t(if out { "Notify::Undo" } else { "Notify::Show again" })
             a.toast(Toast { id, title, actions: [(label, move again)] })
         }
     }

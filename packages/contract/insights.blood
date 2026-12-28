@@ -1,0 +1,102 @@
+namespace gn.contract
+
+// What the history of play on this computer tells: habits, eras and relationships.
+
+/// The parts of the page. Each one is counted when it opens.
+@derive(Copy, Eq, Show)
+pub enum InsightsPart { Stories }
+
+/// How much of what a card needs is there. The card knows which of these it uses.
+@derive(Copy, Eq, Show)
+pub struct TooLittle { pub seconds: i64 = 0, pub days: u64 = 0, pub plays: u64 = 0 }
+
+/// A card with its result, or with too little data for one.
+@derive(Eq)
+pub enum InsightCard<T> { Ready(T), TooLittle(TooLittle) }
+
+pub const FINGERPRINT_SECONDS: i64 = 36000
+pub const FINGERPRINT_DAYS: u64 = 14
+/// A month with less play is quiet.
+pub const ERA_SECONDS: i64 = 10800
+/// The part of a month, in percent, that makes it the month of one game.
+pub const ERA_SHARE: i64 = 40
+pub const RELATION_PLAYS: u64 = 3
+pub const RELATION_SECONDS: i64 = 7200
+pub const COMEBACK_DAYS: i64 = 180
+pub const COMEBACK_SECONDS: i64 = 3600
+pub const COMEBACKS: u64 = 5
+pub const AGAIN_PLAYS: u64 = 10
+pub const AGAIN_STARTS: u64 = 2
+pub const AGAIN_GAMES: u64 = 3
+
+/// With `gone`, the game left the library and has no diary. A title that nobody knows is empty.
+@derive(Eq)
+pub struct InsightGame { pub key: str, pub title: str = "", pub cover_file: Option<str> = .None, pub gone: bool = false }
+
+/// Six hours each, from midnight: night, morning, afternoon and evening.
+@derive(Copy, Eq, Show)
+pub enum DayPart { Night, Morning, Afternoon, Evening }
+
+@derive(Eq)
+pub struct Fingerprint {
+    /// The weekend, or the days from Monday to Friday.
+    pub weekend: bool
+    pub part: DayPart
+    /// Never `Any`.
+    pub mood: Option<Mood> = .None
+    /// The seconds of 24 hours for each weekday, Sunday first.
+    pub grid: Vec<i64>
+    pub seconds: i64
+    pub days: u64
+}
+
+@derive(Eq)
+pub enum EraKind { Game(InsightGame), Mixed, Quiet }
+
+/// Months of one kind that follow each other.
+@derive(Eq)
+pub struct Era {
+    pub kind: EraKind
+    pub first: Period
+    pub last: Period
+    pub seconds: i64
+    /// The part of the game in this play, in percent.
+    pub share: u64 = 0
+    /// It has the present month.
+    pub so_far: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Relation { New, Finished, Honeymoon, LeftBehind, OnAndOff, Steady }
+
+@derive(Eq)
+pub struct Relationship { pub game: InsightGame, pub relation: Relation, pub plays: u64, pub seconds: i64 }
+
+/// `seconds` are those of the 30 days from the return.
+@derive(Eq)
+pub struct Comeback { pub game: InsightGame, pub at: i64, pub days: u64, pub seconds: i64 }
+
+@derive(Eq)
+pub struct AgainGame { pub game: InsightGame, pub percent: u64, pub again: u64, pub plays: u64 }
+
+@derive(Eq)
+pub struct StoriesView {
+    /// The first month with play here.
+    pub since: Option<Period> = .None
+    pub fingerprint: InsightCard<Fingerprint>
+    /// The newest first.
+    pub eras: InsightCard<Vec<Era>>
+    /// The most played first.
+    pub relationships: InsightCard<Vec<Relationship>>
+    /// The newest first.
+    pub comebacks: InsightCard<Vec<Comeback>>
+    pub again: InsightCard<Vec<AgainGame>>
+}
+
+@derive(Eq)
+pub enum InsightsState { Loading, Failed, Stories(StoriesView) }
+
+@derive(Eq)
+pub struct InsightsView { pub part: InsightsPart, pub state: InsightsState = .Loading }
+
+pub enum InsightsInput { Open(InsightsPart), Close }

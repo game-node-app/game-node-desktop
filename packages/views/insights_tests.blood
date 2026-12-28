@@ -1,0 +1,227 @@
+/// The page Insights: its states, the keyboard in it, and the ways to it and back.
+namespace gn.views
+
+const INS: str = "shell/body/insights/s"
+
+fn insight(n: u64, gone: bool) -> gn.contract.InsightGame { gn.contract.InsightGame { key: "shop:$n", title: "Game $n", gone } }
+fn some_stories() -> gn.contract.StoriesView {
+    let grid = Vec.filled<i64>(168u64, 0)
+    grid[22] = 19800
+    grid[6 * 24 + 23] = 3600
+    let eras = [gn.contract.Era { kind: if n == 1u64 { .Quiet } else if n == 2u64 { .Mixed } else { .Game(insight(n, n == 3u64)) }, first: gn.contract.Period { year: 2026, month: 12u64 - n }, last: gn.contract.Period { year: 2026, month: 12u64 - n }, seconds: 36000, share: 60, so_far: n == 0u64 } for n in 0u64..10u64]
+    gn.contract.StoriesView {
+        since: .Some(gn.contract.Period { year: 2026, month: 3 })
+        fingerprint: .Ready(gn.contract.Fingerprint { weekend: true, part: .Night, mood: .Some(.Story), grid, seconds: 40000, days: 20 })
+        eras: .Ready(eras)
+        relationships: .Ready([gn.contract.Relationship { game: insight(1, false), relation: .Honeymoon, plays: 12, seconds: 7200 }, gn.contract.Relationship { game: gn.contract.InsightGame { key: "shop:9", gone: true }, relation: .LeftBehind, plays: 3, seconds: 7200 }])
+        comebacks: .Ready([gn.contract.Comeback { game: insight(1, false), at: 1_794_000_000, days: 412, seconds: 21600 }])
+        again: .Ready([gn.contract.AgainGame { game: insight(1, false), percent: 40, again: 8, plays: 20 }])
+    }
+}
+fn few() -> gn.contract.StoriesView {
+    let t = gn.contract.TooLittle { seconds: 7200, days: 3, plays: 2 }
+    gn.contract.StoriesView { fingerprint: .TooLittle(t), eras: .TooLittle(t), relationships: .TooLittle(t), comebacks: .TooLittle(t), again: .TooLittle(t) }
+}
+fn insights_snapshot(state: Option<gn.contract.InsightsState>) -> gn.contract.Snapshot {
+    let s = summary_snapshot(.None)
+    if state is .Some(x) { s.insights = .Some(gn.contract.InsightsView { part: .Stories, state: x.clone() }) }
+    s
+}
+fn at_insights(state: Option<gn.contract.InsightsState>) -> Rig {
+    let a = App {}
+    a.show(insights_snapshot(state))
+    let r = rig(move a)
+    r.send_msg(.Insights)
+    r
+}
+fn asked_insights(a: App) -> (u64, u64) {
+    let (open, close): (u64, u64) = (0, 0)
+    for c in a.out { if c is .Insights(x) { if x is .Close { close += 1u64 } else { open += 1u64 } } }
+    (open, close)
+}
+fn row_in(card: str, n: u64) -> ui.Id { place("$INS/$card/list/l").index(n) }
+
+fn top_of(r: Rig, card: str) -> f32 { match r.w.rect_of(place("$INS/$card")) { .Some(b) => b.y, .None => -1.0 } }
+fn says(r: Rig, id: ui.Id) -> str { r.w.a11y.speak(id) }
+
+test "insights: each state of the page" {
+    let r = at_insights(.None)
+    assert r.a.page is .Insights && asked_insights(r.a) == (1u64, 0u64)
+    assert r.has("$INS/head") && r.has("$INS/loading") && !r.has("$INS/print")
+    r.a.show(insights_snapshot(.Some(.Loading)))
+    r.again()
+    assert r.has("$INS/loading")
+    r.a.show(insights_snapshot(.Some(.Failed)))
+    r.again()
+    assert r.has("$INS/failed") && !r.has("$INS/loading") && !r.has("$INS/print")
+    r.a.show(insights_snapshot(.Some(.Stories(few()))))
+    r.again()
+    for card in ["print", "eras", "games", "backs", "again"] { assert r.has("$INS/$card/less") && !r.has("$INS/$card/list") }
+    r.a.show(insights_snapshot(.Some(.Stories(some_stories()))))
+    r.again()
+    assert r.has("$INS/print/grid") && r.has("$INS/print/cell") && r.has("$INS/notes") && !r.has("$INS/print/less")
+    for card in ["eras", "games", "backs", "again"] { assert r.has("$INS/$card/list") && !r.has("$INS/$card/less") }
+}
+
+test "insights: a narrow window has the whole page" {
+    let r = at_insights(.Some(.Stories(some_stories())))
+    r.a.w = 480.0
+    r.send(.Resize { width: 480.0, height: 700.0 })
+    r.again()
+    let (.Some(grid), .Some(card)) = (r.w.rect_of(place("$INS/print/grid")), r.w.rect_of(place("$INS/print"))) else { assert false; return }
+    assert grid.w > 0.0 && grid.x >= card.x && grid.x + grid.w <= card.x + card.w + 0.5
+    let .Some(last) = r.w.rect_of(place("$INS/print/grid").index(6u64).index(23u64)) else { assert false; return }
+    assert last.x + last.w <= grid.x + grid.w + 0.5
+}
+
+test "insights: the arrow keys move in the fingerprint, which tells the cell as text" {
+    let r = at_insights(.Some(.Stories(some_stories())))
+    let grid: Vec<i64> = if some_stories().fingerprint is .Ready(f) { f.grid.clone() } else { [] }
+    // It begins at the hour with the most play.
+    assert chosen_cell(r.a, grid) == 22u64 && cell_text(r.a, grid, 22u64) == "Sunday, 10 PM: 5 h 30 min"
+    r.focus("$INS/print/grid")
+    r.key(.Left)
+    assert chosen_cell(r.a, grid) == 21u64 && r.on("$INS/print/grid")
+    r.key(.Down)
+    assert chosen_cell(r.a, grid) == 45u64 && cell_text(r.a, grid, 45u64) == "Monday, 9 PM: ${r.a.t("home.noPlay")}"
+    r.key(.End)
+    r.key(.Right)
+    assert chosen_cell(r.a, grid) == 47u64
+    r.key(.Home)
+    r.key(.Left)
+    assert chosen_cell(r.a, grid) == 24u64
+    r.key(.Up)
+    r.key(.Up)
+    assert chosen_cell(r.a, grid) == 0u64
+    for _ in 0..9 { r.key(.Down) }
+    assert chosen_cell(r.a, grid) == 144u64
+    r.a.loc = .PtBr
+    assert cell_text(r.a, grid, 22u64) == "Domingo, 22h: 5 h 30 min"
+}
+
+test "insights: a screen reader gets the values and the relationships" {
+    let r = at_insights(.Some(.Stories(some_stories())))
+    let grid = place("$INS/print/grid")
+    assert says(r, grid).contains("Sunday, 10 PM: 5 h 30 min") && says(r, grid.index(6u64).index(23u64)).contains("Saturday, 11 PM: 1 h")
+    r.focus("$INS/print/grid")
+    r.key(.Right)
+    assert says(r, grid).contains("Sunday, 11 PM: ${r.a.t("home.noPlay")}")
+    for _ in 0..2 { r.key(.PageDown) }
+    let row = says(r, row_in("games", 0u64))
+    assert row.contains("Honeymoon") && row.contains("At least half of the play was in the first 14 days") && row.contains("12 plays")
+    assert says(r, row_in("games", 1u64)).contains("Removed game. Left behind")
+}
+
+test "insights: the words of the label, the eras and the rows" {
+    let a = App {}
+    a.show(insights_snapshot(.None))
+    let f = gn.contract.Fingerprint { weekend: true, part: .Night, mood: .Some(.Story), grid: [], seconds: 0, days: 0 }
+    assert fingerprint_label(a, f) == "Weekend nights, mostly story games"
+    f.weekend = false
+    f.part = .Evening
+    f.mood = .None
+    assert fingerprint_label(a, f) == "Weekday evenings"
+    assert hour_name(a, 0u64) == "12 AM" && hour_name(a, 12u64) == "12 PM" && hour_name(a, 13u64) == "1 PM"
+    let e = gn.contract.Era { kind: .Game(insight(1, false)), first: gn.contract.Period { year: 2026, month: 3 }, last: gn.contract.Period { year: 2026, month: 4 }, seconds: 36000, share: 53, so_far: true }
+    assert era_row(a, e).note == "March 2026 – April 2026, so far" && era_row(a, e).side == "53% of 10 h"
+    let s = some_stories()
+    assert s.comebacks is .Ready(b) && comeback_row(a, b[0]).side == "6 h in 30 days" && comeback_row(a, b[0]).note.ends_with("after 412 days")
+    assert s.again is .Ready(g) && again_row(a, g[0]).side == "40%" && again_row(a, g[0]).note == "8 of 20 plays"
+    a.loc = .PtBr
+    f.weekend = true
+    f.part = .Night
+    f.mood = .Some(.Action)
+    assert fingerprint_label(a, f) == "Madrugadas de fim de semana, principalmente com jogos de ação"
+    assert since_line(a, s) == "Sessões neste computador desde março de 2026."
+}
+
+test "insights: the keyboard gets to every era" {
+    let r = at_insights(.Some(.Stories(some_stories())))
+    r.send(.Focus { id: row_in("eras", 0u64) })
+    assert r.w.rect_of(row_in("eras", 9u64)) is .None
+    for n in 1u64..10u64 {
+        r.key(.Down)
+        assert r.w.focused() == row_in("eras", n)
+    }
+    assert r.a.scroll("insights-eras") == INSIGHT_ROW * 4.0
+    r.key(.Down)
+    assert r.w.focused() == row_in("eras", 9u64)
+    for _ in 0..12 { r.key(.Up) }
+    assert r.w.focused() == row_in("eras", 0u64) && r.a.scroll("insights-eras") == 0.0
+    r.key(.Enter)
+    assert r.a.page is .Diary
+}
+
+test "insights: the whole page moves with Page Down and Page Up" {
+    let r = at_insights(.Some(.Stories(some_stories())))
+    assert top_of(r, "again") > 800.0
+    for _ in 0..6 { r.key(.PageDown) }
+    assert top_of(r, "again") < 800.0
+    r.send(.Focus { id: row_in("again", 0u64) })
+    assert r.w.focused() == row_in("again", 0u64)
+    for _ in 0..6 { r.key(.PageUp) }
+    assert r.has("$INS/top/back") && top_of(r, "print") < 300.0
+}
+
+test "insights: a removed game has no diary, and Leave out has an Undo" {
+    let r = at_insights(.Some(.Stories(some_stories())))
+    // The keyboard opens the diary only of a game that is there.
+    r.send(.Focus { id: row_in("games", 1u64) })
+    r.key(.Enter)
+    assert r.a.page is .Insights
+    r.a.out = []
+    r.send_msg(.FocusNode(row_in("games", 1u64)))
+    for _ in 0..2 { r.key(.PageDown) }
+    r.click_id(row_in("games", 1u64).child("x"))
+    assert r.a.out.any(|c| c is .Library(x) && x is .SetHidden { keys, hidden } && hidden && keys == ["shop:9"])
+    assert r.w.rect_of(row_in("games", 0u64).child("x")) is .None
+
+    let s = insights_snapshot(.Some(.Stories(some_stories())))
+    if s.library.clone() is .Some(l) { l.last_hidden = .Some(gn.contract.HiddenNotice { keys: ["shop:9"], hidden: true, run: 7 }); s.library = .Some(move l) }
+    r.a.show(s)
+    let .Some(t) = r.a.toasts.get_cloned(r.a.toasts.len() - 1u64) else { assert false; return }
+    assert t.title == "Left out of statistics" && t.actions.len() == 1u64 && t.actions[0].0 == "Undo"
+    r.a.out = []
+    r.send_msg(t.actions[0].1.clone())
+    assert r.a.out.any(|c| c is .Library(x) && x is .SetHidden { keys, hidden } && !hidden && keys == ["shop:9"])
+}
+
+test "insights: both ways to the page, and back to the one that opened it" {
+    let a = App {}
+    a.show(insights_snapshot(.Some(.Stories(some_stories()))))
+    a.set_text("palette", "insights")
+    assert hits(a).any(|h| h.found is .Act { msg, .. } && msg is .Insights)
+    let items = app_menu_items(a)
+    let at: u64 = 0
+    for n in 0..items.len() { if items[n].msg is .Some(m) && m is .Insights { at = n } }
+    assert at > 0u64 && items[at - 1u64].msg is .Some(m) && m is .Summary(p) && p is .Some(_)
+
+    a.page = .Library
+    let r = rig(move a)
+    r.send_msg(.Insights)
+    r.key(.Escape)
+    assert r.a.page is .Library
+    // From the summary and back, and never in a circle.
+    r.send_msg(.Summary(.None))
+    r.send_msg(.Insights)
+    r.send_msg(.Summary(.None))
+    r.send_msg(.Go(r.a.before_summary))
+    assert r.a.page is .Library
+    r.send_msg(.Insights)
+    r.send_msg(.Diary("shop:1"))
+    assert r.a.before_diary is .Insights
+    r.send_msg(.Go(r.a.before_diary))
+    assert r.a.page is .Insights && r.a.before_insights is .Library
+    r.send_msg(.Go(.CloudSaves))
+    assert r.a.before_cloud is .Library
+}
+
+test "insights: leaving the page lets the engine forget it" {
+    let r = at_insights(.Some(.Stories(some_stories())))
+    leave_insights(mut r.a)
+    assert asked_insights(r.a) == (1u64, 0u64)
+    r.send_msg(.Go(.Home))
+    leave_insights(mut r.a)
+    leave_insights(mut r.a)
+    assert asked_insights(r.a) == (1u64, 1u64)
+}

@@ -1,0 +1,128 @@
+namespace gn.store
+
+/// 2026-01-01 00:00 UTC, a Thursday.
+const Y26: i64 = 1767225600
+const H: i64 = 3600
+const D: i64 = 86400
+
+fn row(key: str, from: i64, to: i64) -> PlayRow { PlayRow { entry_key: key.clone(), started_at: from, ended_at: to } }
+fn cell(s: StoryPlay, weekday: u64, hour: u64) -> i64 { s.grid[weekday * 24u64 + hour] }
+fn in_grid(s: StoryPlay) -> i64 { let n: i64 = 0; for x in s.grid { n += x }; n }
+
+/// Lisbon in 2026: the clock goes forward on 29 March and back on 25 October, both at 01:00 UTC.
+const FORWARD: i64 = Y26 + 87 * D + H
+const BACK: i64 = Y26 + 297 * D + H
+fn lisbon(at: i64) -> i64 { if at >= FORWARD && at < BACK { H } else { 0 } }
+
+test "less than a minute between two sessions makes them one play" {
+    let near = plays_of([row("a", 0, 100), row("a", 159, 200)], 1000)
+    assert near.list == [Play { game: 0, from: 0, to: 200, seconds: 141 }]
+    let far = plays_of([row("a", 0, 100), row("a", 160, 200)], 1000)
+    assert far.list.len() == 2u64 && far.list[1].from == 160
+    // Two entries stay two games, also when their sessions touch.
+    assert plays_of([row("a", 0, 100), row("b", 100, 200), row("a", 130, 300)], 1000).list.len() == 2u64
+}
+
+test "a session that was split after 24 hours is one play" {
+    let s = count_stories([row("a", Y26, Y26 + D), row("a", Y26 + D, Y26 + D + H)], Y26 + 9 * D, |_| 0)
+    assert s.games.len() == 1u64 && s.games[0].plays == 1u64 && s.games[0].again == 0u64 && s.games[0].seconds == 25 * H && s.games[0].last == Y26 + D + H
+}
+
+test "sessions that lie over each other count one time, and nothing counts after now" {
+    let p = plays_of([row("a", 0, 100), row("a", 50, 90), row("a", 60, 150), row("a", 5000, 5100), row("a", 900, 800)], 5050)
+    assert p.list == [Play { game: 0, from: 0, to: 150, seconds: 150 }, Play { game: 0, from: 5000, to: 5050, seconds: 50 }]
+}
+
+test "a play under a minute does not count, and two halves of a minute do" {
+    let short = count_stories([row("a", Y26, Y26 + 59)], Y26 + D, |_| 0)
+    assert short.games[0].plays == 0u64 && in_grid(short) == 0 && short.months.is_empty() && short.days == 0u64
+    let whole = count_stories([row("a", Y26, Y26 + 30), row("a", Y26 + 50, Y26 + 80)], Y26 + D, |_| 0)
+    assert whole.games[0].plays == 1u64 && in_grid(whole) == 60 && whole.days == 1u64
+    // A short look does not end a pause.
+    let look = count_stories([row("a", Y26, Y26 + H), row("a", Y26 + 100 * D, Y26 + 100 * D + 59), row("a", Y26 + 200 * D, Y26 + 200 * D + H)], Y26 + 201 * D, |_| 0)
+    assert look.returns.len() == 1u64 && look.returns[0].pause == 200 * D - H
+}
+
+test "each hour gets its own part of a session" {
+    // Sunday, 4 January, from 21:30 to 23:15.
+    let from = Y26 + 3 * D + 21 * H + 1800
+    let s = count_stories([row("a", from, from + 6300)], Y26 + 9 * D, |_| 0)
+    assert cell(s, 0, 21) == 1800 && cell(s, 0, 22) == 3600 && cell(s, 0, 23) == 900 && in_grid(s) == 6300
+}
+
+test "midnight and the end of a month split a session by the clock of the place" {
+    // In São Paulo, from Saturday 31 January at 23:30 to Sunday at 01:00. In UTC it is all in February.
+    let from = Y26 + 31 * D + 2 * H + 1800
+    let s = count_stories([row("a", from, from + 5400)], Y26 + 60 * D, |_| -3 * H)
+    assert cell(s, 6, 23) == 1800 && cell(s, 0, 0) == 3600 && in_grid(s) == 5400 && s.days == 2u64
+    assert [(m.month.month, m.seconds) for m in s.months] == [(1u64, 1800), (2u64, 3600)]
+}
+
+test "a place with half an hour of difference has its own hours" {
+    // 18:15 UTC is 23:45 in Kolkata, on Thursday.
+    let from = Y26 + 18 * H + 900
+    let s = count_stories([row("a", from, from + 1800)], Y26 + 9 * D, |_| 19800)
+    assert cell(s, 4, 23) == 900 && cell(s, 5, 0) == 900 && in_grid(s) == 1800
+}
+
+test "a session goes on over both changes of the clock" {
+    // From 00:30 to 01:30 UTC. In spring the clock goes from 01:00 to 02:00, and in autumn from 02:00 to 01:00.
+    let spring = count_stories([row("a", FORWARD - 1800, FORWARD + 1800)], Y26 + 100 * D, |at| lisbon(at))
+    assert cell(spring, 0, 0) == 1800 && cell(spring, 0, 1) == 0 && cell(spring, 0, 2) == 1800 && in_grid(spring) == 3600
+    let autumn = count_stories([row("a", BACK - 1800, BACK + 1800)], Y26 + 300 * D, |at| lisbon(at))
+    assert cell(autumn, 0, 1) == 3600 && in_grid(autumn) == 3600
+    // The day after a change has its new offset from the start.
+    let after = count_stories([row("a", FORWARD + D, FORWARD + D + H)], Y26 + 100 * D, |at| lisbon(at))
+    assert cell(after, 1, 2) == 3600
+}
+
+test "the grid has the last 12 months, and the months have all" {
+    let now = Y26 + 200 * D
+    // 20 July of 2025 begins 365 days before 20 July of 2026.
+    let edge = now - 364 * D
+    let s = count_stories([row("a", edge - H, edge + H)], now, |_| 0)
+    assert in_grid(s) == H && s.games[0].year == H && s.games[0].seconds == 2 * H && s.months[0].seconds == 2 * H
+}
+
+test "the month tells the game with the most play" {
+    let s = count_stories([row("a", Y26, Y26 + H), row("b", Y26 + D, Y26 + D + 2 * H), row("a", Y26 + 2 * D, Y26 + 2 * D + H), row("c", Y26 + 40 * D, Y26 + 40 * D + H)], Y26 + 60 * D, |_| 0)
+    // The same time: the one that came first.
+    assert s.months == [MonthPlay { month: gn.contract.Period { year: 2026, month: 1 }, seconds: 4 * H, game: 0, lead: 2 * H }, MonthPlay { month: gn.contract.Period { year: 2026, month: 2 }, seconds: H, game: 2, lead: H }]
+}
+
+test "the facts of a game have exact limits" {
+    let a = Y26
+    let s = count_stories([
+        row("a", a, a + H), row("a", a + H + 60, a + 2 * H), row("a", a + 2 * H + 900, a + 3 * H), row("a", a + 3 * H + 901, a + 4 * H)
+        row("a", a + 14 * D - 600, a + 14 * D + 600)
+        row("a", a + 74 * D + 600, a + 74 * D + H)
+        row("a", a + 134 * D + H - 1, a + 134 * D + 2 * H)
+    ], a + 300 * D, |_| 0)
+    let g = s.games[0].clone()
+    assert g.plays == 7u64 && g.again == 2u64 && g.pauses == 1u64 && g.first == a && g.last == a + 134 * D + 2 * H
+    assert g.early == 4 * H - 60 - 900 - 901 + 600
+}
+
+test "a return has the play of 30 days" {
+    let b = Y26 + 180 * D + H
+    let s = count_stories([row("a", Y26, Y26 + H), row("b", Y26, Y26 + H), row("b", b - 1, b + H), row("a", b, b + H), row("a", b + 30 * D - 60, b + 30 * D + H)], Y26 + 300 * D, |_| 0)
+    assert s.returns == [ReturnPlay { game: 0, at: b, pause: 180 * D, seconds: H + 60 }]
+}
+
+test "a game keeps the last match that its sessions know" {
+    let s = count_stories([PlayRow { game_id: .Some(4u64), ..row("a", Y26, Y26 + H) }, PlayRow { game_id: .Some(7u64), ..row("a", Y26 + D, Y26 + D + H) }, row("a", Y26 + 2 * D, Y26 + 2 * D + H), row("b", Y26, Y26 + H)], Y26 + 9 * D, |_| 0)
+    assert s.games[0].game_id == .Some(7u64) && s.games[1].game_id is .None
+}
+
+fn hidden_plays() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let changes: Vec<Change> = [.Hidden { account: "u", keys: ["shop:hidden"], hidden: true }, .Removed { account: "u", keys: ["shop:removed"] }]
+    for key in ["shop:hidden", "shop:removed", "shop:gone"] { changes.push(played_by("u", key, key)) }
+    changes.push(.Session { account: "u", session: PlaySession { id: "open", key: "shop:open", started_at: 0, checkpoint_at: 70 } })
+    changes.push(played_by("other", "theirs", "shop:theirs"))
+    write(changes)?
+    assert [(r.entry_key.clone(), r.started_at, r.ended_at) for r in load_plays("u")?] == [("shop:open", 0, 70), ("shop:gone", 1, 100), ("shop:removed", 1, 100)]
+    write([.Hidden { account: "u", keys: ["shop:hidden"], hidden: false }])?
+    assert load_plays("u")?.len() == 4u64
+}
+test "hidden games are not read, and removed ones are" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { hidden_plays()? } }

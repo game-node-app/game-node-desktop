@@ -85,6 +85,25 @@ test "the mock has months and years, and offers the last month once" {
     assert w.snap.summary is .None
 }
 
+test "the mock has habits, and leaves a removed game out and back in" {
+    let w = World.new(Scenario {}, 1_797_336_000)
+    w.send(.Insights(.Open(.Stories)))
+    assert w.snap.insights is .Some(v) && v.state is .Stories(s) && s.fingerprint is .Ready(f) && f.grid.len() == 168u64 && s.relationships is .Ready(r) && r.any(|x| x.game.key == "gone:1")
+    w.send(.Library(.SetHidden { keys: ["gone:1"], hidden: true }))
+    assert w.snap.insights is .Some(v) && v.state is .Stories(s) && s.relationships is .Ready(r) && !r.any(|x| x.game.key == "gone:1")
+    assert w.snap.library is .Some(l) && l.last_hidden is .Some(h) && h.keys == ["gone:1"]
+    w.send(.Library(.SetHidden { keys: ["gone:1"], hidden: false }))
+    assert w.snap.insights is .Some(v) && v.state is .Stories(s) && s.relationships is .Ready(r) && r.any(|x| x.game.key == "gone:1")
+    w.send(.Insights(.Close))
+    assert w.snap.insights is .None
+    let states: [(str, gn.contract.InsightsState); 2] = [("failed", .Failed), ("loading", .Loading)]
+    for x in states {
+        let other = World.new(Scenario { insights: x.0.clone() }, 1_797_336_000)
+        other.send(.Insights(.Open(.Stories)))
+        assert other.snap.insights is .Some(v) && v.state == x.1
+    }
+}
+
 test "the emulated games of the mock have every kind of trouble, and a watched page" {
     let w = World.new(Scenario { library: "emulated" }, 1_763_000_000)
     let .Some(l) = w.snap.library.clone() else { assert false; return }

@@ -1,0 +1,222 @@
+/// The page Insights: the rules that name, choose and round. The storage worker counts the sessions, and nothing of
+/// it stays after the page closes.
+namespace gn.engine
+
+const DAY_LONG: i64 = 86400
+const RECENT: i64 = 30 * DAY_LONG
+const LONG_AGO: i64 = 180 * DAY_LONG
+
+pub struct Insights {
+    open: Option<gn.contract.InsightsPart> = .None
+    /// The number of the newest request. An answer to another one is late.
+    request: u64 = 0
+    answer: InsightsAnswer = .Waiting
+}
+
+/// What the storage worker counted.
+pub enum InsightsAnswer { Waiting, Failed, Stories(gn.store.StoryPlay) }
+
+// --- the rules of Stories ----------------------------------------------------------------------
+
+/// The mood with at least half of the play. A game can have more than one.
+fn lead_mood(games: Vec<gn.store.GamePlay>, traits: Vec<gn.contract.GameTraits>, seconds: i64) -> Option<gn.contract.Mood> {
+    let sums: [i64; 4] = [0, 0, 0, 0]
+    for n in 0..games.len() {
+        let (t, s) = (traits[n], games[n].year)
+        if t.relax { sums[0] += s }
+        if t.story { sums[1] += s }
+        if t.challenge { sums[2] += s }
+        if t.action { sums[3] += s }
+    }
+    let moods: [gn.contract.Mood; 4] = [.Relax, .Story, .Challenge, .Action]
+    let best: u64 = 0
+    for n in 1..4u64 { if sums[n] > sums[best] { best = n } }
+    if seconds > 0 && sums[best] * 2 >= seconds { .Some(moods[best]) } else { .None }
+}
+
+/// `traits` has the moods of each game of `s`.
+fn fingerprint(s: gn.store.StoryPlay, traits: Vec<gn.contract.GameTraits>) -> gn.contract.InsightCard<gn.contract.Fingerprint> {
+    let seconds: i64 = 0
+    for x in s.grid { seconds += x }
+    if seconds < gn.contract.FINGERPRINT_SECONDS || s.days < gn.contract.FINGERPRINT_DAYS { return .TooLittle(gn.contract.TooLittle { seconds, days: s.days }) }
+    // Seconds of the four parts of the day, from Monday to Friday and then of the weekend.
+    let sums: [i64; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    for n in 0..s.grid.len() {
+        let weekend = n / 24u64 == 0u64 || n / 24u64 == 6u64
+        sums[n % 24u64 / 6u64 + (if weekend { 4u64 } else { 0u64 })] += s.grid[n]
+    }
+    // Five days have more hours than two, so the play for each hour decides.
+    let best: u64 = 0
+    for n in 1..8u64 { if sums[n] * (if best < 4u64 { 5 } else { 2 }) > sums[best] * (if n < 4u64 { 5 } else { 2 }) { best = n } }
+    let parts: [gn.contract.DayPart; 4] = [.Night, .Morning, .Afternoon, .Evening]
+    .Ready(gn.contract.Fingerprint { weekend: best >= 4u64, part: parts[best % 4u64], mood: lead_mood(s.games, traits, seconds), grid: s.grid.clone(), seconds, days: s.days })
+}
+
+/// What a month was. `game` is a place in the list of games.
+@derive(Copy, Eq, Show)
+enum MonthKind { Game(u64), Mixed, Quiet }
+
+fn month_kind(m: gn.store.MonthPlay) -> MonthKind {
+    if m.seconds < gn.contract.ERA_SECONDS { return .Quiet }
+    if m.lead * 100 >= m.seconds * gn.contract.ERA_SHARE { .Game(m.game) } else { .Mixed }
+}
+
+struct EraRun { kind: MonthKind, first: gn.contract.Period, last: gn.contract.Period, seconds: i64, lead: i64 }
+
+/// Joins the months of one kind up to the present one, the newest first. A month without play is quiet.
+fn era_runs(months: Vec<gn.store.MonthPlay>, now: gn.contract.Period) -> Vec<EraRun> {
+    let out: Vec<EraRun> = []
+    if months.is_empty() { return out }
+    let (at, p) = (0u64, months[0].month)
+    while p.serial() <= now.serial() {
+        let m = gn.store.MonthPlay { month: p, seconds: 0, game: 0u64, lead: 0 }
+        if at < months.len() && months[at].month == p { m = months[at]; at += 1u64 }
+        let kind = month_kind(m)
+        let end = out.len()
+        if end > 0u64 && out[end - 1u64].kind == kind {
+            out[end - 1u64].last = p
+            out[end - 1u64].seconds += m.seconds
+            out[end - 1u64].lead += m.lead
+        } else { out.push(EraRun { kind, first: p, last: p, seconds: m.seconds, lead: m.lead }) }
+        p = p.next()
+    }
+    out.reverse()
+    out
+}
+
+/// `older` says that the store counts play from before the first session here. The first days here are not the first
+/// ones with such a game, so it is never new, and Left behind takes the place of Honeymoon.
+fn relation(g: gn.store.GamePlay, now: i64, finished: bool, older: bool) -> Option<gn.contract.Relation> {
+    if g.plays < gn.contract.RELATION_PLAYS || g.seconds < gn.contract.RELATION_SECONDS { return .None }
+    let quiet = now - g.last
+    if !older && now - g.first <= RECENT { return .Some(.New) }
+    if finished && quiet > RECENT { return .Some(.Finished) }
+    if quiet > LONG_AGO { return .Some(if !older && g.early * 2 >= g.seconds { .Honeymoon } else { .LeftBehind }) }
+    .Some(if g.pauses >= 2u64 { .OnAndOff } else { .Steady })
+}
+
+/// The newest returns that lasted.
+fn comebacks(list: Vec<gn.store.ReturnPlay>) -> Vec<gn.store.ReturnPlay> {
+    let out: Vec<gn.store.ReturnPlay> = []
+    for n in 0..list.len() {
+        let x = list[list.len() - 1u64 - n]
+        if out.len() < gn.contract.COMEBACKS && x.seconds >= gn.contract.COMEBACK_SECONDS { out.push(x) }
+    }
+    out
+}
+
+/// The places of the games that start again most often, by their part of all plays.
+fn again_games(games: Vec<gn.store.GamePlay>) -> Vec<u64> {
+    let out = [n for n in 0..games.len() if games[n].plays >= gn.contract.AGAIN_PLAYS && games[n].again >= gn.contract.AGAIN_STARTS]
+    out.sort_by(|x, y| {
+        let (a, b) = (games[x].clone(), games[y].clone())
+        (b.again * a.plays).cmp(a.again * b.plays).then(b.again.cmp(a.again)).then(x.cmp(y))
+    })
+    if out.len() > gn.contract.AGAIN_GAMES { out.slice(0u64, gn.contract.AGAIN_GAMES) } else { out }
+}
+
+// --- the cards ---------------------------------------------------------------------------------
+
+/// The present match of an entry in the library, or the last one that its sessions know.
+fn insight_id(c: Core, g: gn.store.GamePlay) -> Option<u64> {
+    if c.m.entries.get_view(g.key) is .Some(e) { c.m.match_status(e).game_id() } else { g.game_id }
+}
+
+fn insight_traits(c: Core, g: gn.store.GamePlay) -> gn.contract.GameTraits {
+    let .Some(id) = insight_id(c, g) else { return gn.contract.GameTraits {} }
+    let .Some(f) = c.m.facts.lookup(id) else { return gn.contract.GameTraits {} }
+    gn.contract.GameTraits { known: true, relax: f.relax, story: f.story, challenge: f.challenge, action: f.action, main_seconds: f.main_seconds }
+}
+
+fn insight_game(c: Core, key: str) -> gn.contract.InsightGame {
+    let g = played_game(c, key)
+    gn.contract.InsightGame { key: key.clone(), title: g.title.clone(), cover_file: g.cover_file.clone(), gone: g.gone }
+}
+
+fn older_play(c: Core, g: gn.store.GamePlay) -> bool { c.play.totals.lookup(g.key) is .Some(t) && t.seconds - g.seconds > OLDER_PLAY }
+
+fn finished_game(c: Core, g: gn.store.GamePlay) -> bool {
+    let .Some(id) = insight_id(c, g) else { return false }
+    c.m.account_entries.lookup(id) is .Some(e) && e.status == .Some(.Finished)
+}
+
+fn stories_view(c: Core, s: gn.store.StoryPlay) -> gn.contract.StoriesView {
+    let games = s.games
+    let eras: Vec<gn.contract.Era> = []
+    let most: i64 = 0
+    for m in s.months { most = std.num.max<i64>(most, m.seconds) }
+    let present = this_month(c)
+    if most >= gn.contract.ERA_SECONDS {
+        for r in era_runs(s.months, present) {
+            let kind: gn.contract.EraKind = match r.kind { .Game(n) => .Game(insight_game(c, games[n].key)), .Mixed => .Mixed, .Quiet => .Quiet }
+            let share = if r.kind is .Game(_) { ((r.lead * 100 + r.seconds / 2) / r.seconds).to_u64() } else { 0u64 }
+            eras.push(gn.contract.Era { kind, first: r.first, last: r.last, seconds: r.seconds, share, so_far: r.last == present })
+        }
+    }
+    let related: Vec<gn.contract.Relationship> = []
+    let known = gn.contract.TooLittle {}
+    let plays: u64 = 0
+    for g in games {
+        plays = std.num.max<u64>(plays, g.plays)
+        if g.seconds > known.seconds { known = gn.contract.TooLittle { seconds: g.seconds, plays: g.plays } }
+        if relation(g, c.now, finished_game(c, g), older_play(c, g)) is .Some(r) { related.push(gn.contract.Relationship { game: insight_game(c, g.key), relation: r, plays: g.plays, seconds: g.seconds }) }
+    }
+    related.sort_by(|a, b| b.seconds.cmp(a.seconds).then(a.game.key.cmp(b.game.key)))
+    let first = c.now
+    for g in games { if g.plays > 0u64 { first = std.num.min<i64>(first, g.first) } }
+    let backs = [gn.contract.Comeback { game: insight_game(c, games[x.game].key), at: x.at, days: (x.pause / DAY_LONG).to_u64(), seconds: x.seconds } for x in comebacks(s.returns)]
+    let again = [gn.contract.AgainGame { game: insight_game(c, games[n].key), percent: (games[n].again * 200u64 + games[n].plays) / (games[n].plays * 2u64), again: games[n].again, plays: games[n].plays } for n in again_games(games)]
+    gn.contract.StoriesView {
+        since: if s.months.is_empty() { .None } else { .Some(s.months[0].month) }
+        fingerprint: fingerprint(s, [insight_traits(c, g) for g in games])
+        eras: if eras.is_empty() { .TooLittle(gn.contract.TooLittle { seconds: most }) } else { .Ready(eras) }
+        relationships: if related.is_empty() { .TooLittle(known) } else { .Ready(related) }
+        comebacks: if backs.is_empty() { .TooLittle(gn.contract.TooLittle { days: ((c.now - first) / DAY_LONG).to_u64() }) } else { .Ready(backs) }
+        again: if again.is_empty() { .TooLittle(gn.contract.TooLittle { plays }) } else { .Ready(again) }
+    }
+}
+
+// --- the page ----------------------------------------------------------------------------------
+
+fn insights_input(mut c: Core, x: gn.contract.InsightsInput) {
+    match x {
+        .Open(part) => {
+            c.insights.open = .Some(part)
+            c.insights.answer = .Waiting
+            insights_ask(mut c)
+        }
+        // The number stays, so that an answer on its way is late.
+        .Close => { c.insights = Insights { request: c.insights.request + 1u64 } }
+    }
+    c.dirty = true
+}
+
+/// Counts the open part again, after a change of what it counts. The old result stays on the screen until then.
+fn insights_ask(mut c: Core) {
+    let .Some(part) = c.insights.open else { return }
+    c.insights.request += 1u64
+    // One question is enough when an older one still waits.
+    c.writes.retain(|j| !(j is .ReadInsights { .. }))
+    c.writes.push(.ReadInsights { part, request: c.insights.request, account: c.m.account.clone(), now: c.now, utc_offset: c.setup.info.utc_offset })
+}
+
+fn insights_read(mut c: Core, request: u64, answer: InsightsAnswer) {
+    if c.insights.open is .None || request != c.insights.request { return }
+    c.insights.answer = answer.clone()
+    c.dirty = true
+}
+
+/// Another account opens. The question goes out when its data is there, and an answer for the old one is late.
+fn insights_reset(mut c: Core) { c.insights.answer = .Waiting; c.insights.request += 1u64 }
+
+fn insights_publish(mut c: Core) {
+    c.snap.insights = .None
+    let .Some(part) = c.insights.open else { return }
+    if !c.watched { return }
+    let state: gn.contract.InsightsState = match c.insights.answer {
+        .Waiting => .Loading
+        .Failed => .Failed
+        .Stories(s) => if c.m.phase is .Loading { .Loading } else { .Stories(stories_view(c, s)) }
+    }
+    c.snap.insights = .Some(gn.contract.InsightsView { part, state })
+}

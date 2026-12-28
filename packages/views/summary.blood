@@ -24,7 +24,7 @@ fn month_now(a: App) -> gn.contract.Period { gn.contract.Period.month_at(a.snap.
 /// Opens a period over the page of now. A diary that was opened from here goes back to here.
 fn open_summary(mut a: App, p: Option<gn.contract.Period>) {
     let from = if a.page is .Diary { a.before_diary } else { a.page }
-    if !(from is .Summary) { a.before_summary = if from is .SignIn { .Home } else { from } }
+    if !(from is .Summary) && !(from is .Insights && a.before_insights is .Summary) { a.before_summary = if from is .SignIn { .Home } else { from } }
     let next = p ?? month_now(a)
     a.page = .Summary
     a.summary_open = true

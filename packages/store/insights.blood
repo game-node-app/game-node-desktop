@@ -1,0 +1,215 @@
+/// The history of play: one read of the sessions, and the count of them without I/O. The rules that name, choose
+/// and round are in `gn.engine`.
+namespace gn.store
+
+/// Sessions of one entry with less than this between them are one play. A shorter play does not count.
+pub const PLAY_GAP: i64 = 60
+const PLAY_LEAST: i64 = 60
+/// Every offset and every change of a clock falls on a quarter hour of UTC.
+const QUARTER: i64 = 900
+const DAY: i64 = 86400
+/// The first days with a game, for its relationship.
+const EARLY: i64 = 14 * DAY
+const PAUSE: i64 = 60 * DAY
+/// A pause that can end in a comeback, and the time after it that shows one.
+const LONG_PAUSE: i64 = 180 * DAY
+const RETURN: i64 = 30 * DAY
+/// A game that starts again this soon is one more run.
+const AGAIN: i64 = 15 * 60
+
+/// A session. The end of an open one is its last check.
+@derive(sql.Row)
+pub struct PlayRow { pub entry_key: str, pub started_at: i64, pub ended_at: i64, pub game_id: Option<u64> = .None }
+
+/// Sessions that belong together. `seconds` leaves out the short gaps between them.
+@derive(Copy, Eq, Show)
+pub struct Play { pub game: u64, pub from: i64, pub to: i64, pub seconds: i64 }
+
+/// A part of a play, without a gap.
+@derive(Copy)
+struct Piece { play: u64, from: i64, to: i64 }
+
+/// All plays in the order of their start, also those that are too short to count.
+struct Plays { keys: Vec<str> = [], ids: Vec<Option<u64>> = [], list: Vec<Play> = [], pieces: Vec<Piece> = [] }
+
+/// What the plays say about one game.
+@derive(Eq, Show)
+pub struct GamePlay {
+    pub key: str
+    /// The last known game of GameNode, for an entry that left the library.
+    pub game_id: Option<u64> = .None
+    /// 0 for a game whose plays were all too short.
+    pub plays: u64 = 0
+    pub seconds: i64 = 0
+    pub first: i64 = 0
+    pub last: i64 = 0
+    /// The seconds in the first 14 days.
+    pub early: i64 = 0
+    /// Pauses of at least 60 days between two plays.
+    pub pauses: u64 = 0
+    /// Plays that began within 15 minutes of the end of the one before.
+    pub again: u64 = 0
+    /// The seconds in the last 12 months.
+    pub year: i64 = 0
+}
+
+/// A month with play, and the game with the most of it. `game` is a place in `StoryPlay.games`.
+@derive(Copy, Eq, Show)
+pub struct MonthPlay { pub month: gn.contract.Period, pub seconds: i64, pub game: u64, pub lead: i64 }
+
+/// A play after a pause of at least 180 days, with the seconds in the 30 days from it.
+@derive(Copy, Eq, Show)
+pub struct ReturnPlay { pub game: u64, pub at: i64, pub pause: i64, pub seconds: i64 }
+
+pub struct StoryPlay {
+    pub games: Vec<GamePlay> = []
+    /// The oldest month first, without the months that had no play.
+    pub months: Vec<MonthPlay> = []
+    /// The seconds of the last 12 months, by the clock of the place: 24 hours for each weekday, Sunday first.
+    pub grid: Vec<i64> = []
+    /// The days of the last 12 months with at least a minute of play.
+    pub days: u64 = 0
+    /// The oldest one first.
+    pub returns: Vec<ReturnPlay> = []
+}
+
+/// The sessions of an account in the order of their start, without those of hidden games. A game that left the
+/// library, or that the user removed from it, stays in.
+pub fn load_plays(account: str) -> Vec<PlayRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT entry_key, started_at, coalesce(ended_at, checkpoint_at) AS ended_at, game_id FROM play_sessions WHERE account_id = ${account} AND entry_key NOT IN (SELECT entry_key FROM set_aside_entries WHERE account_id = ${account} AND reason = 'hidden') ORDER BY started_at, id".query_as<PlayRow>()?
+}
+
+/// Joins sessions to plays. `rows` are in the order of their start. Nothing counts after `now`, because the clock
+/// of the computer can have been wrong.
+fn plays_of(rows: [PlayRow], now: i64) -> Plays {
+    let out = Plays {}
+    let index: Map<str, u64> = Map.new()
+    // The last play of each game.
+    let open: Vec<u64> = []
+    for r in rows {
+        let to = std.num.min<i64>(r.ended_at, now)
+        if to <= r.started_at { continue }
+        let game = index.lookup(r.entry_key) ?? out.keys.len()
+        if game == out.keys.len() { index.insert(r.entry_key.clone(), game); out.keys.push(r.entry_key.clone()); out.ids.push(.None); open.push(std.u64.MAX) }
+        if r.game_id is .Some(_) { out.ids[game] = r.game_id }
+        let at = open[game]
+        if at != std.u64.MAX && r.started_at - out.list[at].to < PLAY_GAP {
+            // Sessions that lie over each other count one time.
+            let from = std.num.max<i64>(r.started_at, out.list[at].to)
+            if to <= from { continue }
+            out.list[at].seconds += to - from
+            out.list[at].to = to
+            out.pieces.push(Piece { play: at, from, to })
+            continue
+        }
+        open[game] = out.list.len()
+        out.pieces.push(Piece { play: out.list.len(), from: r.started_at, to })
+        out.list.push(Play { game, from: r.started_at, to, seconds: to - r.started_at })
+    }
+    out
+}
+
+fn shared(from: i64, to: i64, a: i64, b: i64) -> i64 { std.num.max<i64>(0, std.num.min<i64>(to, b) - std.num.max<i64>(from, a)) }
+
+/// Whole steps up to a second, also for one before 1970.
+fn steps(at: i64, step: i64) -> i64 { let n = at / step; if at % step < 0 { n - 1 } else { n } }
+
+/// The offset of a second. A day of UTC with one offset at both ends asks once.
+struct Zone { day: i64 = std.i64.MIN, fixed: bool = false, offset: i64 = 0 }
+
+fn Zone.at(mut z: Zone, at: i64, offset: |i64| -> i64) -> i64 {
+    let day = steps(at, DAY)
+    if day != z.day {
+        z.day = day
+        z.offset = offset(day * DAY)
+        z.fixed = z.offset == offset((day + 1) * DAY)
+    }
+    if z.fixed { z.offset } else { offset(steps(at, QUARTER) * QUARTER) }
+}
+
+/// The first day of the 12 months that end with a day.
+fn year_start(day: i64) -> i64 {
+    let d = std.time.civil_from_days(day)
+    let p = gn.contract.Period { year: d.year.to_i64() - 1, month: d.month.to_u64() }
+    p.first_day() + std.num.min<i64>(d.day.to_i64(), p.days().to_i64())
+}
+
+/// Counts what Stories shows. `offset` gives local time minus UTC at a second.
+pub fn count_stories(rows: [PlayRow], now: i64, offset: |i64| -> i64) -> StoryPlay {
+    let p = plays_of(rows, now)
+    let out = StoryPlay { games: [GamePlay { key: p.keys[n].clone(), game_id: p.ids[n] } for n in 0..p.keys.len()], grid: Vec.filled<i64>(168u64, 0) }
+    // The place of the last return of each game in `out.returns`.
+    let back: Vec<u64> = Vec.filled<u64>(p.keys.len(), std.u64.MAX)
+    let returned: Vec<u64> = Vec.filled<u64>(p.list.len(), std.u64.MAX)
+    for n in 0..p.list.len() {
+        let x = p.list[n]
+        if x.seconds < PLAY_LEAST { continue }
+        let g = out.games[x.game].clone()
+        if g.plays == 0u64 { g.first = x.from } else {
+            let pause = x.from - g.last
+            if pause <= AGAIN { g.again += 1u64 }
+            if pause >= PAUSE { g.pauses += 1u64 }
+            if pause >= LONG_PAUSE { back[x.game] = out.returns.len(); out.returns.push(ReturnPlay { game: x.game, at: x.from, pause, seconds: 0 }) }
+        }
+        returned[n] = back[x.game]
+        g.plays += 1u64
+        g.seconds += x.seconds
+        g.last = x.to
+        out.games[x.game] = move g
+    }
+
+    let zone = Zone {}
+    let year = year_start(steps(now + offset(now), DAY))
+    let days: Map<i64, i64> = Map.new()
+    let sums: Map<(i64, u64), i64> = Map.new()
+    let (seen, month): (i64, i64) = (std.i64.MIN, 0)
+    for x in p.pieces {
+        let play = p.list[x.play]
+        if play.seconds < PLAY_LEAST { continue }
+        let game = play.game
+        let first = out.games[game].first
+        out.games[game].early += shared(x.from, x.to, first, first + EARLY)
+        if returned[x.play] != std.u64.MAX { let r = returned[x.play]; let at = out.returns[r].at; out.returns[r].seconds += shared(x.from, x.to, at, at + RETURN) }
+        let at = x.from
+        let (sum, its): (i64, i64) = (0, 0)
+        while at < x.to {
+            let end = std.num.min<i64>(x.to, (steps(at, QUARTER) + 1) * QUARTER)
+            let part = end - at
+            let local = at + zone.at(at, |s| offset(s))
+            let day = steps(local, DAY)
+            if day != seen { seen = day; month = gn.contract.Period.month_at(local, 0).serial() }
+            if month != its { if sum > 0 { sums.insert((its, game), (sums.lookup((its, game)) ?? 0) + sum) }; its = month; sum = 0 }
+            sum += part
+            if day >= year {
+                // Day 0 of the clock was a Thursday.
+                let weekday = ((day % 7 + 11) % 7).to_u64()
+                out.grid[weekday * 24u64 + ((local - day * DAY) / 3600).to_u64()] += part
+                days.insert(day, (days.lookup(day) ?? 0) + part)
+                out.games[game].year += part
+            }
+            at = end
+        }
+        if sum > 0 { sums.insert((its, game), (sums.lookup((its, game)) ?? 0) + sum) }
+    }
+    for d in days.keys_view() { if (days.lookup(d) ?? 0) >= PLAY_LEAST { out.days += 1u64 } }
+    out.months = months_of(sums)
+    out
+}
+
+fn months_of(sums: Map<(i64, u64), i64>) -> Vec<MonthPlay> {
+    let index: Map<i64, u64> = Map.new()
+    let out: Vec<MonthPlay> = []
+    for k in sums.keys_view() {
+        let part = sums.lookup(k) ?? 0
+        let n = index.lookup(k.0) ?? out.len()
+        if n == out.len() {
+            index.insert(k.0, n)
+            out.push(MonthPlay { month: gn.contract.Period { year: k.0 / 12, month: (k.0 % 12).to_u64() + 1u64 }, seconds: 0, game: k.1, lead: 0 })
+        }
+        out[n].seconds += part
+        // With the same time, the game that the user knows longer leads.
+        if part > out[n].lead || part == out[n].lead && k.1 < out[n].game { out[n].game = k.1; out[n].lead = part }
+    }
+    out.sort_by(|a, b| a.month.serial().cmp(b.month.serial()))
+    out
+}

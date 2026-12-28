@@ -75,6 +75,7 @@ pub struct Core {
     pub tray: Tray = Tray {}
     pub diary: Diary = Diary {}
     pub summary: Summary = Summary {}
+    pub insights: Insights = Insights {}
     pub share: Shares = Shares {}
     pub local: Local = Local {}
     pub cloud: Cloud = Cloud {}
@@ -133,6 +134,7 @@ pub fn Core.set_utc_offset(mut c: Core, offset: i64) {
     c.setup.info.utc_offset = offset
     c.snap.info.utc_offset = offset
     if c.summary.open is .Some(_) { summary_ask(mut c) }
+    insights_ask(mut c)
     c.dirty = true
 }
 
@@ -213,6 +215,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .ImageCopied(ok) => { if ok { c.snap.images_copied += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true }
         .ImageSaved(done) => { c.summary.saving = false; if done is .Some(ok) { if ok { c.snap.images_saved += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true } }
         .Summary { period, days, unlocked } => summary_read(mut c, period, days, unlocked)
+        .Insights { request, answer } => insights_read(mut c, request, answer)
         .Copied(ok) => { if !ok { c.snap.copy_errors += 1u64; c.dirty = true } }
         .SettingFailed(change) => {
             c.snap.preference_errors += 1u64
@@ -433,6 +436,7 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
         | .ListCollections(_) | .CreateCollection { .. } | .FetchCover { .. } | .FetchArtwork { .. } | .ReadFacts { .. } => c.jobs.push(.Lib { api: api_of(c), covers: c.setup.paths.covers_dir(), effect: move e })
         _ => {
             if gn.store.library_change(c.m, e) is .Some(x) { save_small(mut c, move x) }
+            if e is .SaveHidden { .. } { insights_ask(mut c) }
             if e is .SaveChoice(_) | .ForgetChoice(_) { read_counters(mut c) }
             if e is .SaveChoice(_) | .ForgetChoice(_) | .SaveMatches { .. } | .SaveHidden { .. } | .SaveExcluded | .SaveProvider(_) { measured_moved(mut c) }
         }
@@ -476,6 +480,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .Rating(x) => rating_input(mut c, x)
         .Diary(x) => diary_input(mut c, x)
         .Summary(x) => summary_input(mut c, x)
+        .Insights(x) => insights_input(mut c, x)
         .Share(x) => share_input(mut c, x)
         .SetPlaytimeSource(s) => set_source(mut c, s)
         .SetSyncEnabled(on) => set_sync(mut c, gn.store.SyncPrefs { enabled: on, ..c.play.prefs })
@@ -891,6 +896,7 @@ pub fn Core.publish(mut c: Core) {
     recap_publish(mut c)
     diary_publish(mut c)
     summary_publish(mut c)
+    insights_publish(mut c)
     c.snap.share = c.share.view.clone()
     c.snap.share_refused = c.share.refused
     c.snap.add_notice = c.m.notice()

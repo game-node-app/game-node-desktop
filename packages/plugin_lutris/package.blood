@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "gn.plugin" }
         Dep { name: "gn.plugin_sdk", caps: [.Scheduler] }
+        Dep { name: "yaml", source: .Blood }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
     ]

@@ -644,3 +644,34 @@ test "execution source, tool versions, non-Proton compat tools, pending builds, 
         assert compat_list([root.clone()], "30", "").current == .Some("luxtorpeda")
     }
 }
+
+test "a game with Proton has its prefix, also in a second library" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-steam")?
+        defer dir.close()?
+        let base = std.sys.Fs.resolve(dir.path())?
+        let (root, more) = ("$base/steam", "$base/disk2")
+        for g in [(root.clone(), "10"), (root.clone(), "20"), (more.clone(), "30"), (more.clone(), "40"), (root.clone(), "50")] { t_app("${g.0}/steamapps", g.1)? }
+        t_libraries(root, [root.clone(), more.clone()])?
+        // 10 is a game for Linux with an old prefix, 40 was moved here without its prefix, and 50 never started.
+        for d in ["$root/steamapps/compatdata/10", "$root/steamapps/compatdata/20", "$more/steamapps/compatdata/30", "$root/steamapps/compatdata/40"] { std.sys.Fs.make_dir_all("$d/pfx/drive_c")? }
+        std.sys.Fs.make_dir_all("$root/steamapps/compatdata/50")?
+        let of = "\"appinfo\" { \"common\" { \"type\" \"Game\" \"oslist\" \"linux\" } }"
+        let windows = "\"appinfo\" { \"common\" { \"type\" \"Game\" \"oslist\" \"windows\" } }"
+        put_bytes("$root/appcache/appinfo.vdf", appinfo_file([(10u64, of), (20u64, windows.clone()), (30u64, windows.clone()), (50u64, windows)])?)?
+        let last: Map<str, Map<str, str>> = Map.new()
+        for _ in 0..2u64 {
+            let s = scan([root.clone()], true, mut last)
+            assert field(s, "10", "execution") == "native" && field(s, "10", "wine_prefix").is_empty()
+            assert field(s, "20", "wine_prefix") == "$root/steamapps/compatdata/20/pfx"
+            assert field(s, "30", "wine_prefix") == "$more/steamapps/compatdata/30/pfx"
+            assert field(s, "40", "wine_prefix") == "$root/steamapps/compatdata/40/pfx"
+            assert field(s, "50", "wine_prefix").is_empty()
+        }
+        // A prefix that went away is not kept from the last scan.
+        std.sys.Fs.remove_tree("$root/steamapps/compatdata/20")?
+        assert field(scan([root.clone()], true, mut last), "20", "wine_prefix").is_empty()
+        assert field(scan([root.clone()], false, mut last), "30", "wine_prefix").is_empty()
+    }
+}

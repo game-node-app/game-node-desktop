@@ -51,6 +51,43 @@ test "each library of Heroic gives its games" {
     }
 }
 
+test "an installed game for Windows has its prefix, as Heroic chooses it" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic")?
+        defer dir.close()?
+        let base = gn.plugin_sdk.real_folder(dir.path())
+        let (root, home) = (std.path.join(base, "heroic"), std.path.join(base, "home"))
+        t_put(root, t_whole())?
+        for d in ["home/Games/Heroic/Prefixes/shared/drive_c", "home/Own/pfx/drive_c", "home/Own/drive_c", "all/drive_c", "new"] { std.sys.Fs.make_dir_all("$base/$d")? }
+        // No settings at all: the prefix that Heroic shares. A game for Linux, one of the library and a web page have none.
+        let shared = "$home/Games/Heroic/Prefixes/shared"
+        assert t_prefixes(root, home)? == ["Oak=$shared", "Old=$shared", "Far=$shared", "amzn1.adg.product.a-1=$shared"]
+        // A choice for all games, and Proton, Wine, a prefix that is not made yet and a broken file for one game.
+        t_put(root, [
+            ("config.json", "{\"defaultSettings\":{\"winePrefix\":\"$base/all\",\"wineVersion\":{\"type\":\"wine\",\"name\":\"w\"}},\"version\":\"v0\"}")
+            ("GamesConfig/Oak.json", "{\"Oak\":{\"winePrefix\":\"~/Own\",\"wineVersion\":{\"type\":\"proton\",\"bin\":\"/p\"}},\"version\":\"v0\",\"explicit\":true}")
+            ("GamesConfig/Old.json", "{\"Old\":{\"winePrefix\":\"$home/Own\"},\"version\":\"v0\"}")
+            ("GamesConfig/Far.json", "{\"Far\":{\"winePrefix\":\"$base/new\"}}")
+            ("GamesConfig/amzn1.adg.product.a-1.json", "{ half")
+        ])?
+        assert t_prefixes(root, home)? == ["Oak=$home/Own/pfx", "Old=$home/Own"]
+        // Heroic has no settings of the game in its file yet.
+        t_put(root, [("GamesConfig/amzn1.adg.product.a-1.json", "{\"version\":\"v0\"}")])?
+        assert t_prefixes(root, home)?.contains("amzn1.adg.product.a-1=$base/all")
+        // The settings of all games cannot be read: only the choice of a game counts.
+        t_put(root, [("config.json", "{ half")])?
+        assert t_prefixes(root, home)? == ["Oak=$home/Own/pfx"]
+    }
+}
+
+/// The records with a prefix, as `id=prefix`.
+fn t_prefixes(root: str, home: str) -> Vec<str> needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let out: Vec<str> = []
+    for r in scan([root.clone()], home)?.records { if r.fields.lookup("wine_prefix") is .Some(p) { out.push("${r.id}=$p") } }
+    out
+}
+
 test "the package and the Flatpak are both read, and no game comes twice" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("heroic")?

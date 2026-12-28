@@ -50,6 +50,18 @@ fn read_game(root: str, steamapps: str, file: str) -> Option<Found> needs { std.
     .Some(Found { id, name: plain(state, "name"), dir, root: root.clone(), steamapps: steamapps.clone(), flags: plain(state, "StateFlags"), depots, size: size_of(plain(state, "SizeOnDisk")) })
 }
 
+/// The prefix that Proton made for a game: in the library of the game, or in another one of the same Steam when the user
+/// moved the game. "" when the game never started with Proton.
+fn prefix_of(g: Found, libraries: Vec<str>) -> str needs { std.sys.Fs } {
+    let places: Vec<str> = [g.steamapps.clone()]
+    for l in libraries { places.push(join(l, "steamapps")) }
+    for steamapps in places {
+        let place = gn.plugin_sdk.wine_prefix(join(steamapps, "compatdata/${g.id}/pfx"))
+        if !place.is_empty() { return place }
+    }
+    ""
+}
+
 /// `last` keeps the facts of the previous scan for a moment when Steam rewrites its files.
 pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>, extra_compat: str = "") -> Scan needs { std.sys.Fs } {
     let out = Scan {}
@@ -103,6 +115,11 @@ pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>, ext
                 }
             }
             if !fields.is_empty() { facts.insert(g.id.clone(), fields.clone()) }
+            let _ = fields.remove("wine_prefix")
+            if linux && (fields.lookup("execution") ?? "") != "native" {
+                let place = prefix_of(g, libs)
+                if !place.is_empty() { fields.insert("wine_prefix", place) }
+            }
             if !g.flags.is_empty() { fields.insert("state_flags", g.flags.clone()) }
             out.records.push(gn.plugin.Record { id: g.id.clone(), name: if g.name.is_empty() { .None } else { .Some(g.name.clone()) }, install_dir: g.dir.clone(), fields: move fields, size_bytes: g.size })
         }

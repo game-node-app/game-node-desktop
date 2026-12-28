@@ -242,7 +242,8 @@ scan.
 
 `exclude_ids` names ids that are no games. The app leaves them out of the list of the account and out of each scan. An
 entry that an earlier scan made for such an id is not installed after the next scan, and its sessions stay. The plugin of
-the Linux packages uses it for the packages of Steam, Heroic and Lutris, whose desktop entries have the category Game.
+the Linux packages uses it for the packages of Steam, Heroic, Lutris and GameNode Desktop itself, whose desktop entries have the
+category Game.
 
 Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
 `install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, `compat_folders`, `launch_options`, or these fields of `provider`. All of them

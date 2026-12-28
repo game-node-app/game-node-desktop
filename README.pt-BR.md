@@ -113,7 +113,18 @@ assinatura digital, então o Windows SmartScreen mostra um aviso de que protegeu
 `SHA256SUMS.txt` da página da versão. Se for igual, escolha *Mais informações* e depois *Executar assim mesmo*. O arquivo `.msi`
 faz a mesma instalação.
 
-**Linux**: torne o `GameNode-Desktop-x86_64.AppImage` executável (`chmod +x`) e abra.
+**Linux**: torne o `GameNode-Desktop-x86_64.AppImage` executável (`chmod +x`) e abra. Esse arquivo se atualiza sozinho.
+
+Também há pacotes para Debian 13, Ubuntu 24.04, Fedora e versões mais novas. Eles não se atualizam sozinhos: o app avisa quando
+há uma versão nova, e você instala o novo pacote do mesmo jeito.
+
+```sh
+sudo apt install ./GameNode-Desktop-VERSÃO-amd64.deb    # Debian, Ubuntu
+sudo dnf install ./GameNode-Desktop-VERSÃO-x86_64.rpm   # Fedora
+```
+
+Para remover um pacote, desligue *Iniciar ao fazer login* no app e depois use `sudo apt remove gamenode-desktop` ou
+`sudo dnf remove gamenode-desktop`.
 
 <details>
 <summary>Do que o AppImage precisa e como remover</summary>

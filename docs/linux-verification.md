@@ -305,3 +305,18 @@ Verified:
 Verified only in tests or in `gn.demo`: the buttons of the card, the link in the week card, and Portuguese.
 
 Not verified: a restart after the card was seen, the keyboard in a live window, and Windows.
+
+## The .deb and the .rpm — 2026-12-28
+
+Packages from `scripts/gnb stage --no-build --release --archive`, with the published Linux programs of 0.9.0 and the versions
+`0.10.0-nightly.20261229000000` and `0.10.0`. Containers of Ubuntu 24.04, Ubuntu 26.04, Debian 13 and Fedora 45, with Xvfb and no network while
+the app ran.
+
+Verified in each container:
+
+- The nightly package installs with its dependencies, and the stable package of the same version upgrades it.
+- No program of the app misses a library, and the files belong to root.
+- `/usr/bin/gamenode` opens the window and all plugins answer. GameNode Desktop is not in its own library (seen on Fedora).
+- The removal deletes `/opt/gamenode` and the command, and keeps the data of the user.
+
+Not verified: a real desktop session with its menu, tray and keyring, the sign-in to a store, Wayland, and the workflows, which run only on `main`.

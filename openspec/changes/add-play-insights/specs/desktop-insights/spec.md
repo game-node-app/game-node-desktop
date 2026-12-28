@@ -37,7 +37,11 @@ A play SHALL be all sessions of one entry with less than one minute between them
 - **THEN** the cards have the new time when the page opens again
 
 ### Requirement: Each card says where it comes from
-Each card SHALL say which time and which data it counts. A card with too little data SHALL say what it needs and SHALL NOT show a result. A card that leaves out games because a fact is missing SHALL give the number of games that it counts and the number that it leaves out.
+Each card SHALL have a button that opens which time and which data it counts, and SHALL show the same words as a tooltip. A card with too little data SHALL say what it needs and how much is there, and SHALL NOT show a result. A card that leaves out games because a fact is missing SHALL give the number of games that it counts and the number that it leaves out.
+
+#### Scenario: What a card counts
+- **WHEN** the user presses the info button of Finish forecast
+- **THEN** the card shows that it is an estimate, which play it uses, and how many games it counts and leaves out
 
 #### Scenario: New user
 - **WHEN** the user has two hours of play and opens Stories
@@ -45,7 +49,7 @@ Each card SHALL say which time and which data it counts. A card with too little 
 
 #### Scenario: Unknown lengths
 - **WHEN** 126 of 210 unplayed games have no known length
-- **THEN** Backlog clock says that it counts 84 games and leaves out 126
+- **THEN** Backlog clock shows 84 games and says that 126 more have no known length or play time
 
 ### Requirement: Gaming fingerprint
 Stories SHALL show the play of the last 12 months for each weekday and hour, by the clock of the place. Each hour SHALL get its own part of a session. The label SHALL name the weekdays or the weekend, and the morning, afternoon, evening or night, with the most play for each hour of that time. It SHALL add a mood when one mood has at least half of the play and is known for at least half of it. The card SHALL need ten hours on 14 days.
@@ -107,6 +111,10 @@ Stories SHALL give one relationship to each game with at least three plays and t
 #### Scenario: Steady
 - **WHEN** none of the other rules fits
 - **THEN** the relationship is Steady
+
+#### Scenario: One relationship
+- **WHEN** the user chooses Steady above the games
+- **THEN** only the steady games show, and the same choice again shows all games
 
 ### Requirement: Comebacks
 Stories SHALL show the five newest comebacks. A comeback SHALL be a pause of at least 180 days between two plays of a game, with at least one hour of play in the 30 days from the return.
@@ -232,7 +240,7 @@ The app SHALL count Insights without a network request and SHALL send nothing of
 - **THEN** the app holds no result of Insights
 
 ### Requirement: Read the cards without colour or a mouse
-Each chart SHALL give its values also as text for a screen reader, and colour SHALL NOT be the only sign of a value or a relationship. The parts, the cells of the fingerprint and the games SHALL be usable with only the keyboard, also those below the edge of the window. All words SHALL be in English and Brazilian Portuguese.
+Each chart SHALL give its values also as text for a screen reader, and colour SHALL NOT be the only sign of a value or a relationship. Each relationship SHALL have a colour, a symbol and a name. The parts, the cells of the fingerprint and the games SHALL be usable with only the keyboard, also those below the edge of the window. All words SHALL be in English and Brazilian Portuguese.
 
 #### Scenario: Cell with the keyboard
 - **WHEN** the user moves to Sunday at 22 with the arrow keys

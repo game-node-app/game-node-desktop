@@ -36,6 +36,12 @@ Each group has its own commits and its own note in `.changeset`, and all groups 
 - [x] 4.1 Open the page on native Linux and native Windows with a copy of real data, a guest and an account, offline. Verify: `docs/linux-verification.md` and `docs/windows-verification.md` say what was tried and what was not.
 - [x] 4.2 Update from the last release with real data, then restore the copy from before the update. Verify: sessions, counters and titles are complete after both.
 
+## 5. A page to look at
+
+- [x] 5.1 Add the chart hues to the theme and a colour to `choice_chip`, then draw the cards of the three parts again with covers and shapes. Verify: the screen tests of Insights, with the filter of the relationships, the info button and the arrow keys of the eras.
+- [x] 5.2 Move the explanations behind info buttons and shorten the texts in both languages. Verify: `scripts/gnb texts --check`.
+- [x] 5.3 Look at each part in the demo with much and little data, in both languages, narrow and wide, and in the program on native Linux. Verify: `docs/linux-verification.md`.
+
 ## Workflow follow-up
 
 - Archive the change after group 4.

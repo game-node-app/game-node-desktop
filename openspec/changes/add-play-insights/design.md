@@ -115,7 +115,7 @@ Play from a journey shows in the time zone of today. A correct answer needs an o
 
 `packages/views/insights.blood` draws `Snapshot.insights` with `gn.uikit.segments` for the parts. The contract has one type for each card, and each card is `Ready`, `TooLittle` with what is there and what is necessary, or absent while loading. A part is counted when it opens, and again after a session ends or is corrected, a game is hidden or achievements change. A checkpoint does not start a count.
 
-The fingerprint has 7 rows and 24 columns in one hue, with the value of the chosen cell as text. It is one stop for Tab, and the arrow keys move inside it. Eras are a list, newest first, with virtual rows. Before the first screen work, read `DESIGN.md`; it gets a paragraph about this page.
+The files `insights_stories.blood` and `insights_backlog.blood` beside it draw the cards of the parts. Each card gives its answer as a picture with few words, with the covers of the games and the `HUE_*` colours of the theme; what it counts opens from an info button. The fingerprint has 7 rows and 24 columns. The hour gives the hue, as the sky at that time, and the play gives the light; the value of the chosen cell is text. It is one stop for Tab, and the arrow keys move inside it. Eras are a shelf of covers, newest first, as wide as their months, and only the covers in view are drawn. Before the first screen work, read `DESIGN.md`; it gets a paragraph about this page.
 
 Leave out of statistics uses the present change that hides an entry, which works with a key alone.
 

@@ -5,7 +5,9 @@ Package {
     test_caps: [.Scheduler, .Net, .Clock, .Env, .Fs, .Process, .Random, .Stdio]
     deps: [
         Dep { name: "gn.account" }
+        Dep { name: "gn.cloud" }
         Dep { name: "gn.contract" }
+        Dep { name: "gn.drive" }
         Dep { name: "gn.emulation" }
         Dep { name: "gn.library" }
         Dep { name: "gn.net", allow_ffi: true }

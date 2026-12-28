@@ -224,3 +224,48 @@ test "the saves of an emulator come back only while it is closed" {
         } }
     }
 }
+
+fn kinds_of(id: str, windows: bool) -> Vec<str> {
+    let .Some(d) = gn.emulation.definition(id) else { return [] }
+    [place_kind(p) for p in gn.emulation.parts(d.system(windows).saves)]
+}
+
+fn linux_emulator(home: str, definition: str, program: str) -> EmulatorPlace { EmulatorPlace { places: Places { windows: false, home: home.clone(), names: Map.new() }, definition: definition.clone(), program: program.clone(), file: "$home/roms/a.sfc" } }
+
+test "each kind of saves has one folder, the same number on each system" {
+    for id in ["retroarch", "duckstation", "pcsx2", "ppsspp", "dolphin", "ryujinx", "eden", "citron"] {
+        let sets: Vec<Vec<str>> = []
+        for windows in [true, false] {
+            let all = kinds_of(id, windows)
+            let one: Vec<str> = []
+            for k in all { if !one.contains(k) { one.push(k.clone()) } }
+            // Each root has every kind, in the same order.
+            assert !one.is_empty() && all.len() % one.len() == 0u64
+            for n in 0..all.len() { assert all[n] == one[n % one.len()] }
+            sets.push(one)
+        }
+        assert sets[0] == sets[1]
+    }
+}
+
+test "the folder of the saves is the one that this emulator uses" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-emulator-folder")?
+        defer temp.close()?
+        let home = temp.path().clone()
+        // Nothing is there yet.
+        assert emulator_folders(linux_emulator(home, "pcsx2", "/usr/bin/pcsx2-qt"), "") == ["$home/.config/PCSX2/memcards"]
+        assert emulator_folders(linux_emulator(home, "pcsx2", "net.pcsx2.PCSX2"), "") == ["$home/.var/app/net.pcsx2.PCSX2/config/PCSX2/memcards"]
+        // The older folder of DuckStation, which has the saves.
+        std.sys.Fs.make_dir_all("$home/.config/duckstation/memcards")?
+        assert emulator_folders(linux_emulator(home, "duckstation", "/usr/bin/duckstation-qt"), "") == ["$home/.config/duckstation/memcards"]
+        // The folder of the settings, and the folder of the game.
+        assert emulator_folders(linux_emulator(home, "retroarch", "/usr/bin/retroarch"), "") == ["$home/.config/retroarch/saves"]
+        std.sys.Fs.make_dir_all("$home/.config/retroarch")?
+        std.sys.write_text("$home/.config/retroarch/retroarch.cfg", "savefile_directory = \"~/My [saves]\"\n")?
+        assert emulator_folders(linux_emulator(home, "retroarch", "/usr/bin/retroarch"), "") == ["$home/My [saves]"]
+        std.sys.write_text("$home/.config/retroarch/retroarch.cfg", "savefiles_in_content_dir = \"true\"\n")?
+        assert emulator_folders(linux_emulator(home, "retroarch", "/usr/bin/retroarch"), "") == ["$home/roms"]
+    }
+}

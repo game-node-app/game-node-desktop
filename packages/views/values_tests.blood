@@ -166,7 +166,7 @@ test "a failed copy is explained in Portuguese too" {
     assert a.toasts[0].title == "Não foi possível copiar para a área de transferência. Tente novamente."
 }
 
-const PROBLEMS: [gn.contract.LocalProblem; 22] = [.NotHere, .BadTarget, .Changed, .PickerFailed, .GameListMissing, .FolderUnreadable, .Overlap, .DiskFailed, .LinkInBackup, .StopUnknown, .GameRunning, .NeedsPlace, .HelperMissing, .HelperFailed, .ChooseProfile, .PreviewFailed, .VersionMissing, .RestorePreviewFailed, .RecoveryFailed, .RestorePartial, .Busy, .WholePrefix]
+const PROBLEMS: [gn.contract.LocalProblem; 25] = [.DamagedCopy, .HistoryUnreadable, .NoPrefix, .NotHere, .BadTarget, .Changed, .PickerFailed, .GameListMissing, .FolderUnreadable, .Overlap, .DiskFailed, .LinkInBackup, .StopUnknown, .GameRunning, .NeedsPlace, .HelperMissing, .HelperFailed, .ChooseProfile, .PreviewFailed, .VersionMissing, .RestorePreviewFailed, .RecoveryFailed, .RestorePartial, .Busy, .WholePrefix]
 
 test "the problems of local games and their saves have a text, without the detail for the log" {
     let a = app()
@@ -310,4 +310,80 @@ test "match origin texts distinguish store id, title and year, and user choice" 
     a.loc = .PtBr
     assert a.t("Detail::Matched by the id of the store") != a.t("Detail::Matched by title and year")
     assert !a.t("Detail::Matched by the id of the store").starts_with("Detail::")
+}
+
+const CLOUD_PROBLEMS: [gn.contract.CloudProblem; 16] = [.Offline, .SignedOut, .Full, .Busy, .Refused, .Damaged, .Missing, .NewerApp, .OtherSystem, .OnlyRegistry, .NoPrefix, .NoPlace, .BadName, .GameRunning, .SavesChanged, .Local]
+const CLOUD_SIGN_IN_ERRORS: [gn.contract.CloudSignInError; 5] = [.Refused, .TimedOut, .NoBrowser, .Unreachable, .NotSaved]
+const CLOUD_STATES: [gn.contract.CloudState; 9] = [.Off, .Unsent, .InSync, .Sending, .Waiting, .Newer, .Conflict, .Blocked, .Failed]
+
+test "the problems of the cloud and the sign-in have a text in both languages" {
+    let a = app()
+    a.show(gn.contract.Snapshot {})
+    for l in [gn.i18n.Locale.En, gn.i18n.Locale.PtBr] {
+        a.loc = l
+        for p in CLOUD_PROBLEMS {
+            let text = cloud_problem(a, .Some(p), gn.contract.LocalProblem.DamagedCopy.text(""))
+            assert !text.is_empty() && !text.starts_with("Cloud::")
+        }
+        for e in CLOUD_SIGN_IN_ERRORS {
+            let text = cloud_sign_in_error(a, e)
+            assert !text.is_empty() && !text.starts_with("Cloud::")
+        }
+        for m in [gn.contract.CloudMode.Sync, .BackupOnly, .Off] {
+            let text = cloud_mode_help(a, m)
+            assert !text.is_empty() && !text.starts_with("Cloud::")
+        }
+    }
+    a.loc = .En
+    assert cloud_problem(a, .Some(.Local), gn.contract.LocalProblem.DamagedCopy.text("")) == "This copy is damaged and was not used. Your saves are unchanged."
+    assert cloud_problem(a, .Some(.NoPrefix), "") == "Start the game once on this computer, then try again."
+    assert cloud_problem(a, .Some(.Local), gn.contract.LocalProblem.NoPrefix.text("")) == local_error(a, gn.contract.LocalProblem.NoPrefix.text(""))
+}
+
+test "the cloud states are told in words and have a mark" {
+    let a = app()
+    a.show(gn.contract.Snapshot {})
+    let g = gn.contract.CloudGame { owner: "steam:1", entry_key: "steam:1", title: "Aster Vale" }
+    for s in CLOUD_STATES {
+        g.state = s
+        let text = cloud_state_text(a, g)
+        if s is .Off { assert text.is_empty() } else { assert !text.is_empty() && !text.starts_with("Cloud::") }
+        let (name, color) = cloud_state_look(g)
+        assert name != .CloudOff || s is .Off || s is .Unsent
+        assert color != 0u32
+    }
+    g.state = .InSync
+    g.synced_at = .Some(a.snap.now - 300)
+    assert cloud_state_text(a, g).contains("In sync")
+    g.state = .Sending
+    g.percent = .Some(42u64)
+    assert cloud_state_text(a, g).contains("42%")
+    g.state = .Failed
+    g.problem = .Some(.Full)
+    assert cloud_state_text(a, g) == cloud_problem(a, .Some(.Full), "")
+}
+
+test "the cloud usage and versions are told in words" {
+    let a = app()
+    a.show(gn.contract.Snapshot {})
+    a.snap.now = 1_000_000
+    let c = gn.contract.CloudView { used: .Some(2_400_000_000u64), limit: .Some(15_000_000_000u64), own_bytes: 180_000_000u64 }
+    let with_limit = cloud_usage_text(a, c)
+    assert with_limit.contains("of") && with_limit.contains("saves:") && !with_limit.contains("{}") && !with_limit.starts_with("Cloud::")
+    let without = cloud_usage_text(a, gn.contract.CloudView { used: .Some(2_400_000_000u64), own_bytes: 180_000_000u64 })
+    assert !without.contains(" of ") && without.contains("saves:") && !without.contains("{}") && !without.starts_with("Cloud::")
+    a.loc = .PtBr
+    assert cloud_usage_text(a, c).contains(" de ") && cloud_usage_text(a, c).contains("saves:") && !cloud_usage_text(a, c).contains("{}")
+    a.loc = .En
+    let own = gn.contract.CloudVersion { id: "v", own: true, created_at: 1_000_000 - 3600, play_seconds: .Some(5400), bytes: 5_000_000u64 }
+    let other = gn.contract.CloudVersion { id: "v", computer: "Ana's laptop", created_at: 1_000_000 - 3600, play_seconds: .Some(5400), bytes: 5_000_000u64 }
+    assert cloud_computer(a, own) == "This computer"
+    assert cloud_computer(a, other) == "Ana's laptop"
+    assert cloud_computer(a, gn.contract.CloudVersion { id: "v" }) == "Another computer"
+    let line = cloud_version_line(a, other)
+    assert line.contains("Ana's laptop") && line.contains("·") && !line.starts_with("Cloud::")
+    assert cloud_play(a, .None).is_empty() && cloud_version_line(a, gn.contract.CloudVersion { id: "v" }) == "Another computer"
+    assert cloud_problem(a, .Some(.NoPlace), "C:/x/a.sav").ends_with(" C:/x/a.sav")
+    let when = cloud_when(a, 1_000_000 - 3600)
+    assert !when.is_empty() && !when.starts_with("Cloud::") && !when.starts_with("drmFree.")
 }

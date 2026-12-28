@@ -1111,6 +1111,104 @@ const BULK_CHANGES: str = """
     ALTER TABLE waiting_entry_changes ADD COLUMN bulk INTEGER NOT NULL DEFAULT 0 CHECK (bulk IN (0, 1));
     """
 
+const CLOUD: str = """
+    -- 1: a copy made while the game was open is not sent. SQLite needs a new table to change a CHECK.
+    CREATE TABLE new_backup_versions (
+        owner TEXT NOT NULL,
+        profile TEXT NOT NULL,
+        backup_id TEXT NOT NULL,
+        reason TEXT NOT NULL CHECK (reason IN ('AfterSession', 'Manual', 'Recovery', 'WhileOpen')),
+        play_seconds INTEGER,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (owner, profile, backup_id)
+    ) STRICT;
+    INSERT INTO new_backup_versions SELECT owner, profile, backup_id, reason, play_seconds, created_at FROM backup_versions;
+    DROP TABLE backup_versions;
+    ALTER TABLE new_backup_versions RENAME TO backup_versions;
+
+    -- The cloud connection of this computer. Its sign-in is not here.
+    CREATE TABLE cloud_account (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        provider TEXT NOT NULL CHECK (provider <> ''),
+        name TEXT NOT NULL CHECK (name <> ''),
+        connected_at INTEGER NOT NULL,
+        computer_id TEXT NOT NULL CHECK (computer_id <> ''),
+        computer TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        first_run_done INTEGER NOT NULL CHECK (first_run_done IN (0, 1))
+    ) STRICT;
+
+    -- The choice of the user for one owner. `owner` has no foreign key: it outlives a game that a store does not list today.
+    CREATE TABLE cloud_games (
+        owner TEXT PRIMARY KEY CHECK (owner <> ''),
+        game TEXT NOT NULL,
+        mode TEXT CHECK (mode IN ('Sync', 'BackupOnly', 'Off')),
+        base TEXT NOT NULL,
+        base_profile TEXT NOT NULL,
+        base_copy TEXT NOT NULL,
+        synced_at INTEGER,
+        linked INTEGER NOT NULL CHECK (linked IN (0, 1)),
+        apart INTEGER NOT NULL CHECK (apart IN (0, 1))
+    ) STRICT;
+    CREATE INDEX cloud_games_by_game ON cloud_games (game);
+
+    -- A version in the cloud, as the last look saw it. The content list is read again from the record file.
+    CREATE TABLE cloud_versions (
+        id TEXT PRIMARY KEY CHECK (id <> ''),
+        game TEXT NOT NULL CHECK (game <> ''),
+        position INTEGER NOT NULL,
+        record_file TEXT NOT NULL,
+        zip_file TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        content TEXT NOT NULL,
+        title TEXT NOT NULL,
+        computer TEXT NOT NULL,
+        computer_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        play_seconds INTEGER,
+        bytes INTEGER NOT NULL CHECK (bytes >= 0),
+        newer_form INTEGER NOT NULL CHECK (newer_form IN (0, 1))
+    ) STRICT;
+    CREATE INDEX cloud_versions_by_game ON cloud_versions (game, position);
+
+    CREATE TABLE cloud_version_parents (
+        version TEXT NOT NULL REFERENCES cloud_versions (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        parent TEXT NOT NULL,
+        PRIMARY KEY (version, position)
+    ) STRICT;
+
+    CREATE TABLE cloud_version_keys (
+        version TEXT NOT NULL REFERENCES cloud_versions (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        key TEXT NOT NULL,
+        PRIMARY KEY (version, position)
+    ) STRICT;
+
+    -- A local copy that waits for the cloud. No upload address is here: it lives only in memory.
+    CREATE TABLE cloud_uploads (
+        version TEXT PRIMARY KEY CHECK (version <> ''),
+        owner TEXT NOT NULL CHECK (owner <> ''),
+        profile TEXT NOT NULL,
+        destination TEXT NOT NULL,
+        copy TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        play_seconds INTEGER,
+        attempts INTEGER NOT NULL CHECK (attempts >= 0),
+        ready_at INTEGER NOT NULL,
+        problem TEXT CHECK (problem IN ('Offline', 'SignedOut', 'Full', 'Busy', 'Refused', 'Damaged', 'Missing', 'NewerApp', 'OtherSystem', 'OnlyRegistry', 'NoPrefix', 'NoPlace', 'BadName', 'GameRunning', 'Local')),
+        zip_file TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX cloud_uploads_by_ready ON cloud_uploads (ready_at, version);
+
+    CREATE TABLE cloud_upload_parents (
+        version TEXT NOT NULL REFERENCES cloud_uploads (version) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        parent TEXT NOT NULL,
+        PRIMARY KEY (version, position)
+    ) STRICT;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
@@ -1124,9 +1222,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 16, name: "changes of many games", up: BULK_CHANGES.clone() }
         sql.Migration { version: 17, name: "update channel", up: UPDATE_CHANNEL.clone() }
         sql.Migration { version: 18, name: "proton", up: PROTON.clone() }
+        sql.Migration { version: 19, name: "saves in the cloud", up: CLOUD.clone() }
     ]
 }
-const NEWEST: i64 = 18
+const NEWEST: i64 = 19
 
 /// Consolidated schema at version `NEWEST` for brand-new empty databases.
 /// Avoids replaying all 16 historical migrations (including table drop/rebuild cycles) on fresh databases
@@ -1736,7 +1835,7 @@ const FRESH_SCHEMA: str = """
         owner TEXT NOT NULL,
         profile TEXT NOT NULL,
         backup_id TEXT NOT NULL,
-        reason TEXT NOT NULL CHECK (reason IN ('AfterSession', 'Manual', 'Recovery')),
+        reason TEXT NOT NULL CHECK (reason IN ('AfterSession', 'Manual', 'Recovery', 'WhileOpen')),
         play_seconds INTEGER,
         created_at INTEGER NOT NULL,
         PRIMARY KEY (owner, profile, backup_id)
@@ -1950,6 +2049,84 @@ const FRESH_SCHEMA: str = """
     CREATE INDEX emulated_game_matches_by_game ON emulated_game_matches (game_id);
 
     CREATE TABLE closed_offers (id TEXT PRIMARY KEY) STRICT;
+
+    CREATE TABLE cloud_account (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        provider TEXT NOT NULL CHECK (provider <> ''),
+        name TEXT NOT NULL CHECK (name <> ''),
+        connected_at INTEGER NOT NULL,
+        computer_id TEXT NOT NULL CHECK (computer_id <> ''),
+        computer TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        first_run_done INTEGER NOT NULL CHECK (first_run_done IN (0, 1))
+    ) STRICT;
+
+    CREATE TABLE cloud_games (
+        owner TEXT PRIMARY KEY CHECK (owner <> ''),
+        game TEXT NOT NULL,
+        mode TEXT CHECK (mode IN ('Sync', 'BackupOnly', 'Off')),
+        base TEXT NOT NULL,
+        base_profile TEXT NOT NULL,
+        base_copy TEXT NOT NULL,
+        synced_at INTEGER,
+        linked INTEGER NOT NULL CHECK (linked IN (0, 1)),
+        apart INTEGER NOT NULL CHECK (apart IN (0, 1))
+    ) STRICT;
+    CREATE INDEX cloud_games_by_game ON cloud_games (game);
+
+    CREATE TABLE cloud_versions (
+        id TEXT PRIMARY KEY CHECK (id <> ''),
+        game TEXT NOT NULL CHECK (game <> ''),
+        position INTEGER NOT NULL,
+        record_file TEXT NOT NULL,
+        zip_file TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        content TEXT NOT NULL,
+        title TEXT NOT NULL,
+        computer TEXT NOT NULL,
+        computer_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        play_seconds INTEGER,
+        bytes INTEGER NOT NULL CHECK (bytes >= 0),
+        newer_form INTEGER NOT NULL CHECK (newer_form IN (0, 1))
+    ) STRICT;
+    CREATE INDEX cloud_versions_by_game ON cloud_versions (game, position);
+
+    CREATE TABLE cloud_version_parents (
+        version TEXT NOT NULL REFERENCES cloud_versions (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        parent TEXT NOT NULL,
+        PRIMARY KEY (version, position)
+    ) STRICT;
+
+    CREATE TABLE cloud_version_keys (
+        version TEXT NOT NULL REFERENCES cloud_versions (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        key TEXT NOT NULL,
+        PRIMARY KEY (version, position)
+    ) STRICT;
+
+    CREATE TABLE cloud_uploads (
+        version TEXT PRIMARY KEY CHECK (version <> ''),
+        owner TEXT NOT NULL CHECK (owner <> ''),
+        profile TEXT NOT NULL,
+        destination TEXT NOT NULL,
+        copy TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        play_seconds INTEGER,
+        attempts INTEGER NOT NULL CHECK (attempts >= 0),
+        ready_at INTEGER NOT NULL,
+        problem TEXT CHECK (problem IN ('Offline', 'SignedOut', 'Full', 'Busy', 'Refused', 'Damaged', 'Missing', 'NewerApp', 'OtherSystem', 'OnlyRegistry', 'NoPrefix', 'NoPlace', 'BadName', 'GameRunning', 'Local')),
+        zip_file TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX cloud_uploads_by_ready ON cloud_uploads (ready_at, version);
+
+    CREATE TABLE cloud_upload_parents (
+        version TEXT NOT NULL REFERENCES cloud_uploads (version) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        parent TEXT NOT NULL,
+        PRIMARY KEY (version, position)
+    ) STRICT;
     """
 
 /// Applies runtime memory tuning (2 MiB page cache cap instead of 16 MiB default).

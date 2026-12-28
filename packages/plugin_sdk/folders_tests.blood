@@ -37,3 +37,18 @@ test "a path of Windows gets its usual form" {
     assert usual_form("\\\\?\\UNC\\nas\\games\\Fir") == "\\\\nas\\games\\Fir"
     for same in ["E:\\Games", "\\\\nas\\games", "/games/fir", "", "\\\\?\\", "\\\\?\\E:", "\\\\?\\Volume{12345678-0000-0000-0000-000000000000}\\Games"] { assert usual_form(same) == same }
 }
+
+test "a prefix of Wine is a folder with drive_c, by its real path" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-folders")?
+        defer dir.close()?
+        let base = real_folder(dir.path())
+        for d in ["pfx/drive_c", "empty", "odd"] { std.sys.Fs.make_dir_all("$base/$d")? }
+        std.sys.Fs.write("$base/odd/drive_c", std.bytes.of_str("x"))?
+        std.sys.Fs.symlink("$base/pfx", "$base/link")?
+        assert wine_prefix("$base/pfx") == "$base/pfx" && wine_prefix("$base/link") == "$base/pfx"
+        for none in ["", "pfx", "$base/empty", "$base/odd", "$base/gone"] { assert wine_prefix(none).is_empty() }
+        assert from_home("~/a", "/home/ana") == "/home/ana/a" && from_home("/x/~/a", "/home/ana") == "/x/~/a"
+    }
+}

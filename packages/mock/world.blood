@@ -68,6 +68,7 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
         let detail = if w.s.library == "proton-start-missing" { "GE-Proton11-20" } else { "" }
         w.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: "manual:celeste", kind: .Play, preparing: w.s.library == "proton-preparing", failed, detail, log: w.s.library == "proton-start-failed" })
     }
+    cloud_fixture(mut w)
     publish(mut w)
     w
 }
@@ -379,6 +380,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .Plugin(i) => plugin(mut w, i)
         .LoadLog => { w.snap.log_state = .Ready; w.snap.log = ["2026-11-15T12:00:00Z INFO gamenode: started", "2026-11-15T12:00:01Z INFO gamenode: library loaded entries=13"] }
         .Copies(x) => copies(mut w, x)
+        .Cloud(x) => cloud_input(mut w, x)
         .LoadReport { titles } => {
             let game = if titles { "Aster Vale" } else { "<game>" }
             w.snap.report = gn.contract.ReportView {

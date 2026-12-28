@@ -15,6 +15,7 @@ fn put_save(mut c: Core, s: gn.store.Save) {
     let known = c.local.saves.find_index(|x| x.p.id == s.p.id)
     if known is .Some(n) { c.local.saves[n] = s.clone() } else { c.local.saves.push(s.clone()) }
     c.writes.push(.Write([.SaveProfile(s.clone())]))
+    cloud_check_invalid(mut c, s.p.installation.clone())
 }
 
 fn put_work(mut c: Core, w: gn.store.Work) {
@@ -51,7 +52,7 @@ fn store_place(c: Core, id: str) -> StorePlace {
 /// Looks up the saves of a game of a store or of an emulator.
 fn find_saves(mut c: Core, id: str, period: str, seconds: i64) {
     let .Some(g) = owner_game(c, id) else { return }
-    lane(mut c, .FindSaves { game: g, place: store_place(c, id), emulator: emulator_place(c, id), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), period: period.clone(), seconds, windows: c.setup.windows })
+    lane(mut c, .FindSaves { game: g, place: store_place(c, id), emulator: emulator_place(c, id), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), period: period.clone(), seconds, windows: c.setup.windows, wine: store_wine(c, id.clone()) })
 }
 
 /// The rule in use: the newest one of the game.
@@ -71,7 +72,15 @@ fn next_in_lane(mut c: Core) {
 fn exec_of(c: Core, g: gn.store.LocalGame, s: gn.store.Save, dest: str) -> Exec {
     let keep = s.p.retention ?? c.local.settings.retention
     let prefix = if !c.setup.windows && gn.contract.runs_with_proton(g.r.executable.clone(), c.setup.windows) { prefix_of(c.setup.paths.data_dir(), g.r.clone()) } else { "" }
-    Exec { tool: c.setup.save_tool.clone(), game: g.clone(), save: s.clone(), dest: dest.clone(), keep: if keep_valid(keep) { keep } else { KEEP_USUAL }, prefix }
+    let base = if keep_valid(keep) { keep } else { KEEP_USUAL }
+    let open = [m.backup.clone() for m in c.local.metas if m.installation == g.r.id && m.profile == s.p.id && m.reason is .WhileOpen]
+    Exec { tool: c.setup.save_tool.clone(), game: g.clone(), save: s.clone(), dest: dest.clone(), keep: base, open, prefix, wine: store_wine(c, g.r.id.clone()) }
+}
+
+/// The raw `wine_prefix` of a store record, only on Linux.
+fn store_wine(c: Core, id: str) -> str {
+    if c.setup.windows || !id.contains(":") || is_emulator_owner(id) { return "" }
+    match c.m.entries.get_view(id) { .Some(e) => e.fields.lookup("wine_prefix") ?? "", .None => "" }
 }
 
 fn saves_input(mut c: Core, i: gn.contract.LocalInput) {
@@ -110,6 +119,7 @@ fn saves_input(mut c: Core, i: gn.contract.LocalInput) {
             }
         }
         .BackUp(id) => back_up(mut c, id)
+        .NewHistory(owner) => new_history(mut c, owner)
         .LoadHistory(id) => {
             if gn.contract.is_emulated_key(id) { c.local.saves_shown = id.clone(); c.dirty = true }
             load_history(mut c, saves_owner(c, gn.contract.owner_key(id)))
@@ -137,7 +147,7 @@ fn usage_names(c: Core) -> Vec<(str, str)> {
 fn make_save(mut c: Core, id: str, wish: SaveWish) {
     if !start(mut c) { return }
     let .Some(g) = owner_game(c, id) else { finish(mut c, bad_target()); return }
-    lane(mut c, .MakeSave { game: g, wish: wish.clone(), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), windows: c.setup.windows })
+    lane(mut c, .MakeSave { game: g, wish: wish.clone(), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), windows: c.setup.windows, wine: store_wine(c, id.clone()) })
 }
 
 /// The places of the emulator again: the rule keeps its history and what the user chose for it.
@@ -220,9 +230,10 @@ fn drive_backups(mut c: Core) {
         let .Some(g) = owner_game(c, w.j.installation) else { continue }
         if owner_runs(c, g.r.id) { continue }
         for s in c.local.saves.clone() {
-            if s.p.id != w.j.profile || s.p.revision != w.revision { continue }
+            if s.p.id != w.j.profile { continue }
             if !w.period.is_empty() && (!c.local.settings.automatic || s.p.automatic == Option.Some(false)) { continue }
-            let next = gn.store.Work { j: gn.contract.BackupJob { state: .Running, ..w.j.clone() }, ..w.clone() }
+            // The rule can be another one than when the copy was asked for. The copy always uses the present one.
+            let next = gn.store.Work { j: gn.contract.BackupJob { state: .Running, ..w.j.clone() }, revision: s.p.revision, ..w.clone() }
             put_work(mut c, next)
             c.local.backing_up = true
             c.dirty = true
@@ -232,15 +243,26 @@ fn drive_backups(mut c: Core) {
     }
 }
 
+/// The rule was made before the game wrote its first save. The first copy with files tells where they are.
+fn learn_files(mut c: Core, profile: str, files: Vec<str>) {
+    if files.is_empty() { return }
+    for s in c.local.saves.clone() {
+        if s.p.id == profile && s.p.files.is_empty() { put_save(mut c, gn.store.Save { p: gn.contract.SaveProfile { files: files.clone(), support: .Supported, ..s.p.clone() }, ..s.clone() }) }
+    }
+}
+
 fn backed_up(mut c: Core, w: gn.store.Work, meta: Option<gn.store.Meta>) {
     c.local.backing_up = false
     let done = w.clone()
     if done.j.state is .Failed {
-        let wait: i64 = match done.j.attempts { 0 => 30, 1 => 120, 2 => 600, _ => 0 }
+        let wait = retry_wait(done.j.attempts, done.j.error.clone())
         if wait > 0 { done.j.state = .Queued; done.j.ready_at = c.now + wait; done.j.attempts += 1u64 }
     }
-    put_work(mut c, done)
+    put_work(mut c, done.clone())
     if meta is .Some(m) { put_meta(mut c, m) }
+    if done.j.error is .Some(e) && gn.contract.LocalProblem.of(e) == .Some(.HistoryUnreadable) { mark_unreadable(mut c, done.j.installation.clone()) }
+    else if done.j.state is .Successful | .Unchanged { clear_unreadable(mut c, done.j.installation.clone()) }
+    cloud_local_copy_done(mut c, done.j.installation.clone(), done.j.profile.clone(), done.j.state.clone(), meta.clone(), done.j.error.clone())
     // Old copies stay on the disk; only the record of their jobs goes.
     while c.local.works.len() > KEPT_JOBS {
         let first = c.local.works[0].clone()
@@ -252,10 +274,66 @@ fn backed_up(mut c: Core, w: gn.store.Work, meta: Option<gn.store.Meta>) {
     drive_backups(mut c)
 }
 
+fn game_open_error(error: Option<str>) -> bool {
+    let .Some(e) = error else { return false }
+    match gn.contract.LocalProblem.of(e) {
+        .Some(p) => match p { .GameRunning | .PrefixBusy | .StopUnknown | .EmulatorRunning => true, _ => false }
+        .None => false
+    }
+}
+
+/// The seconds before a failed copy is tried again. A game that is still open keeps its waits.
+fn retry_wait(attempts: u64, error: Option<str>) -> i64 {
+    match attempts { 0 => 30, 1 => 120, 2 => 600, _ => if game_open_error(error) { 600 } else { 0 } }
+}
+
+fn mark_unreadable(mut c: Core, id: str) { if !c.local.unreadable.contains(id.clone()) { c.local.unreadable.push(id.clone()) } }
+fn clear_unreadable(mut c: Core, id: str) { c.local.unreadable.retain(|x| x != id) }
+
+/// A new save profile for an owner whose record cannot be read: the old folder stays, and the next copies go beside it.
+fn new_history(mut c: Core, owner: str) {
+    let id = saves_owner(c, gn.contract.owner_key(owner))
+    let .Some(old) = save_of(c, id.clone()) else { local_failed(mut c, bad_target()); return }
+    // A record that can be read keeps its history.
+    if !c.local.unreadable.contains(id) { return }
+    let next = new_profile_id(mut c)
+    let p = old.p.clone()
+    p.id = next.clone()
+    p.revision = 1
+    put_save(mut c, gn.store.Save { p, hash: old.hash.clone(), definition: old.definition.clone() })
+    clear_unreadable(mut c, id.clone())
+    for w in c.local.works.clone() {
+        if w.j.installation == id && w.j.profile != next && w.j.state is .Queued { put_work(mut c, gn.store.Work { j: gn.contract.BackupJob { state: .Cancelled, ..w.j.clone() }, ..w.clone() }) }
+    }
+    c.dirty = true
+}
+
+fn new_profile_id(mut c: Core) -> str {
+    loop {
+        c.local.serial += 1u64
+        let id = "h${c.now}-${c.local.serial}"
+        if !c.local.saves.any(|s| s.p.id == id) { return id }
+    }
+}
+
+/// The folder that holds the copies of an owner: its title folder inside the folder of its rule.
+fn copies_folder(c: Core, id: str) -> str {
+    let dest = c.local.settings.destination.clone()
+    for w in c.local.works { if w.j.installation == id && !w.j.destination.is_empty() { dest = w.j.destination.clone() } }
+    let .Some(s) = save_of(c, id.clone()) else { return dest }
+    let active = try { copies_at(dest.clone(), id.clone(), s.p.id.clone())? } catch { _ => return dest }
+    gn.os.join(active, title_folder(s.p.title))
+}
+
 /// Opens the folder with the copies of `owner`: the folder of its last copy, else the configured destination.
 fn open_backups(mut c: Core, owner: str) {
     let id = saves_owner(c, gn.contract.owner_key(owner))
-    if owner_game(c, id) is .None { return }
+    if owner_game(c, id.clone()) is .None { return }
+    if c.local.unreadable.contains(id.clone()) {
+        let folder = copies_folder(c, id.clone())
+        if !folder.trim().is_empty() { c.jobs.push(.Open(folder)) }
+        return
+    }
     let folder = ""
     let newest: i64 = -1
     for v in c.snap.local.versions {
@@ -374,15 +452,21 @@ fn saves_event(mut c: Core, e: LocalEvent) {
             c.snap.local.settings_error = if error.is_empty() { .None } else { .Some(error.clone()) }
             finish(mut c, error)
         }
-        .BackupDone { work, meta } => backed_up(mut c, work, meta)
-        .History { id, versions, error } => { if error.is_empty() { history_read(mut c, id, versions) } else { local_failed(mut c, error) } }
+        .BackupDone { work, meta, files } => { learn_files(mut c, work.j.profile, files); backed_up(mut c, work, meta) }
+        .History { id, versions, broken, error } => {
+            if !error.is_empty() { local_failed(mut c, error); return }
+            // Only the record of the rule in use stops new copies. The copies that can be read stay in the list.
+            if save_of(c, id) is .Some(s) && broken.contains(s.p.id) { mark_unreadable(mut c, id) } else { clear_unreadable(mut c, id) }
+            history_read(mut c, id, versions)
+        }
         .Plan { id, version, targets, error } => {
-            local_failed(mut c, error)
+            local_failed(mut c, error.clone())
+            if gn.contract.LocalProblem.of(error.clone()) == .Some(.HistoryUnreadable) && save_of(c, id) is .Some(s) && s.p.id == version.profile { mark_unreadable(mut c, id.clone()) }
             if !error.is_empty() || owner_game(c, id) is .None { return }
             c.local.restore = .Some(version.clone())
             c.snap.local.restore = .Some(gn.contract.RestorePlan { installation: id.clone(), profile: version.profile.clone(), backup: version.id.clone(), targets: targets.clone() })
         }
-        .Restored { id, meta, error } => { if meta is .Some(m) { put_meta(mut c, m) }; finish(mut c, error); load_history(mut c, id) }
+        .Restored { id, meta, error } => { cloud_check_invalid(mut c, id); if meta is .Some(m) { put_meta(mut c, m) }; finish(mut c, error); load_history(mut c, id) }
         .Usage(u) => {
             let next = u.clone()
             for g in mut next.games { g.cover_file = cover_of(c, g.entry_key) }
@@ -396,5 +480,6 @@ fn saves_publish(mut c: Core) {
     c.snap.local.profiles = [s.p.clone() for s in c.local.saves]
     c.snap.local.jobs = [w.j.clone() for w in c.local.works]
     c.snap.local.settings = c.local.settings.clone()
+    c.snap.local.unreadable = c.local.unreadable.clone()
     c.snap.local.emulated_saves = emulated_saves(mut c)
 }

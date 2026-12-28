@@ -1,0 +1,2464 @@
+/// Saves in the cloud: the states and the decisions. It does no I/O; `cloudwork.blood` has the jobs.
+namespace gn.engine
+
+const CLOUD_LOOK_EVERY: i64 = 900
+const CLOUD_LOOK_MIN: i64 = 60
+const CLOUD_RETRY: [i64; 4] = [30i64, 120i64, 600i64, 3600i64]
+const CLOUD_PASS_SOON: i64 = 2
+const CLOUD_PASS_IDLE: i64 = 60
+const CLOUD_LOOK_AGAIN: [i64; 3] = [60i64, 120i64, 600i64]
+const CLOUD_LARGE_LIMIT: u64 = 104_857_600
+
+struct CloudOutcome {
+    state: gn.contract.CloudState = .Unsent
+    problem: Option<gn.contract.CloudProblem> = .None
+    detail: str = ""
+    heads: Vec<str> = []
+    here_id: str = ""
+    here_present: bool = false
+    here_at: i64 = 0
+    here_seconds: Option<i64> = .None
+    here_bytes: u64 = 0
+}
+
+struct FirstSearch { owner: str, entry_key: str, title: str }
+struct CloudDeleteError { problem: gn.contract.CloudProblem, detail: str }
+
+/// Lookups for one pass over all games. Without it, each game would go through all games and versions again.
+pub struct CloudIndex {
+    ready: bool = false
+    /// The owners with saves, by their title in the save list.
+    titles: Map<str, Vec<str>> = Map.new()
+    histories: Vec<gn.cloud.History> = []
+    /// Places in `docs.versions`, by game and by id.
+    games: Map<str, Vec<u64>> = Map.new()
+    ids: Map<str, u64> = Map.new()
+}
+
+pub struct Cloud {
+    pub index: CloudIndex = CloudIndex {}
+    /// When the next pass over all games is due without an event.
+    pub next_pass: i64 = 0
+    pub docs: gn.store.CloudDocs = gn.store.CloudDocs {}
+    pub gen: u64 = 0
+    pub serial: u64 = 0
+    pub look_serial: u64 = 0
+    pub sign_in_serial: u64 = 0
+    pub serial_id: u64 = 0
+    pub previous_name: str = ""
+    pub about_busy: bool = false
+    pub about_retry: i64 = 0
+    pub link: gn.contract.CloudLink = .NotConnected
+    pub can_reopen: bool = false
+    pub sign_in_error: Option<gn.contract.CloudSignInError> = .None
+    pub sign_in_errors: u64 = 0
+    pub used: Option<u64> = .None
+    pub limit: Option<u64> = .None
+    pub problem: Option<gn.contract.CloudProblem> = .None
+    pub looked_at: Option<i64> = .None
+    pub look_done: bool = false
+    /// A look of this connection had an answer. Before that this computer sends nothing.
+    pub look_good: bool = false
+    pub looking: bool = false
+    pub next_look: i64 = 0
+    /// Looks without an answer, one after the other. They come sooner than the usual ones.
+    pub look_fails: u64 = 0
+    pub last_look: i64 = 0
+    pub look_wanted: bool = false
+    pub look_force: bool = false
+    pub stop: u64 = 0
+    pub reopen: u64 = 0
+    pub outcomes: Map<str, CloudOutcome> = Map.new()
+    pub checks: Map<str, CloudInspectResult> = Map.new()
+    pub inspect_queued: Set<str> = Set.new()
+    /// The saves or their copies changed after the worker got the question: its answer is old, and it looks again.
+    pub inspect_again: Set<str> = Set.new()
+    /// The same for the plan of a restore.
+    pub plan_again: Set<u64> = Set.new()
+    pub zip_queued: Set<str> = Set.new()
+    pub zip_infos: Map<str, CloudZipDone> = Map.new()
+    pub uploading: str = ""
+    pub uploading_owner: str = ""
+    pub uploading_gen: u64 = 0
+    pub percent: Option<u64> = .None
+    pub upload_asks: Map<str, CloudUploadAsk> = Map.new()
+    pub upload_local: Map<str, str> = Map.new()
+    pub upload_base_copy: Map<str, str> = Map.new()
+    pub ancestors: Map<str, Vec<str>> = Map.new()
+    pub anc_known: Set<str> = Set.new()
+    pub need_read: Set<str> = Set.new()
+    pub record_files: Map<str, CloudListFile> = Map.new()
+    pub read_queue: Vec<CloudReadAsk> = []
+    pub read_busy: bool = false
+    pub read_serial: u64 = 0
+    pub read_batch: Vec<CloudReadAsk> = []
+    pub damaged: Set<str> = Set.new()
+    pub records: Map<str, gn.cloud.Record> = Map.new()
+    pub versions_of: str = ""
+    pub details: Map<str, str> = Map.new()
+    pub orphans_done: bool = false
+    pub orphans_wanted: bool = false
+    /// Owners whose history is being deleted from the cloud.
+    pub deleting: Set<str> = Set.new()
+    pub delete_error: Map<str, CloudDeleteError> = Map.new()
+    /// Owners whose saves of this computer win their conflict, with the versions that the user saw.
+    pub keep_here: Map<str, Vec<str>> = Map.new()
+    pub forced_copy: Set<str> = Set.new()
+    pub copy_queued: Set<str> = Set.new()
+    pub copy_retry_at: Map<str, i64> = Map.new()
+    pub first_run: Option<gn.contract.CloudFirstRun> = .None
+    pub first_pending: Vec<str> = []
+    pub first_search: Vec<FirstSearch> = []
+    pub first_active: str = ""
+    pub first_searching: bool = false
+    pub first_phase: u64 = 0
+    /// Games that a history of the cloud may belong to, and whose saves this computer does not know yet.
+    pub seek: Vec<FirstSearch> = []
+    pub seeking: str = ""
+    /// Looked for in this run without a result.
+    pub sought: Set<str> = Set.new()
+    /// Versions and games at the last look for such games.
+    pub seek_seen: str = ""
+    pub first_counted: Set<str> = Set.new()
+    pub first_sent_counted: Set<str> = Set.new()
+    pub first_done_set: Set<str> = Set.new()
+    /// Restores that the user asked for, in their order.
+    pub items: Vec<CloudItem> = []
+    pub item_serial: u64 = 0
+    pub run_done: u64 = 0
+    pub run_total: u64 = 0
+    pub results: Vec<gn.contract.CloudResult> = []
+    /// The start of a game that waits.
+    pub wait: Option<CloudWait> = .None
+    /// The game whose start does not ask again.
+    pub pass: str = ""
+    /// When GameNode started each game.
+    pub launched: Map<str, i64> = Map.new()
+    /// Versions that a notification named.
+    pub told: Set<str> = Set.new()
+}
+
+fn cld_available(c: Core) -> bool { gn.drive.Client.present(c.setup.cloud) }
+
+fn cld_new_id(mut c: Core, seed: str) -> str {
+    loop {
+        c.cloud.serial_id += 1u64
+        let cid = match c.cloud.docs.account { .Some(a) => a.computer_id.clone(), .None => "".clone() }
+        let text = "${cid}|${seed}|${c.now}|${c.cloud.serial_id}"
+        let h = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text)))
+        let id = h[0u64..16u64].clone()
+        let used = c.cloud.docs.versions.any(|v| v.id == id) || c.cloud.docs.uploads.any(|u| u.version == id) || c.cloud.need_read.contains(id.clone())
+        if !used { return id }
+    }
+}
+
+fn cld_row(c: Core, owner: str) -> Option<gn.store.CloudGame> {
+    for g in c.cloud.docs.games { if g.owner == owner { return .Some(g.clone()) } }
+    .None
+}
+
+fn cld_put_row(mut c: Core, row: gn.store.CloudGame) -> bool {
+    let found = c.cloud.docs.games.find_index(|g| g.owner == row.owner)
+    match found {
+        .Some(n) => {
+            if c.cloud.docs.games[n] == row { return false }
+            c.cloud.docs.games[n] = row.clone()
+        }
+        .None => { c.cloud.docs.games.push(row.clone()) }
+    }
+    true
+}
+
+fn cld_save_row(mut c: Core, row: gn.store.CloudGame) {
+    if cld_put_row(mut c, row.clone()) { c.writes.push(.Write([.CloudGame(row.clone())])) }
+}
+
+fn cld_entry_key(owner: str) -> str { if owner.contains(":") { owner.clone() } else { gn.contract.manual_key(owner) } }
+
+fn cld_title(c: Core, owner: str) -> str {
+    let ek = cld_entry_key(owner)
+    if c.m.entries.get_view(ek) is .Some(e) { let n = e.name ?? ""; if !n.trim().is_empty() { return n.clone() } }
+    if owner_game(c, owner) is .Some(g) { return g.r.title.clone() }
+    if save_of(c, owner) is .Some(s) { return s.p.title.clone() }
+    owner.clone()
+}
+
+fn cld_cover(c: Core, owner: str) -> Option<str> {
+    let ek = cld_entry_key(owner)
+    if cover_of(c, ek.clone()) is .Some(f) { return .Some(f.clone()) }
+    if owner_game(c, owner) is .Some(g) { return g.r.custom_cover.clone() }
+    .None
+}
+
+fn cld_indent(line: str) -> u64 {
+    let n = 0u64
+    while n < line.len() && (line.byte(n) == ' ' || line.byte(n) == '\t') { n += 1u64 }
+    n
+}
+
+fn cld_marks_of(definition: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let in_cloud = false
+    for line in definition.split("\n") {
+        let t = line.trim().clone()
+        if t.is_empty() { continue }
+        let indent = cld_indent(line)
+        if indent == 0u64 {
+            in_cloud = t == "cloud:"
+            continue
+        }
+        if in_cloud && indent == 2u64 {
+            let colon = t.find(":") ?? continue
+            let name = t[0u64..colon].trim().clone()
+            let val = t[colon + 1u64..t.len()].trim().clone()
+            if val == "true" && !name.is_empty() { out.push(name) }
+        }
+    }
+    out
+}
+
+fn cld_list_of(c: Core, owner: str) -> str {
+    if !owner.contains(":") { return "".clone() }
+    let provider = gn.contract.provider_of(owner)
+    for s in c.stores { if s.info.id == provider { return s.info.save_list.clone() } }
+    "".clone()
+}
+
+fn cld_mode_of(c: Core, owner: str, row: Option<gn.store.CloudGame>) -> gn.contract.CloudMode {
+    if row is .Some(r) { if r.mode is .Some(m) { return m.clone() } }
+    let marks = match save_of(c, owner) { .Some(s) => cld_marks_of(s.definition.clone()), .None => [] }
+    gn.cloud.usual_mode(marks, cld_list_of(c, owner))
+}
+
+fn cld_all_owners(c: Core) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for s in c.local.saves { if seen.insert(s.p.installation.clone()) { out.push(s.p.installation.clone()) } }
+    for g in c.cloud.docs.games { if seen.insert(g.owner.clone()) { out.push(g.owner.clone()) } }
+    for u in c.cloud.docs.uploads { if seen.insert(u.owner.clone()) { out.push(u.owner.clone()) } }
+    for owner in c.cloud.outcomes.keys() { if seen.insert(owner.clone()) { out.push(owner.clone()) } }
+    for owner in c.cloud.first_pending { if seen.insert(owner.clone()) { out.push(owner.clone()) } }
+    if !c.cloud.first_active.is_empty() && seen.insert(c.cloud.first_active.clone()) { out.push(c.cloud.first_active.clone()) }
+    for x in c.cloud.first_search { if seen.insert(x.owner.clone()) { out.push(x.owner.clone()) } }
+    out.sort_by(|a, b| std.text.cmp(a.clone(), b.clone()))
+    out
+}
+
+fn cld_list_title(c: Core, owner: str) -> str {
+    if save_of(c, owner) is .Some(s) { return s.p.title.trim().clone() }
+    if is_emulator_owner(owner) { return cld_title(c, owner).trim().clone() }
+    "".clone()
+}
+
+fn cld_alone(c: Core, owner: str, title: str) -> bool {
+    if title.is_empty() { return false }
+    if c.cloud.index.ready {
+        let .Some(list) = c.cloud.index.titles.get_view(title) else { return true }
+        return !list.any(|o| o != owner)
+    }
+    let owners = cld_all_owners(c)
+    let n: u64 = 0u64
+    for o in owners {
+        if o == owner { continue }
+        if save_of(c, o) is .None && !is_emulator_owner(o) { continue }
+        if cld_list_title(c, o) == title { n += 1u64 }
+    }
+    n == 0u64
+}
+
+fn cld_facts(c: Core, owner: str) -> gn.cloud.GameFacts {
+    let title = cld_title(c, owner)
+    let list_title = cld_list_title(c, owner)
+    let f = gn.cloud.GameFacts { title: title.clone(), list_title: list_title.clone(), alone: cld_alone(c, owner, list_title) }
+    if is_emulator_owner(owner) {
+        if owner.starts_with("emulator:") {
+            if owner_emulator(c, owner) is .Some(pair) {
+                let e = pair.0
+                f.emulator = if e.definition.is_empty() { e.id.clone() } else { e.definition.clone() }
+                f.emulator_shared = true
+                if pair.1 is .Some(g) { f.title = shown_title(g); f.rom_system = g.console.clone(); f.rom_hash = g.hash ?? "".clone() }
+            }
+        } else {
+            let id = gn.contract.store_id_of(owner)
+            if emulated_game(c, id) is .Some(g) {
+                f.rom_system = g.console.clone()
+                f.rom_hash = g.hash ?? "".clone()
+                if owner_emulator(c, owner) is .Some(pair) { f.emulator = if pair.0.definition.is_empty() { pair.0.id.clone() } else { pair.0.definition.clone() }; f.emulator_shared = false }
+            }
+        }
+        return f
+    }
+    if owner.contains(":") {
+        let ek = cld_entry_key(owner)
+        if c.m.entries.get_view(ek) is .Some(e) {
+            f.provider = e.provider.clone()
+            f.store_id = e.store_id.clone()
+            f.fields = e.fields.clone()
+            for s in c.stores {
+                if s.info.id == e.provider {
+                    if s.info.category is .Some(n) { f.category = "${n}" }
+                    f.category_field = match s.info.category_field { .Some(x) => x.clone(), .None => "".clone() }
+                    f.uid_field = match s.info.uid_field { .Some(x) => x.clone(), .None => "".clone() }
+                }
+            }
+        }
+    }
+    f
+}
+
+fn cld_keys(c: Core, owner: str) -> gn.cloud.GameKeys { gn.cloud.keys_for(cld_facts(c, owner)) }
+
+fn cld_histories(c: Core) -> Vec<gn.cloud.History> {
+    let by_game: Map<str, Vec<str>> = Map.new()
+    for v in c.cloud.docs.versions {
+        let marks = by_game.lookup(v.game.clone()) ?? []
+        for k in v.keys.clone() { if !marks.contains(k.clone()) { marks.push(k.clone()) } }
+        by_game.insert(v.game.clone(), marks)
+    }
+    let out: Vec<gn.cloud.History> = []
+    for (game, marks) in by_game.entries() { out.push(gn.cloud.History { game: game.clone(), marks: marks.clone() }) }
+    out.sort_by(|a, b| std.text.cmp(a.game.clone(), b.game.clone()))
+    out
+}
+
+fn cld_match(c: Core, owner: str, row: gn.store.CloudGame) -> gn.cloud.Match {
+    let link = gn.cloud.Link { game: row.game.clone(), linked: row.linked, apart: row.apart }
+    if c.cloud.index.ready { return gn.cloud.game_for(cld_keys(c, owner), link, c.cloud.index.histories) }
+    gn.cloud.game_for(cld_keys(c, owner), link, cld_histories(c))
+}
+
+fn cld_known_one(c: Core, v: gn.store.CloudVersion) -> gn.cloud.Known {
+    gn.cloud.Known { id: v.id.clone(), parents: v.parents.clone(), ancestors: c.cloud.ancestors.lookup(v.id.clone()) ?? [], content: v.content.clone(), time: v.created_at }
+}
+
+fn cld_known(c: Core, game: str) -> Vec<gn.cloud.Known> {
+    let out: Vec<gn.cloud.Known> = []
+    if c.cloud.index.ready {
+        if c.cloud.index.games.get_view(game) is .Some(list) { for n in list { out.push(cld_known_one(c, c.cloud.docs.versions[n])) } }
+        return out
+    }
+    for v in c.cloud.docs.versions { if v.game == game { out.push(cld_known_one(c, v)) } }
+    out
+}
+
+/// Makes the lookups for one pass. Nothing may change the versions or the saves until `cld_index_end`.
+fn cld_index(mut c: Core) {
+    let x = CloudIndex { ready: true, histories: cld_histories(c) }
+    for o in cld_all_owners(c) {
+        if save_of(c, o) is .None && !is_emulator_owner(o) { continue }
+        let title = cld_list_title(c, o)
+        let list = x.titles.remove(title) ?? []
+        list.push(o.clone())
+        x.titles.insert(title, list)
+    }
+    for n in 0..c.cloud.docs.versions.len() {
+        let game = c.cloud.docs.versions[n].game.clone()
+        let list = x.games.remove(game) ?? []
+        list.push(n)
+        x.games.insert(game, list)
+        x.ids.insert(c.cloud.docs.versions[n].id.clone(), n)
+    }
+    c.cloud.index = x
+}
+
+fn cld_index_end(mut c: Core) { c.cloud.index = CloudIndex {} }
+
+fn cld_version(c: Core, id: str) -> Option<gn.store.CloudVersion> {
+    if c.cloud.index.ready { return match c.cloud.index.ids.lookup(id.clone()) { .Some(n) => .Some(c.cloud.docs.versions[n].clone()), .None => .None } }
+    for v in c.cloud.docs.versions { if v.id == id { return .Some(v.clone()) } }
+    .None
+}
+
+fn cld_heads_of(c: Core, game: str) -> Vec<str> {
+    if game.is_empty() { return [] }
+    gn.cloud.heads(cld_known(c, game))
+}
+
+fn cld_has_newer_head(c: Core, heads: Vec<str>) -> bool {
+    for id in heads {
+        if cld_version(c, id) is .Some(v) { if v.newer_form { return true } }
+    }
+    false
+}
+
+fn cld_has_damaged(c: Core, heads: Vec<str>, base: str) -> bool {
+    if !base.is_empty() && c.cloud.damaged.contains(base.clone()) { return true }
+    for id in heads { if c.cloud.damaged.contains(id.clone()) { return true } }
+    false
+}
+
+fn cld_outcome(c: Core, owner: str) -> CloudOutcome {
+    if c.cloud.outcomes.lookup(owner.clone()) is .Some(o) { return o.clone() }
+    CloudOutcome {}
+}
+
+fn cld_set(mut c: Core, owner: str, o: CloudOutcome) { let copy = o.clone(); c.cloud.outcomes.insert(owner.clone(), copy) }
+
+fn cld_set_state(mut c: Core, owner: str, state: gn.contract.CloudState, problem: Option<gn.contract.CloudProblem>, detail: str) {
+    let o = CloudOutcome { state, problem, detail: detail.clone() }
+    let copy = o.clone()
+    c.cloud.outcomes.insert(owner.clone(), copy)
+}
+
+/// The game belongs to another history now, so its copies for the old one go to nobody. An upload that runs has no row
+/// after this, and its end changes no base.
+fn cld_leave_history(mut c: Core, owner: str) {
+    c.cloud.keep_here.remove(owner)
+    if c.cloud.uploading_owner == owner && !c.cloud.uploading.is_empty() {
+        c.cloud.stop += 1u64
+        let gone = c.cloud.uploading.clone()
+        c.cloud.docs.uploads.retain(|u| u.version != gone)
+        c.writes.push(.Write([.DropCloudUpload(gone.clone())]))
+    }
+    cld_drop_waiting(mut c, owner)
+}
+
+fn cld_drop_waiting(mut c: Core, owner: str) {
+    let keep: Vec<gn.store.CloudUpload> = []
+    for u in c.cloud.docs.uploads.clone() {
+        if u.owner == owner && u.version != c.cloud.uploading {
+            c.writes.push(.Write([.DropCloudUpload(u.version.clone())]))
+            let _ = c.cloud.upload_asks.remove(u.version.clone())
+            let _ = c.cloud.upload_local.remove(u.version.clone())
+            let _ = c.cloud.upload_base_copy.remove(u.version.clone())
+        } else { keep.push(u.clone()) }
+    }
+    c.cloud.docs.uploads = keep
+}
+
+fn cld_system(c: Core, owner: str) -> gn.cloud.System {
+    if c.setup.windows { return .Windows }
+    let wine = store_wine(c, owner.clone())
+    let proton = match owner_game(c, owner) { .Some(g) => gn.contract.runs_with_proton(g.r.executable.clone(), c.setup.windows), .None => false }
+    if !wine.is_empty() || proton { .Prefix } else { .Linux }
+}
+
+fn cld_place_base(c: Core, owner: str, save: gn.store.Save) -> CloudPlaceBase {
+    let system = cld_system(c, owner.clone())
+    let prefix = if system is .Prefix {
+        if c.setup.windows { "".clone() } else {
+            let wine = store_wine(c, owner.clone())
+            if !wine.is_empty() { wine } else {
+                match owner_game(c, owner.clone()) { .Some(g) => prefix_of(c.setup.paths.data_dir(), g.r.clone()), .None => "".clone() }
+            }
+        }
+    } else { "".clone() }
+    let game = match owner_game(c, owner.clone()) { .Some(g) => g.r.root.clone(), .None => "".clone() }
+    let emu: Option<EmulatorPlace> = if is_emulator_owner(owner) { emulator_place(c, owner) } else { Option<EmulatorPlace>.None }
+    CloudPlaceBase { system, home: c.setup.home.clone(), game, prefix, chosen: "".clone(), saves: [], emulator: emu }
+}
+
+fn cld_reads_needed(c: Core, game: str) -> Vec<CloudReadAsk> {
+    let asks: Vec<CloudReadAsk> = []
+    if game.is_empty() { return asks }
+    for v in c.cloud.docs.versions {
+        if v.game != game { continue }
+        let need = c.cloud.need_read.contains(v.id.clone()) || (!v.parents.is_empty() && !c.cloud.anc_known.contains(v.id.clone()))
+        if !need { continue }
+        if c.cloud.record_files.lookup(v.id.clone()) is .Some(f) { asks.push(CloudReadAsk { version: v.id.clone(), id: f.id.clone(), size: f.size }) }
+    }
+    asks
+}
+
+fn cld_add_reads(mut c: Core, asks: Vec<CloudReadAsk>) {
+    for a in asks {
+        if c.cloud.read_batch.any(|x| x.version == a.version) || c.cloud.read_queue.any(|x| x.version == a.version) { continue }
+        if !c.cloud.need_read.contains(a.version.clone()) { c.cloud.need_read.insert(a.version.clone()) }
+        c.cloud.read_queue.push(a.clone())
+    }
+    cld_send_reads(mut c)
+}
+
+fn cld_send_reads(mut c: Core) {
+    if c.cloud.read_busy || c.cloud.read_queue.is_empty() { return }
+    if !cld_available(c) || c.cloud.link != gn.contract.CloudLink.Connected { return }
+    if c.cloud.problem is .Some(.Offline) | .Some(.Busy) | .Some(.SignedOut) { return }
+    let batch = std.mem.take(mut c.cloud.read_queue)
+    c.cloud.read_batch = batch.clone()
+    c.cloud.read_busy = true
+    c.cloud.read_serial += 1u64
+    let serial = c.cloud.read_serial
+    c.jobs.push(.Cloud(.ReadRecords { gen: c.cloud.gen, serial, asks: batch }))
+}
+
+fn cld_connection_ok(mut c: Core) {
+    if c.cloud.problem is .Some(.Offline) | .Some(.Busy) {
+        c.cloud.problem = .None
+        for i in 0..c.cloud.docs.uploads.len() {
+            if c.cloud.docs.uploads[i].ready_at > c.now {
+                c.cloud.docs.uploads[i].ready_at = c.now
+                c.writes.push(.Write([.CloudUpload(c.cloud.docs.uploads[i].clone())]))
+            }
+        }
+    }
+}
+
+/// A sign-in ended without a connection. An account that was connected before stays, and still waits for its sign-in.
+fn cld_no_sign_in(mut c: Core) {
+    if c.cloud.docs.account is .Some(_) { c.cloud.link = .Expired; c.cloud.problem = .Some(.SignedOut) } else { c.cloud.link = .NotConnected }
+}
+
+/// The cloud refused the saved sign-in. While the user signs in again, that is no news.
+fn cld_expired(mut c: Core) {
+    if c.cloud.link == .Connecting { return }
+    c.cloud.link = .Expired
+    c.cloud.problem = .Some(.SignedOut)
+}
+
+/// A new sign-in lets the copies that waited for it go at once.
+fn cld_wake_uploads(mut c: Core) {
+    for i in 0..c.cloud.docs.uploads.len() {
+        let row = c.cloud.docs.uploads[i].clone()
+        let next = gn.store.CloudUpload { ready_at: c.now, attempts: 0u64, problem: .None, ..row.clone() }
+        c.cloud.docs.uploads[i] = next.clone()
+        c.writes.push(.Write([.CloudUpload(next.clone())]))
+    }
+}
+
+/// Space or the limit of the cloud changed after it was full: the uploads try again.
+fn cld_space_changed(mut c: Core, a: CloudAbout) {
+    if !(c.cloud.problem is .Some(.Full)) || (c.cloud.used == .Some(a.used) && c.cloud.limit == a.limit) { return }
+    c.cloud.problem = .None
+    for i in 0..c.cloud.docs.uploads.len() { c.cloud.docs.uploads[i].ready_at = std.num.min(c.cloud.docs.uploads[i].ready_at, c.now) }
+}
+
+// --- start -------------------------------------------------------------------------------------
+
+fn cld_reset_transient(mut c: Core) {
+    c.cloud.outcomes = Map.new()
+    c.cloud.checks = Map.new()
+    c.cloud.inspect_queued = Set.new()
+    c.cloud.inspect_again = Set.new()
+    c.cloud.plan_again = Set.new()
+    c.cloud.zip_queued = Set.new()
+    c.cloud.zip_infos = Map.new()
+    c.cloud.uploading = ""
+    c.cloud.uploading_owner = ""
+    c.cloud.percent = .None
+    c.cloud.upload_asks = Map.new()
+    c.cloud.upload_local = Map.new()
+    c.cloud.upload_base_copy = Map.new()
+    c.cloud.ancestors = Map.new()
+    c.cloud.anc_known = Set.new()
+    c.cloud.need_read = Set.new()
+    c.cloud.record_files = Map.new()
+    c.cloud.read_queue = []
+    c.cloud.read_busy = false
+    c.cloud.read_batch = []
+    c.cloud.damaged = Set.new()
+    c.cloud.records = Map.new()
+    c.cloud.details = Map.new()
+    c.cloud.deleting = Set.new()
+    c.cloud.delete_error = Map.new()
+    c.cloud.keep_here = Map.new()
+    c.cloud.forced_copy = Set.new()
+    c.cloud.copy_queued = Set.new()
+    c.cloud.copy_retry_at = Map.new()
+    c.cloud.first_run = .None
+    c.cloud.first_pending = []
+    c.cloud.first_search = []
+    c.cloud.first_active = ""
+    c.cloud.first_searching = false
+    c.cloud.seek = []
+    c.cloud.seeking = ""
+    c.cloud.sought = Set.new()
+    c.cloud.seek_seen = ""
+    c.cloud.first_phase = 0
+    c.cloud.first_counted = Set.new()
+    c.cloud.first_sent_counted = Set.new()
+    c.cloud.first_done_set = Set.new()
+    c.cloud.orphans_done = false
+    c.cloud.orphans_wanted = false
+    c.cloud.problem = .None
+    c.cloud.looking = false
+    c.cloud.look_wanted = false
+    c.cloud.look_force = false
+    c.cloud.look_fails = 0
+    c.cloud.next_look = 0
+    c.cloud.next_pass = 0
+    c.cloud.last_look = 0
+    c.cloud.looked_at = .None
+    c.cloud.look_done = false; c.cloud.look_good = false
+    c.cloud.used = .None
+    c.cloud.limit = .None
+    c.cloud.sign_in_error = .None
+    c.cloud.can_reopen = false
+    c.cloud.previous_name = ""
+    c.cloud.about_busy = false
+    c.cloud.about_retry = 0
+    c.cloud.versions_of = ""
+    // A restore that writes goes on in the worker. Its answer finds no item and changes no base.
+    let waiting: Vec<LocalJob> = []
+    for j in std.mem.take(mut c.local.lane) { if j is .CloudRestore { zip, .. } { c.jobs.push(.Cloud(.DropDownload { path: zip.clone() })) } else if !(j is .CloudPlan(_)) { waiting.push(j.clone()) } }
+    c.local.lane = waiting
+    c.cloud.items = []
+    c.cloud.results = []
+    c.cloud.wait = .None
+}
+
+fn cld_name_waiting(c: Core) -> bool {
+    match c.cloud.docs.account { .Some(a) => a.name.trim().is_empty(), .None => false }
+}
+
+fn cld_reset_other_account(mut c: Core) {
+    // Work that was asked for the other account counts no more.
+    c.cloud.gen += 1u64
+    c.writes.push(.Write([.CloudAccount(.None)]))
+    c.cloud.docs.uploads = []
+    c.cloud.docs.versions = []
+    for g in c.cloud.docs.games.clone() {
+        let next = gn.store.CloudGame { base: "".clone(), base_profile: "".clone(), base_copy: "".clone(), synced_at: .None, game: if g.linked { g.game.clone() } else { "".clone() }, ..g.clone() }
+        cld_save_row(mut c, next)
+    }
+    cld_reset_transient(mut c)
+}
+
+fn cloud_boot(mut c: Core, d: gn.store.CloudDocs) {
+    c.cloud.docs = d.clone()
+    cld_reset_transient(mut c)
+    c.cloud.gen += 1u64
+    // The job itself does nothing unless the marker of a failed deletion is there.
+    c.jobs.push(.Cloud(.ForgetSecret { gen: c.cloud.gen }))
+    if !cld_available(c) { c.cloud.link = .NotConnected; return }
+    let keep: Vec<str> = []
+    let zips = cloud_zips_root(c.setup.paths.clone())
+    for u in c.cloud.docs.uploads {
+        if u.destination.starts_with(zips.clone()) { keep.push(u.version.clone()) }
+    }
+    c.jobs.push(.Cloud(.CleanZips { gen: c.cloud.gen, keep }))
+    if c.cloud.docs.account is .Some(a) {
+        c.cloud.link = .Connected
+        c.cloud.looked_at = .None
+        c.cloud.last_look = 0
+        c.cloud.next_look = c.now
+        c.cloud.look_wanted = true
+        if !a.first_run_done { cld_first_start(mut c) }
+    } else {
+        c.cloud.link = .NotConnected
+    }
+}
+
+fn cld_owner_recency(c: Core, owner: str) -> i64 {
+    let best = 0i64
+    for m in c.local.metas { if m.installation == owner && m.created > best { best = m.created } }
+    for w in c.local.works { if w.j.installation == owner && !w.period.is_empty() && w.j.ready_at > best { best = w.j.ready_at } }
+    best
+}
+
+/// The games of this computer whose saves the app does not know.
+fn cld_without_saves(c: Core, but: Vec<str>) -> Vec<FirstSearch> {
+    let search: Vec<FirstSearch> = []
+    let seen: Set<str> = Set.new()
+    for o in but { let _ = seen.insert(o.clone()); }
+    for e in c.m.entries.values_view() {
+        if !e.installed || e.provider == MANUAL || e.provider == EMULATED || e.install_dir.trim().is_empty() { continue }
+        if save_of(c, e.key.clone()) is .Some(_) || seen.contains(e.key.clone()) { continue }
+        if cld_mode_of(c, e.key.clone(), cld_row(c, e.key.clone())) is .Off { continue }
+        let title = match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }
+        if seen.insert(e.key.clone()) { search.push(FirstSearch { owner: e.key.clone(), entry_key: e.key.clone(), title }) }
+    }
+    for g in c.emulation.games.values_view() {
+        if g.removed { continue }
+        if game_folder(c, g.folder.clone()) is .None { continue }
+        let key = g.key()
+        let owner = saves_owner(c, key.clone())
+        if owner.is_empty() { continue }
+        if save_of(c, owner.clone()) is .Some(_) || seen.contains(owner.clone()) { continue }
+        if cld_mode_of(c, owner.clone(), cld_row(c, owner.clone())) is .Off { continue }
+        if seen.insert(owner.clone()) { search.push(FirstSearch { owner, entry_key: key, title: shown_title(g) }) }
+    }
+    for g in c.local.games.clone() {
+        if g.r.removed || save_of(c, g.r.id.clone()) is .Some(_) || seen.contains(g.r.id.clone()) { continue }
+        if cld_mode_of(c, g.r.id.clone(), cld_row(c, g.r.id.clone())) is .Off { continue }
+        if seen.insert(g.r.id.clone()) { search.push(FirstSearch { owner: g.r.id.clone(), entry_key: gn.contract.manual_key(g.r.id.clone()), title: g.r.title.clone() }) }
+    }
+    search
+}
+
+fn cld_first_start(mut c: Core) {
+    c.cloud.first_counted = Set.new()
+    c.cloud.first_sent_counted = Set.new()
+    c.cloud.first_done_set = Set.new()
+    let pending: Vec<str> = []
+    let owners = cld_all_owners(c)
+    for owner in owners {
+        if save_of(c, owner.clone()) is .None { continue }
+        if owner_game(c, owner.clone()) is .None { continue }
+        if cld_mode_of(c, owner.clone(), cld_row(c, owner.clone())) is .Off { continue }
+        pending.push(owner.clone())
+    }
+    pending.sort_by(|a, b| { let ra = cld_owner_recency(c, a.clone()); let rb = cld_owner_recency(c, b.clone()); if ra != rb { rb.cmp(ra) } else { std.text.cmp(a.clone(), b.clone()) } })
+    let search = cld_without_saves(c, pending)
+    let total = pending.len() + search.len()
+    c.cloud.first_run = .Some(gn.contract.CloudFirstRun { done: 0u64, total, copies: 0u64, sent: 0u64, large: [], unknown: [], finished: false })
+    c.cloud.first_pending = pending
+    c.cloud.first_search = search
+    c.cloud.first_active = ""
+    c.cloud.first_searching = false
+    c.cloud.first_phase = if !c.cloud.first_pending.is_empty() { 1u64 } else { 2u64 }
+    if total == 0u64 { cld_first_finish(mut c) }
+}
+
+fn cld_first_finish(mut c: Core) {
+    let cur = c.cloud.first_run.clone()
+    if cur is .Some(f0) {
+        let fr = f0.clone()
+        fr.finished = true
+        fr.done = fr.total
+        c.cloud.first_run = .Some(fr.clone())
+    }
+    c.cloud.first_phase = 3u64
+    let acc = c.cloud.docs.account.clone()
+    if acc is .Some(a0) {
+        let a = a0.clone()
+        if !a.first_run_done {
+            a.first_run_done = true
+            c.cloud.docs.account = .Some(a.clone())
+            c.writes.push(.Write([.CloudAccount(.Some(a.clone()))]))
+        }
+    }
+}
+
+fn cld_first_count_copy(mut c: Core, owner: str) {
+    if c.cloud.first_counted.contains(owner.clone()) { return }
+    c.cloud.first_counted.insert(owner.clone())
+    let cur = c.cloud.first_run.clone()
+    if cur is .Some(f0) { let fr = f0.clone(); fr.copies += 1u64; c.cloud.first_run = .Some(fr.clone()) }
+}
+
+fn cld_first_count_sent(mut c: Core, owner: str) {
+    if c.cloud.first_sent_counted.contains(owner.clone()) { return }
+    c.cloud.first_sent_counted.insert(owner.clone())
+    let cur = c.cloud.first_run.clone()
+    if cur is .Some(f0) { let fr = f0.clone(); fr.sent += 1u64; c.cloud.first_run = .Some(fr.clone()) }
+}
+
+fn cld_first_add_large(mut c: Core, owner: str, entry_key: str, title: str, bytes: u64) {
+    let cur = c.cloud.first_run.clone()
+    if cur is .Some(f0) {
+        let fr = f0.clone()
+        if !fr.large.any(|x| x.owner == owner) {
+            fr.large.push(gn.contract.CloudLarge { owner: owner.clone(), entry_key: entry_key.clone(), title: title.clone(), bytes })
+            c.cloud.first_run = .Some(fr.clone())
+        }
+    }
+}
+
+fn cld_first_add_unknown(mut c: Core, title: str) {
+    if title.trim().is_empty() { return }
+    let cur = c.cloud.first_run.clone()
+    if cur is .Some(f0) {
+        let fr = f0.clone()
+        if !fr.unknown.contains(title.clone()) { fr.unknown.push(title.clone()); c.cloud.first_run = .Some(fr.clone()) }
+    }
+}
+
+fn cld_first_finish_owner(mut c: Core, owner: str, copy: bool, sent: bool) {
+    if copy { cld_first_count_copy(mut c, owner.clone()) }
+    if sent { cld_first_count_sent(mut c, owner.clone()) }
+    if !c.cloud.first_done_set.contains(owner.clone()) {
+        c.cloud.first_done_set.insert(owner.clone())
+        let cur = c.cloud.first_run.clone()
+        if cur is .Some(f0) { let fr = f0.clone(); fr.done += 1u64; c.cloud.first_run = .Some(fr.clone()) }
+    }
+    c.cloud.first_active = ""
+    c.cloud.first_searching = false
+    if c.cloud.first_phase == 1u64 && c.cloud.first_pending.is_empty() { c.cloud.first_phase = 2u64 }
+}
+
+fn cld_automatic_on(c: Core, owner: str) -> bool {
+    if !c.local.settings.automatic { return false }
+    if save_of(c, owner) is .Some(s) { if s.p.automatic is .Some(false) { return false } }
+    true
+}
+
+// --- looking -----------------------------------------------------------------------------------
+
+fn cld_look_due(mut c: Core, force: bool, why: str) {
+    if !cld_available(c) || c.cloud.link != gn.contract.CloudLink.Connected { return }
+    if c.cloud.looking { if force { c.cloud.look_force = true }; return }
+    if !force && c.now - c.cloud.last_look < CLOUD_LOOK_MIN { return }
+    c.cloud.look_wanted = true
+    if force { c.cloud.look_force = true }
+    c.cloud.next_look = c.now
+    cld_start_look(mut c)
+}
+
+fn cld_start_look(mut c: Core) {
+    if c.cloud.looking || !c.cloud.look_wanted { return }
+    if !cld_available(c) || c.cloud.link != gn.contract.CloudLink.Connected { return }
+    if !c.cloud.look_force && c.cloud.last_look > 0 && c.now - c.cloud.last_look < CLOUD_LOOK_MIN { return }
+    c.cloud.look_wanted = false
+    c.cloud.look_force = false
+    c.cloud.looking = true
+    c.cloud.serial += 1u64
+    c.cloud.look_serial = c.cloud.serial
+    c.jobs.push(.Cloud(.Look { gen: c.cloud.gen, serial: c.cloud.look_serial }))
+}
+
+fn cld_look_finished(mut c: Core) {
+    c.cloud.looking = false
+    c.cloud.last_look = c.now
+    c.cloud.next_look = c.now + CLOUD_LOOK_EVERY
+}
+
+fn cld_apply_look(mut c: Core, files: Vec<CloudListFile>) {
+    let groups: Map<str, Vec<gn.store.CloudVersion>> = Map.new()
+    let damaged: Set<str> = Set.new()
+    let need_versions: Map<str, CloudListFile> = Map.new()
+    let record_files: Map<str, CloudListFile> = Map.new()
+    let reused: Set<str> = Set.new()
+    let by_version: Map<str, Vec<CloudListFile>> = Map.new()
+    for f in files {
+        let v = f.props.lookup("version") ?? ""
+        // The ids are names of files later, so an entry with another id does not count.
+        if !gn.cloud.valid_id(v) || !gn.cloud.valid_id(f.props.lookup("game") ?? "") { continue }
+        let list = by_version.lookup(v.clone()) ?? []
+        list.push(f.clone())
+        by_version.insert(v, list)
+    }
+    for (version, group) in by_version.entries() {
+        let first = group[0].clone()
+        record_files.insert(version.clone(), first.clone())
+        if group.len() > 1u64 {
+            let first_content = first.props.lookup("content") ?? ""
+            let same = !first_content.is_empty() && group.all(|f| (f.props.lookup("content") ?? "") == first_content)
+            if !same {
+                damaged.insert(version.clone())
+                let game = first.props.lookup("game") ?? ""
+                if game.is_empty() { continue }
+                let tv = first.props.lookup("time") ?? ""
+                let created = std.num.parse_i64(tv) ?? 0i64
+                let v = gn.store.CloudVersion { id: version.clone(), game: game.clone(), record_file: first.id.clone(), folder: first.parent.clone(), content: "".clone(), computer_id: first.props.lookup("computer_id") ?? "".clone(), created_at: created }
+                let glist = groups.lookup(game.clone()) ?? []
+                glist.push(v)
+                groups.insert(game, glist)
+                continue
+            }
+        }
+        let props = first.props.clone()
+        let form = std.num.parse_u64(props.lookup("form") ?? "") ?? 0u64
+        let game = props.lookup("game") ?? ""
+        if form == 0u64 || game.is_empty() { continue }
+        if form > gn.cloud.FORM {
+            let tv = props.lookup("time") ?? ""
+            let created = std.num.parse_i64(tv) ?? 0i64
+            let v = gn.store.CloudVersion { id: version.clone(), game: game.clone(), record_file: first.id.clone(), folder: first.parent.clone(), content: props.lookup("content") ?? "".clone(), computer_id: props.lookup("computer_id") ?? "".clone(), created_at: created, newer_form: true }
+            let glist = groups.lookup(game.clone()) ?? []
+            glist.push(v)
+            groups.insert(game, glist)
+            continue
+        }
+        if form != gn.cloud.FORM { continue }
+        let known_opt = gn.cloud.known(props.clone())
+        if known_opt is .Some(k) {
+            let keys = gn.cloud.key_marks(props.clone())
+            let existing = cld_version(c, version.clone())
+            let reuse = existing is .Some(v) && !v.newer_form && v.content == k.content && v.parents == k.parents && v.created_at == k.time && c.cloud.anc_known.contains(version.clone()) && !c.cloud.need_read.contains(version.clone())
+            if reuse {
+                let .Some(old) = existing else { continue }
+                let v = gn.store.CloudVersion { record_file: first.id.clone(), folder: first.parent.clone(), keys: if old.keys.is_empty() { keys } else { old.keys.clone() }, ..old.clone() }
+                reused.insert(version.clone())
+                let glist = groups.lookup(game.clone()) ?? []
+                glist.push(v)
+                groups.insert(game, glist)
+            } else {
+                let v = gn.store.CloudVersion { id: version.clone(), game: game.clone(), record_file: first.id.clone(), folder: first.parent.clone(), parents: k.parents.clone(), content: k.content.clone(), computer_id: props.lookup("computer_id") ?? "".clone(), created_at: k.time, keys }
+                let glist = groups.lookup(game.clone()) ?? []
+                glist.push(v)
+                groups.insert(game, glist)
+                need_versions.insert(version.clone(), first.clone())
+            }
+        } else {
+            let content = props.lookup("content") ?? ""
+            let hex_ok = content.len() == 32u64
+            if !hex_ok { continue }
+            let parents: Vec<str> = []
+            for n in 0..30u64 {
+                let .Some(p) = props.lookup("p${n}") else { break }
+                if p.is_empty() { break }
+                parents.push(p.clone())
+            }
+            let tv = props.lookup("time") ?? ""
+            let created = std.num.parse_i64(tv) ?? 0i64
+            let keys = gn.cloud.key_marks(props.clone())
+            let v = gn.store.CloudVersion { id: version.clone(), game: game.clone(), record_file: first.id.clone(), folder: first.parent.clone(), parents, content: content.clone(), computer_id: props.lookup("computer_id") ?? "".clone(), created_at: created, keys }
+            let glist = groups.lookup(game.clone()) ?? []
+            glist.push(v)
+            groups.insert(game, glist)
+            need_versions.insert(version.clone(), first.clone())
+        }
+    }
+    // Which histories belong to a local game: read their records for the metadata and ancestors.
+    let local_games: Set<str> = Set.new()
+    let histories: Vec<gn.cloud.History> = []
+    for (game, list) in groups.entries() {
+        let marks: Vec<str> = []
+        for v in list.clone() { for k in v.keys.clone() { if !marks.contains(k.clone()) { marks.push(k.clone()) } } }
+        histories.push(gn.cloud.History { game: game.clone(), marks })
+    }
+    for owner in cld_all_owners(c) {
+        let row = cld_row(c, owner.clone())
+        if save_of(c, owner.clone()) is .Some(_) {
+            let link = match row { .Some(r) => gn.cloud.Link { game: r.game.clone(), linked: r.linked, apart: r.apart }, .None => gn.cloud.Link {} }
+            match gn.cloud.game_for(cld_keys(c, owner.clone()), link, histories.clone()) {
+                .Linked(g) | .Exact(g) | .ByTitle(g) => { let _ = local_games.insert(g) }
+                _ => {}
+            }
+        }
+        if row is .Some(r) { if !r.game.is_empty() && groups.lookup(r.game.clone()) is .Some(_) { let _ = local_games.insert(r.game.clone()) } }
+    }
+    for (game, list) in groups.entries() {
+        if !local_games.contains(game.clone()) { continue }
+        for v in list {
+            if reused.contains(v.id.clone()) || damaged.contains(v.id.clone()) || v.newer_form || need_versions.contains(v.id.clone()) { continue }
+            if record_files.lookup(v.id.clone()) is .Some(f) { need_versions.insert(v.id.clone(), f.clone()) }
+        }
+    }
+    // Write the versions of each history.
+    let old_games: Vec<str> = []
+    for v in c.cloud.docs.versions { if !old_games.contains(v.game.clone()) { old_games.push(v.game.clone()) } }
+    for game in groups.keys() { if !old_games.contains(game.clone()) { old_games.push(game.clone()) } }
+    for game in old_games {
+        let next = groups.lookup(game.clone()) ?? []
+        next.sort_by(|a, b| { if a.created_at != b.created_at { a.created_at.cmp(b.created_at) } else { std.text.cmp(a.id.clone(), b.id.clone()) } })
+        let old: Vec<gn.store.CloudVersion> = c.cloud.docs.versions.filter(|v| v.game == game).clone()
+        if old != next {
+            c.cloud.docs.versions.retain(|v| v.game != game)
+            for v in next.clone() { c.cloud.docs.versions.push(v.clone()) }
+            c.writes.push(.Write([.CloudVersions { game: game.clone(), list: next }]))
+        }
+    }
+    c.cloud.record_files = record_files.clone()
+    c.cloud.damaged = damaged.clone()
+    c.cloud.need_read = Set.new()
+    for version in need_versions.keys() { c.cloud.need_read.insert(version.clone()) }
+    // Rows of histories that are gone.
+    for row in c.cloud.docs.games.clone() {
+        if row.game.is_empty() { continue }
+        let exists = c.cloud.docs.versions.any(|v| v.game == row.game)
+        if exists { continue }
+        // A new history may be on its way up and not in the list yet.
+        if c.cloud.docs.uploads.any(|u| u.owner == row.owner) { continue }
+        let next = gn.store.CloudGame { game: if row.linked { row.game.clone() } else { "".clone() }, base: "".clone(), base_profile: "".clone(), base_copy: "".clone(), synced_at: .None, ..row.clone() }
+        cld_save_row(mut c, next)
+    }
+    let asks: Vec<CloudReadAsk> = []
+    for (version, f) in need_versions.entries() { asks.push(CloudReadAsk { version: version.clone(), id: f.id.clone(), size: f.size }) }
+    if !asks.is_empty() { cld_add_reads(mut c, asks) }
+}
+
+fn cld_apply_record(mut c: Core, result: CloudRecordResult, mut changed: Set<str>) {
+    let version = result.version.clone()
+    c.cloud.need_read.remove(version.clone())
+    match result.read {
+        .Good(record) => {
+            if record.version != version {
+                c.cloud.damaged.insert(version.clone())
+                c.cloud.anc_known.insert(version.clone())
+                if cld_version(c, version.clone()) is .Some(v) {
+                    let next = gn.store.CloudVersion { content: "".clone(), ..v.clone() }
+                    c.cloud.docs.versions = c.cloud.docs.versions.map(|x| if x.id == version { next.clone() } else { x.clone() })
+                    let _ = changed.insert(v.game.clone())
+                }
+                return
+            }
+            let old = cld_version(c, version.clone())
+            let .Some(v) = old else { c.cloud.anc_known.insert(version.clone()); return }
+            let mark = record.content.mark()
+            if v.game != record.game || (!v.content.is_empty() && v.content != mark) {
+                c.cloud.damaged.insert(version.clone())
+                c.cloud.anc_known.insert(version.clone())
+                let next = gn.store.CloudVersion { content: "".clone(), ..v.clone() }
+                c.cloud.docs.versions = c.cloud.docs.versions.map(|x| if x.id == version { next.clone() } else { x.clone() })
+                let _ = changed.insert(v.game.clone())
+                return
+            }
+            let keys: Vec<str> = []
+            for k in record.keys.clone() { keys.push(gn.cloud.key_mark(k)) }
+            let f = c.cloud.record_files.lookup(version.clone())
+            let record_file = match f { .Some(x) => x.id.clone(), .None => v.record_file.clone() }
+            let folder = match f { .Some(x) => x.parent.clone(), .None => v.folder.clone() }
+            let next = gn.store.CloudVersion {
+                id: version.clone(), game: record.game.clone(), record_file, zip_file: v.zip_file.clone(), folder
+                parents: record.parents.clone(), content: mark.clone(), title: record.title.clone(), computer: record.computer.clone(), computer_id: record.computer_id.clone()
+                created_at: record.time, play_seconds: record.seconds, bytes: record.size, newer_form: false, keys
+            }
+            c.cloud.docs.versions = c.cloud.docs.versions.map(|x| if x.id == version { next.clone() } else { x.clone() })
+            let _ = changed.insert(v.game.clone());
+            c.cloud.ancestors.insert(version.clone(), record.ancestors.clone())
+            c.cloud.anc_known.insert(version.clone())
+            c.cloud.damaged.remove(version.clone())
+            c.cloud.records.insert(version.clone(), record.clone())
+        }
+        .NewerForm => {
+            if cld_version(c, version.clone()) is .Some(v) {
+                let next = gn.store.CloudVersion { content: "".clone(), newer_form: true, ..v.clone() }
+                c.cloud.docs.versions = c.cloud.docs.versions.map(|x| if x.id == version { next.clone() } else { x.clone() })
+                let _ = changed.insert(v.game.clone())
+            }
+            let _ = c.cloud.anc_known.insert(version.clone());
+        }
+        .Bad => {
+            c.cloud.damaged.insert(version.clone())
+            c.cloud.anc_known.insert(version.clone())
+            if cld_version(c, version.clone()) is .Some(v) {
+                let next = gn.store.CloudVersion { content: "".clone(), ..v.clone() }
+                c.cloud.docs.versions = c.cloud.docs.versions.map(|x| if x.id == version { next.clone() } else { x.clone() })
+                let _ = changed.insert(v.game.clone())
+            }
+        }
+    }
+}
+
+// --- uploads -----------------------------------------------------------------------------------
+
+fn cld_retry_wait(attempts: u64) -> i64 {
+    if attempts < 4u64 { CLOUD_RETRY[attempts] } else { CLOUD_RETRY[3] }
+}
+
+fn cld_queue_backup(mut c: Core, owner: str, force: bool) {
+    let .Some(g) = owner_game(c, owner.clone()) else { return }
+    let .Some(s) = save_of(c, owner.clone()) else { return }
+    if !(s.p.support is .Supported | .NoSaves) { return }
+    for w in c.local.works {
+        if w.j.installation == owner && w.j.profile == s.p.id && (w.j.state is .Queued | .Running) { c.cloud.copy_queued.insert(owner.clone()); return }
+    }
+    let job = "c${c.now}-${c.cloud.serial_id + 1u64}"
+    c.cloud.serial_id += 1u64
+    let work = gn.store.Work { j: gn.contract.BackupJob { id: job, installation: owner.clone(), profile: s.p.id.clone(), destination: c.local.settings.destination.clone(), state: .Queued, ready_at: c.now }, revision: s.p.revision }
+    put_work(mut c, work)
+    c.cloud.copy_queued.insert(owner.clone())
+    drive_backups(mut c)
+}
+
+fn cld_make_upload(mut c: Core, owner: str, parents: Vec<str>, inspect: CloudInspectResult) {
+    let row_opt = cld_row(c, owner.clone())
+    let .Some(row) = row_opt else { return }
+    let mut_game = row.game.clone()
+    if mut_game.is_empty() {
+        mut_game = cld_new_id(mut c, "${owner}|game|${inspect.profile}")
+        let next = gn.store.CloudGame { game: mut_game.clone(), ..row.clone() }
+        cld_save_row(mut c, next)
+    }
+    // Older waiting copies of this owner are no longer needed.
+    let keep: Vec<gn.store.CloudUpload> = []
+    for u in c.cloud.docs.uploads.clone() {
+        if u.owner == owner && u.version != c.cloud.uploading {
+            c.writes.push(.Write([.DropCloudUpload(u.version.clone())]))
+            let _ = c.cloud.upload_asks.remove(u.version.clone())
+            let _ = c.cloud.upload_local.remove(u.version.clone())
+            let _ = c.cloud.upload_base_copy.remove(u.version.clone())
+        } else { keep.push(u.clone()) }
+    }
+    c.cloud.docs.uploads = keep
+    let version = cld_new_id(mut c, "${owner}|${inspect.copy}|${parents.len()}")
+    let zips = cloud_zips_root(c.setup.paths.clone())
+    let need_private = inspect.folder_copy || inspect.newest_while_open || inspect.copy.is_empty() || !inspect.copy.ends_with(".zip")
+    let destination = if need_private { gn.os.join(zips, version.clone()) } else { inspect.destination.clone() }
+    let copy = if need_private { "".clone() } else { inspect.copy.clone() }
+    let created = inspect.created_at ?? c.now
+    let upload = gn.store.CloudUpload { version: version.clone(), owner: owner.clone(), profile: inspect.profile.clone(), destination, copy, parents: parents.clone(), created_at: created, play_seconds: inspect.play_seconds, attempts: 0u64, ready_at: c.now, problem: .None, zip_file: "".clone() }
+    c.cloud.docs.uploads.push(upload.clone())
+    c.writes.push(.Write([.CloudUpload(upload.clone())]))
+    c.cloud.upload_local.insert(version.clone(), inspect.copy.clone())
+    c.cloud.upload_base_copy.insert(version.clone(), inspect.copy.clone())
+    c.cloud.zip_queued.remove(version.clone())
+    cld_set_state(mut c, owner.clone(), .Waiting, .None, "")
+}
+
+fn cld_upload_ask_for(c: Core, row: gn.store.CloudUpload, inspect: CloudInspectResult, zip_info: Option<CloudZipDone>) -> CloudUploadAsk {
+    let game = match cld_row(c, row.owner.clone()) { .Some(r) => r.game.clone(), .None => "".clone() }
+    let title = cld_title(c, row.owner.clone())
+    let account = c.cloud.docs.account.clone()
+    let computer = match account.clone() { .Some(a) => if a.computer.is_empty() { c.setup.computer.clone() } else { a.computer.clone() }, .None => c.setup.computer.clone() }
+    let computer_id = match account { .Some(a) => a.computer_id.clone(), .None => "".clone() }
+    let keys = cld_keys(c, row.owner.clone()).keys
+    let known = cld_known(c, game.clone())
+    let ancestors = gn.cloud.ancestry(row.parents.clone(), known)
+    let copy = match zip_info.clone() { .Some(z) => z.copy.clone(), .None => row.copy.clone() }
+    let zip_path = match zip_info.clone() { .Some(z) => z.zip_path.clone(), .None => inspect.zip_path.clone() }
+    let mapping_path = match zip_info { .Some(z) => z.mapping_path.clone(), .None => inspect.mapping_path.clone() }
+    let zip_folder = if row.destination.starts_with(cloud_zips_root(c.setup.paths.clone())) { row.destination.clone() } else { "".clone() }
+    CloudUploadAsk {
+        version: row.version.clone(), owner: row.owner.clone(), profile: row.profile.clone(), destination: row.destination.clone(), copy, zip_path, mapping_path
+        title, game, parents: row.parents.clone(), ancestors, keys, places: inspect.places.clone(), content: inspect.content.clone()
+        seconds: row.play_seconds, time: row.created_at, computer, computer_id, zip_folder
+    }
+}
+
+fn cld_schedule_uploads(mut c: Core) {
+    if !cld_available(c) || c.cloud.link != gn.contract.CloudLink.Connected { return }
+    if !c.cloud.uploading.is_empty() || !c.cloud.look_good { return }
+    if c.cloud.problem is .Some(.Offline) | .Some(.Busy) | .Some(.Full) | .Some(.SignedOut) { return }
+    let rows: Vec<gn.store.CloudUpload> = c.cloud.docs.uploads.clone()
+    let sorted = rows.clone()
+    sorted.sort_by(|a, b| { if a.ready_at != b.ready_at { a.ready_at.cmp(b.ready_at) } else { std.text.cmp(a.version.clone(), b.version.clone()) } })
+    for row in sorted {
+        if row.ready_at > c.now { continue }
+        let mode = cld_mode_of(c, row.owner.clone(), cld_row(c, row.owner.clone()))
+        if mode is .Off { continue }
+        let game_row = cld_row(c, row.owner.clone())
+        let .Some(gr) = game_row else { continue }
+        if gr.game.is_empty() { continue }
+        let zips = cloud_zips_root(c.setup.paths.clone())
+        let private = row.destination.starts_with(zips.clone())
+        let inspect_opt = c.cloud.checks.lookup(row.owner.clone())
+        let .Some(inspect) = inspect_opt else {
+            if !c.cloud.inspect_queued.contains(row.owner.clone()) {
+                cld_queue_inspect(mut c, row.owner.clone());
+            }
+            continue
+        }
+        if !inspect.ok { continue }
+        if private {
+            let info_opt = c.cloud.zip_infos.lookup(row.version.clone())
+            let .Some(info) = info_opt else {
+                if c.cloud.zip_queued.contains(row.version.clone()) { continue }
+                if owner_runs(c, row.owner.clone()) { continue }
+                let .Some(g) = owner_game(c, row.owner.clone()) else { continue }
+                let .Some(s) = save_of(c, row.owner.clone()) else { continue }
+                let exec = exec_of(c, g, s, c.local.settings.destination.clone())
+                c.cloud.zip_queued.insert(row.version.clone())
+                lane(mut c, .CloudZip { owner: row.owner.clone(), version: row.version.clone(), exec, data_dir: c.setup.paths.data_dir() })
+                continue
+            }
+            if !info.ok {
+                // The zip failed; the worker reports it through the local event, here it waits.
+                continue
+            }
+            let ask = cld_upload_ask_for(c, row.clone(), inspect.clone(), .Some(info.clone()))
+            cld_start_upload(mut c, row.clone(), ask);
+            return
+        }
+        // A normal copy must still be the newest copy of the owner.
+        if row.copy != inspect.copy || row.profile != inspect.profile || row.destination != inspect.destination { continue }
+        let ask = cld_upload_ask_for(c, row.clone(), inspect.clone(), .None)
+        cld_start_upload(mut c, row.clone(), ask)
+        return
+    }
+}
+
+fn cld_start_upload(mut c: Core, row: gn.store.CloudUpload, ask: CloudUploadAsk) {
+    c.cloud.uploading = row.version.clone()
+    c.cloud.uploading_owner = row.owner.clone()
+    c.cloud.uploading_gen = c.cloud.gen
+    c.cloud.percent = .Some(0u64)
+    c.cloud.upload_asks.insert(row.version.clone(), ask.clone())
+    let o = cld_outcome(c, row.owner.clone())
+    let next = CloudOutcome { state: .Sending, problem: .None, detail: "", heads: o.heads.clone(), here_id: o.here_id.clone(), here_present: o.here_present, here_at: o.here_at, here_seconds: o.here_seconds, here_bytes: o.here_bytes }
+    cld_set(mut c, row.owner.clone(), next)
+    c.jobs.push(.Cloud(.Upload { gen: c.cloud.gen, ask: ask.clone(), stop: c.cloud.stop }))
+}
+
+fn cld_queue_inspect(mut c: Core, owner: str) {
+    if c.cloud.inspect_queued.contains(owner.clone()) { return }
+    let .Some(g) = owner_game(c, owner.clone()) else { return }
+    let .Some(s) = save_of(c, owner.clone()) else { return }
+    let metas: Vec<gn.store.Meta> = c.local.metas.filter(|m| m.installation == owner).clone()
+    let base = cld_place_base(c, owner.clone(), s.clone())
+    c.cloud.inspect_queued.insert(owner.clone())
+    lane(mut c, .CloudInspect { owner: owner.clone(), list: cld_exec_list(c, g, s), metas, base })
+}
+
+/// Every place with copies of this owner; the present rule and folder come first.
+fn cld_exec_list(c: Core, g: gn.store.LocalGame, s: gn.store.Save) -> Vec<Exec> {
+    let owner = g.r.id.clone()
+    let list: Vec<Exec> = []
+    let mut_dests: Set<str> = Set.new()
+    if !c.local.settings.destination.is_empty() { let _ = mut_dests.insert(c.local.settings.destination.clone()) }
+    for w in c.local.works { if w.j.installation == owner && w.j.profile == s.p.id && !w.j.destination.is_empty() { let _ = mut_dests.insert(w.j.destination.clone()) } }
+    for d in mut_dests.items_view() {
+        let dest = d.clone()
+        // Only the rules of this owner.
+        for prof in c.local.saves.clone() {
+            if prof.p.installation != owner { continue }
+            list.push(exec_of(c, g.clone(), prof.clone(), dest.clone()))
+        }
+    }
+    if list.is_empty() { list.push(exec_of(c, g.clone(), s.clone(), c.local.settings.destination.clone())) }
+    list
+}
+
+fn cld_upload_outcome(c: Core, owner: str, row: gn.store.CloudUpload) -> CloudOutcome {
+    if c.cloud.uploading == row.version {
+        return CloudOutcome { state: .Sending, problem: .None, detail: "", heads: cld_outcome(c, owner.clone()).heads, here_id: cld_outcome(c, owner.clone()).here_id, here_present: cld_outcome(c, owner.clone()).here_present, here_at: cld_outcome(c, owner.clone()).here_at, here_seconds: cld_outcome(c, owner.clone()).here_seconds, here_bytes: cld_outcome(c, owner.clone()).here_bytes }
+    }
+    if row.problem is .Some(p) {
+        let detail = c.cloud.details.lookup(owner.clone()) ?? ""
+        return CloudOutcome { state: .Failed, problem: .Some(p.clone()), detail }
+    }
+    CloudOutcome { state: .Waiting, problem: .None, detail: "" }
+}
+
+fn cld_compat_problem(c: Core, owner: str, head: str, local: gn.cloud.System) -> Option<gn.contract.CloudProblem> {
+    let .Some(v) = cld_version(c, head.clone()) else { return .None }
+    if v.newer_form { return .Some(.NewerApp) }
+    let rec_opt = c.cloud.records.lookup(head.clone())
+    let .Some(rec) = rec_opt else { return .None }
+    let other = rec.places.system
+    let linux_local = local is .Linux
+    let linux_other = other is .Linux
+    // A store names the prefix of a game only after its first start. Until then the game looks like one of Linux.
+    let started = c.cloud.checks.lookup(owner) is .Some(now) && now.has_saves
+    if linux_local && !linux_other && !started && !c.setup.windows && owner.contains(":") && !is_emulator_owner(owner) { return .Some(.NoPrefix) }
+    // An emulator reads the same files on each system.
+    if linux_local != linux_other && !is_emulator_owner(owner) { return .Some(.OtherSystem) }
+    if rec.content.files.is_empty() && !rec.content.registry.is_empty() && !(local is .Windows) { return .Some(.OnlyRegistry) }
+    .None
+}
+
+fn cld_wait_reads(mut c: Core, game_id: str) -> bool {
+    if game_id.is_empty() { return false }
+    let asks = cld_reads_needed(c, game_id.clone())
+    if asks.is_empty() { return false }
+    let waiting_file = false
+    for v in c.cloud.docs.versions.clone() {
+        if v.game != game_id { continue }
+        let need = c.cloud.need_read.contains(v.id.clone()) || (!v.parents.is_empty() && !c.cloud.anc_known.contains(v.id.clone()))
+        if need && c.cloud.record_files.lookup(v.id.clone()) is .None { waiting_file = true }
+    }
+    if waiting_file {
+        c.cloud.look_wanted = true
+        if c.cloud.next_look > c.now { c.cloud.next_look = c.now }
+        return true
+    }
+    cld_add_reads(mut c, asks)
+    true
+}
+
+fn cld_decide_owner(mut c: Core, owner: str) {
+    let row_opt = cld_row(c, owner.clone())
+    let save_opt = save_of(c, owner.clone())
+    let mode = cld_mode_of(c, owner.clone(), row_opt.clone())
+    if mode is .Off {
+        if c.cloud.delete_error.lookup(owner.clone()) is .Some(e) {
+            cld_set_state(mut c, owner.clone(), .Failed, .Some(e.problem.clone()), e.detail.clone())
+        } else if row_opt is .Some(_) {
+            cld_set_state(mut c, owner.clone(), .Off, .None, "")
+        }
+        cld_drop_waiting(mut c, owner.clone())
+        return
+    }
+    if !cld_available(c) || c.cloud.link == gn.contract.CloudLink.NotConnected || c.cloud.link == gn.contract.CloudLink.Connecting { return }
+    if cld_returning(c, owner) { return }
+    if row_opt is .None && save_opt is .None {
+        let active_first = c.cloud.first_active == owner || c.cloud.first_pending.contains(owner.clone()) || c.cloud.first_search.any(|x| x.owner == owner)
+        if !active_first { return }
+    }
+    let mut_row = match row_opt.clone() { .Some(r) => r.clone(), .None => gn.store.CloudGame { owner: owner.clone() } }
+    if row_opt is .None {
+        cld_save_row(mut c, mut_row.clone())
+    }
+    if mode is .Off {
+        cld_set_state(mut c, owner.clone(), .Off, .None, "")
+        cld_drop_waiting(mut c, owner.clone())
+        return
+    }
+    if c.cloud.delete_error.lookup(owner.clone()) is .Some(e) {
+        cld_set_state(mut c, owner.clone(), .Failed, .Some(e.problem.clone()), e.detail.clone())
+        return
+    }
+    if save_opt is .None {
+        // No known saves: there is nothing to copy; a history may still wait to come back.
+        let pending_upload = c.cloud.docs.uploads.any(|u| u.owner == owner)
+        let match_res = cld_match(c, owner.clone(), mut_row.clone())
+        let game_id = match match_res { .Linked(g) | .Exact(g) | .ByTitle(g) => g, _ => if pending_upload { mut_row.game.clone() } else { "".clone() } }
+        if game_id.is_empty() {
+            cld_set_state(mut c, owner.clone(), .Unsent, .None, "")
+            return
+        }
+        if mut_row.game != game_id {
+            cld_leave_history(mut c, owner)
+            let next = gn.store.CloudGame { game: game_id.clone(), base: "".clone(), base_profile: "".clone(), base_copy: "".clone(), synced_at: .None, ..mut_row.clone() }
+            mut_row = next.clone()
+            cld_save_row(mut c, next)
+        }
+        if cld_wait_reads(mut c, game_id.clone()) { cld_set_state(mut c, owner.clone(), .Waiting, .None, ""); return }
+        let known = cld_known(c, game_id.clone())
+        let heads = gn.cloud.heads(known.clone())
+        if cld_has_damaged(c, heads.clone(), mut_row.base.clone()) { cld_set_state(mut c, owner.clone(), .Blocked, .Some(.Damaged), ""); return }
+        if cld_has_newer_head(c, heads.clone()) { cld_set_state(mut c, owner.clone(), .Blocked, .Some(.NewerApp), ""); return }
+        if mode is .BackupOnly {
+            if mut_row.base.is_empty() { cld_set_state(mut c, owner.clone(), .Unsent, .None, ""); return }
+            let base_known = known.any(|k| k.id == mut_row.base)
+            if base_known {
+                let o = CloudOutcome { state: .InSync, problem: .None, detail: "", heads: [], here_id: "".clone(), here_present: false, here_at: 0, here_seconds: .None, here_bytes: 0 }
+                cld_set(mut c, owner.clone(), o)
+            } else {
+                cld_set_state(mut c, owner.clone(), .Unsent, .None, "")
+            }
+            cld_drop_waiting(mut c, owner.clone())
+            return
+        }
+        let verdict = gn.cloud.decide(.None, "".clone(), mut_row.base.clone(), known)
+        match verdict {
+            .Nothing => cld_set_state(mut c, owner.clone(), .Unsent, .None, ""),
+            .InSync(h) => { let next = gn.store.CloudGame { base: h.clone(), base_profile: "".clone(), base_copy: "".clone(), synced_at: if mut_row.base != h { .Some(c.now) } else { mut_row.synced_at }, ..mut_row.clone() }; cld_save_row(mut c, next); cld_set_state(mut c, owner.clone(), .InSync, .None, ""); cld_drop_waiting(mut c, owner.clone()) }
+            .Pending(h) => {
+                let local_sys = cld_system(c, owner.clone())
+                let compat = cld_compat_problem(c, owner, h.clone(), local_sys)
+                if compat is .Some(p) { cld_set_state(mut c, owner.clone(), .Blocked, .Some(p), ""); cld_drop_waiting(mut c, owner.clone()); return }
+                let o = CloudOutcome { state: .Newer, problem: .None, detail: "", heads: [h.clone()], here_id: "".clone(), here_present: false, here_at: 0, here_seconds: .None, here_bytes: 0 }
+                cld_set(mut c, owner.clone(), o)
+                cld_drop_waiting(mut c, owner.clone())
+            }
+            .Conflict(hs) => {
+                let o = CloudOutcome { state: .Conflict, problem: .None, detail: "", heads: hs, here_id: "".clone(), here_present: false, here_at: 0, here_seconds: .None, here_bytes: 0 }
+                cld_set(mut c, owner.clone(), o)
+                cld_drop_waiting(mut c, owner.clone())
+            }
+            .Send(_) => { cld_set_state(mut c, owner.clone(), .Unsent, .None, "") }
+        }
+        return
+    }
+    let .Some(save) = save_opt else { return }
+    // A copy that was cancelled, or made while the game was open, gives no answer here.
+    if c.cloud.copy_queued.contains(owner.clone()) && !c.local.works.any(|w| w.j.installation == owner && (w.j.state is .Queued | .Running)) { c.cloud.copy_queued.remove(owner.clone()) }
+    if c.local.unreadable.contains(owner.clone()) {
+        cld_set_state(mut c, owner.clone(), .Failed, .Some(.Local), gn.contract.LocalProblem.HistoryUnreadable.text("the record of the copies cannot be read"))
+        return
+    }
+    let inspect_opt = c.cloud.checks.lookup(owner.clone())
+    let .Some(inspect) = inspect_opt else {
+        cld_queue_inspect(mut c, owner.clone())
+        let o = cld_outcome(c, owner.clone())
+        if o.state is .Off { cld_set_state(mut c, owner.clone(), .Unsent, .None, "") }
+        return
+    }
+    if !inspect.ok {
+        cld_set_state(mut c, owner.clone(), .Failed, .Some(.Local), inspect.detail.clone())
+        return
+    }
+    // First run: saves above 100 MB are not copied by themselves.
+    if c.cloud.first_run is .Some(fr) && !fr.finished && inspect.has_saves && inspect.bytes > CLOUD_LARGE_LIMIT && !c.cloud.forced_copy.contains(owner.clone()) {
+        cld_first_add_large(mut c, owner.clone(), cld_entry_key(owner.clone()), cld_title(c, owner.clone()), inspect.bytes)
+        cld_set_state(mut c, owner.clone(), .Unsent, .None, "")
+        return
+    }
+    // Without automatic copies nothing goes by itself, but the user still sees what the cloud has.
+    let hold = inspect.changed && inspect.has_saves && !cld_automatic_on(c, owner) && !c.cloud.forced_copy.contains(owner) && !c.cloud.keep_here.contains(owner)
+    if !hold && inspect.changed && inspect.has_saves && !c.cloud.keep_here.contains(owner.clone()) {
+        if owner_runs(c, owner.clone()) { cld_set_state(mut c, owner.clone(), .Waiting, .None, ""); return }
+        let retry = c.cloud.copy_retry_at.lookup(owner.clone()) ?? 0i64
+        if c.now < retry { cld_set_state(mut c, owner.clone(), .Waiting, .None, ""); return }
+        if c.cloud.copy_queued.contains(owner.clone()) { cld_set_state(mut c, owner.clone(), .Waiting, .None, ""); return }
+        cld_queue_backup(mut c, owner.clone(), false)
+        cld_set_state(mut c, owner.clone(), .Waiting, .None, "")
+        return
+    }
+    // KeepHere waits for its fresh copy first.
+    if c.cloud.keep_here.contains(owner.clone()) {
+        // Nothing here to keep. Saves that come later must not follow every head by themselves.
+        if !inspect.has_saves { c.cloud.keep_here.remove(owner.clone()) }
+        if inspect.changed && inspect.has_saves {
+            if owner_runs(c, owner.clone()) || c.now < (c.cloud.copy_retry_at.lookup(owner.clone()) ?? 0i64) { cld_set_state(mut c, owner.clone(), .Waiting, .None, ""); return }
+            if c.cloud.copy_queued.contains(owner.clone()) { cld_set_state(mut c, owner.clone(), .Waiting, .None, ""); return }
+            cld_queue_backup(mut c, owner.clone(), true)
+            cld_set_state(mut c, owner.clone(), .Waiting, .None, "")
+            return
+        }
+    }
+    let pending_upload = c.cloud.docs.uploads.any(|u| u.owner == owner)
+    let match_res = cld_match(c, owner.clone(), mut_row.clone())
+    let game_id = match match_res {
+        .Linked(g) | .Exact(g) | .ByTitle(g) => g
+        .None => if pending_upload { mut_row.game.clone() } else { "".clone() }
+        .Unclear => {
+            if pending_upload && !mut_row.game.is_empty() { mut_row.game.clone() }
+            else {
+                cld_set_state(mut c, owner.clone(), .Unsent, .None, "")
+                cld_drop_waiting(mut c, owner.clone())
+                return
+            }
+        }
+    }
+    if mut_row.game != game_id {
+        cld_leave_history(mut c, owner)
+        let next = gn.store.CloudGame { game: game_id.clone(), base: "".clone(), base_profile: "".clone(), base_copy: "".clone(), synced_at: .None, ..mut_row.clone() }
+        mut_row = next.clone()
+        cld_save_row(mut c, next)
+    }
+    // Records that are not read yet must be read before the graph is trusted.
+    if cld_wait_reads(mut c, game_id.clone()) {
+        cld_set_state(mut c, owner.clone(), .Waiting, .None, "")
+        return
+    }
+    let known = if game_id.is_empty() { [] } else { cld_known(c, game_id.clone()) }
+    let heads = gn.cloud.heads(known.clone())
+    if cld_has_damaged(c, heads.clone(), mut_row.base.clone()) {
+        cld_set_state(mut c, owner.clone(), .Blocked, .Some(.Damaged), "")
+        cld_drop_waiting(mut c, owner.clone())
+        return
+    }
+    if cld_has_newer_head(c, heads.clone()) {
+        cld_set_state(mut c, owner.clone(), .Blocked, .Some(.NewerApp), "")
+        cld_drop_waiting(mut c, owner.clone())
+        return
+    }
+    // The user kept the saves of this computer: one fresh version follows every head.
+    if c.cloud.keep_here.contains(owner.clone()) && inspect.has_saves {
+        if c.cloud.copy_queued.contains(owner.clone()) { cld_set_state(mut c, owner.clone(), .Waiting, .None, ""); return }
+        let pending_work = c.local.works.any(|w| w.j.installation == owner && w.j.profile == inspect.profile && (w.j.state is .Queued | .Running))
+        if pending_work { cld_set_state(mut c, owner.clone(), .Waiting, .None, ""); return }
+        let seen = c.cloud.keep_here.lookup(owner) ?? []
+        // Only what the user saw. A version that came after the answer stays beside this one, also when it follows one of them.
+        let parents = [k.id.clone() for k in known if seen.contains(k.id)]
+        cld_make_upload(mut c, owner.clone(), parents, inspect.clone())
+        c.cloud.keep_here.remove(owner.clone())
+        return
+    }
+    let base = mut_row.base.clone()
+    let base_content = match cld_version(c, base.clone()) { .Some(v) => v.content.clone(), .None => "".clone() }
+    // A restored copy can have other content than its version, such as without registry values. It still follows that version.
+    let base_here = !inspect.copy.is_empty() && inspect.copy == mut_row.base_copy && inspect.profile == mut_row.base_profile
+    let disk: gn.cloud.Disk = if !inspect.has_saves { .None } else if inspect.changed { .Changed } else if base.is_empty() || base_here { .Same } else if !base_content.is_empty() { if inspect.content == base_content { .Same } else { .Changed } } else { if inspect.copy == mut_row.base_copy && inspect.profile == mut_row.base_profile { .Same } else { .Changed } }
+    let content = if !inspect.has_saves || inspect.changed { "".clone() } else { inspect.content.clone() }
+    let verdict = if mode is .BackupOnly {
+        if known.is_empty() {
+            if disk is .None { gn.cloud.Verdict.Nothing } else { gn.cloud.Verdict.Send([]) }
+        } else {
+            let equal_head = heads.clone().find(|h| { match cld_version(c, h.clone()) { .Some(v) => !v.content.is_empty() && v.content == content, .None => false } })
+            let base_known = !base.is_empty() && known.any(|k| k.id == base)
+            match equal_head {
+                .Some(h) => gn.cloud.Verdict.InSync(h)
+                .None => if disk is .None {
+                    if base_known { gn.cloud.Verdict.InSync(base.clone()) } else { gn.cloud.Verdict.Nothing }
+                } else if base_known && disk is .Same {
+                    gn.cloud.Verdict.InSync(base.clone())
+                } else if base_known {
+                    gn.cloud.Verdict.Send([base.clone()])
+                } else {
+                    gn.cloud.Verdict.Send([])
+                }
+            }
+        }
+    } else {
+        gn.cloud.decide(disk, content.clone(), base.clone(), known.clone())
+    }
+    // An upload row for this copy already waits or runs.
+    let same_upload = c.cloud.docs.uploads.clone().find(|u| {
+        if u.owner != owner { return false }
+        let zips = cloud_zips_root(c.setup.paths.clone())
+        if u.destination.starts_with(zips) {
+            let local = c.cloud.upload_local.lookup(u.version.clone()) ?? inspect.copy.clone()
+            local == inspect.copy && u.profile == inspect.profile
+        } else {
+            u.copy == inspect.copy && u.profile == inspect.profile && u.destination == inspect.destination
+        }
+    })
+    // The answer of the user to this conflict waits in the queue: its version follows every one that is there.
+    if verdict is .Conflict(hs) && same_upload is .Some(u) {
+        if !u.parents.is_empty() && !hs.any(|h| h != base && !u.parents.contains(h)) { cld_set(mut c, owner.clone(), cld_upload_outcome(c, owner.clone(), u.clone())); return }
+    }
+    match verdict {
+        .Nothing => {
+            cld_set_state(mut c, owner.clone(), .Unsent, .None, "")
+            cld_drop_waiting(mut c, owner.clone())
+        }
+        .InSync(head) => {
+            let next = gn.store.CloudGame { base: head.clone(), base_profile: if inspect.has_saves { inspect.profile.clone() } else { "".clone() }, base_copy: if inspect.has_saves { inspect.copy.clone() } else { "".clone() }, synced_at: if mut_row.base != head || mut_row.synced_at is .None { .Some(c.now) } else { mut_row.synced_at }, ..mut_row.clone() }
+            cld_save_row(mut c, next)
+            cld_set_state(mut c, owner.clone(), .InSync, .None, "")
+            cld_drop_waiting(mut c, owner.clone())
+            if c.cloud.first_run is .Some(fr) && !fr.finished {
+                if inspect.has_saves || !inspect.copy.is_empty() { cld_first_count_copy(mut c, owner.clone()) }
+                if !head.is_empty() { cld_first_count_sent(mut c, owner.clone()) }
+            }
+        }
+        .Pending(head) => {
+            let local_sys = inspect.places.system
+            let compat = cld_compat_problem(c, owner, head.clone(), local_sys)
+            if compat is .Some(p) {
+                cld_set_state(mut c, owner.clone(), .Blocked, .Some(p), "")
+                cld_drop_waiting(mut c, owner.clone())
+                return
+            }
+            let o = CloudOutcome { state: .Newer, problem: .None, detail: "", heads: [head.clone()], here_id: "".clone(), here_present: false, here_at: 0, here_seconds: .None, here_bytes: 0 }
+            cld_set(mut c, owner.clone(), o)
+            cld_drop_waiting(mut c, owner.clone())
+        }
+        .Conflict(hs) => {
+            let mut_heads = hs.clone()
+            let o = CloudOutcome { state: .Conflict, problem: .None, detail: "", heads: mut_heads.clone(), here_id: "".clone(), here_present: false, here_at: 0, here_seconds: .None, here_bytes: 0 }
+            let here_base = !base.is_empty() && disk is .Same && mut_heads.contains(base.clone())
+            if inspect.has_saves {
+                o.here_present = true
+                o.here_id = if here_base { base.clone() } else { "".clone() }
+                o.here_at = inspect.created_at ?? c.now
+                o.here_seconds = inspect.play_seconds
+                o.here_bytes = inspect.bytes
+                if here_base { o.heads = mut_heads.filter(|h| h != base) }
+            }
+            cld_set(mut c, owner.clone(), o)
+            cld_drop_waiting(mut c, owner.clone())
+        }
+        .Send(parents) => {
+            if same_upload is .Some(u) {
+                let o = cld_upload_outcome(c, owner.clone(), u.clone())
+                cld_set(mut c, owner.clone(), o)
+                return
+            }
+            if hold { cld_set_state(mut c, owner.clone(), .Unsent, .None, ""); return }
+            cld_make_upload(mut c, owner.clone(), parents, inspect.clone())
+            if c.cloud.first_run is .Some(fr) && !fr.finished && inspect.has_saves { cld_first_count_copy(mut c, owner.clone()) }
+        }
+    }
+}
+
+// --- inputs and events -------------------------------------------------------------------------
+
+fn cloud_input(mut c: Core, i: gn.contract.CloudInput) {
+    if !cld_available(c) { return }
+    // While its history goes away, nothing may send it again.
+    if i is .SetMode { owner, .. } | .Link { owner, .. } | .Unlink(owner) | .KeepHere(owner) | .DeleteGame(owner) { if c.cloud.deleting.contains(owner) { return } }
+    match i {
+        .Connect => {
+            if c.cloud.link == .Connecting || c.cloud.link == .Connected { return }
+            // `gen` stays: after an expired sign-in work can still be on its way. The worker does one job after the other, so
+            // its answers come before the end of the sign-in, and whatever waits for them goes on.
+            c.cloud.stop += 1u64
+            c.cloud.link = .Connecting
+            c.cloud.can_reopen = false
+            c.cloud.sign_in_error = .None
+            c.cloud.problem = .None
+            c.cloud.serial += 1u64
+            c.cloud.sign_in_serial = c.cloud.serial
+            c.jobs.push(.Cloud(.SignIn { gen: c.cloud.gen, serial: c.cloud.sign_in_serial, stop: c.cloud.stop }))
+        }
+        .CancelConnect => {
+            if c.cloud.link != .Connecting { return }
+            c.cloud.stop += 1u64
+            c.cloud.serial += 1u64
+            c.cloud.sign_in_serial = 0u64
+            cld_no_sign_in(mut c)
+            c.cloud.can_reopen = false
+            c.cloud.sign_in_error = .None
+            c.cloud.sign_in_errors += 1u64
+        }
+        .ReopenBrowser => { if c.cloud.link == .Connecting && c.cloud.can_reopen { c.cloud.reopen += 1u64 } }
+        .Disconnect => {
+            if c.cloud.link != .Connected && c.cloud.link != .Expired { return }
+            c.cloud.gen += 1u64
+            c.cloud.stop += 1u64
+            c.cloud.link = .NotConnected
+            cld_reset_transient(mut c)
+            c.cloud.docs.account = .None
+            c.cloud.docs.uploads = []
+            c.cloud.docs.versions = []
+            for g in c.cloud.docs.games.clone() {
+                let next = gn.store.CloudGame { base: "".clone(), base_profile: "".clone(), base_copy: "".clone(), synced_at: .None, game: if g.linked { g.game.clone() } else { "".clone() }, ..g.clone() }
+                cld_save_row(mut c, next)
+            }
+            c.writes.push(.Write([.CloudAccount(.None)]))
+            c.jobs.push(.Cloud(.Disconnect { gen: c.cloud.gen }))
+        }
+        .Look => {
+            cld_look_due(mut c, true, "look")
+            // Saves can change without a session, such as with a file manager. The present state stays until the answer.
+            for owner in cld_all_owners(c) { if save_of(c, owner) is .Some(_) && !(cld_mode_of(c, owner, cld_row(c, owner)) is .Off) {
+                // An answer that is on its way can be about the saves before the change.
+                if c.cloud.inspect_queued.contains(owner) { c.cloud.inspect_again.insert(owner.clone()) } else { cld_queue_inspect(mut c, owner) }
+            } }
+        }
+        .Focused => cld_look_due(mut c, false, "focus")
+        .SetMode { owner, mode } => {
+            let mut_row = match cld_row(c, owner.clone()) { .Some(r) => r, .None => gn.store.CloudGame { owner: owner.clone(), mode: .None } }
+            // The mode that is already in use changes nothing: a deletion that failed stays visible.
+            if cld_mode_of(c, owner, cld_row(c, owner)) == mode { return }
+            mut_row.mode = .Some(mode.clone())
+            cld_save_row(mut c, mut_row.clone())
+            cld_forget_owner(mut c, owner)
+            // In another mode "Try again" must never delete.
+            let _ = c.cloud.delete_error.remove(owner.clone())
+            if mode is .Off {
+                if c.cloud.uploading_owner == owner { c.cloud.stop += 1u64 }
+                cld_drop_waiting(mut c, owner.clone())
+                cld_set_state(mut c, owner.clone(), .Off, .None, "")
+            } else {
+                let _ = c.cloud.checks.remove(owner.clone());
+                cld_set_state(mut c, owner.clone(), .Unsent, .None, "")
+                cloud_evaluate(mut c)
+            }
+        }
+        .SendLarge(owners) => {
+            for owner in owners {
+                let cur = c.cloud.first_run.clone()
+                if cur is .Some(f0) {
+                    let fr = f0.clone()
+                    let left = fr.large.filter(|x| x.owner != owner).clone()
+                    fr.large = left
+                    c.cloud.first_run = .Some(fr.clone())
+                }
+                let _ = c.cloud.delete_error.remove(owner.clone());
+                c.cloud.forced_copy.insert(owner.clone());
+                let _ = c.cloud.checks.remove(owner.clone());
+                let _ = c.cloud.copy_retry_at.remove(owner.clone());
+                cld_queue_backup(mut c, owner.clone(), true);
+                cld_set_state(mut c, owner.clone(), .Waiting, .None, "")
+            }
+            cloud_evaluate(mut c)
+        }
+        .Show(owner) => {
+            c.cloud.versions_of = owner.clone()
+            cloud_publish(mut c)
+        }
+        .Retry(owner) => {
+            if c.cloud.delete_error.lookup(owner.clone()) is .Some(_) {
+                let _ = c.cloud.delete_error.remove(owner.clone())
+                if cld_row(c, owner.clone()) is .Some(row) { if !row.game.is_empty() { cld_start_delete(mut c, owner.clone(), row.game.clone()) } }
+                cloud_evaluate(mut c)
+                return
+            }
+            c.cloud.problem = .None
+            if cld_outcome(c, owner).state is .Blocked { cld_look_due(mut c, true, "retry") }
+            let mut_found = false
+            for i in 0..c.cloud.docs.uploads.len() {
+                if c.cloud.docs.uploads[i].owner == owner {
+                    c.cloud.docs.uploads[i].ready_at = c.now
+                    c.cloud.docs.uploads[i].attempts = 0u64
+                    c.cloud.docs.uploads[i].problem = .None
+                    c.writes.push(.Write([.CloudUpload(c.cloud.docs.uploads[i].clone())]))
+                    mut_found = true
+                }
+            }
+            if !mut_found {
+                let _ = c.cloud.checks.remove(owner.clone());
+                let _ = c.cloud.copy_retry_at.remove(owner.clone());
+                let _ = c.cloud.details.remove(owner.clone());
+                cloud_evaluate(mut c)
+            } else {
+                cloud_evaluate(mut c)
+            }
+        }
+        .Plan(list) => cld_make_plan(mut c, list)
+        .ConfirmPlan => cld_confirm_plan(mut c)
+        .CancelPlan => c.cloud.items.retain(|x| !(x.place is .Dialog))
+        .KeepCloud { owner, version } => cld_make_plan(mut c, [(owner.clone(), version.clone())])
+        .CloseResults => { c.cloud.results = [] }
+        .AnswerStart(a) => cld_answer_start(mut c, a)
+        .Link { owner, game } => {
+            let exists = c.cloud.docs.versions.any(|v| v.game == game)
+            if !exists { return }
+            cld_forget_owner(mut c, owner)
+            cld_leave_history(mut c, owner)
+            let mut_row = match cld_row(c, owner.clone()) { .Some(r) => r, .None => gn.store.CloudGame { owner: owner.clone() } }
+            let next = gn.store.CloudGame { game: game.clone(), linked: true, apart: false, base: "".clone(), base_profile: "".clone(), base_copy: "".clone(), synced_at: .None, ..mut_row.clone() }
+            cld_save_row(mut c, next)
+            let _ = c.cloud.checks.remove(owner.clone());
+            let _ = c.cloud.delete_error.remove(owner.clone());
+            cld_set_state(mut c, owner.clone(), .Unsent, .None, "")
+            cloud_evaluate(mut c)
+        }
+        .Unlink(owner) => {
+            cld_forget_owner(mut c, owner)
+            cld_leave_history(mut c, owner)
+            let mut_row = match cld_row(c, owner.clone()) { .Some(r) => r, .None => gn.store.CloudGame { owner: owner.clone() } }
+            let next = gn.store.CloudGame { linked: false, apart: true, base: "".clone(), base_profile: "".clone(), base_copy: "".clone(), synced_at: .None, game: "".clone(), ..mut_row.clone() }
+            cld_save_row(mut c, next)
+            let _ = c.cloud.checks.remove(owner.clone());
+            cld_set_state(mut c, owner.clone(), .Unsent, .None, "")
+            cloud_evaluate(mut c)
+        }
+        .DeleteGame(owner) => {
+            let mut_row = match cld_row(c, owner.clone()) { .Some(r) => r, .None => gn.store.CloudGame { owner: owner.clone() } }
+            cld_forget_owner(mut c, owner)
+            mut_row.mode = .Some(.Off)
+            cld_save_row(mut c, mut_row.clone())
+            if c.cloud.uploading_owner == owner { c.cloud.stop += 1u64 }
+            cld_drop_waiting(mut c, owner.clone())
+            let _ = c.cloud.delete_error.remove(owner.clone())
+            if mut_row.game.is_empty() {
+                cld_set_state(mut c, owner.clone(), .Off, .None, "")
+            } else {
+                cld_start_delete(mut c, owner.clone(), mut_row.game.clone())
+            }
+        }
+        .KeepHere(owner) => {
+            let game = match cld_row(c, owner) { .Some(r) => r.game.clone(), .None => "" }
+            c.cloud.keep_here.insert(owner.clone(), cld_heads_now(c, game))
+            let _ = c.cloud.checks.remove(owner.clone());
+            let _ = c.cloud.copy_retry_at.remove(owner.clone());
+            cld_drop_waiting(mut c, owner.clone());
+            cld_queue_backup(mut c, owner.clone(), true);
+            cld_set_state(mut c, owner.clone(), .Waiting, .None, "")
+            cloud_evaluate(mut c)
+        }
+    }
+}
+
+fn cld_start_delete(mut c: Core, owner: str, game: str) {
+    c.cloud.deleting.insert(owner.clone())
+    c.jobs.push(.Cloud(.DeleteGame { gen: c.cloud.gen, owner: owner.clone(), game: game.clone() }))
+}
+
+fn cloud_event(mut c: Core, e: CloudEvent) {
+    match e {
+        .SignInOpened { gen, serial } => {
+            if gen == c.cloud.gen && serial == c.cloud.sign_in_serial && c.cloud.link == .Connecting { c.cloud.can_reopen = true }
+        }
+        .SignInEnded { gen, serial, result } => {
+            if gen != c.cloud.gen || serial != c.cloud.sign_in_serial { return }
+            match result {
+                .Cancelled => {
+                    cld_no_sign_in(mut c)
+                    c.cloud.can_reopen = false
+                    c.cloud.sign_in_error = .None
+                    c.cloud.sign_in_errors += 1u64
+                }
+                .Failed(err) => {
+                    cld_no_sign_in(mut c)
+                    c.cloud.can_reopen = false
+                    c.cloud.sign_in_error = .Some(err.clone())
+                    c.cloud.sign_in_errors += 1u64
+                }
+                .Connected { account, about, problem } => {
+                    c.cloud.link = .Connected
+                    c.cloud.can_reopen = false
+                    c.cloud.sign_in_error = .None
+                    c.cloud.problem = problem.clone()
+                    let old = c.cloud.docs.account.clone()
+                    let old_name = match old.clone() { .Some(o) => o.name.clone(), .None => "".clone() }
+                    if account.name.trim().is_empty() {
+                        // Keep the connection in memory until the account name is known. The worker keeps the
+                        // refresh token until then, so no token can stay in the keyring without a row.
+                        let mut_acc = account.clone()
+                        if old is .Some(o) { mut_acc.first_run_done = o.first_run_done; mut_acc.folder = o.folder.clone() }
+                        c.cloud.docs.account = .Some(mut_acc)
+                        c.cloud.previous_name = old_name.clone()
+                        c.cloud.link = .Connected
+                        c.cloud.about_busy = true
+                        c.cloud.about_retry = c.now + 30
+                        c.cloud.look_wanted = false
+                        c.cloud.look_force = false
+                        c.cloud.look_done = false; c.cloud.look_good = false
+                        c.jobs.push(.Cloud(.About { gen: c.cloud.gen }))
+                        return
+                    }
+                    let different = old is .Some(_) && !old_name.is_empty() && old_name != account.name
+                    if different { cld_reset_other_account(mut c) }
+                    let mut_acc = account.clone()
+                    if !different {
+                        if old is .Some(o) { mut_acc.first_run_done = o.first_run_done; mut_acc.folder = o.folder.clone() }
+                    }
+                    c.writes.push(.Write([.CloudAccount(.Some(mut_acc.clone()))]))
+                    c.cloud.docs.account = .Some(mut_acc.clone())
+                    c.cloud.previous_name = ""
+                    c.cloud.about_busy = false
+                    c.cloud.about_retry = 0
+                    match about {
+                        .Some(a) => { c.cloud.used = .Some(a.used); c.cloud.limit = a.limit }
+                        .None => {}
+                    }
+                    if problem is .Some(.SignedOut) { c.cloud.link = .Expired }
+                    c.cloud.look_done = false; c.cloud.look_good = false
+                    c.cloud.next_look = c.now
+                    c.cloud.look_wanted = true
+                    c.cloud.look_force = true
+                    if problem is .None { cld_wake_uploads(mut c) }
+                    if !mut_acc.first_run_done && (c.cloud.first_run is .None || c.cloud.first_run is .Some(gn.contract.CloudFirstRun { finished: true, .. })) { cld_first_start(mut c) }
+                    cloud_evaluate(mut c)
+                    return
+                }
+            }
+        }
+        .About { gen, about, problem } => {
+            if gen != c.cloud.gen { return }
+            c.cloud.about_busy = false
+            let waiting = cld_name_waiting(c)
+            let acc_opt = c.cloud.docs.account.clone()
+            match about {
+                .Some(a) => {
+                    cld_space_changed(mut c, a.clone())
+                    c.cloud.used = .Some(a.used); c.cloud.limit = a.limit
+                    if waiting && !a.account.trim().is_empty() {
+                        let .Some(acc0) = acc_opt else { return }
+                        let old_name = c.cloud.previous_name.clone()
+                        let different = !old_name.is_empty() && old_name != a.account
+                        if different { cld_reset_other_account(mut c); c.cloud.used = .Some(a.used); c.cloud.limit = a.limit }
+                        let mut_acc = gn.store.CloudAccount { name: a.account.clone(), ..acc0.clone() }
+                        if different { mut_acc.first_run_done = false; mut_acc.folder = "" }
+                        c.writes.push(.Write([.CloudAccount(.Some(mut_acc.clone()))]))
+                        c.cloud.docs.account = .Some(mut_acc.clone())
+                        c.cloud.previous_name = ""
+                        c.cloud.about_busy = false
+                        c.cloud.about_retry = 0
+                        c.cloud.problem = problem.clone()
+                        c.cloud.link = if problem is .Some(.SignedOut) { .Expired } else { .Connected }
+                        c.cloud.look_done = false; c.cloud.look_good = false
+                        c.cloud.next_look = c.now
+                        c.cloud.look_wanted = true
+                        c.cloud.look_force = true
+                        if problem is .None { cld_wake_uploads(mut c) }
+                        if !mut_acc.first_run_done && (c.cloud.first_run is .None || c.cloud.first_run is .Some(gn.contract.CloudFirstRun { finished: true, .. })) { cld_first_start(mut c) }
+                        cloud_evaluate(mut c)
+                        return
+                    }
+                }
+                .None => {}
+            }
+            match problem {
+                .Some(.SignedOut) => { cld_expired(mut c) }
+                .Some(p) => { c.cloud.problem = .Some(p); if waiting { c.cloud.about_retry = c.now + 30 } }
+                .None => { cld_connection_ok(mut c); if waiting { c.cloud.about_retry = c.now + 30 } }
+            }
+        }
+        .Looked { gen, serial, ok, problem, files } => {
+            if gen != c.cloud.gen || serial != c.cloud.look_serial { return }
+            cld_look_finished(mut c)
+            c.cloud.look_done = true
+            if !ok {
+                match problem {
+                    .Some(.SignedOut) => { cld_expired(mut c) }
+                    .Some(p) => {
+                        c.cloud.problem = .Some(p)
+                        if p is .Offline | .Busy {
+                            if c.cloud.look_fails < 3u64 { c.cloud.next_look = c.now + CLOUD_LOOK_AGAIN[c.cloud.look_fails] }
+                            c.cloud.look_fails += 1u64
+                        }
+                    }
+                    .None => {}
+                }
+            } else {
+                c.cloud.look_fails = 0
+                c.cloud.looked_at = .Some(c.now)
+                c.cloud.look_good = true
+                cld_connection_ok(mut c)
+                if c.cloud.problem is .Some(.Full) || c.cloud.used is .None { c.jobs.push(.Cloud(.About { gen: c.cloud.gen })) }
+                cld_apply_look(mut c, files)
+                if !c.cloud.orphans_done && !c.cloud.orphans_wanted {
+                    c.cloud.orphans_wanted = true
+                    let mut_records: Vec<str> = []
+                    for v in c.cloud.docs.versions { mut_records.push(v.id.clone()) }
+                    let mut_uploads: Vec<str> = []
+                    for u in c.cloud.docs.uploads { mut_uploads.push(u.version.clone()) }
+                    let cid = match c.cloud.docs.account { .Some(a) => a.computer_id.clone(), .None => "".clone() }
+                    c.jobs.push(.Cloud(.Orphans { gen: c.cloud.gen, computer_id: cid, records: mut_records, uploads: mut_uploads }))
+                }
+            }
+            cloud_evaluate(mut c)
+        }
+        .Records { gen, serial, results, problem } => {
+            if gen != c.cloud.gen || serial != c.cloud.read_serial { return }
+            c.cloud.read_busy = false
+            c.cloud.read_batch = []
+            match problem {
+                .Some(.SignedOut) => { cld_expired(mut c) }
+                .Some(p) => c.cloud.problem = .Some(p)
+                .None => cld_connection_ok(mut c)
+            }
+            let changed: Set<str> = Set.new()
+            for r in results { cld_apply_record(mut c, r, mut changed) }
+            for game in changed.items_view() {
+                let g = game.clone()
+                let list: Vec<gn.store.CloudVersion> = c.cloud.docs.versions.filter(|v| v.game == g.clone()).clone()
+                c.writes.push(.Write([.CloudVersions { game: g.clone(), list }]))
+            }
+            cld_send_reads(mut c)
+            cloud_evaluate(mut c)
+            cld_items_read(mut c)
+        }
+        .UploadProgress { gen, version, percent } => {
+            if gen != c.cloud.gen || c.cloud.uploading != version { return }
+            c.cloud.percent = .Some(percent)
+            if !c.cloud.uploading_owner.is_empty() {
+                let o = cld_outcome(c, c.cloud.uploading_owner.clone())
+                let next = CloudOutcome { state: .Sending, problem: .None, detail: "", ..o.clone() }
+                cld_set(mut c, c.cloud.uploading_owner.clone(), next)
+            }
+        }
+        .UploadDone { gen, done } => {
+            if gen != c.cloud.gen || c.cloud.uploading != done.version { return }
+            let ask_opt = c.cloud.upload_asks.lookup(done.version.clone())
+            let owner = done.owner.clone()
+            let mut_list = c.cloud.docs.versions.filter(|v| v.game == done.game && v.id != done.version).clone()
+            let v = gn.store.CloudVersion { id: done.version.clone(), game: done.game.clone(), record_file: done.record_file.clone(), zip_file: done.zip_file.clone(), folder: done.folder.clone(), parents: done.parents.clone(), content: done.content.clone(), title: done.title.clone(), computer: done.computer.clone(), computer_id: done.computer_id.clone(), created_at: done.created_at, play_seconds: done.play_seconds, bytes: done.bytes, newer_form: false, keys: done.keys.clone() }
+            mut_list.push(v.clone())
+            mut_list.sort_by(|a, b| { if a.created_at != b.created_at { a.created_at.cmp(b.created_at) } else { std.text.cmp(a.id.clone(), b.id.clone()) } })
+            c.cloud.docs.versions.retain(|x| x.game != done.game)
+            for x in mut_list.clone() { c.cloud.docs.versions.push(x.clone()) }
+            let ancestors = match ask_opt.clone() { .Some(a) => a.ancestors.clone(), .None => [] }
+            c.cloud.ancestors.insert(done.version.clone(), ancestors)
+            c.cloud.anc_known.insert(done.version.clone())
+            c.cloud.damaged.remove(done.version.clone())
+            let base_copy = c.cloud.upload_base_copy.lookup(done.version.clone()) ?? done.copy.clone()
+            let profile = match ask_opt { .Some(a) => a.profile.clone(), .None => done.profile.clone() }
+            let mut_row = match cld_row(c, owner.clone()) { .Some(r) => r, .None => gn.store.CloudGame { owner: owner.clone(), game: done.game.clone() } }
+            let left = !c.cloud.docs.uploads.any(|u| u.version == done.version)
+            let next_row = if left { mut_row.clone() } else { gn.store.CloudGame { game: done.game.clone(), base: done.version.clone(), base_profile: profile, base_copy, synced_at: .Some(c.now), ..mut_row.clone() } }
+            let row_changed = cld_put_row(mut c, next_row.clone())
+            // The new version, its place as the base and the end of the waiting upload are one change.
+            let changes: Vec<gn.store.Change> = [.CloudVersions { game: done.game.clone(), list: mut_list }, .CloudGame(next_row.clone()), .DropCloudUpload(done.version.clone())]
+            if row_changed { c.writes.push(.Write(changes)) } else { c.writes.push(.Write([.CloudVersions { game: done.game.clone(), list: c.cloud.docs.versions.filter(|v| v.game == done.game).clone() }, .DropCloudUpload(done.version.clone())])) }
+            // Remove the upload row and the memory of it.
+            let keep: Vec<gn.store.CloudUpload> = []
+            for u in c.cloud.docs.uploads.clone() {
+                if u.version == done.version { continue }
+                if left || u.owner != owner || u.parents.contains(done.version) { keep.push(u.clone()); continue }
+                // A copy that was made during this upload comes after it. With its old parents it would be a conflict.
+                let parents = u.parents.filter(|x| !done.parents.contains(x))
+                parents.push(done.version.clone())
+                let next = gn.store.CloudUpload { parents, ..u.clone() }
+                keep.push(next.clone())
+                c.writes.push(.Write([.CloudUpload(next)]))
+            }
+            c.cloud.docs.uploads = keep
+            c.cloud.uploading = "".clone()
+            c.cloud.uploading_owner = "".clone()
+            c.cloud.percent = .None
+            let _ = c.cloud.upload_asks.remove(done.version.clone())
+            let _ = c.cloud.upload_local.remove(done.version.clone())
+            let _ = c.cloud.upload_base_copy.remove(done.version.clone())
+            let _ = c.cloud.zip_infos.remove(done.version.clone())
+            let _ = c.cloud.details.remove(owner.clone())
+            if c.cloud.problem is .Some(.Offline) | .Some(.Busy) | .Some(.Full) { cld_connection_ok(mut c); c.cloud.problem = .None }
+            if c.cloud.link == .Expired { c.cloud.link = .Connected }
+            if c.cloud.first_run is .Some(fr) && !fr.finished {
+                cld_first_count_copy(mut c, owner.clone())
+                cld_first_count_sent(mut c, owner.clone())
+            }
+            // Retention after a successful upload.
+            let keep_n = match save_of(c, owner.clone()) { .Some(s) => s.p.retention ?? c.local.settings.retention, .None => c.local.settings.retention }
+            let known = cld_known(c, done.game.clone())
+            let guarded: Vec<str> = c.cloud.docs.games.filter(|g| g.game == done.game && !g.base.is_empty()).map(|g| g.base.clone())
+            let surplus = gn.cloud.surplus(known, keep_n, guarded)
+            if !surplus.is_empty() { c.jobs.push(.Cloud(.Retention { gen: c.cloud.gen, game: done.game.clone(), versions: surplus })) }
+            c.jobs.push(.Cloud(.About { gen: c.cloud.gen }))
+            // Look again later for what other computers sent.
+            c.cloud.look_wanted = true
+            if c.cloud.last_look == 0 || c.now - c.cloud.last_look >= CLOUD_LOOK_MIN { c.cloud.next_look = c.now } else { c.cloud.next_look = c.cloud.last_look + CLOUD_LOOK_MIN }
+            cloud_evaluate(mut c)
+            return
+        }
+        .UploadFailed { gen, version, owner, problem, detail } => {
+            if gen != c.cloud.gen { return }
+            if c.cloud.uploading == version {
+                c.cloud.uploading = "".clone()
+                c.cloud.uploading_owner = "".clone()
+                c.cloud.percent = .None
+            }
+            let p = problem ?? .Refused
+            if p is .SignedOut { cld_expired(mut c) }
+            let global = p is .Offline | .Busy | .Full | .SignedOut
+            if global { c.cloud.problem = .Some(p.clone()) } else { c.cloud.details.insert(owner.clone(), detail.clone()) }
+            if p is .Offline | .Busy { c.cloud.look_fails = 0; c.cloud.next_look = std.num.min(c.cloud.next_look, c.now + CLOUD_LOOK_MIN) }
+            if !(p is .Offline | .Busy) { let _ = c.cloud.zip_infos.remove(version.clone()); }
+            for i in 0..c.cloud.docs.uploads.len() {
+                if c.cloud.docs.uploads[i].version != version { continue }
+                let row = c.cloud.docs.uploads[i].clone()
+                let next = gn.store.CloudUpload { attempts: row.attempts + 1u64, ready_at: c.now + cld_retry_wait(row.attempts), problem: if global { .None } else { .Some(p.clone()) }, ..row.clone() }
+                c.cloud.docs.uploads[i] = next.clone()
+                c.writes.push(.Write([.CloudUpload(next.clone())]))
+            }
+            if c.cloud.first_run is .Some(fr) && !fr.finished && c.cloud.first_active == owner {
+                cld_first_finish_owner(mut c, owner.clone(), false, false)
+            }
+            cloud_evaluate(mut c)
+        }
+        .UploadStopped { gen, version, owner } => {
+            if gen != c.cloud.gen { return }
+            if c.cloud.uploading == version {
+                c.cloud.uploading = "".clone()
+                c.cloud.uploading_owner = "".clone()
+                c.cloud.percent = .None
+            }
+            cloud_evaluate(mut c)
+        }
+        .RetentionDone { gen, game, deleted, failed } => {
+            if gen != c.cloud.gen { return }
+            if !deleted.is_empty() {
+                c.cloud.docs.versions.retain(|v| !(v.game == game && deleted.contains(v.id.clone())))
+                let list: Vec<gn.store.CloudVersion> = c.cloud.docs.versions.filter(|v| v.game == game).clone()
+                c.writes.push(.Write([.CloudVersions { game: game.clone(), list }]))
+            }
+            cloud_evaluate(mut c)
+        }
+        .OrphansDone { gen } => { if gen == c.cloud.gen { c.cloud.orphans_done = true; c.cloud.orphans_wanted = false } }
+        .DeletedGame { gen, owner, game, ok, problem, detail } => {
+            if gen != c.cloud.gen { return }
+            c.cloud.deleting.remove(owner)
+            if ok {
+                let _ = c.cloud.delete_error.remove(owner.clone())
+                c.cloud.docs.versions.retain(|v| v.game != game)
+                c.writes.push(.Write([.CloudVersions { game: game.clone(), list: [] }]))
+                let mut_row = match cld_row(c, owner.clone()) { .Some(r) => r, .None => gn.store.CloudGame { owner: owner.clone() } }
+                let next = gn.store.CloudGame { game: "".clone(), base: "".clone(), base_profile: "".clone(), base_copy: "".clone(), synced_at: .None, linked: false, apart: false, mode: .Some(.Off), ..mut_row.clone() }
+                cld_save_row(mut c, next)
+                let _ = c.cloud.checks.remove(owner.clone());
+                cld_set_state(mut c, owner.clone(), .Off, .None, "")
+            } else {
+                let p = problem ?? .Refused
+                c.cloud.delete_error.insert(owner.clone(), CloudDeleteError { problem: p.clone(), detail: detail.clone() })
+                cld_set_state(mut c, owner.clone(), .Failed, .Some(p), detail)
+            }
+            cloud_evaluate(mut c)
+        }
+        .Disconnected { gen } => {}
+        .Forgotten { gen } => {}
+        .Cleaned { gen } => {}
+        .Downloaded { gen, serial, path, problem, detail } => cld_downloaded(mut c, gen, serial, path, problem, detail)
+    }
+}
+
+fn cloud_tick(mut c: Core) {
+    if !c.booted || !cld_available(c) { return }
+    cloud_start_tick(mut c)
+    if c.cloud.link == .Connected {
+        if cld_name_waiting(c) {
+            if !c.cloud.about_busy && c.now >= c.cloud.about_retry {
+                c.cloud.about_busy = true
+                c.jobs.push(.Cloud(.About { gen: c.cloud.gen }))
+            }
+            return
+        }
+        if c.cloud.next_look > 0 && c.now >= c.cloud.next_look { c.cloud.look_wanted = true }
+        if c.cloud.look_wanted && !c.cloud.looking { cld_start_look(mut c) }
+        if !c.cloud.read_busy && !c.cloud.read_queue.is_empty() { cld_send_reads(mut c) }
+        if c.now >= c.cloud.next_pass { cloud_evaluate(mut c) }
+    }
+}
+
+fn cloud_evaluate(mut c: Core) {
+    if !c.booted || !cld_available(c) { return }
+    if cld_name_waiting(c) { return }
+    if c.cloud.link == .Connected || c.cloud.link == .Expired {
+        // The cloud must be read once before this computer sends or shows what is there.
+        if c.cloud.link == .Connected && !c.cloud.look_done {
+            if !c.cloud.looking {
+                c.cloud.look_wanted = true
+                c.cloud.look_force = true
+                c.cloud.next_look = c.now
+                cld_start_look(mut c)
+            }
+            return
+        }
+        cld_index(mut c)
+        for owner in cld_all_owners(c) { cld_decide_owner(mut c, owner) }
+        cld_seek(mut c)
+        cld_index_end(mut c)
+        cld_schedule_uploads(mut c)
+        cld_sending(mut c)
+        // Work that waits for a time or for the end of a game needs a look soon. The rest comes with events.
+        let waits = !c.cloud.docs.uploads.is_empty() || !c.cloud.copy_retry_at.is_empty() || c.cloud.outcomes.values_view().any(|o| o.state is .Waiting)
+        c.cloud.next_pass = c.now + if waits || c.cloud.first_run is .Some(gn.contract.CloudFirstRun { finished: false, .. }) { CLOUD_PASS_SOON } else { CLOUD_PASS_IDLE }
+        for _ in 0..200u64 {
+            let before_work = c.jobs.len() + c.long.len() + c.writes.len()
+            let before_phase = c.cloud.first_phase
+            let before_active = c.cloud.first_active.clone()
+            let before_done = match c.cloud.first_run { .Some(fr) => fr.done, .None => 0u64 }
+            cld_first_advance(mut c)
+            let finished = match c.cloud.first_run { .Some(fr) => fr.finished, .None => true }
+            if finished { break }
+            let after_work = c.jobs.len() + c.long.len() + c.writes.len()
+            if after_work > before_work { break }
+            let after_done = match c.cloud.first_run { .Some(fr) => fr.done, .None => 0u64 }
+            if c.cloud.first_phase == before_phase && c.cloud.first_active == before_active && after_done == before_done { break }
+        }
+    }
+}
+
+/// Looks for the saves of a game that a history of the cloud may belong to, such as a game that was installed now. Only
+/// then the app can offer the history before the first play. Whether it is the same game, `cld_match` says later.
+fn cld_seek(mut c: Core) {
+    if c.cloud.link != .Connected || !c.cloud.look_done { return }
+    if c.cloud.first_run is .Some(fr) && !fr.finished { return }
+    let seen = "${c.cloud.docs.versions.len()} ${c.local.games.len()} ${c.emulation.games.len()}"
+    for e in c.m.entries.values_view() { if e.installed { seen.push(" "); seen.push(e.key) } }
+    if c.cloud.seek_seen != seen {
+        c.cloud.seek_seen = seen
+        c.cloud.seek = []
+        let marks: Set<str> = Set.new()
+        let titles: Set<str> = Set.new()
+        for v in c.cloud.docs.versions {
+            for k in v.keys { if !k.starts_with("list:") { marks.insert(k.clone()) } }
+            titles.insert(gn.text.words(v.title))
+        }
+        for x in cld_without_saves(c, []) {
+            if c.cloud.sought.contains(x.owner) || x.owner == c.cloud.seeking { continue }
+            let row = cld_row(c, x.owner)
+            let known = row is .Some(r) && !r.game.is_empty()
+            if known || titles.contains(gn.text.words(x.title)) || cld_keys(c, x.owner).keys.any(|k| marks.contains(gn.cloud.key_mark(k))) { c.cloud.seek.push(x.clone()) }
+        }
+    }
+    if !c.cloud.seeking.is_empty() { return }
+    let n = c.cloud.seek.find_index(|x| !owner_runs(c, x.owner)) ?? return
+    let x = c.cloud.seek[n].clone()
+    c.cloud.seek.retain(|y| y.owner != x.owner)
+    if save_of(c, x.owner) is .Some(_) { return }
+    let .Some(game) = owner_game(c, x.owner) else { return }
+    c.cloud.seeking = x.owner.clone()
+    cld_find(mut c, x, game)
+}
+
+fn cld_find(mut c: Core, x: FirstSearch, game: gn.store.LocalGame) {
+    let save = save_of(c, x.owner) ?? gn.store.Save { p: gn.contract.SaveProfile { id: "", installation: x.owner.clone(), title: x.title.clone() } }
+    lane(mut c, .CloudFind {
+        owner: x.owner.clone(), entry_key: x.entry_key.clone(), title: x.title.clone(), game: game.clone(), place: store_place(c, x.owner), emulator: emulator_place(c, x.owner), base: cld_place_base(c, x.owner, save), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), windows: c.setup.windows, wine: store_wine(c, x.owner)
+    })
+}
+
+fn cld_sought(mut c: Core, res: CloudFindResult) {
+    c.cloud.seeking = ""
+    if res.save is .Some(s) && save_of(c, res.owner) is .None {
+        // Without its prefix the game must start once. The app looks again after that.
+        if res.prefix_missing && !c.local.prefix_waits.contains(res.owner) { c.local.prefix_waits.push(res.owner.clone()) }
+        put_save(mut c, s)
+    } else { c.cloud.sought.insert(res.owner.clone()) }
+    cloud_evaluate(mut c)
+}
+
+fn cld_first_advance(mut c: Core) {
+    if c.cloud.first_run is .None { return }
+    let finished = match c.cloud.first_run { .Some(fr) => fr.finished, .None => true }
+    if finished { return }
+    if !cld_available(c) || c.cloud.link != .Connected { return }
+    if !c.cloud.first_active.is_empty() {
+        let owner = c.cloud.first_active.clone()
+        if c.cloud.first_searching { return }
+        // The game or its saves went away, and its work with them.
+        if owner_game(c, owner) is .None || save_of(c, owner) is .None {
+            c.cloud.copy_queued.remove(owner)
+            cld_first_finish_owner(mut c, owner, false, false)
+            return
+        }
+        // A backup for the active game is running.
+        if c.cloud.copy_queued.contains(owner.clone()) { return }
+        let uploads: Vec<gn.store.CloudUpload> = c.cloud.docs.uploads.filter(|u| u.owner == owner).clone()
+        if !uploads.is_empty() {
+            let running = uploads.any(|u| u.version == c.cloud.uploading)
+            if running { return }
+            // The row waits for a zip or for the network.
+            let zipping = false
+            for v in c.cloud.zip_queued.items_view() {
+                let vv = v.clone()
+                if uploads.any(|u| u.version == vv.clone()) { zipping = true }
+            }
+            if zipping { return }
+            let failed = uploads.any(|u| u.problem is .Some(_))
+            if failed {
+                cld_first_finish_owner(mut c, owner.clone(), false, false)
+                return
+            }
+            if c.cloud.problem is .Some(.Offline) | .Some(.Busy) | .Some(.Full) | .Some(.SignedOut) {
+                cld_first_finish_owner(mut c, owner.clone(), false, false)
+                return
+            }
+            let o = cld_outcome(c, owner.clone())
+            if o.state is .Waiting | .Sending {
+                // It may still be starting; if it is ready, the scheduler took it.
+                let ready = uploads.any(|u| u.ready_at <= c.now)
+                if ready && c.cloud.uploading.is_empty() && c.cloud.problem is .None { return }
+                if c.cloud.uploading.is_empty() { cld_first_finish_owner(mut c, owner.clone(), false, false) }
+                return
+            }
+            // A row that cannot go now, such as after a check that failed, must not hold the other games.
+            cld_first_finish_owner(mut c, owner, false, false)
+            return
+        }
+        let check_opt = c.cloud.checks.lookup(owner.clone())
+        let .Some(inspect) = check_opt else {
+            cld_queue_inspect(mut c, owner)
+            // The game or its saves went away.
+            if !c.cloud.inspect_queued.contains(owner) { cld_first_finish_owner(mut c, owner, false, false) }
+            return
+        }
+        if !inspect.ok {
+            cld_first_finish_owner(mut c, owner.clone(), false, false)
+            return
+        }
+        if inspect.changed && inspect.has_saves {
+            // Waiting for the backup that the decision queued.
+            let o = cld_outcome(c, owner.clone())
+            if o.state is .Waiting { return }
+        }
+        let o = cld_outcome(c, owner.clone())
+        if o.state is .Waiting && inspect.has_saves && c.cloud.copy_queued.contains(owner.clone()) { return }
+        if o.state is .Waiting && inspect.has_saves && inspect.bytes > CLOUD_LARGE_LIMIT && !c.cloud.forced_copy.contains(owner.clone()) {
+            let ek = cld_entry_key(owner.clone())
+            let ttl = cld_title(c, owner.clone())
+            cld_first_add_large(mut c, owner.clone(), ek, ttl, inspect.bytes)
+            cld_first_finish_owner(mut c, owner.clone(), false, false)
+            return
+        }
+        if o.state is .Waiting && inspect.has_saves && inspect.changed && !cld_automatic_on(c, owner.clone()) && !c.cloud.forced_copy.contains(owner.clone()) {
+            cld_first_finish_owner(mut c, owner.clone(), false, false)
+            return
+        }
+        if o.state is .Waiting && c.cloud.first_searching { return }
+        // The game is done when its state is settled.
+        match o.state {
+            .InSync => cld_first_finish_owner(mut c, owner.clone(), !inspect.copy.is_empty(), true),
+            .Unsent | .Newer | .Conflict | .Blocked | .Failed => cld_first_finish_owner(mut c, owner.clone(), !inspect.copy.is_empty(), false),
+            .Off => cld_first_finish_owner(mut c, owner.clone(), false, false),
+            .Waiting | .Sending => {
+                if inspect.changed && !inspect.has_saves { cld_first_finish_owner(mut c, owner.clone(), false, false) }
+            }
+        }
+        return
+    }
+    if c.cloud.first_phase == 1u64 {
+        if c.cloud.first_pending.is_empty() { c.cloud.first_phase = 2u64; return }
+        let owner = c.cloud.first_pending.remove(0u64) ?? "".clone()
+        c.cloud.first_active = owner.clone()
+        let _ = c.cloud.checks.remove(owner.clone());
+        cld_queue_inspect(mut c, owner);
+        return
+    }
+    if c.cloud.first_phase == 2u64 {
+        if c.cloud.first_search.is_empty() { cld_first_finish(mut c); return }
+        let idx = c.cloud.first_search.find_index(|x| !owner_runs(c, x.owner.clone())) ?? return
+        let item = c.cloud.first_search.remove(idx) ?? FirstSearch { owner: "", entry_key: "", title: "" }
+        if item.owner.is_empty() { return }
+        let .Some(game) = owner_game(c, item.owner.clone()) else {
+            cld_first_add_unknown(mut c, item.title.clone());
+            cld_first_finish_owner(mut c, item.owner.clone(), false, false)
+            return
+        }
+        c.cloud.first_active = item.owner.clone()
+        c.cloud.first_searching = true
+        cld_find(mut c, item, game)
+    }
+}
+
+fn cloud_local_event(mut c: Core, e: LocalEvent) {
+    match e {
+        .CloudInspected(res) => {
+            c.cloud.inspect_queued.remove(res.owner)
+            if c.cloud.inspect_again.remove(res.owner) { cld_queue_inspect(mut c, res.owner); return }
+            c.cloud.checks.insert(res.owner.clone(), res.clone());
+            if res.ok && res.newest_while_open { c.cloud.details.remove(res.owner.clone()); }
+            cloud_evaluate(mut c)
+        }
+        .CloudPlanned(done) => cld_planned(mut c, done)
+        .CloudRestored(done) => cld_restored(mut c, done)
+        .CloudZipped(done) => {
+            let _ = c.cloud.zip_queued.remove(done.version.clone());
+            if done.ok {
+                c.cloud.zip_infos.insert(done.version.clone(), done.clone());
+                for i in 0..c.cloud.docs.uploads.len() {
+                    if c.cloud.docs.uploads[i].version != done.version { continue }
+                    let next = gn.store.CloudUpload { copy: done.copy.clone(), ..c.cloud.docs.uploads[i].clone() }
+                    c.cloud.docs.uploads[i] = next.clone()
+                    c.writes.push(.Write([.CloudUpload(next.clone())]))
+                }
+            } else {
+                for i in 0..c.cloud.docs.uploads.len() {
+                    if c.cloud.docs.uploads[i].version != done.version { continue }
+                    let row = c.cloud.docs.uploads[i].clone()
+                    let next = gn.store.CloudUpload { attempts: row.attempts + 1u64, ready_at: c.now + cld_retry_wait(row.attempts), problem: .Some(.Local), ..row.clone() }
+                    c.cloud.docs.uploads[i] = next.clone()
+                    c.writes.push(.Write([.CloudUpload(next.clone())]))
+                    c.cloud.details.insert(row.owner.clone(), done.detail.clone())
+                    if c.cloud.first_run is .Some(fr) && !fr.finished && c.cloud.first_active == row.owner { cld_first_finish_owner(mut c, row.owner.clone(), false, false) }
+                }
+            }
+            cloud_evaluate(mut c)
+        }
+        .CloudFound(res) => {
+            if c.cloud.seeking == res.owner { cld_sought(mut c, res); return }
+            if c.cloud.first_active != res.owner || !c.cloud.first_searching { return }
+            c.cloud.first_searching = false
+            if !res.ok {
+                cld_first_add_unknown(mut c, res.title.clone());
+                cld_first_finish_owner(mut c, res.owner.clone(), false, false)
+                cloud_evaluate(mut c)
+                return
+            }
+            if res.prefix_missing {
+                cld_first_add_unknown(mut c, res.title.clone());
+                cld_first_finish_owner(mut c, res.owner.clone(), false, false)
+                cloud_evaluate(mut c)
+                return
+            }
+            match res.save.clone() {
+                .None => {
+                    cld_first_add_unknown(mut c, res.title.clone());
+                    cld_first_finish_owner(mut c, res.owner.clone(), false, false)
+                }
+                .Some(s) => {
+                    put_save(mut c, s.clone())
+                    if res.bytes > CLOUD_LARGE_LIMIT {
+                        cld_first_add_large(mut c, res.owner.clone(), res.entry_key.clone(), res.title.clone(), res.bytes)
+                        cld_first_finish_owner(mut c, res.owner.clone(), false, false)
+                    } else if !cld_automatic_on(c, res.owner.clone()) {
+                        cld_first_finish_owner(mut c, res.owner.clone(), false, false)
+                    } else {
+                        cld_queue_backup(mut c, res.owner.clone(), true)
+                    }
+                }
+            }
+            cloud_evaluate(mut c)
+        }
+        _ => {}
+    }
+}
+
+/// A local copy ended. While the game was open or a recovery copy, the cloud ignores it.
+fn cloud_local_copy_done(mut c: Core, owner: str, profile: str, state: gn.contract.JobState, meta: Option<gn.store.Meta>, error: Option<str>) {
+    if profile.contains("_recovery_") { return }
+    if meta is .Some(m) { if m.reason is .WhileOpen | .Recovery { return } }
+    cld_check_old(mut c, owner)
+    let _ = c.cloud.copy_queued.remove(owner.clone());
+    if state is .Successful | .Unchanged {
+        let _ = c.cloud.copy_retry_at.remove(owner.clone());
+        let _ = c.cloud.details.remove(owner.clone());
+        if c.cloud.first_run is .Some(fr) && !fr.finished {
+            // The first run counts the copy when it is inspected and sent.
+        }
+    } else if state is .Failed {
+        c.cloud.copy_retry_at.insert(owner.clone(), c.now + 30i64)
+        let msg = error ?? "".clone()
+        let running = gn.contract.LocalProblem.of(msg.clone()) is .Some(.GameRunning) | .Some(.PrefixBusy) | .Some(.StopUnknown) | .Some(.EmulatorRunning)
+        if running { cld_set_state(mut c, owner.clone(), .Waiting, .None, "") }
+        else { cld_set_state(mut c, owner.clone(), .Failed, .Some(.Local), msg.clone()) }
+        if c.cloud.first_run is .Some(fr) && !fr.finished && c.cloud.first_active == owner {
+            cld_first_finish_owner(mut c, owner.clone(), false, false)
+        }
+    }
+    cloud_evaluate(mut c)
+}
+
+/// The saves on the disk or their rule may be different now: the next decision reads the disk again.
+fn cloud_check_invalid(mut c: Core, owner: str) {
+    cld_check_old(mut c, owner)
+    c.cloud.next_pass = 0
+}
+
+fn cld_check_old(mut c: Core, owner: str) {
+    c.cloud.checks.remove(owner)
+    if c.cloud.inspect_queued.contains(owner) { c.cloud.inspect_again.insert(owner.clone()) }
+    for x in c.cloud.items { if x.owner == owner && x.step is .Planning { c.cloud.plan_again.insert(x.serial) } }
+}
+
+/// Looks for new versions now, before a start of a game. The next agent waits for `Looked` or a timeout.
+pub fn look_now(mut c: Core, why: str) {
+    if !cld_available(c) || c.cloud.link != .Connected || c.cloud.looking { return }
+    c.cloud.look_wanted = true
+    c.cloud.look_force = true
+    c.cloud.next_look = c.now
+    cld_start_look(mut c)
+}
+
+// --- the picture -------------------------------------------------------------------------------
+
+fn cld_contract_version(c: Core, v: gn.store.CloudVersion, head: bool) -> gn.contract.CloudVersion {
+    let cid = match c.cloud.docs.account { .Some(a) => a.computer_id.clone(), .None => "".clone() }
+    let comp = match c.cloud.docs.account { .Some(a) => a.computer.clone(), .None => "".clone() }
+    let own = !v.computer_id.is_empty() && v.computer_id == cid
+    gn.contract.CloudVersion {
+        id: v.id.clone(),
+        computer: if own { if comp.is_empty() { c.setup.computer.clone() } else { comp } } else { v.computer.clone() },
+        own,
+        created_at: v.created_at,
+        play_seconds: v.play_seconds,
+        bytes: v.bytes,
+        head,
+    }
+}
+
+fn cld_game_versions(c: Core, owner: str) -> (str, Vec<gn.contract.CloudVersion>) {
+    let row = cld_row(c, owner.clone())
+    let game = match row { .Some(r) => r.game.clone(), .None => "".clone() }
+    let game = if !game.is_empty() { game } else if c.cloud.docs.versions.any(|v| v.game == owner) { owner.clone() } else { "".clone() }
+    if game.is_empty() { return ("".clone(), []) }
+    let known = cld_known(c, game.clone())
+    let heads = gn.cloud.heads(known)
+    let list: Vec<gn.store.CloudVersion> = c.cloud.docs.versions.filter(|v| v.game == game).clone()
+    list.sort_by(|a, b| { if a.created_at != b.created_at { b.created_at.cmp(a.created_at) } else { std.text.cmp(b.id.clone(), a.id.clone()) } })
+    let out: Vec<gn.contract.CloudVersion> = []
+    for v in list { out.push(cld_contract_version(c, v.clone(), heads.contains(v.id.clone()))) }
+    (game, out)
+}
+
+fn cloud_publish(mut c: Core) {
+    if !cld_available(c) {
+        c.snap.cloud = gn.contract.CloudView { available: false }
+        return
+    }
+    cld_index(mut c)
+    let account_name = match c.cloud.docs.account { .Some(a) => a.name.clone(), .None => "".clone() }
+    let mut_own_bytes = 0u64
+    for v in c.cloud.docs.versions { mut_own_bytes += v.bytes }
+    let mut_uploads_waiting = 0u64
+    for u in c.cloud.docs.uploads { if u.version != c.cloud.uploading { mut_uploads_waiting += 1u64 } }
+    let mut_games: Vec<gn.contract.CloudGame> = []
+    let account_cid = match c.cloud.docs.account { .Some(a) => a.computer_id.clone(), .None => "".clone() }
+    let account_comp = match c.cloud.docs.account { .Some(a) => a.computer.clone(), .None => "".clone() }
+    for row in c.cloud.docs.games.clone() {
+        let owner = row.owner.clone()
+        let mode = cld_mode_of(c, owner.clone(), .Some(row.clone()))
+        let o = cld_outcome(c, owner.clone())
+        let state = if mode is .Off { if c.cloud.delete_error.lookup(owner.clone()) is .Some(e) { gn.contract.CloudState.Failed } else { gn.contract.CloudState.Off } } else { o.state }
+        let problem = if mode is .Off {
+            match c.cloud.delete_error.lookup(owner.clone()) { .Some(e) => Option<gn.contract.CloudProblem>.Some(e.problem.clone()), .None => Option<gn.contract.CloudProblem>.None }
+        } else { o.problem.clone() }
+        let detail = if mode is .Off {
+            match c.cloud.delete_error.lookup(owner.clone()) { .Some(e) => e.detail.clone(), .None => "".clone() }
+        } else { o.detail.clone() }
+        let mut_heads: Vec<gn.contract.CloudVersion> = []
+        for id in o.heads.clone() {
+            if cld_version(c, id.clone()) is .Some(v) { mut_heads.push(cld_contract_version(c, v, true)) }
+        }
+        let mut_here: Option<gn.contract.CloudVersion> = .None
+        if o.here_present {
+            mut_here = .Some(gn.contract.CloudVersion { id: o.here_id.clone(), computer: if account_comp.is_empty() { c.setup.computer.clone() } else { account_comp.clone() }, own: true, created_at: o.here_at, play_seconds: o.here_seconds, bytes: o.here_bytes, head: false })
+        }
+        let percent: Option<u64> = if c.cloud.uploading_owner == owner && state is .Sending { c.cloud.percent } else { Option<u64>.None }
+        let entry_key = cld_entry_key(owner.clone())
+        mut_games.push(gn.contract.CloudGame {
+            owner, entry_key, title: cld_title(c, row.owner.clone()), cover_file: cld_cover(c, row.owner.clone()), mode, state, problem, detail, synced_at: row.synced_at, percent, heads: mut_heads, here: mut_here, linked: row.linked
+        })
+    }
+    mut_games.sort_by(|a, b| { let c1 = gn.text.lower(a.title.clone()).cmp(gn.text.lower(b.title.clone())); if c1 != Ordering.Equal { c1 } else { std.text.cmp(a.owner.clone(), b.owner.clone()) } })
+    // Histories without a local game.
+    let histories_all = c.cloud.index.histories.clone()
+    let local_games: Set<str> = Set.new()
+    for owner in cld_all_owners(c) {
+        let row = cld_row(c, owner.clone())
+        if save_of(c, owner.clone()) is .Some(_) {
+            let link = match row.clone() { .Some(r) => gn.cloud.Link { game: r.game.clone(), linked: r.linked, apart: r.apart }, .None => gn.cloud.Link {} }
+            match gn.cloud.game_for(cld_keys(c, owner.clone()), link, histories_all) {
+                .Linked(g) | .Exact(g) | .ByTitle(g) => { let _ = local_games.insert(g) }
+                _ => {}
+            }
+        }
+        if row is .Some(r) { if !r.game.is_empty() { let _ = local_games.insert(r.game.clone()) } }
+    }
+    let mut_hist: Vec<gn.contract.CloudHistory> = []
+    for h in histories_all {
+        if local_games.contains(h.game.clone()) { continue }
+        let list: Vec<gn.store.CloudVersion> = c.cloud.docs.versions.filter(|v| v.game == h.game).clone()
+        if list.is_empty() { continue }
+        let newest = list[0].clone()
+        for v in list.clone() { if v.created_at > newest.created_at { newest = v.clone() } }
+        let title = if !newest.title.is_empty() { newest.title.clone() } else { h.game.clone() }
+        mut_hist.push(gn.contract.CloudHistory { game: h.game.clone(), title, computer: newest.computer.clone(), created_at: newest.created_at, versions: list.len() })
+    }
+    mut_hist.sort_by(|a, b| { if a.created_at != b.created_at { b.created_at.cmp(a.created_at) } else { std.text.cmp(a.game.clone(), b.game.clone()) } })
+    let (vof, versions): (str, Vec<gn.contract.CloudVersion>) = if c.cloud.versions_of.is_empty() { ("".clone(), []) } else { (c.cloud.versions_of.clone(), cld_game_versions(c, c.cloud.versions_of.clone()).1) }
+    c.snap.cloud = gn.contract.CloudView {
+        available: true,
+        link: c.cloud.link.clone(),
+        can_reopen: c.cloud.can_reopen,
+        sign_in_error: c.cloud.sign_in_error.clone(),
+        sign_in_errors: c.cloud.sign_in_errors,
+        account: account_name,
+        used: c.cloud.used,
+        limit: c.cloud.limit,
+        own_bytes: mut_own_bytes,
+        problem: c.cloud.problem.clone(),
+        looked_at: c.cloud.looked_at,
+        looking: c.cloud.looking,
+        uploads_waiting: mut_uploads_waiting,
+        first_run: c.cloud.first_run.clone(),
+        games: mut_games,
+        histories: mut_hist,
+        versions_of: vof,
+        versions,
+        plan: cld_plan_view(c),
+        run: cld_run_view(c),
+        results: c.cloud.results.clone(),
+        start: cld_start_view(c),
+    }
+    cld_index_end(mut c)
+}

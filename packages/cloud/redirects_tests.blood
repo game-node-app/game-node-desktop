@@ -1,0 +1,315 @@
+namespace gn.cloud
+
+fn rw(user: str, game: str, chosen: str, saves: Vec<str>) -> Places {
+    Places { system: .Windows, user: user.clone(), game: game.clone(), chosen: chosen.clone(), saves: saves.clone() }
+}
+
+fn rp(prefix: str, user: str, game: str, chosen: str, saves: Vec<str>) -> Places {
+    Places { system: .Prefix, prefix: prefix.clone(), user: user.clone(), game: game.clone(), chosen: chosen.clone(), saves: saves.clone() }
+}
+
+fn rl(user: str, game: str, chosen: str, saves: Vec<str>) -> Places {
+    Places { system: .Linux, user: user.clone(), game: game.clone(), chosen: chosen.clone(), saves: saves.clone() }
+}
+
+fn strs(xs: Vec<str>) -> Vec<str> { xs.clone() }
+
+fn has_pair(pairs: Vec<(str, str)>, a: str, b: str) -> bool {
+    for p in pairs { if p.0 == a && p.1 == b { return true } }
+    false
+}
+
+test "redirects of two Windows computers change user, game, chosen and emulator folders" {
+    let from = rw("C:/Users/ana", "C:/Games/A", "C:/Saves/A", ["C:/Emu/A"])
+    let to = rw("C:/Users/bob", "C:/Games/B", "C:/Saves/B", ["C:/Emu/B"])
+    let pairs = redirects(from, to)
+    assert pairs.len() == 4u64
+    assert has_pair(pairs.clone(), "C:/Users/ana", "C:/Users/bob")
+    assert has_pair(pairs.clone(), "C:/Games/A", "C:/Games/B")
+    assert has_pair(pairs.clone(), "C:/Saves/A", "C:/Saves/B")
+    assert has_pair(pairs.clone(), "C:/Emu/A", "C:/Emu/B")
+    // Longest source first.
+    let n = 1u64
+    while n < pairs.len() { assert pairs[n - 1u64].0.len() >= pairs[n].0.len(); n += 1u64 }
+    // The same user and folders need nothing.
+    assert redirects(from.clone(), from.clone()) == []
+    // Windows paths compare without case and with backslashes.
+    let same = rw("c:\\users\\ANA", "C:/Games/A/", "C:/Saves/A", [])
+    assert redirects(from, same) == []
+}
+
+test "redirects of two prefixes include the folders below drive_c" {
+    let from = rp("/a/pfx", "/a/pfx/drive_c/users/steamuser", "/games/A", "/chosen/A", ["/emu/A"])
+    let to = rp("/b/pfx", "/b/pfx/drive_c/users/cassi", "/games/B", "/chosen/B", ["/emu/B"])
+    let pairs = redirects(from.clone(), to.clone())
+    assert has_pair(pairs.clone(), "/a/pfx/drive_c/users/steamuser", "/b/pfx/drive_c/users/cassi")
+    assert has_pair(pairs.clone(), "/a/pfx/drive_c/users/Public", "/b/pfx/drive_c/users/Public")
+    assert has_pair(pairs.clone(), "/a/pfx/drive_c/ProgramData", "/b/pfx/drive_c/ProgramData")
+    assert has_pair(pairs.clone(), "/a/pfx/drive_c", "/b/pfx/drive_c")
+    assert has_pair(pairs.clone(), "/games/A", "/games/B")
+    assert has_pair(pairs.clone(), "/chosen/A", "/chosen/B")
+    assert has_pair(pairs.clone(), "/emu/A", "/emu/B")
+    let n = 1u64
+    while n < pairs.len() { assert pairs[n - 1u64].0.len() >= pairs[n].0.len(); n += 1u64 }
+    // The same prefix with another user only changes the user folder.
+    let user = rp("/a/pfx", "/a/pfx/drive_c/users/cassi", "/games/A", "/chosen/A", ["/emu/A"])
+    let only = redirects(from, user)
+    assert only.len() == 1u64 && has_pair(only, "/a/pfx/drive_c/users/steamuser", "/a/pfx/drive_c/users/cassi")
+    // A shorter list of emulator folders stops at the shorter one.
+    let one_save = rp("/b/pfx", "/b/pfx/drive_c/users/cassi", "/games/B", "/chosen/B", [])
+    let no_emu = redirects(rp("/a/pfx", "/a/pfx/drive_c/users/steamuser", "/games/A", "/chosen/A", ["/emu/A"]), one_save)
+    assert !has_pair(no_emu.clone(), "/emu/A", "/emu/B")
+}
+
+test "redirects between Windows and a prefix include users, public, ProgramData and the C drive" {
+    let win = rw("C:/Users/ana", "C:/Games/A", "C:/Saves/A", ["C:/Emu/A"])
+    let pfx = rp("/p/pfx", "/p/pfx/drive_c/users/steamuser", "/games/B", "/chosen/B", ["/emu/B"])
+    let w2p = redirects(win.clone(), pfx.clone())
+    assert has_pair(w2p.clone(), "C:/Users/ana", "/p/pfx/drive_c/users/steamuser")
+    assert has_pair(w2p.clone(), "C:/Users/Public", "/p/pfx/drive_c/users/Public")
+    assert has_pair(w2p.clone(), "C:/ProgramData", "/p/pfx/drive_c/ProgramData")
+    assert has_pair(w2p.clone(), "C:/", "/p/pfx/drive_c")
+    assert has_pair(w2p.clone(), "C:/Games/A", "/games/B")
+    assert has_pair(w2p.clone(), "C:/Saves/A", "/chosen/B")
+    assert has_pair(w2p.clone(), "C:/Emu/A", "/emu/B")
+    let n = 1u64
+    while n < w2p.len() { assert w2p[n - 1u64].0.len() >= w2p[n].0.len(); n += 1u64 }
+    let p2w = redirects(pfx, win)
+    assert has_pair(p2w.clone(), "/p/pfx/drive_c/users/steamuser", "C:/Users/ana")
+    assert has_pair(p2w.clone(), "/p/pfx/drive_c/users/Public", "C:/Users/Public")
+    assert has_pair(p2w.clone(), "/p/pfx/drive_c/ProgramData", "C:/ProgramData")
+    assert has_pair(p2w.clone(), "/p/pfx/drive_c", "C:/")
+    assert has_pair(p2w.clone(), "/games/B", "C:/Games/A")
+    let n = 1u64
+    while n < p2w.len() { assert p2w[n - 1u64].0.len() >= p2w[n].0.len(); n += 1u64 }
+}
+
+test "redirects of Linux computers change user, game, chosen and emulator folders only" {
+    let from = rl("/home/ana", "/home/ana/Games/A", "/mnt/A", ["/emu/A"])
+    let to = rl("/home/bob", "/home/bob/Games/B", "/mnt/B", ["/emu/B"])
+    let pairs = redirects(from, to)
+    assert pairs.len() == 4u64
+    assert has_pair(pairs.clone(), "/home/ana", "/home/bob")
+    assert has_pair(pairs.clone(), "/home/ana/Games/A", "/home/bob/Games/B")
+    assert has_pair(pairs.clone(), "/mnt/A", "/mnt/B")
+    assert has_pair(pairs.clone(), "/emu/A", "/emu/B")
+    // Empty folders are left out.
+    let partial = rl("", "", "", [])
+    let partial2 = rl("", "", "", [])
+    assert redirects(partial, partial2) == []
+    let one_side = rl("/home/ana", "", "", [])
+    let no_home = rl("", "", "", [])
+    assert redirects(one_side, no_home) == []
+}
+
+// --- With the real Ludusavi 0.32.1 -------------------------------------------------------------
+
+fn ludu() -> str needs { std.sys.Env } { std.os.env("GN_TEST_LUDUSAVI") ?? "" }
+
+fn put_text(path: str, text: str) needs { std.sys.Fs } {
+    let dir = std.path.parent(path) ?? ""
+    if !dir.is_empty() { let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => false } }
+    let _ = try { std.sys.Fs.write(path, std.bytes.of_str(text.clone()))?; true } catch { _ => false }
+}
+
+fn put_file(path: str, text: str) needs { std.sys.Fs } { put_text(path, text) }
+
+fn copy_tree(from: str, to: str) needs { std.sys.Fs } {
+    let st = try { std.sys.Fs.stat(from.clone())? } catch { _ => return }
+    if st.kind is .Dir {
+        let _ = try { std.sys.Fs.make_dir_all(to.clone())?; true } catch { _ => false }
+        let entries = try { std.sys.Fs.list(from.clone())? } catch { _ => return }
+        for e in entries { copy_tree("$from/${e.name}", "$to/${e.name}") }
+    } else {
+        let bytes = try { std.sys.Fs.read(from.clone())? } catch { _ => return }
+        let _ = try { std.sys.Fs.write(to.clone(), bytes)?; true } catch { _ => false }
+    }
+}
+
+fn json_str(s: str) -> str { std.json.encode(s.clone()) }
+
+fn redirects_config(pairs: Vec<(str, str)>) -> str {
+    let out = ""
+    for p in pairs {
+        if !out.is_empty() { out.push(",") }
+        out.push("{\"source\":${json_str(p.0)},\"target\":${json_str(p.1)},\"kind\":\"restore\"}")
+    }
+    "[${out}]"
+}
+
+fn write_config(base: str, game_rule: str, pairs: Vec<(str, str)>, extra: str) -> str needs { std.sys.Fs } {
+    let cfg = "$base/cfg/config.yaml"
+    let text = "{\"roots\":[],\"manifest\":{\"enable\":true,\"secondary\":[]},\"customGames\":[{\"name\":\"G\",\"files\":[${json_str(game_rule)}]}],\"cloud\":{\"synchronize\":false},\"release\":{\"check\":false}$extra,\"redirects\":${redirects_config(pairs)}}"
+    put_text(cfg, text)
+    put_text("$base/cfg/manifest.yaml", "")
+    "$base/cfg"
+}
+
+fn restore_ludu(program: str, cfg: str, copies: str, cwd: str, preview: bool) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program.clone())
+    cmd.cwd = cwd.clone()
+    cmd.args = ["--config", cfg.clone(), "--no-manifest-update", "--no-interactive", "restore"]
+    if preview { cmd.args.push("--preview") }
+    cmd.args.push("--api")
+    cmd.args.push("--path")
+    cmd.args.push(copies.clone())
+    cmd.args.push("--no-cloud-sync")
+    cmd.args.push("--force")
+    cmd.args.push("--")
+    cmd.args.push("G")
+    let out = try { std.sys.Process.run_status(cmd)? } catch { _ => return "" }
+    out.stdout
+}
+
+fn read_text(path: str) -> str needs { std.sys.Fs } { try { std.sys.Fs.read_text(path.clone())? } catch { _ => "" } }
+
+fn sha1_of_text(text: str) -> str { std.enc.hex_str(std.crypto.sha1(std.bytes.of_str(text))) }
+
+fn mapping_one(copy: str, os_name: str, drives: str, files: Vec<(str, str)>, registry: str, semantics: str) -> str {
+    let body = "---\nname: G\ndrives:\n$drives\nbackups:\n  - name: $copy\n    when: \"2026-12-27T20:00:00Z\"\n    os: $os_name\n$semantics    files:\n"
+    for f in files {
+        body.push("      ${f.0}:\n        hash: ${sha1_of_text(f.1.clone())}\n        size: ${f.1.len()}\n")
+    }
+    body.push("    registry:\n      hash: $registry\n    children: []\n")
+    body
+}
+
+fn backup_dir(copy: str, drive: str, path: str) -> str {
+    // The backup folder of a simple (folder) copy puts drive-0 below the copy folder.
+    let clean = if path.len() >= 3u64 && path.byte(1u64) == ':' && path.byte(2u64) == '/' { path[3u64..path.len()].clone() }
+        else if path.starts_with("/") { path[1u64..path.len()].clone() }
+        else { path.clone() }
+    "$copy/$drive/$clean"
+}
+
+test "a Windows backup restores into a prefix with the redirects of the source folders" {
+    provide { std.sys.Host } {
+        let program = ludu()
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-redir-w2p")?
+        defer temp.close()?
+        let base = temp.path()
+        let pfx = "$base/pfx"
+        let target = rp(pfx.clone(), "$pfx/drive_c/users/steamuser", "$base/gameB", "$base/chosenB", ["$base/emuB"])
+        let source = rw("C:/Users/ana", "C:/Games/A", "C:/Saves/A", ["C:/Emu/A"])
+        let entries: Vec<(str, str)> = [
+            ("C:/Users/ana/Documents/G/save.sav", "user"),
+            ("C:/Users/Public/pub.sav", "public"),
+            ("C:/ProgramData/G/pd.dat", "programdata"),
+            ("C:/Other/G/other.dat", "other"),
+            ("C:/Games/A/game.sav", "game"),
+            ("C:/Saves/A/chosen.sav", "chosen"),
+            ("C:/Emu/A/emu.sav", "emu"),
+        ]
+        let files: Vec<(str, str)> = []
+        for e in entries {
+            files.push((e.0.clone(), e.1.clone()))
+            let at = backup_dir("$base/copies/G/backup-1", "drive-C", e.0.clone())
+            put_file(at, e.1.clone())
+        }
+        put_text("$base/copies/G/mapping.yaml", mapping_one("backup-1", "windows", "  drive-C: \"C:\"\n", files, "~", ""))
+        // The prefix and the target folders must exist for Ludusavi.
+        let _ = try { std.sys.Fs.make_dir_all("$pfx/drive_c")?; true } catch { _ => false }
+        let cfg = write_config(base, target.game.clone(), redirects(source.clone(), target.clone()), ",\"scan\":{\"redirectWine\":true}")
+        let out = restore_ludu(program, cfg, "$base/copies", base, false)
+        assert read_text("$pfx/drive_c/users/steamuser/Documents/G/save.sav") == "user"
+        assert read_text("$pfx/drive_c/users/Public/pub.sav") == "public"
+        assert read_text("$pfx/drive_c/ProgramData/G/pd.dat") == "programdata"
+        assert read_text("$pfx/drive_c/Other/G/other.dat") == "other"
+        assert read_text("$base/gameB/game.sav") == "game"
+        assert read_text("$base/chosenB/chosen.sav") == "chosen"
+        assert read_text("$base/emuB/emu.sav") == "emu"
+        assert out.contains("\"decision\"") && !out.contains("\"failed\": true")
+    }
+}
+
+test "a prefix backup restores into another prefix with the redirects of the source folders" {
+    provide { std.sys.Host } {
+        let program = ludu()
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-redir-p2p")?
+        defer temp.close()?
+        let base = temp.path()
+        let pfxA = "$base/pfxA"
+        let pfxB = "$base/pfxB"
+        let source = rp(pfxA.clone(), "$pfxA/drive_c/users/steamuser", "$base/gameA", "$base/chosenA", ["$base/emuA"])
+        let target = rp(pfxB.clone(), "$pfxB/drive_c/users/cassi", "$base/gameB", "$base/chosenB", ["$base/emuB"])
+        let entries: Vec<(str, str)> = [
+            ("$pfxA/drive_c/users/steamuser/Documents/G/save.sav", "user"),
+            ("$pfxA/drive_c/users/Public/pub.sav", "public"),
+            ("$pfxA/drive_c/ProgramData/G/pd.dat", "programdata"),
+            ("$pfxA/drive_c/Other/G/other.dat", "other"),
+            ("$base/gameA/game.sav", "game"),
+            ("$base/chosenA/chosen.sav", "chosen"),
+            ("$base/emuA/emu.sav", "emu"),
+        ]
+        let files: Vec<(str, str)> = []
+        for e in entries {
+            files.push((e.0.clone(), e.1.clone()))
+            put_file(backup_dir("$base/copies/G/backup-1", "drive-0", e.0.clone()), e.1.clone())
+        }
+        let sem = "    semantics:\n      directories:\n        $pfxA:\n          kind: wine\n"
+        put_text("$base/copies/G/mapping.yaml", mapping_one("backup-1", "linux", "  drive-0: \"\"\n", files, "~", sem))
+        let _ = try { std.sys.Fs.make_dir_all("$pfxB/drive_c")?; true } catch { _ => false }
+        let cfg = write_config(base, target.game.clone(), redirects(source.clone(), target.clone()), ",\"scan\":{\"redirectWine\":true}")
+        let out = restore_ludu(program, cfg, "$base/copies", base, false)
+        assert read_text("$pfxB/drive_c/users/cassi/Documents/G/save.sav") == "user"
+        assert read_text("$pfxB/drive_c/users/Public/pub.sav") == "public"
+        assert read_text("$pfxB/drive_c/ProgramData/G/pd.dat") == "programdata"
+        assert read_text("$pfxB/drive_c/Other/G/other.dat") == "other"
+        assert read_text("$base/gameB/game.sav") == "game"
+        assert read_text("$base/chosenB/chosen.sav") == "chosen"
+        assert read_text("$base/emuB/emu.sav") == "emu"
+        assert out.contains("\"decision\"") && !out.contains("\"failed\": true")
+    }
+}
+
+test "another Windows user and another game folder are redirected by the real program" {
+    provide { std.sys.Host } {
+        let program = ludu()
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-redir-w2w")?
+        defer temp.close()?
+        let base = temp.path()
+        let source = rw("C:/Users/ana", "C:/Games/A", "C:/Saves/A", [])
+        let target = rw("C:/Users/bob", "C:/Games/B", "C:/Saves/B", [])
+        let entries: Vec<(str, str)> = [
+            ("C:/Users/ana/Documents/G/save.sav", "user"),
+            ("C:/Games/A/game.sav", "game"),
+            ("C:/Saves/A/chosen.sav", "chosen"),
+        ]
+        let files: Vec<(str, str)> = []
+        for e in entries {
+            files.push((e.0.clone(), e.1.clone()))
+            put_file(backup_dir("$base/copies/G/backup-1", "drive-C", e.0.clone()), e.1.clone())
+        }
+        put_text("$base/copies/G/mapping.yaml", mapping_one("backup-1", "windows", "  drive-C: \"C:\"\n", files, "~", ""))
+        let cfg = write_config(base, target.game.clone(), redirects(source, target), "")
+        let out = restore_ludu(program, cfg, "$base/copies", base, true)
+        assert out.contains("C:/Users/bob/Documents/G/save.sav")
+        assert out.contains("C:/Games/B/game.sav")
+        assert out.contains("C:/Saves/B/chosen.sav")
+        assert out.contains("C:/Users/ana/Documents/G/save.sav") && out.contains("originalPath")
+        assert !out.contains("\"failed\": true")
+    }
+}
+
+test "another game folder is redirected by the real program" {
+    provide { std.sys.Host } {
+        let program = ludu()
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-redir-game")?
+        defer temp.close()?
+        let base = temp.path()
+        let source = rl("$base/home", "$base/gameA", "$base/chosenA", [])
+        let target = rl("$base/home", "$base/gameB", "$base/chosenA", [])
+        let entry = "$base/gameA/save.sav"
+        put_file(backup_dir("$base/copies/G/backup-1", "drive-0", entry.clone()), "game")
+        let files: Vec<(str, str)> = [(entry, "game".clone())]
+        put_text("$base/copies/G/mapping.yaml", mapping_one("backup-1", "linux", "  drive-0: \"\"\n", files, "~", ""))
+        let cfg = write_config(base, target.game.clone(), redirects(source, target), "")
+        let out = restore_ludu(program, cfg, "$base/copies", base, false)
+        assert read_text("$base/gameB/save.sav") == "game"
+        assert out.contains("\"decision\"") && !out.contains("\"failed\": true")
+    }
+}

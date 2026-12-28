@@ -67,8 +67,15 @@ Removing a version deletes only its folder. Prefixes and saves stay.
 ## Saves
 
 A backup of such a game looks in its own prefix and in its folder. The registry of the prefix (`system.reg`, `user.reg`, `userdef.reg`) is in
-the backup when the saves of the game are there. While a program runs in the prefix, nothing is copied or restored. A backup of
-another prefix is not restored: the window names that prefix.
+the backup when the saves of the game are there. While a program runs in the prefix, nothing is copied or restored. A game of a store uses
+the `wine_prefix` that its store plugin gives (for Steam, `steamapps/compatdata/<id>/pfx` of the library), when that is a full path to a
+folder with `drive_c` in it. Programs in that prefix are seen by their `WINEPREFIX` and `STEAM_COMPAT_DATA_PATH` variables, also when
+GameNode did not start them. A save folder on a removable disk below `/run/media/<user>/<disk>` is accepted.
+
+Before a restore the selected copy is checked, and a damaged copy is refused. A copy from another prefix, or from a prefix that moved, is
+restored into the present prefix: its files go to the `drive_c` of the present prefix, the registry files stay as they are, and the old
+prefix is not changed. The window shows the new paths. A copy of the same prefix gets its registry back. Without a present prefix the window
+asks you to start the game once.
 
 The save folder cannot be the whole prefix. Its `dosdevices` folder has links to every drive, and the backup program would follow them through
 the whole computer. Choose the folder of the saves in `drive_c`.

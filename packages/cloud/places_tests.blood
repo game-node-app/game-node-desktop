@@ -1,0 +1,137 @@
+namespace gn.cloud
+
+fn win_places() -> Places {
+    Places { system: .Windows, user: "C:/Users/ana", game: "C:/Games/My Game", chosen: "C:/Saves/Chosen", saves: ["C:/Users/ana/Emu/Saves"] }
+}
+
+fn pfx_places() -> Places {
+    Places { system: .Prefix, prefix: "/home/ana/.local/share/gamenode/prefixes/g1", user: "/home/ana/.local/share/gamenode/prefixes/g1/drive_c/users/steamuser", game: "/games/My Game", chosen: "/home/ana/Saves", saves: ["/home/ana/.local/share/gamenode/prefixes/g1/drive_c/users/steamuser/Emu"] }
+}
+
+fn lin_places() -> Places {
+    Places { system: .Linux, user: "/home/ana", game: "/home/ana/Games/My Game", chosen: "/mnt/saves/My Game", saves: ["/home/ana/.local/share/emu", "/home/ana/.config/other"] }
+}
+
+test "portable paths take the longest whole folder, with the mark of its system" {
+    let w = win_places()
+    assert portable("C:/Users/ana/AppData/Local/Game/save.sav", w.clone()) == "<user>/AppData/Local/Game/save.sav"
+    assert portable("c:\\users\\ANA\\documents\\save.sav", w.clone()) == "<user>/documents/save.sav"
+    assert portable("C:/Users/Public/Documents/save.sav", w.clone()) == "<public>/Documents/save.sav"
+    assert portable("C:/ProgramData/Game/save.sav", w.clone()) == "<programData>/Game/save.sav"
+    assert portable("D:/Games/Save/a.sav", w.clone()) == "<drive:d>/Games/Save/a.sav"
+    assert portable("C:/Games/My Game/Save/a.sav", w.clone()) == "<game>/Save/a.sav"
+    assert portable("C:/Saves/Chosen/x.sav", w.clone()) == "<chosen>/x.sav"
+    assert portable("C:/Users/ana/Emu/Saves/card.sav", w.clone()) == "<saves:0>/card.sav"
+    // A folder matches only whole parts.
+    let w2 = Places { user: "C:/a/b", ..w.clone() }
+    assert portable("C:/a/bc/x.sav", w2) == "<drive:c>/a/bc/x.sav"
+    // The game folder wins when it lies inside the user folder.
+    let w3 = Places { game: "C:/Users/ana/Games/G", ..w.clone() }
+    assert portable("C:/Users/ana/Games/G/saves/a.sav", w3.clone()) == "<game>/saves/a.sav"
+    assert portable("C:/Users/ana/Other/a.sav", w3) == "<user>/Other/a.sav"
+    // The small form of a letter can have another number of bytes.
+    let w4 = Places { user: "C:/Users/İpek", ..w.clone() }
+    assert portable("C:/Users/İpek/AppData/é.sav", w4) == "<user>/AppData/é.sav"
+    // A path without a mark stays as it is.
+    assert portable("\\\\server\\share\\save.sav", w.clone()) == "\\\\server\\share\\save.sav"
+    assert portable("/home/ana/save.sav", w) == "/home/ana/save.sav"
+
+    let p = pfx_places()
+    let prefix = "/home/ana/.local/share/gamenode/prefixes/g1"
+    assert portable("$prefix/drive_c/users/steamuser/Documents/X/save.sav", p.clone()) == "<user>/Documents/X/save.sav"
+    assert portable("$prefix/drive_c/users/Public/X/save.sav", p.clone()) == "<public>/X/save.sav"
+    assert portable("$prefix/drive_c/ProgramData/X/save.sav", p.clone()) == "<programData>/X/save.sav"
+    assert portable("$prefix/drive_c/Other/X/save.sav", p.clone()) == "<drive:c>/Other/X/save.sav"
+    assert portable("/games/My Game/saves/a.sav", p.clone()) == "<game>/saves/a.sav"
+    assert portable("/home/ana/Saves/a.sav", p.clone()) == "<chosen>/a.sav"
+    assert portable("$prefix/drive_c/users/steamuser/Emu/a.sav", p.clone()) == "<saves:0>/a.sav"
+    assert portable("$prefix/foo", p) == "$prefix/foo"
+
+    let l = lin_places()
+    assert portable("/home/ana/.config/G/save.sav", l.clone()) == "<linuxHome>/.config/G/save.sav"
+    assert portable("/home/ana/Games/My Game/saves/a.sav", l.clone()) == "<game>/saves/a.sav"
+    assert portable("/mnt/saves/My Game/a.sav", l.clone()) == "<chosen>/a.sav"
+    assert portable("/home/ana/.local/share/emu/a.sav", l.clone()) == "<saves:0>/a.sav"
+    assert portable("/home/ana/.config/other/a.sav", l.clone()) == "<saves:1>/a.sav"
+    assert portable("/opt/save/a.sav", l) == "/opt/save/a.sav"
+}
+
+test "local puts a portable path in the folders of this computer" {
+    let w = win_places()
+    assert local("<user>/AppData/Local/Game/save.sav", w.clone()) == .Some("C:/Users/ana/AppData/Local/Game/save.sav")
+    assert local("<public>/Documents/save.sav", w.clone()) == .Some("C:/Users/Public/Documents/save.sav")
+    assert local("<programData>/Game/save.sav", w.clone()) == .Some("C:/ProgramData/Game/save.sav")
+    assert local("<drive:d>/Games/Save/a.sav", w.clone()) == .Some("D:/Games/Save/a.sav")
+    assert local("<game>/Save/a.sav", w.clone()) == .Some("C:/Games/My Game/Save/a.sav")
+    assert local("<chosen>/x.sav", w.clone()) == .Some("C:/Saves/Chosen/x.sav")
+    assert local("<saves:0>/card.sav", w.clone()) == .Some("C:/Users/ana/Emu/Saves/card.sav")
+    assert local("C:/Other/a.sav", w.clone()) == .Some("C:/Other/a.sav")
+
+    let p = pfx_places()
+    let prefix = "/home/ana/.local/share/gamenode/prefixes/g1"
+    assert local("<user>/Documents/X/save.sav", p.clone()) == .Some("$prefix/drive_c/users/steamuser/Documents/X/save.sav")
+    assert local("<public>/X/save.sav", p.clone()) == .Some("$prefix/drive_c/users/Public/X/save.sav")
+    assert local("<programData>/X/save.sav", p.clone()) == .Some("$prefix/drive_c/ProgramData/X/save.sav")
+    assert local("<drive:c>/Other/X/save.sav", p.clone()) == .Some("$prefix/drive_c/Other/X/save.sav")
+    assert local("<game>/saves/a.sav", p.clone()) == .Some("/games/My Game/saves/a.sav")
+    assert local("/opt/save/a.sav", p) == .Some("/opt/save/a.sav")
+
+    let l = lin_places()
+    assert local("<linuxHome>/.config/G/save.sav", l.clone()) == .Some("/home/ana/.config/G/save.sav")
+    assert local("<game>/saves/a.sav", l.clone()) == .Some("/home/ana/Games/My Game/saves/a.sav")
+    assert local("<saves:1>/a.sav", l.clone()) == .Some("/home/ana/.config/other/a.sav")
+    assert local("<linuxHome>/slot: 1.sav", l.clone()) == .Some("/home/ana/slot: 1.sav")
+    // The same path is not on another system.
+    assert local("<linuxHome>/x", w.clone()) is .None
+    assert local("C:/Other/a.sav", l.clone()) is .None
+    assert local("/opt/save/a.sav", w.clone()) is .None
+    assert local("<user>/x", l) is .None
+}
+
+test "local says why a path has no place or a bad name" {
+    let w = win_places()
+    let p = pfx_places()
+    let l = lin_places()
+    for bad in ["<user>/../x", "<user>/./x", "<user>/a//b", "<user>/a/", "<user>/a\\b", "<user>/a\u{1}b", "<user>/a:b", "<user>/a<b", "<user>/a|b", "<user>/a.", "<user>/a ", "<user>/CON", "<user>/nul.txt", "<user>/Com1", "<user>/LPT9.tar"] {
+        assert locate(bad.clone(), w.clone()) == .Refused(.BadName)
+        assert local(bad, w.clone()) is .None
+    }
+    for bad in ["C:/a:b", "C:/a/./b", "C:/a/../b", "C:/a//b"] { assert locate(bad.clone(), w.clone()) == .Refused(.BadName) }
+    for bad in ["<linuxHome>/../x", "<linuxHome>/./x", "<linuxHome>/a//b", "<linuxHome>/a/", "<linuxHome>/a\u{0}b"] { assert locate(bad.clone(), l.clone()) == .Refused(.BadName) }
+    // Linux keeps a colon and control characters in a name.
+    assert locate("<linuxHome>/a\u{1}b", l.clone()) == .At("/home/ana/a\u{1}b")
+
+    assert locate("<saves:9>/x", l.clone()) == .Refused(.NoPlace)
+    assert locate("<chosen>/x", Places { chosen: "", ..l.clone() }) == .Refused(.NoPlace)
+    assert locate("<game>/x", Places { game: "", ..l.clone() }) == .Refused(.NoPlace)
+    assert locate("<drive:d>/x", p.clone()) == .Refused(.NoPlace)
+    assert locate("<unknown>/x", l.clone()) == .Refused(.NoPlace)
+    assert locate("<user>", l) == .Refused(.NoPlace)
+
+    assert local_all(["<user>/Save.sav", "<user>/save.sav"], w.clone()) is .Err(.BadName)
+    assert local_all(["<user>/Save.sav", "<user>/Other.sav"], w.clone()) is .Ok(_)
+    assert local_all(["<linuxHome>/Save.sav", "<linuxHome>/save.sav"], lin_places()) is .Ok(_)
+    assert local_all(["<saves:9>/x"], p) is .Err(.NoPlace)
+}
+
+test "compared paths fold Windows case and slashes, and keep Linux case" {
+    assert compared("<user>/AppData/Local/Game/Save.sav") == "<user>/appdata/local/game/save.sav"
+    assert compared("<drive:d>/Games/Save.sav") == "<drive:d>/games/save.sav"
+    assert compared("<user>\\AppData\\Save.sav") == "<user>/appdata/save.sav"
+    assert compared("C:\\Users\\Ana\\Save.sav") == "c:/users/ana/save.sav"
+    assert compared("<linuxHome>/Save.sav") == "<linuxHome>/Save.sav"
+    assert compared("<game>/Save.sav") == "<game>/Save.sav"
+}
+
+test "places: a Documents folder that is elsewhere keeps one portable path" {
+    let win = Places { system: .Windows, user: "C:/Users/ana", documents: "C:/Users/ana/OneDrive/Documentos" }
+    let linked = Places { system: .Prefix, user: "/p/drive_c/users/ana", documents: "/home/ana/Documents", prefix: "/p" }
+    let path = portable("C:\\Users\\ana\\OneDrive\\Documentos\\Game\\a.sav", win.clone())
+    assert path == "<documents>/Game/a.sav"
+    assert portable("/home/ana/Documents/Game/a.sav", linked.clone()) == path
+    assert local(path, linked.clone()) == Option.Some("/home/ana/Documents/Game/a.sav")
+    assert local(path, win.clone()) == Option.Some("C:/Users/ana/OneDrive/Documentos/Game/a.sav")
+    assert compared("<documents>/Game/A.sav") == compared("<documents>/game/a.sav")
+    assert redirects(win, linked)[0].1 == "/home/ana/Documents"
+    assert local(path, Places { system: .Linux, user: "/home/ana" }) is .None
+}

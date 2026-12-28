@@ -89,6 +89,12 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
         .DropBackup(id) => { run(tx, sql"DELETE FROM backup_jobs WHERE id = ${id}")? }
         .BackupVersion(m) => { run(tx, sql"INSERT OR REPLACE INTO backup_versions (owner, profile, backup_id, reason, play_seconds, created_at) VALUES (${m.installation}, ${m.profile}, ${m.backup}, ${word(m.reason)}, ${m.seconds}, ${m.created})")? }
 
+        .CloudAccount(a) => save_cloud_account(tx, a)?
+        .CloudGame(g) => save_cloud_game(tx, g)?
+        .CloudVersions { game, list } => save_cloud_versions(tx, game, list)?
+        .CloudUpload(u) => save_cloud_upload(tx, u)?
+        .DropCloudUpload(version) => drop_cloud_upload(tx, version)?
+
         .Emulator(e) => save_emulator(tx, e)?
         .DropEmulator(id) => { run(tx, sql"DELETE FROM emulators WHERE id = ${id}")? }
         .ConsoleEmulator { console, pick } => save_console_pick(tx, console, pick)?

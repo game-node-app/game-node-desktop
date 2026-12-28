@@ -1,0 +1,36 @@
+namespace gn.drive
+
+/// The first index of `needle` in `hay`, at or after `from`.
+priv fn find_bytes_from(hay: [u8], needle: [u8], from: u64) -> Option<u64> {
+    if needle.len() == 0u64 { return if from <= hay.len() { .Some(from) } else { .None } }
+    if from > hay.len() || hay.len() - from < needle.len() { return .None }
+    let last = hay.len() - needle.len()
+    for i in from..=last {
+        let same = true
+        for j in 0..needle.len() {
+            if hay[i + j] != needle[j] { same = false; break }
+        }
+        if same { return .Some(i) }
+    }
+    .None
+}
+
+/// The first index of `needle` in `hay`.
+priv fn find_bytes(hay: [u8], needle: [u8]) -> Option<u64> { find_bytes_from(hay, needle, 0u64) }
+
+priv fn json_str(s: str) -> str { std.json.encode(s.clone()) }
+
+/// Reads an `a=b&c=d` text. None when a percent escape is broken.
+priv fn parse_form(text: str) -> Option<Map<str, str>> {
+    let out: Map<str, str> = Map.new()
+    for part in text.split("&") {
+        if part.is_empty() { continue }
+        let at = part.find("=") ?? part.len()
+        let key = match gn.net.form_decode(part[0u64..at].clone()) { .Some(k) => k, .None => return .None }
+        let value = if at < part.len() {
+            match gn.net.form_decode(part[at + 1u64..part.len()].clone()) { .Some(v) => v, .None => return .None }
+        } else { "" }
+        out.insert(key, value)
+    }
+    .Some(out)
+}

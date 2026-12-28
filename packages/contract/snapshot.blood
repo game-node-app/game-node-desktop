@@ -130,6 +130,7 @@ pub struct Snapshot {
     pub execution_editor: Option<ExecutionEditorView> = .None
     pub add_notice: Option<AddNotice> = .None
     pub local: LocalView = LocalView {}
+    pub cloud: CloudView = CloudView {}
     pub emulation: EmulationView = EmulationView {}
     pub proton: ProtonView = ProtonView {}
     pub tools: ToolsView = ToolsView {}

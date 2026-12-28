@@ -319,6 +319,7 @@ fn close_run(mut c: Core, key: str, at: i64) {
     end_session(mut c, r.session, at)
     let _ = c.play.runs.remove(key)
     game_event(mut c, "game.stopped", key)
+    cloud_check_invalid(mut c, saves_owner(c, key))
     c.play.floor = std.num.max(c.play.floor, at)
     if uses_counter(c, gn.contract.provider_of(key)) { c.play.retries.push(c.now + 60); c.play.retries.push(c.now + 300) }
     ach_exited(mut c, key)
@@ -408,6 +409,7 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
                 let session = open_session(mut c, w, start)
                 c.play.runs.insert(w.key.clone(), Run { started: start, first: start, since: start, last_seen: now, session, pids: pids.clone() })
                 game_event(mut c, "game.started", w.key)
+                cloud_started_elsewhere(mut c, w.key)
                 changed = true
             }
             .Some(old) => {

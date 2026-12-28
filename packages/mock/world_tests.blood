@@ -235,3 +235,133 @@ test "saving a Windows game in the mock answers the editor and refuses a bad var
     let .Some(kept) = w.snap.local.registration("celeste") else { assert false; return }
     assert kept.proton.variables.len() == 1u64 && kept.proton.variables[0].name == "DXVK_HUD"
 }
+
+// ---- Cloud ----------------------------------------------------------------------------------------
+
+test "the default world has no cloud client, and every cloud scenario starts" {
+    let plain = World.new(Scenario {}, 1_763_000_000)
+    assert !plain.snap.cloud.available && plain.snap.cloud.games.is_empty()
+    let names = ["not-connected", "error", "connecting", "connecting-stuck", "expired", "no-limit", "problem", "looking", "first-run", "first-large", "first-done", "connected", "empty", "insync", "insync-many", "results", "conflict", "conflict-many", "newer", "newer-many", "blocked", "uploads", "histories", "plan", "plan-busy", "run", "start-looking", "start-ask", "start-restoring", "start-failed", "unreadable", "detail-insync", "detail-sending", "detail-waiting", "detail-failed", "detail-newer", "detail-conflict", "detail-blocked", "detail-off", "detail-unsent", "dialog", "dialog-newer", "dialog-conflict", "dialog-failed", "dialog-waiting", "dialog-off", "dialog-sending", "dialog-linked"]
+    for name in names {
+        let w = World.new(Scenario { cloud: name.clone() }, 1_763_000_000)
+        assert w.snap.cloud.available
+    }
+    let blocked = World.new(Scenario { cloud: "blocked" }, 1_763_000_000)
+    assert blocked.snap.cloud.games.len() == 4u64 && blocked.snap.cloud.games.any(|g| g.problem is .Some(.NoPrefix))
+    let run = World.new(Scenario { cloud: "run" }, 1_763_000_000)
+    assert run.snap.cloud.run is .Some(r) && r.done == 2u64 && r.total == 5u64
+    let busy = World.new(Scenario { cloud: "plan-busy" }, 1_763_000_000)
+    assert busy.snap.cloud.plan is .Some(p) && !p.ready
+    let unreadable = World.new(Scenario { cloud: "unreadable" }, 1_763_000_000)
+    assert unreadable.snap.local.unreadable.contains("steam:1")
+}
+
+test "the cloud of the mock connects through the browser, looks and disconnects" {
+    let w = World.new(Scenario { cloud: "not-connected" }, 1_763_000_000)
+    assert w.snap.cloud.link is .NotConnected
+    w.send(.Cloud(.Connect))
+    assert w.snap.cloud.link is .Connecting && w.snap.cloud.can_reopen && w.snap.cloud.sign_in_error is .None
+    w.send(.Cloud(.ReopenBrowser))
+    assert w.snap.cloud.link is .Connecting
+    w.send(.Cloud(.Focused))
+    assert w.snap.cloud.link is .Connected && !w.snap.cloud.account.is_empty() && !w.snap.cloud.games.is_empty()
+    assert w.snap.cloud.first_run is .Some(fr) && !fr.finished
+    w.set_now(1_763_000_500)
+    w.send(.Cloud(.Look))
+    assert w.snap.cloud.looked_at == .Some(1_763_000_500) && !w.snap.cloud.looking
+    w.send(.Cloud(.Disconnect))
+    assert w.snap.cloud.link is .NotConnected && w.snap.cloud.games.is_empty() && w.snap.cloud.first_run is .None && w.snap.cloud.looked_at is .None
+    let c = World.new(Scenario { cloud: "connecting-stuck" }, 1_763_000_000)
+    c.send(.Cloud(.CancelConnect))
+    assert c.snap.cloud.link is .NotConnected && !c.snap.cloud.can_reopen
+    let e = World.new(Scenario { cloud: "error" }, 1_763_000_000)
+    assert e.snap.cloud.sign_in_error is .Some(.Refused)
+    e.send(.Cloud(.Connect))
+    assert e.snap.cloud.link is .Connecting && e.snap.cloud.sign_in_error is .None
+    let l = World.new(Scenario { cloud: "looking" }, 1_763_000_000)
+    l.send(.Cloud(.Focused))
+    assert !l.snap.cloud.looking && l.snap.cloud.looked_at == .Some(1_763_000_000)
+}
+
+test "the cloud of the mock plans a restore, confirms it and keeps what cannot come" {
+    let w = World.new(Scenario { cloud: "newer" }, 1_763_000_000)
+    let g = w.snap.cloud.games[0].clone()
+    let version = g.heads[0].id.clone()
+    w.send(.Cloud(.Plan([(g.owner.clone(), version)])))
+    let .Some(plan) = w.snap.cloud.plan.clone() else { assert false; return }
+    assert plan.ready && plan.games.len() == 1u64 && plan.games[0].title == g.title && plan.games[0].targets.len() == 2u64 && plan.games[0].problem is .None
+    w.send(.Cloud(.ConfirmPlan))
+    assert w.snap.cloud.plan is .None && w.snap.cloud.results.len() == 1u64 && w.snap.cloud.results[0].problem is .None
+    assert w.snap.cloud.game(g.owner.clone()) is .Some(x) && x.state is .InSync && x.synced_at == .Some(1_763_000_000) && x.heads.is_empty()
+    w.send(.Cloud(.CloseResults))
+    assert w.snap.cloud.results.is_empty()
+
+    let b = World.new(Scenario { cloud: "blocked" }, 1_763_000_000)
+    b.send(.Cloud(.Plan([("steam:1", "steam:1-v1")])))
+    let .Some(p) = b.snap.cloud.plan.clone() else { assert false; return }
+    assert p.games[0].problem is .Some(.NoPrefix)
+    b.send(.Cloud(.ConfirmPlan))
+    assert b.snap.cloud.results[0].problem is .Some(.NoPrefix)
+    assert b.snap.cloud.game("steam:1") is .Some(x) && x.state is .Blocked
+    b.send(.Cloud(.Plan([("steam:1", "steam:1-v1")])))
+    b.send(.Cloud(.CancelPlan))
+    assert b.snap.cloud.plan is .None
+}
+
+test "the cloud of the mock keeps a side of a conflict, links, unlinks and deletes" {
+    let w = World.new(Scenario { cloud: "conflict" }, 1_763_000_000)
+    let g = w.snap.cloud.games[0].clone()
+    let other = g.heads[0].id.clone()
+    w.send(.Cloud(.KeepCloud { owner: g.owner.clone(), version: other.clone() }))
+    assert w.snap.cloud.plan is .Some(p) && p.ready && p.games[0].version.id == other
+    w.send(.Cloud(.ConfirmPlan))
+    assert w.snap.cloud.game(g.owner.clone()) is .Some(x) && x.state is .InSync && x.here is .None
+    let h = World.new(Scenario { cloud: "conflict-many" }, 1_763_000_000)
+    h.send(.Cloud(.KeepHere("steam:1")))
+    assert h.snap.cloud.game("steam:1") is .Some(x) && x.state is .InSync && x.heads.is_empty()
+
+    let d = World.new(Scenario { cloud: "dialog" }, 1_763_000_000)
+    d.send(.Cloud(.Show("steam:1")))
+    assert d.snap.cloud.versions_of == "steam:1" && d.snap.cloud.versions.len() == 3u64
+    d.send(.Cloud(.Show("")))
+    assert d.snap.cloud.versions_of.is_empty() && d.snap.cloud.versions.is_empty()
+    let before = d.snap.cloud.histories.len()
+    d.send(.Cloud(.Link { owner: "steam:1", game: "cloud:old-harbor" }))
+    assert d.snap.cloud.histories.len() == before - 1u64 && d.snap.cloud.game("steam:1") is .Some(x) && x.linked
+    d.send(.Cloud(.Unlink("steam:1")))
+    assert d.snap.cloud.game("steam:1") is .Some(x) && !x.linked
+    d.send(.Cloud(.DeleteGame("steam:1")))
+    assert d.snap.cloud.game("steam:1") is .Some(x) && x.mode is .Off && x.state is .Off
+    let u = World.new(Scenario { cloud: "unreadable" }, 1_763_000_000)
+    u.send(.Cloud(.Show("steam:1")))
+    assert u.snap.cloud.versions.is_empty()
+}
+
+test "the cloud of the mock retries, changes a mode, sends large saves and answers the start window" {
+    let w = World.new(Scenario { cloud: "uploads" }, 1_763_000_000)
+    w.send(.Cloud(.Retry("steam:1")))
+    assert w.snap.cloud.game("steam:1") is .Some(g) && g.state is .InSync && g.synced_at == .Some(1_763_000_000)
+    w.send(.Cloud(.Retry("steam:3")))
+    assert w.snap.cloud.game("steam:3") is .Some(g) && g.state is .InSync
+    let o = World.new(Scenario { cloud: "dialog-off" }, 1_763_000_000)
+    o.send(.Cloud(.SetMode { owner: "steam:1", mode: .Sync }))
+    assert o.snap.cloud.game("steam:1") is .Some(g) && g.mode is .Sync && g.state is .Unsent
+    o.send(.Cloud(.SetMode { owner: "steam:1", mode: .Off }))
+    assert o.snap.cloud.game("steam:1") is .Some(g) && g.mode is .Off && g.state is .Off
+    o.send(.Cloud(.SetMode { owner: "new:1", mode: .BackupOnly }))
+    assert o.snap.cloud.game("new:1") is .Some(g) && g.mode is .BackupOnly
+
+    let l = World.new(Scenario { cloud: "first-large" }, 1_763_000_000)
+    l.send(.Cloud(.SendLarge(["steam:1"])))
+    assert l.snap.cloud.first_run is .Some(fr) && fr.large.len() == 1u64 && fr.sent == 6u64
+    assert l.snap.cloud.game("steam:1") is .Some(g) && g.state is .InSync
+
+    let s = World.new(Scenario { cloud: "start-ask" }, 1_763_000_000)
+    s.send(.Cloud(.AnswerStart(.RestoreAndPlay)))
+    assert s.snap.cloud.start is .Some(st) && st.state is .Restoring
+    s.send(.Cloud(.AnswerStart(.Cancel)))
+    assert s.snap.cloud.start is .None
+    let f = World.new(Scenario { cloud: "start-failed" }, 1_763_000_000)
+    f.send(.Cloud(.AnswerStart(.PlayHere)))
+    assert f.snap.cloud.start is .None
+}

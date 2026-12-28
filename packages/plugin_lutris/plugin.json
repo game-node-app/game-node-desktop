@@ -58,6 +58,12 @@
         },
         {
           "path": "~/.var/app/net.lutris.Lutris/data/lutris"
+        },
+        {
+          "path": "%XDG_CONFIG_HOME%/lutris"
+        },
+        {
+          "path": "~/.config/lutris"
         }
       ]
     }

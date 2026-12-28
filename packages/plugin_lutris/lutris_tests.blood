@@ -22,6 +22,7 @@ fn t_library() needs { sql.Db } fails { sql.Error } {
     t_game(8, "In Wine", "wine", .Some("/games/w"), 1, .Some("steamwindows"), .Some("620"))?
     t_game(9, "Old Console", "snes9x", .None, 1, .None, .None)?
     t_game(10, "Elm", "wine", .Some("/games/elm2"), 1, .None, .None)?
+    let _ = sql"UPDATE games SET configpath = 'cfg-' || id".exec()?
     let _ = sql"INSERT INTO service_games (service, appid, name, details) VALUES ('egs', 'Oak', 'Oak Tale', '{\"namespace\":\"oak-space\",\"title\":\"Oak Tale\"}'), ('egs', 'Fir', 'Fir', 'not json')".exec()?
 }
 
@@ -108,5 +109,31 @@ test "a linked database is read with the log beside the real file" {
             assert a.root == Option.Some(root.clone())
         }
         assert t_names(temp)?.is_empty() && t_names(root)? == ["pga.db"]
+    }
+}
+
+test "a game with Wine has the prefix of its file" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("lutris")?
+        defer dir.close()?
+        let base = gn.plugin_sdk.real_folder(dir.path())
+        // The Flatpak has the settings beside the data, and the usual package below another root.
+        let (root, flat, usual, temp) = ("$base/data/lutris", "$base/config/lutris/games", "$base/usual", "$base/temp")
+        for d in [root.clone(), flat.clone(), "$usual/games", temp.clone(), "$base/home/oak/drive_c", "$base/yew/drive_c", "$base/new"] { std.sys.Fs.make_dir_all(d)? }
+        for f in [
+            ("$flat/cfg-1.yml", "game:\n  exe: /games/oak/a.exe\n  prefix: ~/oak\nwine:\n  version: x\n")
+            ("$usual/games/cfg-6.yml", "game: {prefix: '$base/yew', arch: win64}\n")
+            // A game for Linux with an old line, one that never started, a relative path, no prefix, and a broken file.
+            ("$flat/cfg-2.yml", "game:\n  prefix: $base/yew\n")
+            ("$flat/cfg-5.yml", "game:\n  prefix: $base/new\n")
+            ("$flat/cfg-7.yml", "game:\n  prefix: yew\n")
+            ("$flat/cfg-8.yml", "game:\n  prefix: null\nsystem: {}\n")
+            ("$flat/cfg-10.yml", "game: [\n")
+        ] { std.sys.Fs.write(f.0, std.bytes.of_str(f.1))? }
+        provide { sql.sqlite.Open("$root/pga.db", sql.sqlite.OpenOptions {}) } { t_library()? }
+        let got: Vec<str> = []
+        for r in scan([root, usual], temp, "$base/home")?.records { if r.fields.lookup("wine_prefix") is .Some(p) { got.push("${r.id}=$p") } }
+        assert got == ["1=$base/home/oak", "6=$base/yew"]
     }
 }

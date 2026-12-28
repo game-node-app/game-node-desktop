@@ -58,6 +58,19 @@ fn hand_out(mut c: Core, prompt: std.sync.Channel<Job>, quick: std.sync.Channel<
     for j in std.mem.take(mut c.px.stays) { let _ = std.sync.Channel.send(stays, j.clone()) }
 }
 
+/// Moves the cloud jobs out of `c.jobs`, and tells the cloud worker of a stop and of a browser opening again.
+fn hand_cloud(mut c: Core, cloud: std.sync.Channel<Job>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) {
+    if c.cloud.stop != 0u64 || c.cloud.reopen != 0u64 {
+        let stop = c.cloud.stop
+        let reopen = c.cloud.reopen
+        std.sync.Shared.with_mutex(ex, |mut x| { x.cloud_stop = stop; x.cloud_reopen = reopen })
+    }
+    let all = std.mem.take(mut c.jobs)
+    for j in all {
+        if j is .Cloud(_) { let _ = std.sync.Channel.send(cloud, j.clone()) } else { c.jobs.push(j.clone()) }
+    }
+}
+
 /// Events that an extension may leave unread.
 const EVENTS_WAIT: u64 = 100
 
@@ -76,11 +89,12 @@ fn hand_over(mut c: Core) -> gn.contract.Snapshot {
 
 /// Owns the state until `Msg.Quit`. It closes the job channels when it ends. It reads no files: `setup` has
 /// the plugins of the app already.
-pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, prompt: std.sync.Channel<Job>, quick: std.sync.Channel<Job>, pictures: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { gn.os.Native, std.sys.Clock, std.sys.Random } {
+pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, prompt: std.sync.Channel<Job>, quick: std.sync.Channel<Job>, pictures: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, cloud: std.sync.Channel<Job>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { gn.os.Native, std.sys.Clock, std.sys.Random } {
     let c = Core.new(setup.clone(), seconds())
     let ticked: i64 = 0
     let shown: u64 = 0
     let menu = gn.os.TrayMenu {}
+    hand_cloud(mut c, cloud, ex)
     hand_out(mut c, prompt, quick, pictures, slow, stays, keep, ex)
     while !c.quit {
         let batch: Vec<Msg> = []
@@ -103,6 +117,7 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
             ticked = c.now
             c.tick()
         }
+        hand_cloud(mut c, cloud, ex)
         hand_out(mut c, prompt, quick, pictures, slow, stays, keep, ex)
         let at = std.sys.Clock.now()
         if c.dirty && (asked || at - shown >= CALM) {
@@ -114,6 +129,7 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
         }
     }
     info(mut c, "GameNode Desktop stops")
+    hand_cloud(mut c, cloud, ex)
     hand_out(mut c, prompt, quick, pictures, slow, stays, keep, ex)
     let left: Vec<Job> = []
     let _ = std.sync.Channel.drain(prompt, mut left)
@@ -128,6 +144,7 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
     std.sync.Channel.close(slow)
     std.sync.Channel.close(stays)
     std.sync.Channel.close(keep)
+    std.sync.Channel.close(cloud)
 }
 
 /// How long a worker, and the database, wait for more to do before their memory goes back.

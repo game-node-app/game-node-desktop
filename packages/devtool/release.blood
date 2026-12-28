@@ -242,6 +242,18 @@ pub fn channel_keys_in(text: str, channel: str) -> Vec<str> {
 /// An Ed25519 public key in base64.
 pub fn good_key(key: str) -> bool { (std.enc.base64_decode_vec(std.bytes.of_str(key), .Standard) ?? []).len() == 32u64 }
 
+/// The client id in the text of `packages/drive/client.blood`, or "" when it is empty or absent.
+pub fn client_id_in(text: str) -> str {
+    let ids = const_keys_in(text, "CLIENT_ID")
+    if ids.is_empty() { "" } else { ids[0].clone() }
+}
+
+/// Why a release cannot change the Google client id; "" when it can.
+pub fn client_id_problem(before: str, now: str) -> str {
+    if before.is_empty() || before == now { return "" }
+    "CLIENT_ID changed from \"$before\" to \"$now\". The files in Google Drive belong to the client id: another Google client cannot see them. The secret may change, but CLIENT_ID must stay as it was."
+}
+
 /// Why a release for `channel` cannot be made from this source; "" when it can. `notes` are the paths and texts
 /// of the notes, with "" for a file that is not there.
 pub fn release_problem_for(keys_text: str, channel: str, notes: [(str, str)]) -> str {
@@ -265,7 +277,7 @@ pub fn release_problem_for(keys_text: str, channel: str, notes: [(str, str)]) ->
 pub fn release_problem(keys_text: str, notes: [(str, str)]) -> str { release_problem_for(keys_text, "stable", notes) }
 
 /// What the workflow checks before it builds a release: the source has a key for the channel, and the notes.
-fn release_check(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+fn release_check(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let channel = "stable"
     let n = 0u64
     while n < rest.len() {
@@ -282,5 +294,17 @@ fn release_check(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.
     }
     let why = release_problem_for(text_of("$top/$KEYS_FILE")?, channel, notes)
     if !why.is_empty() { fail stop(why) }
+    let tags = run(["git", "tag", "--list", "v*"], top.clone())?
+    let tag = last_tag(tags)
+    let now_text = text_of("$top/packages/drive/client.blood")?
+    // The nightly builds also have files in the Drive of their users.
+    let nightly = run(["git", "tag", "--list", "nightly"], top.clone())?.trim().clone()
+    for old in [tag, nightly] {
+        // A release from before the cloud does not have the file. Any other failure must stop the check.
+        let there = !old.is_empty() && !run(["git", "ls-tree", "--name-only", old.clone(), "packages/drive/client.blood"], top.clone())?.trim().is_empty()
+        let before_text = if there { run(["git", "show", "$old:packages/drive/client.blood"], top.clone())? } else { "" }
+        let id_why = client_id_problem(client_id_in(before_text), client_id_in(now_text))
+        if !id_why.is_empty() { fail stop(id_why) }
+    }
     say("the source is ready for the $channel release $v")
 }

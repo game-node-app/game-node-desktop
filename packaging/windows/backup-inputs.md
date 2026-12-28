@@ -1,13 +1,13 @@
 # Pinned backup release inputs
 
 `scripts/gnb stage --windows` prepares the Windows backup assets in `dist/backup-assets`. `backup-inputs.json` is the release source of truth:
-Ludusavi v0.31.0 Windows x64 and a primary manifest at an immutable Git revision.
+Ludusavi v0.32.1 Windows x64 and a primary manifest at an immutable Git revision.
 Every downloaded input is SHA-256 checked before any output is published.
 `build-inputs.json` records both the release contract and extracted asset digests.
 The preparation directory is build output, not application runtime configuration.
 
 The upstream executable and its license come from mtkennerly/ludusavi, tag
-v0.31.0. The dataset and its license come from mtkennerly/ludusavi-manifest at
+v0.32.1. The dataset and its license come from mtkennerly/ludusavi-manifest at
 the recorded revision. Preserve both license files in distributed packages.
 The primary dataset aggregates game-save definitions maintained by that project;
 its individual entries are metadata, not executable commands. Source URLs and

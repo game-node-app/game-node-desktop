@@ -1,7 +1,8 @@
 # GameNode Desktop
 
 **Todos os seus jogos de PC em um launcher leve.** O GameNode Desktop junta os jogos das suas lojas, dos seus emuladores e das
-suas pastas DRM-free em uma biblioteca só. Ele abre os jogos, conta o tempo que você joga e protege os seus saves.
+suas pastas DRM-free em uma biblioteca só. Ele abre os jogos, conta o tempo que você joga e protege os seus saves, também na sua
+própria nuvem.
 
 Você não precisa de conta no GameNode, e o app não tem telemetria.
 
@@ -52,9 +53,18 @@ escolha a versão, o prefixo e as opções de cada jogo. [Mais sobre o Proton (e
 
 ![As versões do Proton neste computador e as que podem ser instaladas](docs/images/pt-BR/proton.webp)
 
+## Seus saves em todos os seus computadores
+
+- **Uma cópia local depois de cada sessão**, com um histórico para você voltar atrás.
+- **Na sua própria nuvem, se você quiser**: conecte o seu Google Drive em *Configurações > Backups* e continue em outro
+  computador, também entre Windows e Linux. Não precisa de conta no GameNode, e o GameNode não recebe os seus saves.
+- **Nada é substituído sem a sua confirmação.** Se os dois computadores tiverem saves novos, você escolhe quais usar, e os outros
+  ficam no histórico.
+
+[Como funciona (em inglês)](docs/cloud-saves.md)
+
 ## E também
 
-- **Backup de saves**: uma cópia local depois de cada sessão, com um histórico para você voltar atrás.
 - **Funciona offline**: a biblioteca abre sem internet, e as suas mudanças são enviadas quando a conexão volta.
 - **Leve**: no Windows, cerca de 15 MB de memória na bandeja e 55 MB com a janela aberta, medidos com uma biblioteca de 1.385
   jogos. No Linux o uso é maior. [Como foi medido (em inglês)](docs/development.md#memory).
@@ -87,6 +97,7 @@ GameNode.
 | Jogos DRM-free e pastas monitoradas | ✅ | ✅ |
 | Jogos DRM-free de Windows com o Proton | Não precisa | ✅ |
 | Backup de saves de jogos de lojas, DRM-free e emulados | ✅ | ✅ |
+| Saves no seu Google Drive | ✅ | ✅ |
 | Ferramentas de jogo (OptiScaler) | ✅ | – |
 
 Algumas partes ainda não foram verificadas com contas reais ou em cada sistema.
@@ -122,7 +133,8 @@ cada mudança antes. Quando você desinstala o app, os seus dados ficam no compu
 
 O app não tem analytics nem telemetria. Mas ele não é totalmente isolado: para identificar os seus jogos e achar as capas, ele
 envia o título ou o ID do jogo na loja para o GameNode. O tempo de jogo só é enviado se você entrar na conta e deixar a
-sincronização ligada, e as capturas só quando você as envia. O GameNode nunca recebe o login das suas lojas.
+sincronização ligada, e as capturas só quando você as envia. As cópias dos saves só saem do computador se você conectar o seu
+próprio Google Drive, e vão só para lá. O GameNode nunca recebe o login das suas lojas nem do seu Drive.
 
 A página [docs/privacy.md (em inglês)](docs/privacy.md) lista tudo o que sai do seu computador.
 

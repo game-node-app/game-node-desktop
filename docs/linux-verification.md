@@ -218,3 +218,23 @@ Not verified:
 - A real Steam: that it lists an installed version after a restart, and a Steam game with it.
 - A real game, a real installer, a `.msi` file, components of winetricks from the app, GameMode and MangoHud.
 - A clean quit of GameNode during play, saves only in the registry, and Flatpak Steam.
+
+## Saves in the cloud — 2026-12-28
+
+Branch `feat/cloud-save-sync`, on CachyOS with an AMD GPU.
+
+**With a made-up Google Drive.** The AppImage of `scripts/gnb stage --release --archive` ran in a headless gamescope session (1280×800), with a temporary
+`HOME`, made-up games and `gn.fakedrive` on this computer. Verified in this and earlier builds of the branch:
+
+- Connect, the first copies, the state in the settings, the page of the game and the save window.
+- A conflict with its two sides, *Use these*, a restore, and the copy that the app makes before it.
+- A deletion that fails shows its message, and the copies stay when the user goes back to *Sync*.
+
+**With a real Google account.** The AppImage ran in the KDE session, with the usual data folder:
+
+- The upgrade of the database from version 18 to 19 kept the library and the sign-in.
+- Sign-in in the browser, and the upload of a copy of Path of Exile 2 (Steam, Proton) made after a session. The local copy is equal, byte by
+  byte, to the file of the game.
+
+Not verified: a restore from the real Google Drive, two computers, Windows, a Steam Deck, a full real Drive, and a sign-in older than
+seven days. The memory in the tray on Linux was about 1.5 MB more than before; on Windows it was not measured.

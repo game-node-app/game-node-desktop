@@ -30,6 +30,14 @@ test "a copy whose size the record cannot prove is left to the helper" {
     assert huge.is_empty()
 }
 
+test "a copy in a Wine prefix has a semantics block, and its sizes still come from the record" {
+    let one = "  - name: backup-1.zip\n    when: \"2026-01-01T00:00:01Z\"\n    os: linux\n    semantics:\n      directories:\n        /home/ana/Steam/steamapps/compatdata/10/pfx:\n          kind: wine\n    files:\n      /home/ana/Steam/steamapps/compatdata/10/pfx/drive_c/users/steamuser/Documents/a.sav:\n        hash: aa\n        size: 5\n      /home/ana/Steam/steamapps/compatdata/10/pfx/user.reg:\n        hash: bb\n        size: 7\n    registry:\n      hash: ~\n    children: []\n"
+    let sizes = copy_sizes(copies_file([one.clone()]))
+    assert sizes.lookup("backup-1.zip") == .Some(12u64)
+    assert copy_sizes(copies_file([one.replace("          kind: wine\n", "          kind:\n")])).is_empty()
+    assert copy_sizes(copies_file([one.replace("      directories:\n", "      directories:\n        odd\n")])).is_empty()
+}
+
 test "a record in a layout that is not known gives no size" {
     let one = recorded("backup-1", [file_line("/s/a", 3u64)])
     let text = copies_file([one.clone()])
@@ -107,7 +115,7 @@ fn same_as_plan(x: Exec) -> Vec<str> needs { gn.os.Desk, std.sys.Fs, std.sys.Ran
     asked
 }
 
-/// `GN_TEST_LUDUSAVI` names a Ludusavi 0.31.0 program; without it there is nothing to run.
+/// `GN_TEST_LUDUSAVI` names a Ludusavi 0.32.1 program; without it there is nothing to run.
 test "the sizes in the history are the ones of the restore plan" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
@@ -125,8 +133,6 @@ test "the sizes in the history are the ones of the restore plan" {
             let rounds: Vec<Vec<str>> = [["empty.sav"], ["same1", "same2", "deep/er/one [1].sav"], ["a: b #c.sav", "ação 日本 😀.sav", "- dash", "? q", "{x}", "${"long".repeat(40u64)}.sav"], ["it's \"q\".sav", "tab\there", "セーブ"]]
             for names in rounds {
                 for n in names { put("$dir/Portal/saves/$n", if n == "empty.sav" { "" } else if n.starts_with("same") { "same" } else { n }, false) }
-                // The helper names a copy by its second.
-                std.tasks.sleep(std.time.millis(1100))?
                 assert execute(x, .Copy, "")?.state is .Successful
                 copies += 1u64
                 // The names with escapes in the last round are for the helper; the rest comes from the record.
@@ -136,7 +142,6 @@ test "the sizes in the history are the ones of the restore plan" {
             assert list.len() == 4u64 && list[3].bytes == 0u64 && list[2].bytes == 27u64
             put("$dir/Portal/saves/same1", "changed", false)
             // A restore first keeps the present saves in a copy of its own.
-            std.tasks.sleep(std.time.millis(1100))?
             assert execute(x, .Restore(list[1].id.clone()), "")?.state is .Successful
             let _ = same_as_plan(x)?
             assert history([x.clone()], [])?.len() == 5u64

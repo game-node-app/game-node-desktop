@@ -5,7 +5,7 @@
 namespace gn.views
 
 @derive(Copy, Eq, Show)
-pub enum Page { Home, Library, Catalog, Diary, Summary, SignIn }
+pub enum Page { Home, Library, Catalog, Diary, Summary, CloudSaves, SignIn }
 
 @derive(Copy, Eq, Show)
 pub enum Topic { Account, Stores, DrmFree, Proton, Emulators, Backups, General, Tools, Plugins, About }
@@ -28,6 +28,8 @@ pub enum Dialog {
     RemoveProton(str)
     /// Every release of one project that makes Proton versions.
     ProtonReleases(str)
+    /// The question before the cloud is disconnected, and before the copies of a game go from it.
+    CloudDisconnect, CloudDelete(str)
 }
 
 pub struct Toast {
@@ -128,6 +130,8 @@ pub enum Msg {
     EditEmulator(str)
     /// Another program of the same folder, for the game editor.
     EditorTarget(str)
+    /// The cloud window may show its search for newer saves now.
+    CloudStartWait(u64)
 }
 
 pub enum PaletteStep { Up, Down, Run, Pick(u64), Hover(u64), Menu }
@@ -156,6 +160,17 @@ pub struct App {
     /// The same for the summary, and its period.
     before_summary: Page = .Home
     summary_open: bool = false
+    /// The page behind the cloud saves page.
+    before_cloud: Page = .Home
+    /// The window has the focus.
+    has_focus: bool = false
+    /// The search for newer saves shows after a short wait, so that a quick answer never shows it.
+    cloud_start_visible: bool = false
+    cloud_start_tag: str = ""
+    cloud_start_gen: u64 = 0
+    cloud_start_timer: u64 = 0
+    /// The owner whose cloud versions the save dialog shows, or "".
+    cloud_versions_for: str = ""
     /// The engine fills the page of the emulators.
     watching: bool = false
     /// The engine looks for Proton versions while the page or a Windows game editor is open.
@@ -237,6 +252,7 @@ pub fn App.t2(a: App, key: str, x: str, y: str) -> str {
 }
 /// `one` when `n` is 1, else `many` with the number.
 pub fn App.tn(a: App, one: str, many: str, n: u64) -> str { if n == 1u64 { a.t(one) } else { a.t1(many, "$n") } }
+pub fn App.t3(a: App, key: str, x: str, y: str, z: str) -> str { put(put(put(a.t(key), x), y), z) }
 
 pub fn App.signed_in(a: App) -> bool { a.snap.auth is .SignedIn(_) }
 /// Nobody is signed in, and the app works with what is on this computer.
@@ -263,6 +279,7 @@ pub fn App.covered(a: App) -> bool {
     if x.review is .Some(_) || x.question is .Some(_) || x.form is .Some(_) { return true }
     if a.snap.recap is .Some(r) && r.open { return true }
     if a.snap.tools.modal is .Some(_) || a.snap.execution_editor is .Some(_) || a.snap.achievements is .Some(_) || a.snap.local.pending_claim is .Some(_) { return true }
+    if a.snap.cloud.start is .Some(_) || a.snap.cloud.plan is .Some(_) { return true }
     a.snap.library is .Some(l) && (l.match_dialog is .Some(_) || l.add_dialog is .Some(_))
 }
 
@@ -298,6 +315,7 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     recap_changes(mut a, s)
     if s.achievements is .None { let _ = a.values.remove("ach-filter"); let _ = a.values.remove("ach-sort"); a.scrolls.insert("ach", 0.0) }
     share_notices(mut a, s)
+    cloud_changes(mut a, s)
     pages(mut a, s)
     leave_diary(mut a)
     leave_summary(mut a)
@@ -347,6 +365,7 @@ pub fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHo
     leave_summary(mut a)
     watch_emulators(mut a)
     watch_proton(mut a)
+    cloud_watch(mut a, mut cmds)
     for cmd in std.mem.take(mut a.window_out) { let _ = ui.window_command(ui.main_window(), cmd) }
     if resized { a.maximized = ui.window_state(ui.main_window()).maximized }
     // When the program quits instead, its end saves the place.
@@ -365,7 +384,12 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             send(mut a, .Library(move i))
         }
         .All(list) => { for m in move list { update(mut a, move m, mut cmds) } }
-        .Go(p) => { close_menu(mut a); if p is .Summary { let at = a.summary_at; open_summary(mut a, at); return }; if p is .Catalog && !(a.page is .Catalog) { want(mut a, "catalog") }; a.page = p }
+        .Go(p) => {
+            close_menu(mut a)
+            if p is .Summary { let at = a.summary_at; open_summary(mut a, at); return }
+            if p is .Catalog && !(a.page is .Catalog) { want(mut a, "catalog") }
+            if p is .CloudSaves { open_cloud(mut a) } else { a.page = p }
+        }
         .Scope(s) => {
             close_menu(mut a)
             a.page = .Library
@@ -469,6 +493,10 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             a.w = info.w
             a.h = info.h
             columns(mut a)
+            let back = info.focused && !a.has_focus
+            a.has_focus = info.focused
+            // The user may have played on another computer.
+            if back && a.snap.cloud.link is .Connected { send(mut a, .Cloud(.Focused)) }
         }
         .CloseAsked => {
             if !(a.snap.preferences.close_to_tray && a.snap.info.background_supported) { cmds.quit(); return }
@@ -514,6 +542,12 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if games.is_empty() || (games.len() == 1u64 && games[0] == a.text("ed-exe")) { a.set_lines("ed-game", [exe.clone()]) }
             a.set_text("ed-exe", exe)
         }
+        .CloudStartWait(gen) => {
+            if gen == a.cloud_start_gen && a.cloud_start_timer == gen {
+                a.cloud_start_timer = 0u64
+                if a.snap.cloud.start is .Some(st) && st.state is .Looking { a.cloud_start_visible = true }
+            }
+        }
         .StoreSignOut(id) => {
             let x: gn.contract.AccountInput = .SignOut(id.clone())
             for s in a.snap.store_accounts { if s.provider == id && s.state is .CredentialError { x = .RemoveCredential(id.clone()) } }
@@ -523,6 +557,60 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn open_backups(mut a: App) { send(mut a, .Local(.LoadUsage)); send(mut a, .Copies(.Load)) }
+
+fn cloud_start_tag(c: gn.contract.CloudView) -> str { if c.start is .Some(st) { "${st.key}|${st.owner}" } else { "" } }
+
+/// A new wait for a start begins with its search hidden, whatever the last one showed.
+fn cloud_changes(mut a: App, s: gn.contract.Snapshot) {
+    let tag = cloud_start_tag(s.cloud)
+    if tag != a.cloud_start_tag {
+        a.cloud_start_tag = tag
+        a.cloud_start_visible = false
+        a.cloud_start_gen += 1u64
+        a.cloud_start_timer = 0u64
+    }
+    let was_ask = a.snap.cloud.start is .Some(st) && st.state is .Ask
+    let is_ask = s.cloud.start is .Some(st) && st.state is .Ask
+    if is_ask && !was_ask { want(mut a, "cloud-start-restore") }
+    // A mark belongs to one version. Another version of the same game waits for its own mark.
+    for g in a.snap.cloud.games {
+        if !cloud_picked(a, g.owner) { continue }
+        let same = s.cloud.game(g.owner) is .Some(x) && x.state is .Newer && x.heads.len() == g.heads.len() && (x.heads.is_empty() || x.heads[0].id == g.heads[0].id)
+        if !same { let _ = a.values.remove("cloud-pick:${g.owner}") }
+    }
+}
+
+fn open_cloud(mut a: App) {
+    // The diary and the summary open for a game or a time, so Back goes to the page behind them.
+    let from = if a.page is .Diary { a.before_diary } else { a.page }
+    if from is .Summary { from = a.before_summary }
+    if !(from is .CloudSaves) { a.before_cloud = from }
+    a.page = .CloudSaves
+    a.scrolls.insert("cloud", 0.0)
+    a.scrolls.insert("cloud-sync", 0.0)
+    for k in ["cloud-sync-all", "cloud-histories", "cloud-unknown", "cloud-start-open"] { let _ = a.values.remove(k) }
+    for g in a.snap.cloud.games { let _ = a.values.remove("cloud-pick:${g.owner}"); let _ = a.values.remove("cloud-plan-open:${g.owner}") }
+}
+
+/// Tells the cloud which game the save dialog shows, and starts the wait before a start shows its search.
+fn cloud_watch(mut a: App, mut cmds: ui.Cmds<Msg>) {
+    let want = ""
+    for d in a.dialogs { if d is .Saves(key) { want = saves_id(a, key) } }
+    if want != a.cloud_versions_for {
+        a.cloud_versions_for = want.clone()
+        send(mut a, .Cloud(.Show(want)))
+    }
+    if a.snap.cloud.start is .Some(st) && st.state is .Looking {
+        if !a.cloud_start_visible && a.cloud_start_timer == 0u64 {
+            a.cloud_start_gen += 1u64
+            a.cloud_start_timer = a.cloud_start_gen
+            cmds.after(std.time.millis(400), .CloudStartWait(a.cloud_start_gen))
+        }
+    } else {
+        a.cloud_start_visible = false
+        a.cloud_start_timer = 0u64
+    }
+}
 
 fn want(mut a: App, name: str) { a.want_focus = name.clone(); a.field_id.store(0u64, .Relaxed) }
 
@@ -553,8 +641,14 @@ fn open(mut a: App, move d: Dialog, mut cmds: ui.Cmds<Msg>) {
         .Saves(key) => {
             a.values.insert("save-files", "")
             a.set_text("save-path", "")
-            let title = if profile_of(a, saves_id(a, key)) is .Some(p) { p.title } else { "" }
+            let owner = saves_id(a, key)
+            let title = if profile_of(a, owner) is .Some(p) { p.title } else { "" }
             a.set_text("save-title", title)
+            let _ = a.values.remove("cloud-more")
+            a.set_text("cloud-link-search", "")
+            let _ = a.values.remove("cloud-plan-open:${owner}")
+            let _ = a.values.remove("cloud-pick:${owner}")
+            let _ = a.values.remove("cloud-large:${owner}")
         }
         _ => {}
     }

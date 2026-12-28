@@ -6,6 +6,8 @@
 #   GAMENODE_NIGHTLY_UPDATE_KEY  the nightly Ed25519 private key file that signs update.json and SHA256SUMS.txt
 #   GAMENODE_SIGN_COMMAND        optional: the command that signs a Windows program; it gets the path as its last word.
 #                                Used only in the isolated `sign-windows` job when repository variable SIGN_WINDOWS is "true"
+#
+# Secret of the repository, for the builds: GAMENODE_GOOGLE_SECRET (docs/cloud-saves.md).
 name: Nightly
 
 on:
@@ -101,19 +103,28 @@ jobs:
       - name: Build for Linux
         if: matrix.system == 'linux'
         env:
+          GNB_GOOGLE_SECRET: ${{ secrets.GAMENODE_GOOGLE_SECRET }}
           GNB_VERSION: ${{ needs.plan.outputs.version }}
         run: scripts/gnb stage --release --archive
       - name: Build for Windows (unsigned archive)
         if: matrix.system == 'windows' && vars.SIGN_WINDOWS != 'true'
         env:
+          GNB_GOOGLE_SECRET: ${{ secrets.GAMENODE_GOOGLE_SECRET }}
           GNB_VERSION: ${{ needs.plan.outputs.version }}
           GNB_MSI: "1"
         run: scripts/gnb stage --windows --release --archive
       - name: Stage for Windows (to be signed separately)
         if: matrix.system == 'windows' && vars.SIGN_WINDOWS == 'true'
         env:
+          GNB_GOOGLE_SECRET: ${{ secrets.GAMENODE_GOOGLE_SECRET }}
           GNB_VERSION: ${{ needs.plan.outputs.version }}
         run: scripts/gnb stage --windows --release --with-setup
+      # Forks have no secret, and their packages have no saves in Google Drive.
+      - name: Look for the Google client in the package
+        if: github.repository == 'game-node-app/game-node-desktop'
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: test -s "dist/$SYSTEM/GameNode/assets/google-secret.txt"
       - name: Compare the version in the package
         env:
           SYSTEM: ${{ matrix.system }}

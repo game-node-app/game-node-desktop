@@ -1,0 +1,403 @@
+/// A version of the cloud comes back to this computer: the checks, the plan and the restore, on the local lane.
+/// `cloudreturn.blood` has the decisions of the core. Nothing in a record is trusted: each target is checked here.
+namespace gn.engine
+
+/// What the worker needs to look at one version and at the saves that it would replace. `list` is as for `CloudInspect`.
+pub struct CloudRestoreAsk {
+    pub serial: u64
+    pub owner: str
+    pub record: gn.cloud.Record
+    pub list: Vec<Exec> = []
+    pub metas: Vec<gn.store.Meta> = []
+    pub base: CloudPlaceBase
+    pub data_dir: str = ""
+}
+
+/// What a restore of the version would do, before its zip is here.
+pub struct CloudPlanned {
+    pub serial: u64
+    pub owner: str
+    pub version: str
+    /// The targets as the screen shows them.
+    pub targets: Vec<str> = []
+    pub registry_stays: bool = false
+    pub problem: Option<gn.contract.CloudProblem> = .None
+    pub detail: str = ""
+    /// The present saves.
+    pub inspect: CloudInspectResult
+}
+
+/// How a restore ended. After `wrote`, a part of the saves can be of the version also when there is a problem.
+pub struct CloudRestored {
+    pub serial: u64
+    pub owner: str
+    pub version: str
+    pub wrote: bool = false
+    pub problem: Option<gn.contract.CloudProblem> = .None
+    pub detail: str = ""
+    /// The copies that were made: of the saves before, of what was replaced, and of the restored saves.
+    pub metas: Vec<gn.store.Meta> = []
+    pub inspect: CloudInspectResult
+}
+
+struct CloudStop { problem: gn.contract.CloudProblem, detail: str = "" }
+
+/// A version that passed the checks. `exec` reads the zip from the private folder `folder`.
+struct CloudReady { exec: Exec, copy: str, folder: str, targets: Vec<str>, keys: Vec<str>, registry_stays: bool }
+
+/// Versions on their way to a restore are here. The start of the app empties it.
+fn cloud_restores_root(data_dir: str) -> str { gn.os.join(gn.os.join(data_dir, "cloud"), "restores") }
+
+fn cloud_stop_of(text: str) -> CloudStop {
+    match gn.contract.LocalProblem.of(text) {
+        .Some(.GameRunning) | .Some(.EmulatorRunning) | .Some(.PrefixBusy) => CloudStop { problem: .GameRunning }
+        .Some(.NoPrefix) => CloudStop { problem: .NoPrefix }
+        .Some(.DamagedCopy) => CloudStop { problem: .Damaged }
+        _ => CloudStop { problem: .Local, detail: text.clone() }
+    }
+}
+
+/// `mapping.yaml` of the source with the title that this computer uses. The backup program finds a copy by it.
+fn cloud_mapping_for(mapping: str, title: str) -> Option<str> {
+    let out = ""
+    let named = false
+    let head = true
+    for line in mapping.split("\n") {
+        if line.starts_with("backups:") { head = false }
+        if head && line.starts_with("name:") {
+            if named { return .None }
+            named = true
+            out.push("name: ${quoted(title)}\n")
+        } else { out.push(line); out.push("\n") }
+    }
+    if named && !head { .Some(out) } else { .None }
+}
+
+/// The files and the registry keys of the rules that `execution_rules` wrote.
+fn cloud_rule_lines(rules: str) -> (Vec<str>, Vec<str>) {
+    let files: Vec<str> = []
+    let keys: Vec<str> = []
+    let part: u64 = 0
+    for line in rules.split("\n") {
+        if line == "  files:" { part = 1u64; continue }
+        if line == "  registry:" { part = 2u64; continue }
+        if !line.starts_with("    ") { part = 0u64; continue }
+        if part == 0u64 || line.starts_with("     ") { continue }
+        let (key, _) = scalar(line, 4u64, line.len())
+        if part == 1u64 { files.push(key) } else { keys.push(key) }
+    }
+    (files, keys)
+}
+
+/// The folder of this computer for the mark at the start of a rule. Empty: the rule has no place that is known here.
+fn cloud_mark_folder(mark: str, p: gn.cloud.Places) -> str {
+    let user = p.user.clone()
+    if p.system is .Linux {
+        return match mark { "<home>" => user, "<xdgData>" => if user.is_empty() { "" } else { "$user/.local/share" }, "<xdgConfig>" => if user.is_empty() { "" } else { "$user/.config" }, _ => "" }
+    }
+    let drive = if p.system is .Windows { "C:" } else if p.prefix.is_empty() { "" } else { "${p.prefix}/drive_c" }
+    if user.is_empty() || drive.is_empty() { return "" }
+    match mark {
+        "<home>" => user
+        "<winDocuments>" => if p.documents.is_empty() { "$user/Documents" } else { p.documents.clone() }
+        "<winAppData>" => "$user/AppData/Roaming"
+        "<winLocalAppData>" => "$user/AppData/Local"
+        "<winLocalAppDataLow>" => "$user/AppData/LocalLow"
+        "<winPublic>" => "$drive/users/Public"
+        "<winProgramData>" => "$drive/ProgramData"
+        _ => ""
+    }
+}
+
+/// The rule with folders of this computer in place of its marks; empty when it cannot name a place here.
+fn cloud_rule_path(rule: str, p: gn.cloud.Places) -> str {
+    let text = gn.contract.slashes(rule)
+    if text.starts_with("<") {
+        let end = text.find(">") ?? return ""
+        let folder = cloud_mark_folder(text[0u64..end + 1u64].clone(), p)
+        if folder.is_empty() { return "" }
+        text = "${literal_path(folder)}${text[end + 1u64..text.len()]}"
+    } else if p.system is .Prefix && text.len() > 2u64 && text.byte(1u64) == ':' {
+        if gn.text.lower(text[0u64..1u64].clone()) != "c" || p.prefix.is_empty() { return "" }
+        text = "${literal_path(p.prefix)}/drive_c${text[2u64..text.len()]}"
+    }
+    for mark in ["<storeUserId>", "<storeGameId>", "<storeGameName>", "<osUserName>"] { text = text.replace(mark, "*") }
+    if text.contains("<") || !is_full_path(text) { "" } else { gn.contract.plain_path(text) }
+}
+
+/// One part of a glob: a star, any character, or a class such as `[x]`, `[0,1]`, `[a-c]` and `[!x]`.
+enum GlobPart { Star, Any, Class { not: bool, from: Vec<u64>, to: Vec<u64> } }
+
+fn scalars(text: str) -> Vec<u64> { let out: Vec<u64> = []; for c in text.chars() { out.push(c.to_u64()) }; out }
+
+/// The parts of a rule; `.None` for a class without an end.
+fn glob_parts(rule: str) -> Option<Vec<GlobPart>> {
+    let r = scalars(rule)
+    let out: Vec<GlobPart> = []
+    let n: u64 = 0
+    while n < r.len() {
+        if r[n] == '*' { out.push(.Star); n += 1u64; continue }
+        if r[n] == '?' { out.push(.Any); n += 1u64; continue }
+        if r[n] != '[' { out.push(.Class { not: false, from: [r[n]], to: [r[n]] }); n += 1u64; continue }
+        let not = n + 1u64 < r.len() && r[n + 1u64] == '!'
+        let first = n + if not { 2u64 } else { 1u64 }
+        // A bracket at the first place is a character of the class.
+        let end = first + 1u64
+        while end < r.len() && r[end] != ']' { end += 1u64 }
+        if end >= r.len() { return .None }
+        let from: Vec<u64> = []
+        let to: Vec<u64> = []
+        let at = first
+        while at < end {
+            let range = at + 2u64 < end && r[at + 1u64] == '-'
+            from.push(r[at])
+            to.push(if range { r[at + 2u64] } else { r[at] })
+            at += if range { 3u64 } else { 1u64 }
+        }
+        out.push(.Class { not, from, to })
+        n = end + 1u64
+    }
+    .Some(out)
+}
+
+fn glob_takes(p: GlobPart, c: u64) -> bool {
+    match p {
+        .Star | .Any => true
+        .Class { not, from, to } => {
+            let inside = false
+            for n in 0..from.len() { if c >= from[n] && c <= to[n] { inside = true } }
+            inside != not
+        }
+    }
+}
+
+/// Whether one part of a path fits one part of a rule, by characters and not by bytes.
+fn part_fits(rule: str, name: str) -> bool {
+    let .Some(parts) = glob_parts(rule) else { return false }
+    let text = scalars(name)
+    let r: u64 = 0
+    let n: u64 = 0
+    // The last star, and the place in the name where it was tried.
+    let star = std.u64.MAX
+    let tried: u64 = 0
+    while n < text.len() {
+        if r < parts.len() && parts[r] is .Star { star = r; tried = n; r += 1u64; continue }
+        if r < parts.len() && glob_takes(parts[r], text[n]) { r += 1u64; n += 1u64; continue }
+        if star == std.u64.MAX { return false }
+        tried += 1u64
+        n = tried
+        r = star + 1u64
+    }
+    while r < parts.len() && parts[r] is .Star { r += 1u64 }
+    r == parts.len()
+}
+
+/// Whether `path` is the place of the rule or lies below it. `**` stands for any number of folders.
+fn rule_covers(rule: Vec<str>, path: Vec<str>, r: u64, n: u64) -> bool {
+    if r == rule.len() { return true }
+    if rule[r] == "**" {
+        for from in n..=path.len() { if rule_covers(rule, path, r + 1u64, from) { return true } }
+        return false
+    }
+    n < path.len() && part_fits(rule[r], path[n]) && rule_covers(rule, path, r + 1u64, n + 1u64)
+}
+
+/// The part of a rule before its first wildcard, as a path.
+fn rule_base(rule: str) -> str {
+    let out: Vec<str> = []
+    for p in rule.split("/") {
+        let bare = unescape_glob(p)
+        if literal_path(bare) != p { break }
+        out.push(bare)
+    }
+    let text = std.text.join(out, "/")
+    if text.is_empty() { "/" } else { text }
+}
+
+/// Whether the saves of this game can be at `path`: below a rule of this computer, and also after each link.
+fn cloud_may_write(rules: Vec<str>, path: str, data: str, prefix: str) -> bool needs { gn.os.Desk } {
+    if !safe_file_rule(path, data, prefix) { return false }
+    let real = real_path(path)
+    let .Some(end) = real else { return false }
+    if !safe_file_rule(end, data, prefix) { return false }
+    let parts = gn.text.lower(path).split("/")
+    for rule in rules {
+        if !rule_covers(gn.text.lower(rule).split("/"), parts, 0u64, 0u64) { continue }
+        // The place of the rule can itself be a link. A link below it that leads out of it is not followed.
+        let base = rule_base(rule)
+        if gn.contract.path_holds(real_path(base) ?? base, end) { return true }
+    }
+    false
+}
+
+/// Checks the version against this computer. With `zip`, its bytes are checked too, and they are what a restore reads.
+fn cloud_ready(ask: CloudRestoreAsk, zip: str) -> CloudReady needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { CloudStop } {
+    let r = ask.record.clone()
+    if ask.list.is_empty() { fail CloudStop { problem: .Local, detail: gn.contract.LocalProblem.NeedsPlace.text("no save profile") } }
+    let x = ready_exec(Exec { open: [], ..ask.list[0].clone() })
+    let title = x.save.p.title.clone()
+    let here = cloud_places_for(ask.base, x.save)
+    if (r.places.system is .Linux) != (here.system is .Linux) && !is_emulator_owner(ask.owner) { fail CloudStop { problem: .OtherSystem } }
+    if here.system is .Prefix && (x.prefix.is_empty() || !dir_exists(x.prefix)) { fail CloudStop { problem: .NoPrefix } }
+    // The record says two times what it has. Only `mapping` moves files, so both must agree.
+    let .Some(content) = gn.cloud.content_of(r.mapping, r.copy, r.places) else { fail CloudStop { problem: .Damaged } }
+    if content != r.content { fail CloudStop { problem: .Damaged } }
+    let registry_here = here.system is .Windows && r.places.system is .Windows
+    if content.files.is_empty() && !(registry_here && !content.registry.is_empty()) { fail CloudStop { problem: if content.registry.is_empty() { .Damaged } else { .OnlyRegistry } } }
+
+    let (data, prefix) = real_places(x)
+    let .Some(rules) = execution_rules(title, x.save.definition, x.game.r.root, data, prefix) else { fail CloudStop { problem: .Local, detail: gn.contract.LocalProblem.NeedsPlace.text("the save rule has no place here") } }
+    let (files, keys) = cloud_rule_lines(rules)
+    let own_rules = [cloud_rule_path(f, here) for f in files]
+    own_rules.retain(|f| !f.is_empty())
+    let wanted: Map<str, bool> = Map.new()
+    for f in content.files {
+        match gn.cloud.locate(f.path, here) {
+            .Refused(why) => fail CloudStop { problem: if why is .BadName { .BadName } else { .NoPlace }, detail: if why is .BadName { shown_target(gn.contract.leaf_of(f.path)) } else { shown_target(f.path) } }
+            .At(p) => {
+                if !cloud_may_write(own_rules, p, data, prefix) { fail CloudStop { problem: .NoPlace, detail: shown_target(p) } }
+                if wanted.contains(cloud_path_key(p, here)) { fail CloudStop { problem: .BadName, detail: shown_target(gn.contract.leaf_of(p)) } }
+                wanted.insert(cloud_path_key(p, here), true)
+            }
+        }
+    }
+
+    // The registry files of a prefix belong to all of it, so they never come from the cloud. A record can say anything
+    // about its computer.
+    let registry_files: Vec<str> = []
+    if r.places.system is .Prefix { for name in ["system.reg", "user.reg", "userdef.reg"] { registry_files.push("${r.places.prefix}/$name") } }
+    let has_registry_files = registry_files.any(|f| r.mapping.contains("${quoted(f)}:") || r.mapping.contains("$f:"))
+    let stays = (!content.registry.is_empty() && !registry_here) || has_registry_files
+
+    let .Some(cut) = gn.cloud.cut_mapping(r.mapping, r.copy) else { fail CloudStop { problem: .Damaged } }
+    let .Some(mapping) = cloud_mapping_for(cut, title) else { fail CloudStop { problem: .Damaged } }
+    let folder = gn.os.join(cloud_restores_root(ask.data_dir), "check-${random_text(8u64)}")
+    let ready: Result<CloudReady, CloudStop> = try {
+        let dir = gn.os.join(folder, "copy")
+        let from = RestoreFrom { folder: folder.clone(), copy: r.copy.clone(), redirects: gn.cloud.redirects(r.places, here), skip: registry_files.clone() }
+        let rx = Exec { restore: .Some(from), ..x.clone() }
+        let found: std.json.Value = try {
+            check_version(rx)?
+            make_folder(dir)?
+            write_file(gn.os.join(dir, "mapping.yaml"), mapping)?
+            let config = write_rules(rx)?
+            if !zip.is_empty() {
+                move_folder(zip, gn.os.join(dir, r.copy))?
+                let args: Vec<str> = ["--config", config, "--no-manifest-update", "--no-interactive", "validate", "--api", "--path", folder.clone(), "--", title.clone()]
+                let (value, _) = ask_helper(rx, args, COPY_LIMIT)?
+                if has_failure(value) || !(part(part(part(value, "games"), title), "valid") is .Bool { value: true }) { fail bad(.DamagedCopy, "the version is damaged") }
+            }
+            let plan = execute(rx, .PlanRestore(r.copy.clone()), "")?
+            if plan.state is .Partial { fail bad(.RestorePreviewFailed, "restore preview failed") }
+            part(part(plan.value, "games"), title)
+        } catch { LocalError { text, .. } => fail cloud_stop_of(text) }
+        if !(found is .Object { .. }) { fail CloudStop { problem: .Damaged } }
+
+        // The backup program must put each file where the record has it, and nothing else.
+        let targets: Vec<str> = []
+        let seen: u64 = 0
+        for f in active_files(found) {
+            if wanted.lookup(cloud_path_key(f, here)) != .Some(true) { fail CloudStop { problem: .NoPlace, detail: shown_target(f) } }
+            wanted.insert(cloud_path_key(f, here), false)
+            seen += 1u64
+            targets.push(f.clone())
+        }
+        if seen != wanted.len() {
+            for f in content.files { if gn.cloud.locate(f.path, here) is .At(p) && wanted.lookup(cloud_path_key(p, here)) == .Some(true) { fail CloudStop { problem: .NoPlace, detail: shown_target(p) } } }
+            fail CloudStop { problem: .Damaged }
+        }
+        let back = names_of(part(found, "registry"))
+        for k in back {
+            if !registry_here || !safe_registry_rule(k) || !keys.any(|own| registry_holds(own, k)) { fail CloudStop { problem: .NoPlace, detail: shown_target(k) } }
+        }
+        // Without the zip the backup program does not know the registry keys. The rule names all that can come.
+        if zip.is_empty() && registry_here && !content.registry.is_empty() { back = keys.clone() }
+        .Ok(CloudReady { exec: rx, copy: r.copy.clone(), folder: folder.clone(), targets, keys: back, registry_stays: stays })
+    } catch { e => .Err(e) }
+    match ready {
+        .Ok(v) => v
+        .Err(e) => { drop_quiet(folder); fail e }
+    }
+}
+
+fn cloud_path_key(path: str, p: gn.cloud.Places) -> str { let t = gn.contract.plain_path(path); if p.system is .Windows { gn.text.lower(t) } else { t } }
+
+fn registry_holds(rule: str, key: str) -> bool { gn.contract.path_holds(gn.text.lower(gn.contract.slashes(rule)), gn.text.lower(gn.contract.slashes(key))) }
+
+fn cloud_shown(r: CloudReady) -> Vec<str> {
+    let out = [shown_target(f) for f in r.targets]
+    for k in r.keys { out.push(shown_target(k)) }
+    out
+}
+
+fn cloud_plan(ask: CloudRestoreAsk) -> CloudPlanned needs { gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    let out = CloudPlanned { serial: ask.serial, owner: ask.owner.clone(), version: ask.record.version.clone(), inspect: cloud_inspect(ask.owner, ask.list, ask.metas, ask.base) }
+    try {
+        let r = cloud_ready(ask, "")?
+        drop_quiet(r.folder)
+        out.targets = cloud_shown(r)
+        out.registry_stays = r.registry_stays
+        try { stopped(ready_exec(ask.list[0]))? } catch { LocalError { text, .. } => fail cloud_stop_of(text) }
+    } catch { CloudStop { problem, detail } => { out.problem = .Some(problem); out.detail = detail } }
+    out
+}
+
+/// Restores the version from `zip`. `present` is what the saves must still be: `.None` when the user replaces them
+/// whatever they are, and an empty text when there were none. `files` are the targets that the plan showed.
+fn cloud_restore(ask: CloudRestoreAsk, zip: str, present: Option<str>, files: Vec<str>, now: i64) -> CloudRestored needs { gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let out = CloudRestored { serial: ask.serial, owner: ask.owner.clone(), version: ask.record.version.clone(), inspect: CloudInspectResult { owner: ask.owner.clone() } }
+    if ask.list.is_empty() { out.problem = .Some(.Local); out.detail = gn.contract.LocalProblem.NeedsPlace.text("no save profile"); drop_quiet(zip); return out }
+    let main = ask.list[0].clone()
+    let folder = ""
+    let before = recovery_names(main)
+    try {
+        try { stopped(ready_exec(main))? } catch { LocalError { text, .. } => fail cloud_stop_of(text) }
+        // The usual copy first, so that the history of this computer has the saves as they are now.
+        out.inspect = cloud_inspect(ask.owner, ask.list, ask.metas, ask.base)
+        if out.inspect.ok && out.inspect.has_saves && out.inspect.changed {
+            let (done, meta) = back_up_now(cloud_work(ask.owner, main), main)
+            if meta is .Some(m) { out.metas.push(m) }
+            if !(done.j.state is .Successful | .Unchanged) { fail cloud_stop_of(done.j.error ?? "") }
+            out.inspect = cloud_inspect(ask.owner, ask.list, joined_metas(ask.metas, out.metas), ask.base)
+        }
+        if !out.inspect.ok { fail CloudStop { problem: .Local, detail: out.inspect.detail.clone() } }
+        if present is .Some(mark) && (if out.inspect.has_saves { out.inspect.content.clone() } else { "" }) != mark { fail CloudStop { problem: .SavesChanged } }
+        let ready = cloud_ready(ask, zip)?
+        folder = ready.folder.clone()
+        if !same_set([shown_target(f) for f in ready.targets], files, ready.keys) { fail CloudStop { problem: .SavesChanged } }
+        try {
+            let r = execute(ready.exec, .Restore(ready.copy.clone()), "")?
+            out.wrote = true
+            if r.state is .Partial { fail bad(.RestorePartial, "restore partially completed; recovery snapshot retained in the backup namespace") }
+        } catch { LocalError { text, wrote } => { out.wrote = out.wrote || wrote; fail cloud_stop_of(text) } }
+    } catch { CloudStop { problem, detail } => { out.problem = .Some(problem); out.detail = detail } }
+    drop_quiet(folder)
+    drop_quiet(zip)
+    if !out.wrote { return out }
+    // The copy of the replaced files is the way back, also after a stop in the middle.
+    for name in recovery_names(main) {
+        if before.contains(name) { continue }
+        let kept = Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: name.clone(), ..main.save.p.clone() }, ..main.save.clone() }, ..main.clone() }
+        let id = try { newest(execute(kept, .History, "")?.value, main.save.p.title) } catch { _ => "" }
+        if !id.is_empty() { out.metas.push(gn.store.Meta { installation: ask.owner.clone(), profile: name.clone(), backup: id, reason: .Recovery, created: now }) }
+    }
+    if out.problem is .None {
+        let (_, meta) = back_up_now(cloud_work(ask.owner, main), main)
+        if meta is .Some(m) { out.metas.push(m) }
+    }
+    out.inspect = cloud_inspect(ask.owner, ask.list, joined_metas(ask.metas, out.metas), ask.base)
+    out
+}
+
+fn joined_metas(a: Vec<gn.store.Meta>, b: Vec<gn.store.Meta>) -> Vec<gn.store.Meta> { let out = b.clone(); for m in a { out.push(m.clone()) }; out }
+
+/// Whether the zip brings the files that the plan showed. The plan can show more registry keys than come.
+fn same_set(targets: Vec<str>, files: Vec<str>, keys: Vec<str>) -> bool {
+    let left: Set<str> = Set.new()
+    for f in files { left.insert(f.clone()) }
+    for t in targets { if !left.remove(t) { return false } }
+    for k in keys { left.remove(shown_target(k)) }
+    !left.items_view().any(|f| !f.starts_with("HK"))
+}
+
+fn cloud_work(owner: str, x: Exec) -> gn.store.Work { gn.store.Work { j: gn.contract.BackupJob { id: "cloud", installation: owner.clone(), profile: x.save.p.id.clone(), destination: x.dest.clone(), state: .Running }, revision: x.save.p.revision } }

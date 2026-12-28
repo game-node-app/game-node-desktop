@@ -8,7 +8,7 @@ Linux from the same source, in `packages/`.
 The app has account sign-in, the library with all its views, collections, search and command palette,
 game details and artwork, catalog matching, playtime and sessions, a recap after a session, a diary for each game,
 a summary of each month and year, captures that the user sends to the GameNode profile, achievements, sync,
-DRM-free games and folder checks, save backups (also for games of the stores), game tools, settings, notices, tray, and plugins.
+DRM-free games and folder checks, save backups (also for games of the stores), saves in the cloud of the user, game tools, settings, notices, tray, and plugins.
 
 Stores are plugins: separate programs that the app starts for a job. Steam, Epic Games, GOG (Windows),
 the installed games of the Xbox app (Windows), and for Linux Heroic, Lutris and the packages of distributions come
@@ -81,6 +81,8 @@ the setup program replaces only the files of the program.
 |---|---|
 | `GAMENODE_SERVER_URL`, `GAMENODE_WEB_URL` | Another server. A bad address stops the program with a message |
 | `GAMENODE_UPDATE_URL` | Another place of `update.json`, to test an update of the app on either channel |
+| `GNB_GOOGLE_SECRET` | For `scripts/gnb stage`: the secret of the Google client, which goes into the package |
+| `GAMENODE_GOOGLE_CLIENT` | The Google client for saves in the cloud, `id` or `id:secret` ([cloud-saves.md](cloud-saves.md)) |
 | `GAMENODE_DATA_DIR` | Another data folder, with separate saved sign-ins |
 
 Data is in `~/.local/share/gamenode` or `%LOCALAPPDATA%\GameNode Desktop`: one SQLite file,
@@ -138,6 +140,8 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 | `gn.views`, `gn.uikit`, `gn.app` | Screens, controls, window |
 | `gn.emulation` | The known consoles and emulators as data, and their rules: titles, discs, the choice of the emulator ([emulators.md](emulators.md)) |
 | `gn.proton` | Rules for Windows games on Linux, without I/O: versions, projects that make them, the check of an archive, the line and the variables of a start ([proton.md](proton.md)) |
+| `gn.cloud` | Rules for saves in the cloud, without I/O: records, portable paths, versions, matching, retention ([cloud-saves.md](cloud-saves.md)) |
+| `gn.drive` | Google Drive: the sign-in, the calls, and a made-up Google for tests |
 | `gn.romhash` | `gamenode-romhash`: reads game files and makes the hash of RetroAchievements, in its own process (rcheevos, libchdr, zstd, LZMA, bzip2 and miniz in `third_party`) |
 | `gn.library` | Rules for the library: sorting, filters, merging |
 | `gn.plugin` | What the app and a plugin share: `plugin.json`, permissions, messages |
@@ -249,5 +253,6 @@ a real GPU.
 Adding games to GameNode and sync with a real account, measured play time with the real server
 ([playtime-wire-contract.md](playtime-wire-contract.md)), sending a capture to the real server, starting and installing Steam games,
 a real Heroic or Lutris, any part of the Xbox plugin with a real game, a real Secret
-Service, tray clicks on a real Linux panel, the pointer on native Wayland, and installing OptiScaler.
+Service, restoring saves between two computers through the real Google Drive, saves in the cloud on Windows and on a Steam Deck,
+a Google sign-in older than a week, tray clicks on a real Linux panel, the pointer on native Wayland, and installing OptiScaler.
 `docs/windows-verification.md` and `docs/linux-verification.md` list what was run on each system.

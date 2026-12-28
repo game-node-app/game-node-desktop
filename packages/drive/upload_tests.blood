@@ -1,0 +1,236 @@
+namespace gn.drive
+
+const PART: u64 = 8_388_608u64
+
+fn up_key() -> Access { Access { token: "t".clone(), until: 0i64 } }
+
+fn up_truncate(path: str, size: u64, how: std.sys.OpenHow) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path.clone(), how)?
+    let _ = try { std.sys.Fs.truncate(fd, size)?; true } catch { e => { std.sys.Fs.close_quiet(move fd); fail e } }
+    std.sys.Fs.close_quiet(move fd)
+}
+
+fn up_more(step: Step) -> Option<u64> {
+    match step { .More(n) => .Some(n), .Done(_) => .None }
+}
+
+fn up_begin_fail(a: Access, file: Upload) -> Failed needs { Cloud } {
+    try { let _ = Cloud.begin(a, file)?; Failed { why: .Refused } } catch { e => e }
+}
+
+fn up_send_fail(s: Session, file: Upload, from: u64) -> Failed needs { Cloud } {
+    try { let _ = Cloud.send(s, file, from)?; Failed { why: .Refused } } catch { e => e }
+}
+
+fn up_reached_fail(s: Session) -> Failed needs { Cloud } {
+    try { let _ = Cloud.reached(s)?; Failed { why: .Refused } } catch { e => e }
+}
+
+fn up_put_fail(a: Access, name: str, parent: str, props: Map<str, str>, text: str) -> Failed needs { Cloud } {
+    try { let _ = Cloud.put_text(a, name, parent, props, text)?; Failed { why: .Refused } } catch { e => e }
+}
+
+fn up_folder_fail(a: Access, name: str, parent: str, props: Map<str, str>) -> Failed needs { Cloud } {
+    try { let _ = Cloud.make_folder(a, name, parent, props)?; Failed { why: .Refused } } catch { e => e }
+}
+
+test "an upload goes in parts of 8 MiB and continues after a stop in each phase" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            provide { Cloud.Google(client) } {
+                let a = up_key()
+                let dir = std.r#test.TempDir.with_prefix("gn-drive-up")?
+                defer dir.close()?
+                let file = dir.join("big.bin")?
+                let size = PART * 2u64 + 5000u64
+                up_truncate(file.clone(), size, std.sys.OpenHow.ReadWriteCreateTrunc)?
+                let props: Map<str, str> = Map.new()
+                props.insert("kind", "zip")
+                let up = Upload { path: file.clone(), name: "big.bin", parent: "root", props: props.clone(), size }
+                // A stop at begin.
+                Fake.cut_at(world, "begin", 1u64)
+                assert up_begin_fail(a, up.clone()).why == .Offline
+                Fake.clear_faults(world)
+                let s = Cloud.begin(a, up.clone())?
+                // A stop at reached.
+                Fake.cut_at(world, "reached", 1u64)
+                assert up_reached_fail(s).why == .Offline
+                Fake.clear_faults(world)
+                // A 308 without Range means zero bytes.
+                assert up_more(Cloud.reached(s)?) == .Some(0u64)
+                // A stop at the first part keeps what the server received.
+                Fake.cut_at(world, "part", 1u64)
+                assert up_send_fail(s, up.clone(), 0u64).why == .Offline
+                Fake.clear_faults(world)
+                assert up_more(Cloud.reached(s)?) == .Some(PART)
+                let second = Cloud.send(s, up.clone(), PART)?
+                assert up_more(second) == .Some(PART * 2u64)
+                // A stop at the last part: the server has it, and reached says Done.
+                Fake.cut_at(world, "part", 3u64)
+                assert up_send_fail(s, up.clone(), PART * 2u64).why == .Offline
+                Fake.clear_faults(world)
+                let .Done(remote) = Cloud.reached(s)? else { assert false; return }
+                assert remote.id == "f1" && remote.name == "big.bin" && remote.size == size && remote.parent == "root"
+                assert remote.props.lookup("kind") == .Some("zip")
+                assert std.sync.Shared.with_mutex(world, |mut w| w.part_sizes.clone()) == [PART, PART, 5000u64]
+                let stored = std.sync.Shared.with_mutex(world, |mut w| w.files[0].clone())
+                assert stored.size == size && stored.content.len() == size
+                // A session that is gone is Missing for 404 and 410.
+                Fake.clear_faults(world)
+                Fake.reset_counts(world)
+                let gone1 = Cloud.begin(a, up.clone())?
+                Fake.fail_at(world, "part", 1u64, 404u32, "notFound")
+                assert up_send_fail(gone1, up.clone(), 0u64).why == .Missing
+                Fake.clear_faults(world)
+                Fake.reset_counts(world)
+                let gone2 = Cloud.begin(a, up.clone())?
+                Fake.fail_at(world, "part", 1u64, 410u32, "")
+                assert up_send_fail(gone2, up.clone(), 0u64).why == .Missing
+            }
+        }
+    } }
+}
+
+test "a changed file size is Disk and an empty file works" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            provide { Cloud.Google(client) } {
+                let a = up_key()
+                let dir = std.r#test.TempDir.with_prefix("gn-drive-disk")?
+                defer dir.close()?
+                let file = dir.join("save.bin")?
+                std.sys.Fs.write(file.clone(), [1u8, 2u8, 3u8])?
+                // The size of the upload is checked before the request.
+                let wrong = Upload { path: file.clone(), name: "save.bin", parent: "", size: 5u64 }
+                assert up_begin_fail(a, wrong).why == .Disk
+                let up = Upload { path: file.clone(), name: "save.bin", parent: "", size: 3u64 }
+                let s = Cloud.begin(a, up.clone())?
+                up_truncate(file.clone(), 4u64, std.sys.OpenHow.ReadWrite)?
+                assert up_send_fail(s, up.clone(), 0u64).why == .Disk
+                // An empty file is sent and completed.
+                let empty = dir.join("empty.bin")?
+                std.sys.Fs.write(empty.clone(), [])?
+                let zero = Upload { path: empty.clone(), name: "empty.bin", parent: "", size: 0u64 }
+                let s0 = Cloud.begin(a, zero.clone())?
+                let .Done(remote) = Cloud.send(s0, zero.clone(), 0u64)? else { assert false; return }
+                assert remote.size == 0u64 && remote.name == "empty.bin"
+                // reached completes an empty upload too.
+                let s1 = Cloud.begin(a, zero.clone())?
+                let .Done(remote1) = Cloud.reached(s1)? else { assert false; return }
+                assert remote1.size == 0u64
+            }
+        }
+    } }
+}
+
+test "a session address on another host is refused, and a full Drive is Full" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            provide { Cloud.Google(client) } {
+                let a = up_key()
+                let dir = std.r#test.TempDir.with_prefix("gn-drive-host")?
+                defer dir.close()?
+                let file = dir.join("one.bin")?
+                std.sys.Fs.write(file.clone(), [7u8])?
+                let up = Upload { path: file.clone(), name: "one.bin", parent: "", size: 1u64 }
+                std.sync.Shared.with_mutex(world, |mut w| { w.session_host = "evil.example" })
+                assert up_begin_fail(a, up.clone()).why == .Refused
+                std.sync.Shared.with_mutex(world, |mut w| { w.session_host = "" })
+                std.sync.Shared.with_mutex(world, |mut w| { w.full = true })
+                let full = up_begin_fail(a, up.clone())
+                assert full.why == .Full && full.status == 403u32
+                assert up_put_fail(a, "x", "", Map.new(), "x").why == .Full
+                assert up_folder_fail(a, "x", "", Map.new()).why == .Full
+                std.sync.Shared.with_mutex(world, |mut w| { w.full = false })
+                let s = Cloud.begin(a, up.clone())?
+                let .Done(remote) = Cloud.send(s, up.clone(), 0u64)? else { assert false; return }
+                assert remote.size == 1u64
+            }
+        }
+    } }
+}
+
+@timeout(ms: 180000)
+test "a 500 MB file adds less than 32 MB of memory" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            provide { Cloud.Google(client) } {
+                std.sync.Shared.with_mutex(world, |mut w| { w.store_bytes = false })
+                let a = up_key()
+                let dir = std.r#test.TempDir.with_prefix("gn-drive-big")?
+                defer dir.close()?
+                let file = dir.join("big.bin")?
+                let size = 500u64 * 1024u64 * 1024u64
+                up_truncate(file.clone(), size, std.sys.OpenHow.ReadWriteCreateTrunc)?
+                let up = Upload { path: file.clone(), name: "big.bin", parent: "", size }
+                let before = std.perf.rss_bytes() ?? 0u64
+                let from = std.sys.Clock.now()
+                let s = Cloud.begin(a, up.clone())?
+                let at = 0u64
+                let peak = before
+                let final_size = 0u64
+                loop {
+                    let step = Cloud.send(s, up.clone(), at)?
+                    let now_rss = std.perf.rss_bytes() ?? 0u64
+                    if now_rss > peak { peak = now_rss }
+                    match step {
+                        .Done(remote) => { final_size = remote.size; break }
+                        .More(next) => { at = next }
+                    }
+                }
+                let elapsed_ms = (std.sys.Clock.now() - from) / 1_000_000u64
+                let delta = if peak > before { peak - before } else { 0u64 }
+                std.sys.Stdio.eprintln("drive big: ${size} bytes in ${elapsed_ms} ms, rss delta ${delta} bytes")
+                assert final_size == size
+                assert delta < 32u64 * 1024u64 * 1024u64
+            }
+        }
+    } }
+}
+
+/// A server that says for each part that it has `have` bytes.
+priv fn step_of(have: str) -> Step fails { Failed } { step_from(gn.net.Response { status: 308u32, headers: [("range", "bytes=0-$have")], body: [] })? }
+
+test "an upload without progress waits, and a place after the end is refused" {
+    assert up_more(after_part(step_of("99")?, 0u64, 200u64)?) == .Some(100u64)
+    let still = try { let _ = after_part(step_of("99")?, 100u64, 200u64)?; Failed { why: .Disk } } catch { e => e }
+    let far = try { let _ = after_part(step_of("300")?, 100u64, 200u64)?; Failed { why: .Disk } } catch { e => e }
+    // The same with every byte sent; bytes that the cloud lost are sent again.
+    assert up_more(after_all(step_of("99")?, 200u64)?) == .Some(100u64)
+    let full = try { let _ = after_all(step_of("199")?, 200u64)?; Failed { why: .Disk } } catch { e => e }
+    let past = try { let _ = after_all(step_of("250")?, 200u64)?; Failed { why: .Disk } } catch { e => e }
+    assert full.why is .Busy && past.why is .Refused
+    assert still.why == .Busy && far.why == .Refused
+}

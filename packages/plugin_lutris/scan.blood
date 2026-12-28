@@ -11,7 +11,7 @@ const ENDS: [str; 3] = ["", "-wal", "-journal"]
 const TRIES: u64 = 5
 
 @derive(sql.Row)
-struct GameRow { id: i64, name: Option<str>, directory: Option<str>, runner: Option<str>, service: Option<str>, service_id: Option<str> }
+struct GameRow { id: i64, name: Option<str>, directory: Option<str>, runner: Option<str>, service: Option<str>, service_id: Option<str>, configpath: Option<str> }
 @derive(sql.Row)
 struct DetailRow { appid: str, details: Option<str> }
 @derive(std.Json)
@@ -82,9 +82,27 @@ fn namespaces() -> Map<str, str> needs { sql.Db } {
     out
 }
 
-fn games() -> Vec<gn.plugin.Record> needs { sql.Db } fails { sql.Error } {
+/// The prefix in the file of a game, `games/<name>.yml` in the settings of Lutris. "" without one: Lutris then takes the
+/// usual prefix of Wine, which belongs to no game.
+fn prefix_of(name: str, settings: Vec<str>, home: str) -> str needs { std.sys.Fs } {
+    if name.is_empty() || name.contains("/") { return "" }
+    for dir in settings {
+        let path = std.path.join(dir, "games/$name.yml")
+        if !(std.sys.Fs.exists(path) ?? true) { continue }
+        // A large file, and one that is no usual file, must not hold the scan.
+        let source = try { std.sys.Fs.read_regular_bounded(path, 1_048_576u64)?.to_str()? } catch { _ => return "" }
+        let doc = try { yaml.Doc.parse(source)? } catch { _ => return "" }
+        let .Some(top) = doc.root_id() else { return "" }
+        let .Some(game) = doc.get(top, "game") else { return "" }
+        let .Some(node) = doc.get(game, "prefix") else { return "" }
+        return gn.plugin_sdk.wine_prefix(gn.plugin_sdk.from_home(doc.as_str(node) ?? "", home))
+    }
+    ""
+}
+
+fn games(settings: Vec<str>, home: str) -> Vec<gn.plugin.Record> needs { sql.Db, std.sys.Fs } fails { sql.Error } {
     let out: Vec<gn.plugin.Record> = []
-    let rows = sql"SELECT id, name, directory, runner, service, service_id FROM games WHERE installed = 1 ORDER BY id".query_as<GameRow>()?
+    let rows = sql"SELECT id, name, directory, runner, service, service_id, configpath FROM games WHERE installed = 1 ORDER BY id".query_as<GameRow>()?
     let spaces = namespaces()
     // Lutris tells only the name of a running game. When two games share it, the rule of one must be good for both.
     let local: Set<str> = Set.new()
@@ -97,18 +115,23 @@ fn games() -> Vec<gn.plugin.Record> needs { sql.Db } fails { sql.Error } {
         let (category, uid) = match_of(text(g.service), text(g.service_id), spaces)
         if !uid.is_empty() { r.fields.insert("category", category); r.fields.insert("uid", uid) }
         if local.contains(text(g.name)) { r.fields.insert("local_only", "true") }
+        if text(g.runner) == "wine" {
+            let place = prefix_of(text(g.configpath), settings, home)
+            if !place.is_empty() { r.fields.insert("wine_prefix", place) }
+        }
         out.push(r)
     }
     out
 }
 
-fn read_copy(path: str) -> Vec<gn.plugin.Record> needs { std.sys.Fs, std.sys.Clock } fails { gn.plugin.Fault } {
-    try { provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } { games()? } } catch { _ => fail gn.plugin.fault("changed", "the database is not the one that this plugin knows") }
+fn read_copy(path: str, settings: Vec<str>, home: str) -> Vec<gn.plugin.Record> needs { std.sys.Fs, std.sys.Clock } fails { gn.plugin.Fault } {
+    try { provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } { games(settings, home)? } } catch { _ => fail gn.plugin.fault("changed", "the database is not the one that this plugin knows") }
 }
 
 /// Reads the first database that exists: the numbers of the games belong to one database. No Lutris gives no games.
+/// `roots` also has the folder of the settings, which has no database. The Flatpak keeps it beside the one of the data.
 /// The copy lives in `temp` for a moment, in a folder that only the user can open.
-pub fn scan(roots: Vec<str>, temp: str) -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { gn.plugin.Fault } {
+pub fn scan(roots: Vec<str>, temp: str, home: str = "") -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { gn.plugin.Fault } {
     for root in roots {
         let database = gn.plugin_sdk.real_file(std.path.join(root, DATABASE))
         if database.is_empty() { continue }
@@ -117,7 +140,9 @@ pub fn scan(roots: Vec<str>, temp: str) -> gn.plugin.ScanAnswer needs { std.sys.
         try { std.sys.Fs.create_dir_mode(dir, 448u32)? } catch { std.sys.IoError { .. } => fail gn.plugin.fault("unreadable", "no place for the copy") }
         defer drop_copy(dir)
         copy_database(database, dir)?
-        return gn.plugin.ScanAnswer { records: read_copy(std.path.join(dir, DATABASE))?, root: .Some(root.clone()) }
+        let settings: Vec<str> = [std.path.normalize(std.path.join(root, "../../config/lutris"))]
+        for r in roots { settings.push(r.clone()) }
+        return gn.plugin.ScanAnswer { records: read_copy(std.path.join(dir, DATABASE), settings, home)?, root: .Some(root.clone()) }
     }
     gn.plugin.ScanAnswer {}
 }

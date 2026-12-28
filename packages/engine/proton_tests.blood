@@ -605,7 +605,7 @@ test "other programs in the prefix use its version and mark, and bad tools are r
     }
 }
 
-test "saves use the prefix, pass --wine-prefix only when it exists, and refuse another prefix" {
+test "saves pass --wine-prefix only when the prefix exists, and programs in the prefix are busy" {
     provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
         if std.os.windows() { return }
         let temp = std.r#test.TempDir.with_prefix("gn-proton-saves")?
@@ -633,27 +633,19 @@ test "saves use the prefix, pass --wine-prefix only when it exists, and refuse a
             let _ = first_copy(missing, lab)
             let calls = std.sync.Shared.with_mutex(lab, |mut l| l.asked_args.clone())
             assert !calls.any(|a| a.contains("--wine-prefix"))
-            // A prefix with a program is busy.
+            // A prefix with a program is busy, by its mark or by its folder.
             let mark = gn.proton.prefix_mark(prefix.clone())
             std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [gn.os.Process { pid: 4u32, parent: 1u32, started: 1, apps: ["prefix:$mark"], exe: "/opt/wine/wine64" }] })
             let busy = try { stopped(base.clone())?; "" } catch { LocalError { text, .. } => text }
             assert gn.contract.LocalProblem.of(busy) == Option.Some(.PrefixBusy)
-            std.sync.Shared.with_mutex(lab, |mut l| l.procs = [])
-            // A listed file in another prefix is refused and nothing is written.
-            p_text("$dir/other/drive_c/users/ana/save.sav", "other")
-            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/other/drive_c/users/ana/save.sav".clone() })
-            let version = gn.contract.BackupVersion { installation: "g1", profile: "p1", destination: "$dir/copies", id: "backup-1", label: "backup-1" }
-            save_job(.PlanRestore { version: version.clone(), exec: base.clone() })
-            let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
-            let plan_error = ""
-            for m in got { if m is .Local(.Plan { error, .. }) { plan_error = error.clone() } }
-            assert gn.contract.LocalProblem.of(plan_error) == Option.Some(.OtherPrefix) && plan_error.contains("$dir/other")
-            save_job(.Restore { version, exec: base.clone(), now: 1 })
-            let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
-            let restore_error = ""
-            for m in got { if m is .Local(.Restored { error, .. }) { restore_error = error.clone() } }
-            assert gn.contract.LocalProblem.of(restore_error) == Option.Some(.OtherPrefix)
-            assert (std.sys.Fs.read_text("$dir/other/drive_c/users/ana/save.sav") ?? "") == "other"
+            std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [gn.os.Process { pid: 5u32, parent: 1u32, started: 1, exe: "$dir/Portal/Game.exe" }] })
+            let running = try { stopped(base.clone())?; "" } catch { LocalError { text, .. } => text }
+            assert gn.contract.LocalProblem.of(running) == Option.Some(.GameRunning)
+            // Without a list of programs the answer is unknown.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.procs = []; l.blind = true })
+            let unknown = try { stopped(base.clone())?; "" } catch { LocalError { text, .. } => text }
+            assert gn.contract.LocalProblem.of(unknown) == Option.Some(.StopUnknown)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.blind = false })
         } }
     }
 }
@@ -678,7 +670,7 @@ test "a data folder behind a link keeps the saves of its prefixes, and stays clo
             let game = p_game("g1", "$dir/Portal", "$dir/Portal/Game.exe", .None, .None)
             let prefix = "$dir/data/prefixes/g1"
             std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = file.clone() })
-            let save = make_one(game, .Path("$prefix/drive_c/users/steamuser/Documents/Portal"), "$dir/copies", tool, false)?
+            let save = make_one(game, .Path("$prefix/drive_c/users/steamuser/Documents/Portal"), "$dir/copies", tool, false, prefix.clone())?
             assert save.p.files == [file.clone()]
             let x = Exec { tool: tool.clone(), game: game.clone(), save: gn.store.Save { p: gn.contract.SaveProfile { id: "p1", title: "Portal", ..save.p.clone() }, ..save.clone() }, dest: "$dir/copies", prefix: prefix.clone() }
             let id = first_copy(x.clone(), lab)
@@ -692,7 +684,7 @@ test "a data folder behind a link keeps the saves of its prefixes, and stays clo
                 assert gn.contract.LocalProblem.of(refused) == Option.Some(.PreviewFailed)
             }
             for whole in [prefix.clone(), "$dir/disk"] {
-                let refused = try { let _ = make_one(game, .Path(whole.clone()), "$dir/copies", tool, false)?; "" } catch { LocalError { text, .. } => text }
+                let refused = try { let _ = make_one(game, .Path(whole.clone()), "$dir/copies", tool, false, prefix.clone())?; "" } catch { LocalError { text, .. } => text }
                 assert gn.contract.LocalProblem.of(refused) == Option.Some(.WholePrefix)
             }
         } }

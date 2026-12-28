@@ -1,0 +1,72 @@
+/// The rows of the cloud connection, its games, versions and waiting uploads.
+namespace gn.store
+
+@derive(sql.Row)
+struct CloudAccountRow { provider: str, name: str, connected_at: i64, computer_id: str, computer: str, folder: str, first_run_done: bool }
+@derive(sql.Row)
+struct CloudGameRow { owner: str, game: str, mode: Option<str>, base: str, base_profile: str, base_copy: str, synced_at: Option<i64>, linked: bool, apart: bool }
+@derive(sql.Row)
+struct CloudVersionRow { id: str, game: str, record_file: str, zip_file: str, folder: str, content: str, title: str, computer: str, computer_id: str, created_at: i64, play_seconds: Option<i64>, bytes: u64, newer_form: bool }
+@derive(sql.Row)
+struct CloudUploadRow { version: str, owner: str, profile: str, destination: str, copy: str, created_at: i64, play_seconds: Option<i64>, attempts: u64, ready_at: i64, problem: Option<str>, zip_file: str }
+
+fn save_cloud_account(tx: sql.Tx, account: Option<CloudAccount>) needs { sql.Db } fails { sql.Error } {
+    match account {
+        .Some(a) => { run(tx, sql"INSERT OR REPLACE INTO cloud_account (id, provider, name, connected_at, computer_id, computer, folder, first_run_done) VALUES (1, ${a.provider}, ${a.name}, ${a.connected_at}, ${a.computer_id}, ${a.computer}, ${a.folder}, ${a.first_run_done})")? }
+        .None => {
+            run(tx, sql"DELETE FROM cloud_account")?
+            run(tx, sql"DELETE FROM cloud_uploads")?
+            run(tx, sql"DELETE FROM cloud_versions")?
+            // The modes and the links of the user stay. A history that the user linked stays too; an automatic match
+            // belongs to the account that went away.
+            run(tx, sql"UPDATE cloud_games SET base = '', base_profile = '', base_copy = '', synced_at = NULL, game = CASE WHEN linked = 1 THEN game ELSE '' END")?
+        }
+    }
+}
+
+fn save_cloud_game(tx: sql.Tx, g: CloudGame) needs { sql.Db } fails { sql.Error } {
+    let mode = word_of(g.mode)
+    run(tx, sql"INSERT INTO cloud_games (owner, game, mode, base, base_profile, base_copy, synced_at, linked, apart) VALUES (${g.owner}, ${g.game}, ${mode}, ${g.base}, ${g.base_profile}, ${g.base_copy}, ${g.synced_at}, ${g.linked}, ${g.apart}) ON CONFLICT (owner) DO UPDATE SET game = excluded.game, mode = excluded.mode, base = excluded.base, base_profile = excluded.base_profile, base_copy = excluded.base_copy, synced_at = excluded.synced_at, linked = excluded.linked, apart = excluded.apart")?
+}
+
+fn save_cloud_versions(tx: sql.Tx, game: str, list: Vec<CloudVersion>) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"DELETE FROM cloud_versions WHERE game = ${game}")?
+    let at = 0u64
+    for v in list {
+        run(tx, sql"INSERT OR REPLACE INTO cloud_versions (id, game, position, record_file, zip_file, folder, content, title, computer, computer_id, created_at, play_seconds, bytes, newer_form) VALUES (${v.id}, ${game}, ${at}, ${v.record_file}, ${v.zip_file}, ${v.folder}, ${v.content}, ${v.title}, ${v.computer}, ${v.computer_id}, ${v.created_at}, ${v.play_seconds}, ${v.bytes}, ${v.newer_form})")?
+        for n in 0..v.parents.len() { run(tx, sql"INSERT INTO cloud_version_parents (version, position, parent) VALUES (${v.id}, ${n}, ${v.parents[n]})")? }
+        for n in 0..v.keys.len() { run(tx, sql"INSERT INTO cloud_version_keys (version, position, key) VALUES (${v.id}, ${n}, ${v.keys[n]})")? }
+        at += 1u64
+    }
+}
+
+fn save_cloud_upload(tx: sql.Tx, u: CloudUpload) needs { sql.Db } fails { sql.Error } {
+    let problem = word_of(u.problem)
+    run(tx, sql"INSERT INTO cloud_uploads (version, owner, profile, destination, copy, created_at, play_seconds, attempts, ready_at, problem, zip_file) VALUES (${u.version}, ${u.owner}, ${u.profile}, ${u.destination}, ${u.copy}, ${u.created_at}, ${u.play_seconds}, ${u.attempts}, ${u.ready_at}, ${problem}, ${u.zip_file}) ON CONFLICT (version) DO UPDATE SET owner = excluded.owner, profile = excluded.profile, destination = excluded.destination, copy = excluded.copy, created_at = excluded.created_at, play_seconds = excluded.play_seconds, attempts = excluded.attempts, ready_at = excluded.ready_at, problem = excluded.problem, zip_file = excluded.zip_file")?
+    run(tx, sql"DELETE FROM cloud_upload_parents WHERE version = ${u.version}")?
+    for n in 0..u.parents.len() { run(tx, sql"INSERT INTO cloud_upload_parents (version, position, parent) VALUES (${u.version}, ${n}, ${u.parents[n]})")? }
+}
+
+fn drop_cloud_upload(tx: sql.Tx, version: str) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"DELETE FROM cloud_uploads WHERE version = ${version}")?
+}
+
+fn load_cloud(tx: sql.Tx) -> CloudDocs needs { sql.Db } fails { sql.Error } {
+    let out = CloudDocs {}
+    if tx.query_opt<CloudAccountRow>(sql"SELECT provider, name, connected_at, computer_id, computer, folder, first_run_done FROM cloud_account WHERE id = 1")? is .Some(a) {
+        out.account = .Some(CloudAccount { provider: a.provider.clone(), name: a.name.clone(), connected_at: a.connected_at, computer_id: a.computer_id.clone(), computer: a.computer.clone(), folder: a.folder.clone(), first_run_done: a.first_run_done })
+    }
+    for g in tx.query_as<CloudGameRow>(sql"SELECT owner, game, mode, base, base_profile, base_copy, synced_at, linked, apart FROM cloud_games ORDER BY owner")? {
+        out.games.push(CloudGame { owner: g.owner.clone(), game: g.game.clone(), mode: unword_of<gn.contract.CloudMode>(g.mode.clone())?, base: g.base.clone(), base_profile: g.base_profile.clone(), base_copy: g.base_copy.clone(), synced_at: g.synced_at, linked: g.linked, apart: g.apart })
+    }
+    let parents = lines_of(tx.query_as<Line>(sql"SELECT version AS owner, parent AS value FROM cloud_version_parents ORDER BY version, position")?)
+    let keys = lines_of(tx.query_as<Line>(sql"SELECT version AS owner, key AS value FROM cloud_version_keys ORDER BY version, position")?)
+    for v in tx.query_as<CloudVersionRow>(sql"SELECT id, game, record_file, zip_file, folder, content, title, computer, computer_id, created_at, play_seconds, bytes, newer_form FROM cloud_versions ORDER BY game, position, id")? {
+        out.versions.push(CloudVersion { id: v.id.clone(), game: v.game.clone(), record_file: v.record_file.clone(), zip_file: v.zip_file.clone(), folder: v.folder.clone(), parents: parents.lookup(v.id.clone()) ?? [], content: v.content.clone(), title: v.title.clone(), computer: v.computer.clone(), computer_id: v.computer_id.clone(), created_at: v.created_at, play_seconds: v.play_seconds, bytes: v.bytes, newer_form: v.newer_form, keys: keys.lookup(v.id.clone()) ?? [] })
+    }
+    let upload_parents = lines_of(tx.query_as<Line>(sql"SELECT version AS owner, parent AS value FROM cloud_upload_parents ORDER BY version, position")?)
+    for u in tx.query_as<CloudUploadRow>(sql"SELECT version, owner, profile, destination, copy, created_at, play_seconds, attempts, ready_at, problem, zip_file FROM cloud_uploads ORDER BY ready_at, version")? {
+        out.uploads.push(CloudUpload { version: u.version.clone(), owner: u.owner.clone(), profile: u.profile.clone(), destination: u.destination.clone(), copy: u.copy.clone(), parents: upload_parents.lookup(u.version.clone()) ?? [], created_at: u.created_at, play_seconds: u.play_seconds, attempts: u.attempts, ready_at: u.ready_at, problem: unword_of<gn.contract.CloudProblem>(u.problem.clone())?, zip_file: u.zip_file.clone() })
+    }
+    out
+}

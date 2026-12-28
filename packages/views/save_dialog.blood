@@ -61,6 +61,7 @@ fn copy_reason(a: App, x: gn.contract.BackupVersion) -> str {
         .AfterSession => if x.play_seconds is .Some(_) { a.tp("drmFree.afterPlaySessionDuration", [("duration", long_time(a, x.play_seconds))]) } else { a.t("drmFree.afterPlaySession") }
         .Manual => a.t("drmFree.manualBackup")
         .Recovery => a.t("drmFree.recoveryBackup")
+        .WhileOpen => a.t("drmFree.backupWhileOpen")
     }
 }
 
@@ -213,13 +214,23 @@ fn saves(a: App, mut v: ui.View<Msg>, key: str) {
                 act(mut v, "b", choose, gn.uikit.Btn { kind: .Primary }, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
             })
         } else {
-            let (support, tone) = if first { (a.t("Diary::Not looked for yet"), gn.uikit.Tone.Neutral) } else { support_text(a, if p is .Some(x) { .Some(x.support) } else { .None }) }
-            let pw = gn.uikit.measure(mut v, support, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 24.0
-            inset(mut v, "on", w, Inset { icon: if on { .ShieldCheck } else { .ShieldOff }, color: if on { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_MUTED }, title: a.t(if on { "drmFree.protectionOn" } else { "drmFree.protectionOff" }), text: a.t(if on { "drmFree.protectionOnDescription" } else { "drmFree.protectionOffDescription" }), side: pw + 46.0 }, |mut v| {
-                gn.uikit.pill(mut v, "p", support, tone)
-                gn.uikit.gap_h(mut v, "g", 0.1)
-                gn.uikit.switch_box(mut v, "s", a.t("drmFree.backUpThisGameAutomatically"), on, p is .None, if p is .Some(x) { .Do(.Local(.SetSaveProfile { profile: x.id.clone(), automatic: .Some(!on), retention: .None })) } else { .None })
-            })
+            if a.snap.local.unreadable.contains(id) {
+                let open_label = a.t("drmFree.openFolder")
+                let new_label = a.t("drmFree.startNewHistory")
+                let side = btn_w(mut v, open_label, true) + btn_w(mut v, new_label, true) + 8.0
+                inset(mut v, "bad", w, Inset { icon: .AlertTriangle, color: gn.uikit.COLOR_WARNING, title: a.t("drmFree.historyUnreadableTitle"), text: a.t("drmFree.historyUnreadableHelp"), side }, |mut v| {
+                    act(mut v, "o", open_label, gn.uikit.Btn { icon: .Some(.FolderOpen) }, .Do(.Local(.OpenBackups(id.clone()))))
+                    act(mut v, "n", new_label, gn.uikit.Btn { icon: .Some(.History) }, .Do(.Local(.NewHistory(id.clone()))))
+                })
+            } else {
+                let (support, tone) = if first { (a.t("Diary::Not looked for yet"), gn.uikit.Tone.Neutral) } else { support_text(a, if p is .Some(x) { .Some(x.support) } else { .None }) }
+                let pw = gn.uikit.measure(mut v, support, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 24.0
+                inset(mut v, "on", w, Inset { icon: if on { .ShieldCheck } else { .ShieldOff }, color: if on { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_MUTED }, title: a.t(if on { "drmFree.protectionOn" } else { "drmFree.protectionOff" }), text: a.t(if on { "drmFree.protectionOnDescription" } else { "drmFree.protectionOffDescription" }), side: pw + 46.0 }, |mut v| {
+                    gn.uikit.pill(mut v, "p", support, tone)
+                    gn.uikit.gap_h(mut v, "g", 0.1)
+                    gn.uikit.switch_box(mut v, "s", a.t("drmFree.backUpThisGameAutomatically"), on, p is .None, if p is .Some(x) { .Do(.Local(.SetSaveProfile { profile: x.id.clone(), automatic: .Some(!on), retention: .None })) } else { .None })
+                })
+            }
             gn.uikit.field(mut v, "folder", a.t("drmFree.saveFolder"), "", false, w, |mut v| {
                 let change = a.t("drmFree.change")
                 let place = if p is .Some(x) && !x.files.is_empty() { x.files[0].clone() } else { a.t("drmFree.noSaveLocationsResolvedYet") }
@@ -231,7 +242,7 @@ fn saves(a: App, mut v: ui.View<Msg>, key: str) {
             let half = (w - 16.0) / 2.0
             v.row("two", ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
                 gn.uikit.field(mut v, "k", a.t("drmFree.keep"), "", false, half, |mut v| { picker(a, mut v, "s", "keep:$id", a.tp("drmFree.mostRecentCopies", [("n", "${retention_of(a, p)}")]), p is .None, false, half) })
-                gn.uikit.field(mut v, "u", a.t("drmFree.spaceUsed"), "", false, half, |mut v| { shown_text(mut v, "t", .Database, a.tp("drmFree.spaceUsedValue", [("size", bytes_text(a, total)), ("n", "${copies.len()}")]), .Fill, false) })
+                gn.uikit.field(mut v, "u", a.t("drmFree.spaceUsed"), "", false, half, |mut v| { shown_text(mut v, "t", .Database, if copies.len() == 1u64 { a.tp("drmFree.spaceUsedOne", [("size", bytes_text(a, total))]) } else { a.tp("drmFree.spaceUsedValue", [("size", bytes_text(a, total)), ("n", "${copies.len()}")]) }, .Fill, false) })
             })
             v.col("hist", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
                 caps_label(mut v, "l", a.t("drmFree.backupHistory"))
@@ -249,6 +260,7 @@ fn saves(a: App, mut v: ui.View<Msg>, key: str) {
                 for n in 0..copies.len() { copy_row(a, mut v, n, copies[n], n + 1u64 == copies.len()) }
             })
         }
+        cloud_save_section(a, mut v, id, title, w)
         let open = a.value("save-files") == "1"
         v.col("more", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
             unfold(mut v, "u", a.t(if lost { "drmFree.otherSavePlaces" } else { "drmFree.protectedFiles" }), open, false, .Set { name: "save-files", value: if open { "" } else { "1" } })
@@ -260,6 +272,6 @@ fn saves(a: App, mut v: ui.View<Msg>, key: str) {
         gn.uikit.button(mut v, "open", a.t("drmFree.openFolder"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.FolderOpen), disabled: folder.is_empty() }, .Do(.Local(.OpenBackups(id.clone()))))
         gn.uikit.flex(mut v, "x")
         gn.uikit.button(mut v, "ok", a.t("drmFree.close"), gn.uikit.Btn { h: 32.0 }, close.clone())
-        gn.uikit.button(mut v, "now", a.t("drmFree.backUpNow"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Archive), disabled: (p is .None && !first) || busy || a.snap.local.restore is .Some(_) }, .Do(.Local(.BackUp(id.clone()))))
+        gn.uikit.button(mut v, "now", a.t("drmFree.backUpNow"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Archive), disabled: (p is .None && !first) || busy || a.snap.local.restore is .Some(_) || a.snap.local.unreadable.contains(id) }, .Do(.Local(.BackUp(id.clone()))))
     })
 }

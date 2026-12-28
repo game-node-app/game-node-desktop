@@ -359,6 +359,19 @@ fn notice(a: App, l: gn.contract.LibraryView) -> Option<Notice> {
     if !found.is_empty() {
         all.push(Notice { kind: "discovered", key: "discovered:${std.text.join(found, ",")}", tone: .Brand, icon: .Radar, title: a.tn("Library::1 new game discovered", "Library::{} new games discovered", found.len()), body: a.t("Library::Found in watched folders."), action: a.t("Library::Review"), msg: .Show(.Discovery) })
     }
+    if cloud_linked(a) && a.page is .Home {
+        let waiting = a.snap.cloud.waiting()
+        if waiting > 0u64 {
+            let title = a.tn("Library::1 game has newer saves", "Library::{} games have newer saves", waiting)
+            if waiting == 1u64 {
+                for g in a.snap.cloud.games { if g.state is .Newer | .Conflict { title = a.t1("Library::Newer saves for {}", g.title); break } }
+            }
+            // Which versions wait, not how many: a new one shows the message again.
+            let which: Vec<str> = []
+            for g in a.snap.cloud.games { if g.state is .Newer | .Conflict { which.push(g.owner.clone()); for h in g.heads { which.push(h.id.clone()) } } }
+            all.push(Notice { kind: "cloud", key: "cloud:${std.text.join(which, ",")}", tone: .Brand, icon: .Cloud, title, body: "", action: a.t("Library::Open"), msg: .Go(.CloudSaves) })
+        }
+    }
     if update_notice(a) is .Some(n) { all.push(n) }
     for n in move all { if n.stays || !a.dismissed.contains(n.key) { return .Some(move n) } }
     .None
@@ -380,8 +393,8 @@ fn notice_fit(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) -
     // In a narrow page the buttons go below the text.
     let stacked = side > 0.0 && all - side - 12.0 < 220.0
     let room = std.num.max<f32>(80.0, if side > 0.0 && !stacked { all - side - 12.0 } else { all })
-    let lines = gn.uikit.break_lines(mut v, n.body, room, i, 0u64).len().to_f32()
-    let text = 18.2 + 2.0 + lines * 16.8
+    let lines = if n.body.is_empty() { 0.0 } else { gn.uikit.break_lines(mut v, n.body, room, i, 0u64).len().to_f32() }
+    let text = 18.2 + if n.body.is_empty() { 0.0 } else { 2.0 + lines * 16.8 }
     let inner = if stacked { text + 10.0 + 32.0 } else { std.num.max<f32>(text, if side > 0.0 { 32.0 } else { 24.0 }) }
     .Some(FloatFit { n: move n, w: wide, h: 26.0 + inner, room, stacked })
 }
@@ -408,7 +421,7 @@ fn floating_notice(a: App, mut v: ui.View<Msg>, fit: Option<FloatFit>, lift: f32
             gn.uikit.icon(mut v, "i", n.icon, 18.0, gn.uikit.rgb(tint), 2.0)
             v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
                 gn.uikit.txt_fill(mut v, "t", n.title, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
-                gn.uikit.para(mut v, "b", n.body, x.room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                if !n.body.is_empty() { gn.uikit.para(mut v, "b", n.body, x.room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
                 if x.stacked { v.row("r", ui.Box { h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { notice_buttons(mut v, n) }) }
             })
             if !x.stacked { v.row("r", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }, |mut v| { notice_buttons(mut v, n) }) }

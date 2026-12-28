@@ -75,6 +75,7 @@ pub enum Msg {
     /// they did not answer at all, and otherwise empty.
     Icons { list: Vec<(str, Option<str>)>, silent: Vec<str> }
     Local(LocalEvent)
+    Cloud(CloudEvent)
     Emulation(EmulationEvent)
     Proton(ProtonEvent)
     ProtonGet(GetEvent)
@@ -158,6 +159,7 @@ pub enum Job {
     ReadLog(str)
     ReadReport { dir: str, hide: Personal, titles: bool }
     Local(LocalJob)
+    Cloud(CloudJob)
     Emulation(EmulationJob)
     Proton(ProtonJob)
     ProtonGet(GetJob)

@@ -108,6 +108,8 @@ pub enum LocalInput {
     /// Opens the folder with the copies of an owner: the folder of its last copy, else the backup destination.
     OpenBackups(str)
     BackUp(str)
+    /// Leaves an unreadable history as it is and keeps the next copies of this owner in a new folder beside it.
+    NewHistory(str)
     PreviewRestore { installation: str, backup: str }
     ConfirmRestore
     CancelRestore
@@ -193,6 +195,7 @@ pub enum Command {
     Local(LocalInput)
     Emulation(EmulationInput)
     Tool(ToolInput)
+    Cloud(CloudInput)
     Update(UpdateInput)
     Account(AccountInput)
     Preference(AppPreferencePatch)

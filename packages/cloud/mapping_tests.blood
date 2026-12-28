@@ -1,0 +1,108 @@
+namespace gn.cloud
+
+const HEAD: str = "---\nname: \"Odd: Game's #1\"\ndrives:\n  drive-0: \"\"\nbackups:\n"
+
+const ONE: str = "  - name: backup-20261227T200111Z\n    when: \"2026-12-27T20:01:11Z\"\n    os: linux\n    files:\n      \"/s/a: b #c.sav\":\n        hash: aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d\n        size: 5\n    registry:\n      hash: ~\n    children: []\n"
+
+const TWO: str = "  - name: backup-20261227T200128Z.zip\n    when: \"2026-12-27T20:01:28Z\"\n    os: linux\n    semantics:\n      directories:\n        /pfx:\n          kind: wine\n    files:\n      /pfx/drive_c/users/steamuser/Documents/Game/save.sav:\n        hash: ed98fe0806147f35867fe2a09f325c36f733f09b\n        size: 9\n      \"/pfx/drive_c/a  - name: backup-20261227T200128Z.zip\":\n        hash: ed98fe0806147f35867fe2a09f325c36f733f09b\n        size: 1\n    registry:\n      hash: ~\n    children: []\n"
+
+const THREE: str = "  - name: backup-20261227T200128Z-2.zip\n    when: \"2026-12-27T20:01:29Z\"\n    os: linux\n    files: {}\n    registry:\n      hash: 0123456789abcdef0123456789abcdef01234567\n    children:\n      - name: backup-20261227T200128Z-2-diff\n        when: \"2026-12-27T20:01:30Z\"\n        os: linux\n        files: {}\n        registry: ~\n"
+
+fn full() -> str { "$HEAD$ONE$TWO$THREE" }
+
+test "cut keeps the header and the block of one copy" {
+    let all = full()
+    assert cut_mapping(all.clone(), "backup-20261227T200111Z") == .Some("$HEAD$ONE")
+    assert cut_mapping(all.clone(), "backup-20261227T200128Z.zip") == .Some("$HEAD$TWO")
+    assert cut_mapping(all.clone(), "backup-20261227T200128Z-2.zip") == .Some("$HEAD$THREE")
+    // The last copy without a new line at its end keeps that.
+    let bare = all[0u64..all.len() - 1u64].clone()
+    assert cut_mapping(bare, "backup-20261227T200128Z-2.zip") == .Some("$HEAD${THREE[0u64..THREE.len() - 1u64].clone()}")
+}
+
+test "cut decodes the name as YAML, and not from a path or a quoted key" {
+    let all = full()
+    assert cut_mapping(all.clone(), "backup-20261227T200128Z") is .None
+    assert cut_mapping(all.clone(), "backup-20261227T200111Z\n") is .None
+    // A path that looks like a copy is not a copy.
+    let only_path = "$HEAD  - name: backup-1\n    when: \"x\"\n    os: linux\n    files:\n      \"/s/  - name: backup-2\":\n        hash: aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d\n        size: 5\n    registry:\n      hash: ~\n    children: []\n"
+    assert cut_mapping(only_path.clone(), "backup-2") is .None
+    assert cut_mapping(only_path.clone(), "backup-1") == .Some(only_path)
+    // Names can be quoted.
+    let quoted = "$HEAD  - name: 'backup-it''s.zip'\n    when: \"x\"\n    os: linux\n    files: {}\n    registry:\n      hash: ~\n    children: []\n"
+    assert cut_mapping(quoted.clone(), "backup-it's.zip") == .Some(quoted)
+    let double = "$HEAD  - name: \"backup-\\x41\\u0042\\t.zip\"\n    when: \"x\"\n    os: linux\n    files: {}\n    registry:\n      hash: ~\n    children: []\n"
+    assert cut_mapping(double.clone(), "backup-AB\t.zip") == .Some(double)
+}
+
+test "cut refuses a layout it does not know" {
+    let all = full()
+    assert cut_mapping("", "backup-20261227T200111Z") is .None
+    assert cut_mapping(all.replace("name: \"Odd: Game's #1\"\n", ""), "backup-20261227T200111Z") is .None
+    assert cut_mapping(all.replace("drives:\n  drive-0: \"\"\n", ""), "backup-20261227T200111Z") is .None
+    assert cut_mapping(all.replace("\n", "\r\n"), "backup-20261227T200111Z") is .None
+    assert cut_mapping(all.replace("    children: []\n", ""), "backup-20261227T200111Z") is .None
+    assert cut_mapping(all.replace("    registry:\n      hash: ~\n", ""), "backup-20261227T200111Z") is .None
+    assert cut_mapping(all.replace("    os: linux\n", "    comment: |-\n      files\n"), "backup-20261227T200111Z") is .None
+    assert cut_mapping(all.replace("    os: linux\n", "    os: linux\n    unknown: 1\n"), "backup-20261227T200111Z") is .None
+    assert cut_mapping(all.replace("    when: \"2026-12-27T20:01:11Z\"\n", ""), "backup-20261227T200111Z") is .None
+    assert cut_mapping("$HEAD$ONE$ONE", "backup-20261227T200111Z") is .None
+    // A child named like a copy stays inside its parent.
+    let children = "$HEAD  - name: backup-1\n    when: \"x\"\n    os: linux\n    files: {}\n    registry:\n      hash: ~\n    children:\n      - name: backup-2\n"
+    assert cut_mapping(children.clone(), "backup-1") == .Some(children.clone())
+    assert cut_mapping(children, "backup-2") is .None
+}
+
+fn map_backup(program: str, cfg: str, copies: str, cwd: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program.clone())
+    cmd.cwd = cwd.clone()
+    cmd.args = ["--config", cfg.clone(), "--no-manifest-update", "--no-interactive", "backup", "--api", "--path", copies.clone(), "--no-cloud-sync", "--force", "--full-limit", "10", "--differential-limit", "0", "--", "G"]
+    let out = try { std.sys.Process.run_status(cmd)? } catch { _ => return "" }
+    out.stdout
+}
+
+fn map_validate(program: str, cfg: str, one: str, cwd: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program.clone())
+    cmd.cwd = cwd.clone()
+    cmd.args = ["--config", cfg.clone(), "--no-manifest-update", "--no-interactive", "validate", "--api", "--path", one.clone(), "--", "G"]
+    let out = try { std.sys.Process.run_status(cmd)? } catch { _ => return false }
+    try { std.json.Cursor.new(std.bytes.of_str(out.stdout)).field("games")?.field("G")?.field("valid")?.as_bool()? } catch { _ => false }
+}
+
+test "a cut record passes validate of the real program" {
+    provide { std.sys.Host } {
+        let program = ludu()
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cut-validate")?
+        defer temp.close()?
+        let base = temp.path()
+        let game = "$base/game"
+        put_file("$game/save.sav", "one")
+        let cfg = "$base/cfg"
+        put_text("$cfg/config.yaml", "{\"roots\":[],\"manifest\":{\"enable\":true,\"secondary\":[]},\"customGames\":[{\"name\":\"G\",\"files\":[${json_str(game.clone())}]}],\"cloud\":{\"synchronize\":false},\"release\":{\"check\":false}}")
+        put_text("$cfg/manifest.yaml", "")
+        assert map_backup(program.clone(), cfg.clone(), "$base/copies", base).contains("\"decision\": \"Processed\"")
+        std.time.sleep(std.time.millis(1100))
+        put_file("$game/save.sav", "two!")
+        assert map_backup(program.clone(), cfg.clone(), "$base/copies", base).contains("\"decision\": \"Processed\"")
+        let all = read_text("$base/copies/G/mapping.yaml")
+        let entries = try { std.sys.Fs.list("$base/copies/G")? } catch { _ => [] }
+        let copies: Vec<str> = []
+        for e in entries { if e.name.starts_with("backup-") { copies.push(e.name.clone()) } }
+        assert copies.len() == 2u64
+        let n = 0u64
+        for copy in copies {
+            let cut = cut_mapping(all.clone(), copy.clone()) ?? ""
+            assert !cut.is_empty() && cut.contains(copy.clone())
+            let one = "$base/one_${n}"
+            put_text("$one/G/mapping.yaml", cut.clone())
+            copy_tree("$base/copies/G/${copy}", "$one/G/${copy}")
+            assert map_validate(program.clone(), cfg.clone(), one.clone(), base)
+            // The real mapping gives the one file of this copy.
+            let content = content_of(cut, copy, Places { system: .Linux }) ?? Content {}
+            assert content.files.len() == 1u64 && content.files[0].size == if n == 0u64 { 3u64 } else { 4u64 }
+            n += 1u64
+        }
+        assert n == 2u64
+    }
+}

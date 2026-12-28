@@ -1,0 +1,191 @@
+/// The versions of a game in the cloud: heads, the decision of D4, the ancestors of a new record, and retention.
+namespace gn.cloud
+
+/// The versions that no other version in the list follows, sorted. The ancestors count too: when a version between two
+/// others was deleted, the older one is still not a head.
+pub fn heads(list: Vec<Known>) -> Vec<str> {
+    let named: Set<str> = Set.new()
+    let ids: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for k in list {
+        for p in k.parents { if named.insert(p.clone()) {} }
+        for a in k.ancestors { if named.insert(a.clone()) {} }
+        if seen.insert(k.id.clone()) { ids.push(k.id.clone()) }
+    }
+    let out: Vec<str> = []
+    for id in ids { if !named.contains(id.clone()) { out.push(id.clone()) } }
+    out.sort_by(|a, b| std.text.cmp(a.clone(), b.clone()))
+    out
+}
+
+fn by_id_of(list: Vec<Known>) -> Map<str, Known> {
+    let by_id: Map<str, Known> = Map.new()
+    for k in list { by_id.insert(k.id.clone(), k.clone()) }
+    by_id
+}
+
+fn reaches(start: str, target: str, by_id: Map<str, Known>) -> bool {
+    if start == target { return true }
+    let seen: Set<str> = Set.new()
+    let queue: Vec<str> = [start.clone()]
+    if seen.insert(start.clone()) {}
+    let at = 0u64
+    while at < queue.len() {
+        let cur = queue[at].clone()
+        at += 1u64
+        let .Some(k) = by_id.lookup(cur) else { continue }
+        for p in k.parents.clone() {
+            if p == target { return true }
+            if seen.insert(p.clone()) { queue.push(p.clone()) }
+        }
+        for a in k.ancestors.clone() {
+            if a == target { return true }
+            if seen.insert(a.clone()) { queue.push(a.clone()) }
+        }
+    }
+    false
+}
+
+/// What to do with the saves of this computer, from the table of D4.
+pub fn decide(disk: Disk, content: str, base: str, list: Vec<Known>) -> Verdict {
+    let hs = heads(list.clone())
+    if hs.is_empty() {
+        if !list.is_empty() { return .Conflict([]) }
+        if disk is .None { return .Nothing }
+        return .Send([])
+    }
+    if hs.len() > 1u64 { return .Conflict(hs) }
+    let head_id = hs[0].clone()
+    let by_id = by_id_of(list)
+    let .Some(head) = by_id.lookup(head_id.clone()) else { return .Conflict([]) }
+    if !content.is_empty() && !head.content.is_empty() && head.content == content { return .InSync(head.id.clone()) }
+    // Nothing here can be lost, also when this computer had saves before.
+    if disk is .None { return .Pending(head.id.clone()) }
+    if base == head.id {
+        if disk is .Changed { return .Send([head.id.clone()]) }
+        return .InSync(head.id.clone())
+    }
+    if base.is_empty() { return .Conflict([head.id.clone()]) }
+    if !reaches(head.id.clone(), base.clone(), by_id) { return .Conflict([head.id.clone()]) }
+    if disk is .Changed { return .Conflict([head.id.clone()]) }
+    .Pending(head.id.clone())
+}
+
+/// The versions before `parents` for a new record, nearest first, at most `ANCESTORS`.
+pub fn ancestry(parents: Vec<str>, known: Vec<Known>) -> Vec<str> {
+    let by_id = by_id_of(known)
+    let visited: Set<str> = Set.new()
+    let frontier: Vec<str> = []
+    for p in parents.clone() {
+        if visited.insert(p.clone()) {}
+        frontier.push(p.clone())
+    }
+    let out: Vec<str> = []
+    let at = 0u64
+    while at < frontier.len() && out.len() < ANCESTORS {
+        let cur = frontier[at].clone()
+        at += 1u64
+        let .Some(k) = by_id.lookup(cur) else { continue }
+        let neigh: Vec<str> = []
+        for p in k.parents.clone() { neigh.push(p.clone()) }
+        for a in k.ancestors.clone() { neigh.push(a.clone()) }
+        for n in neigh {
+            if visited.insert(n.clone()) {
+                out.push(n.clone())
+                frontier.push(n.clone())
+                if out.len() >= ANCESTORS { break }
+            }
+        }
+    }
+    out
+}
+
+fn earlier(a: Known, b: Known) -> bool {
+    if a.time != b.time { a.time < b.time } else { std.text.cmp(a.id.clone(), b.id.clone()) == Ordering.Less }
+}
+
+/// The versions to delete, oldest first, keeping at least `keep` versions, never a head or `guarded`.
+pub fn surplus(list: Vec<Known>, keep: u64, guarded: Vec<str>) -> Vec<str> {
+    let by_id: Map<str, Known> = Map.new()
+    let ids: Vec<str> = []
+    let unique: Vec<Known> = []
+    for k in list {
+        if !by_id.contains(k.id.clone()) {
+            by_id.insert(k.id.clone(), k.clone())
+            ids.push(k.id.clone())
+            unique.push(k.clone())
+        }
+    }
+    let n = ids.len()
+    if n == 0u64 || keep >= n { return [] }
+    let protected: Set<str> = Set.new()
+    for h in heads(unique.clone()) { if protected.insert(h.clone()) {} }
+    for g in guarded { if protected.insert(g.clone()) {} }
+    let unprotected: u64 = 0u64
+    for id in ids.clone() { if !protected.contains(id.clone()) { unprotected += 1u64 } }
+    let del_count = std.num.min(unprotected, n - keep)
+    if del_count == 0u64 { return [] }
+    let at: Map<str, u64> = Map.new()
+    for i in 0..n { at.insert(ids[i].clone(), i) }
+    let children: Vec<Vec<u64>> = []
+    let indegree: Vec<u64> = []
+    for _ in 0..n {
+        children.push([])
+        indegree.push(0u64)
+    }
+    for i in 0..n {
+        let .Some(k) = by_id.lookup(ids[i].clone()) else { continue }
+        let seen_p: Set<str> = Set.new()
+        for p in k.parents.clone() {
+            if !seen_p.insert(p.clone()) { continue }
+            let .Some(j) = at.lookup(p.clone()) else { continue }
+            children[j].push(i)
+            indegree[i] += 1u64
+        }
+    }
+    let order: Vec<str> = []
+    let avail: Vec<u64> = []
+    for i in 0..n { if indegree[i] == 0u64 { avail.push(i) } }
+    while !avail.is_empty() {
+        let best_pos = 0u64
+        let best_i = avail[0]
+        let q = 1u64
+        while q < avail.len() {
+            let i = avail[q]
+            if earlier(unique[i].clone(), unique[best_i].clone()) { best_pos = q }
+            q += 1u64
+        }
+        let chosen = avail.remove(best_pos) ?? 0u64
+        order.push(ids[chosen].clone())
+        for c in children[chosen].clone() {
+            indegree[c] -= 1u64
+            if indegree[c] == 0u64 { avail.push(c) }
+        }
+    }
+    // Versions in a cycle have no graph order; time and id order them safely.
+    let rest: Vec<u64> = []
+    for i in 0..n { if indegree[i] > 0u64 { rest.push(i) } }
+    let ri = 0u64
+    while ri < rest.len() {
+        let bi = ri
+        let rj = ri + 1u64
+        while rj < rest.len() {
+            if earlier(unique[rest[rj]].clone(), unique[rest[bi]].clone()) { bi = rj }
+            rj += 1u64
+        }
+        if bi != ri {
+            let tmp = rest[ri]
+            rest[ri] = rest[bi]
+            rest[bi] = tmp
+        }
+        ri += 1u64
+    }
+    for i in rest { order.push(ids[i].clone()) }
+    let out: Vec<str> = []
+    for id in order {
+        if out.len() >= del_count { break }
+        if protected.contains(id.clone()) { continue }
+        out.push(id.clone())
+    }
+    out
+}

@@ -1,0 +1,453 @@
+/// Restores of versions of the cloud: what the user asks for, one after the other, and the question before a start.
+/// The core decides here; `cloudrestore.blood` does the work.
+namespace gn.engine
+
+/// `Newer`: the cloud has the next version. `Keep`: one side of a conflict. `Older`: any other version of the history.
+@derive(Copy, Eq)
+pub enum CloudItemKind { Newer, Keep, Older }
+
+/// `Dialog`: the user reads the plan. `Start`: a start of the game waits for an answer. `Queue`: the user said yes.
+@derive(Copy, Eq)
+pub enum CloudItemPlace { Dialog, Start, Queue }
+
+@derive(Copy, Eq)
+pub enum CloudItemStep { Record, Planning, Planned, Sending, Downloading, Restoring }
+
+/// One game on its way to other saves.
+pub struct CloudItem {
+    pub serial: u64
+    pub owner: str
+    pub title: str
+    pub version: str
+    pub kind: CloudItemKind = .Newer
+    pub place: CloudItemPlace = .Dialog
+    pub step: CloudItemStep = .Record
+    pub targets: Vec<str> = []
+    pub registry_stays: bool = false
+    pub problem: Option<gn.contract.CloudProblem> = .None
+    pub detail: str = ""
+    /// The versions without a follower when the user saw them. A version that comes later is not part of the answer.
+    pub seen: Vec<str> = []
+    /// The content of the present saves in the plan, or of the version that keeps them. `.None`: whatever they are.
+    pub present: Option<str> = .None
+    /// The version with the saves of this computer, for `Keep`.
+    pub sent: str = ""
+}
+
+/// A start of a game that waits for the cloud or for the user.
+pub struct CloudWait {
+    pub key: str
+    pub owner: str
+    pub state: gn.contract.CloudStartState = .Looking
+    pub until: i64 = 0
+    /// The restore that belongs to it; 0 without one.
+    pub item: u64 = 0
+    pub problem: Option<gn.contract.CloudProblem> = .None
+    pub detail: str = ""
+    /// The tray menu started it, so a failure shows the window.
+    pub tray: bool = false
+}
+
+/// How long a start waits for the cloud.
+const CLOUD_START_WAIT: i64 = 3
+/// A run that begins this long after a start is the one that GameNode started.
+const CLOUD_OWN_START: i64 = 1800
+
+fn cld_item(c: Core, serial: u64) -> Option<CloudItem> { c.cloud.items.find(|x| x.serial == serial) }
+
+fn cld_put_item(mut c: Core, x: CloudItem) { for n in 0..c.cloud.items.len() { if c.cloud.items[n].serial == x.serial { c.cloud.items[n] = x.clone(); return } } }
+
+/// Whether the saves of this owner are on their way to another version. Then nothing else decides about them.
+fn cld_returning(c: Core, owner: str) -> bool { c.cloud.items.any(|x| x.owner == owner && x.place is .Queue) }
+
+fn cld_heads_now(c: Core, game: str) -> Vec<str> { gn.cloud.heads(cld_known(c, game)) }
+
+/// The mode, the link or the history of a game changed: its plans are worth nothing now.
+fn cld_forget_owner(mut c: Core, owner: str) {
+    c.cloud.sought.remove(owner)
+    c.cloud.seek_seen = ""
+    let gone = [x.serial for x in c.cloud.items if x.owner == owner && !(x.step is .Restoring)]
+    if gone.is_empty() { return }
+    if c.cloud.wait.clone() is .Some(w) && gone.contains(w.item) { c.cloud.wait = .None }
+    c.cloud.items.retain(|x| !gone.contains(x.serial))
+    cld_run_next(mut c)
+}
+
+fn cld_add_item(mut c: Core, owner: str, version: str, place: CloudItemPlace) -> u64 {
+    c.cloud.item_serial += 1u64
+    let o = cld_outcome(c, owner)
+    let game = match cld_row(c, owner) { .Some(r) => r.game.clone(), .None => "" }
+    let kind: CloudItemKind = if o.state is .Conflict { .Keep } else if o.state is .Newer && o.heads.contains(version) { .Newer } else { .Older }
+    c.cloud.items.push(CloudItem { serial: c.cloud.item_serial, owner: owner.clone(), title: cld_title(c, owner), version: version.clone(), kind, place, seen: cld_heads_now(c, game) })
+    c.cloud.item_serial
+}
+
+// --- the plan ----------------------------------------------------------------------------------
+
+/// Gives an item its problem. In the dialog the user reads it; in the queue it ends the item.
+fn cld_item_stop(mut c: Core, serial: u64, problem: gn.contract.CloudProblem, detail: str) {
+    let .Some(x) = cld_item(c, serial) else { return }
+    if x.place is .Queue { cld_item_end(mut c, x, .Some(problem), detail); return }
+    cld_put_item(mut c, CloudItem { step: .Planned, problem: .Some(problem), detail: detail.clone(), ..x.clone() })
+    // A start that already has its answer must hear of it.
+    cld_start_planned(mut c, serial)
+}
+
+/// Goes on with a plan when its record is here.
+fn cld_plan_step(mut c: Core, serial: u64) {
+    let .Some(x) = cld_item(c, serial) else { return }
+    if !(x.step is .Record) { return }
+    let game = match cld_row(c, x.owner) { .Some(r) => r.game.clone(), .None => "" }
+    let version = cld_version(c, x.version)
+    let .Some(v) = version else { cld_item_stop(mut c, serial, .Missing, ""); return }
+    if v.game != game { cld_item_stop(mut c, serial, .Missing, ""); return }
+    if v.newer_form { cld_item_stop(mut c, serial, .NewerApp, ""); return }
+    if c.cloud.damaged.contains(x.version) { cld_item_stop(mut c, serial, .Damaged, ""); return }
+    let .Some(record) = c.cloud.records.lookup(x.version) else {
+        if c.cloud.read_batch.any(|r| r.version == x.version) { return }
+        if c.cloud.link == .Expired { cld_item_stop(mut c, serial, .SignedOut, ""); return }
+        if c.cloud.problem is .Some(p) && p is .Offline | .Busy | .SignedOut { cld_item_stop(mut c, serial, p, ""); return }
+        if c.cloud.read_queue.any(|r| r.version == x.version) { return }
+        // A version that this run sent has no line of a look yet.
+        let ask = match c.cloud.record_files.lookup(x.version) { .Some(f) => CloudReadAsk { version: x.version.clone(), id: f.id.clone(), size: f.size }, .None => CloudReadAsk { version: x.version.clone(), id: v.record_file.clone(), size: 0u64 } }
+        cld_add_reads(mut c, [ask])
+        return
+    }
+    if cld_compat_problem(c, x.owner, x.version, cld_system(c, x.owner)) is .Some(p) { cld_item_stop(mut c, serial, p, ""); return }
+    if owner_runs(c, x.owner) { cld_item_stop(mut c, serial, .GameRunning, ""); return }
+    let .Some(ask) = cld_restore_ask(c, x, record) else { cld_item_stop(mut c, serial, .Local, gn.contract.LocalProblem.NeedsPlace.text("no save profile")); return }
+    cld_put_item(mut c, CloudItem { step: .Planning, ..x.clone() })
+    lane(mut c, .CloudPlan(ask))
+}
+
+fn cld_restore_ask(c: Core, x: CloudItem, record: gn.cloud.Record) -> Option<CloudRestoreAsk> {
+    let .Some(g) = owner_game(c, x.owner) else { return .None }
+    let .Some(s) = save_of(c, x.owner) else { return .None }
+    .Some(CloudRestoreAsk { serial: x.serial, owner: x.owner.clone(), record: record.clone(), list: cld_exec_list(c, g, s), metas: c.local.metas.filter(|m| m.installation == x.owner), base: cld_place_base(c, x.owner, s), data_dir: c.setup.paths.data_dir() })
+}
+
+/// New records are here, or no more come.
+fn cld_items_read(mut c: Core) {
+    for x in c.cloud.items.clone() { if x.step is .Record { cld_plan_step(mut c, x.serial) } }
+}
+
+fn cld_planned(mut c: Core, done: CloudPlanned) {
+    let fresh = cld_item(c, done.serial)
+    if c.cloud.plan_again.remove(done.serial) {
+        // The saves changed while the worker looked.
+        if fresh is .Some(x) { cld_put_item(mut c, CloudItem { step: .Record, ..x.clone() }); cld_plan_step(mut c, x.serial) }
+        return
+    }
+    if !cld_returning(c, done.owner) { c.cloud.checks.insert(done.owner.clone(), done.inspect.clone()); cloud_evaluate(mut c) }
+    let .Some(x) = fresh else { return }
+    let problem = done.problem
+    let detail = done.detail.clone()
+    if problem is .None && !done.inspect.ok { problem = .Some(.Local); detail = done.inspect.detail.clone() }
+    let o = cld_outcome(c, x.owner)
+    // Present saves that are not those of the base make a conflict, and a conflict asks another question.
+    if problem is .None && x.kind is .Newer && (done.inspect.has_saves && done.inspect.changed || !(o.state is .Newer) || !o.heads.contains(x.version)) { problem = .Some(.SavesChanged) }
+    // An older version may also replace saves without a copy yet. Else they must still be those of the plan.
+    let present: Option<str> = if x.kind is .Older && done.inspect.has_saves && done.inspect.changed { .None } else { .Some(if done.inspect.has_saves { done.inspect.content.clone() } else { "" }) }
+    if problem is .Some(p) { cld_item_stop(mut c, x.serial, p, detail) } else { cld_put_item(mut c, CloudItem { step: .Planned, targets: done.targets.clone(), registry_stays: done.registry_stays, present, ..x.clone() }) }
+    cld_start_planned(mut c, x.serial)
+}
+
+fn cld_make_plan(mut c: Core, list: Vec<(str, str)>) {
+    if c.cloud.items.any(|x| x.place is .Queue) { return }
+    c.cloud.items.retain(|x| !(x.place is .Dialog))
+    for (owner, version) in list {
+        // A conflict needs a choice for its game alone.
+        if list.len() > 1u64 && cld_outcome(c, owner).state is .Conflict { continue }
+        if c.cloud.items.any(|x| x.owner == owner && x.place is .Dialog) { continue }
+        let serial = cld_add_item(mut c, owner, version, .Dialog)
+        cld_plan_step(mut c, serial)
+    }
+}
+
+fn cld_confirm_plan(mut c: Core) {
+    let mine = c.cloud.items.filter(|x| x.place is .Dialog)
+    if mine.is_empty() || mine.any(|x| !(x.step is .Planned)) { return }
+    c.cloud.results = []
+    c.cloud.items.retain(|x| !(x.place is .Dialog) || x.problem is .None)
+    for n in 0..c.cloud.items.len() { if c.cloud.items[n].place is .Dialog { c.cloud.items[n].place = .Queue } }
+    c.cloud.run_done = 0
+    c.cloud.run_total = c.cloud.items.filter(|x| x.place is .Queue).len()
+    cld_run_next(mut c)
+}
+
+// --- one restore after the other ---------------------------------------------------------------
+
+fn cld_run_next(mut c: Core) {
+    let queue = c.cloud.items.filter(|x| x.place is .Queue)
+    if queue.is_empty() { c.cloud.run_done = 0; c.cloud.run_total = 0; return }
+    if queue.any(|x| !(x.step is .Planned)) { return }
+    let x = queue[0].clone()
+    if owner_runs(c, x.owner) { cld_item_end(mut c, x, .Some(.GameRunning), ""); return }
+    if x.kind is .Keep { cld_keep_present(mut c, x) } else { cld_download(mut c, x) }
+}
+
+/// The saves of this computer go to the cloud before a conflict replaces them. Without this nothing is replaced.
+fn cld_keep_present(mut c: Core, x: CloudItem) {
+    let game = match cld_row(c, x.owner) { .Some(r) => r.game.clone(), .None => "" }
+    let .Some(now) = c.cloud.checks.lookup(x.owner) else { cld_item_end(mut c, x, .Some(.SavesChanged), ""); return }
+    if !now.has_saves { cld_download(mut c, CloudItem { present: .Some(""), ..x.clone() }); return }
+    if !now.changed && !now.content.is_empty() {
+        if c.cloud.docs.versions.find(|v| v.game == game && v.content == now.content) is .Some(v) { cld_download(mut c, CloudItem { present: .Some(now.content.clone()), sent: v.id.clone(), ..x.clone() }); return }
+    }
+    if c.cloud.link == .Expired { cld_item_end(mut c, x, .Some(.SignedOut), ""); return }
+    if c.cloud.problem is .Some(p) && p is .Offline | .Busy | .Full | .SignedOut { cld_item_end(mut c, x, .Some(p), ""); return }
+    let base = match cld_row(c, x.owner) { .Some(r) => r.base.clone(), .None => "" }
+    let parents: Vec<str> = if base.is_empty() || cld_version(c, base) is .None { [] } else { [base] }
+    // A zip of its own: the newest local copy can be gone before the upload ends.
+    cld_make_upload(mut c, x.owner, parents, CloudInspectResult { newest_while_open: true, ..now })
+    let made = c.cloud.docs.uploads.filter(|u| u.owner == x.owner && u.version != c.cloud.uploading)
+    if made.is_empty() { cld_item_end(mut c, x, .Some(.Local), ""); return }
+    cld_put_item(mut c, CloudItem { step: .Sending, sent: made[0].version.clone(), ..x.clone() })
+    cld_schedule_uploads(mut c)
+}
+
+/// Looks whether the version with the present saves is in the cloud now.
+fn cld_sending(mut c: Core) {
+    for x in c.cloud.items.clone() {
+        if !(x.step is .Sending) { continue }
+        if cld_version(c, x.sent) is .Some(v) { cld_download(mut c, CloudItem { present: .Some(v.content.clone()), ..x.clone() }); continue }
+        let row = c.cloud.docs.uploads.find(|u| u.version == x.sent)
+        let stuck: Option<gn.contract.CloudProblem> = match row {
+            .None => .Some(.Refused)
+            .Some(u) => if u.problem is .Some(p) { .Some(p) } else if c.cloud.link == .Expired { .Some(.SignedOut) } else if u.attempts > 0u64 || c.cloud.problem is .Some(_) { .Some(c.cloud.problem ?? .Refused) } else { .None }
+        }
+        if stuck is .Some(p) {
+            let detail = c.cloud.details.lookup(x.owner) ?? ""
+            // The conflict stays, and so do the saves. The upload of a conflict must not go out later by itself.
+            if c.cloud.uploading == x.sent { c.cloud.stop += 1u64 }
+            cld_drop_waiting(mut c, x.owner)
+            c.cloud.details.remove(x.owner)
+            cld_item_end(mut c, x, .Some(p), detail)
+        }
+    }
+}
+
+fn cld_download(mut c: Core, x: CloudItem) {
+    let .Some(r) = c.cloud.records.lookup(x.version) else { cld_item_end(mut c, x, .Some(.Missing), ""); return }
+    if c.cloud.link == .Expired { cld_item_end(mut c, x, .Some(.SignedOut), ""); return }
+    cld_put_item(mut c, CloudItem { step: .Downloading, ..x.clone() })
+    c.jobs.push(.Cloud(.Download { gen: c.cloud.gen, serial: x.serial, version: x.version.clone(), size: r.size, sha256: r.sha256.clone(), stop: c.cloud.stop }))
+}
+
+fn cld_downloaded(mut c: Core, gen: u64, serial: u64, path: str, problem: Option<gn.contract.CloudProblem>, detail: str) {
+    let item = if gen == c.cloud.gen { cld_item(c, serial) } else { Option<CloudItem>.None }
+    let .Some(x) = item else { if !path.is_empty() { c.jobs.push(.Cloud(.DropDownload { path: path.clone() })) }; return }
+    if problem is .Some(p) {
+        if p is .SignedOut { cld_expired(mut c) }
+        if p is .Offline | .Busy | .SignedOut { c.cloud.problem = .Some(p) }
+        cld_item_end(mut c, x, .Some(p), detail)
+        return
+    }
+    // The stop was for other work of the cloud, and this restore still waits.
+    if path.is_empty() { cld_download(mut c, x); return }
+    let ask: Option<CloudRestoreAsk> = match c.cloud.records.lookup(x.version) { .Some(r) => cld_restore_ask(c, x, r), .None => .None }
+    let .Some(a) = ask else {
+        c.jobs.push(.Cloud(.DropDownload { path: path.clone() }))
+        cld_item_end(mut c, x, .Some(.Local), gn.contract.LocalProblem.NeedsPlace.text("no save profile"))
+        return
+    }
+    cld_put_item(mut c, CloudItem { step: .Restoring, ..x.clone() })
+    lane(mut c, .CloudRestore { ask: a, zip: path.clone(), present: x.present, files: x.targets, now: c.now })
+}
+
+fn cld_restored(mut c: Core, done: CloudRestored) {
+    for m in done.metas { put_meta(mut c, m) }
+    if c.local.history_of == done.owner { load_history(mut c, done.owner) }
+    let item = cld_item(c, done.serial)
+    let .Some(x) = item else { cloud_check_invalid(mut c, done.owner); return }
+    if done.problem is .Some(p) {
+        // The saves can be a mix of two versions now. Without a base they are a conflict, so the user chooses and nothing
+        // sends them as the next version.
+        if done.wrote && cld_row(c, x.owner) is .Some(row) { cld_save_row(mut c, gn.store.CloudGame { base: "", base_profile: "", base_copy: "", ..row.clone() }) }
+        cld_item_end(mut c, x, .Some(p), done.detail)
+        return
+    }
+    let .Some(row) = cld_row(c, x.owner) else { cld_item_end(mut c, x, .None, ""); return }
+    // The user gave the game another history while the files came.
+    if !(cld_version(c, x.version) is .Some(v) && v.game == row.game) { cloud_check_invalid(mut c, x.owner); cld_item_end(mut c, x, .None, ""); return }
+    let now = done.inspect.clone()
+    let heads = cld_heads_now(c, row.game)
+    // The versions that the user saw, and the one with the saves that were here.
+    let joined = heads.filter(|h| h == x.version || h == x.sent || x.seen.contains(h))
+    c.cloud.checks.insert(x.owner.clone(), now.clone())
+    if x.kind is .Older && heads.len() == 1u64 && heads[0] != x.version {
+        // The usual way sends these saves as a new version after the newest one.
+        cld_save_row(mut c, gn.store.CloudGame { base: heads[0].clone(), base_profile: "", base_copy: "", ..row.clone() })
+    } else {
+        cld_save_row(mut c, gn.store.CloudGame { base: x.version.clone(), base_profile: now.profile.clone(), base_copy: now.copy.clone(), synced_at: .Some(c.now), ..row.clone() })
+        if joined.len() > 1u64 && now.ok && now.has_saves { cld_make_upload(mut c, x.owner, joined, now) }
+    }
+    cld_item_end(mut c, x, .None, "")
+}
+
+/// An item of the queue is over.
+fn cld_item_end(mut c: Core, x: CloudItem, problem: Option<gn.contract.CloudProblem>, detail: str) {
+    c.cloud.items.retain(|i| i.serial != x.serial)
+    c.cloud.run_done += 1u64
+    if problem is .Some(p) {
+        cloud_check_invalid(mut c, x.owner)
+        if p is .Missing | .Damaged { c.cloud.records.remove(x.version); cld_look_due(mut c, true, "restore") }
+    }
+    let waits = match c.cloud.wait { .Some(w) => w.item == x.serial, .None => false }
+    if !waits { c.cloud.results.push(gn.contract.CloudResult { owner: x.owner.clone(), title: x.title.clone(), problem, detail: detail.clone() }) }
+    if waits { if c.cloud.wait.clone() is .Some(w) { if problem is .Some(p) { cld_start_failed(mut c, w, p, detail) } else { cld_start_now(mut c, w) } } }
+    cloud_evaluate(mut c)
+    cld_run_next(mut c)
+}
+
+// --- the start of a game -----------------------------------------------------------------------
+
+/// Whether the start of this game waits: for the cloud, for the user or for a restore.
+fn cloud_holds_start(mut c: Core, key: str) -> bool {
+    if c.cloud.pass == key { return false }
+    if !cld_available(c) || !(c.cloud.link == .Connected || c.cloud.link == .Expired) { return false }
+    if c.cloud.wait.clone() is .Some(w) && w.key == key && !(w.state is .Failed) { return true }
+    let owner = saves_owner(c, key)
+    if owner.is_empty() { return false }
+    // The saves are being replaced now, so the game must wait in any case.
+    if c.cloud.items.find(|x| x.owner == owner && x.place is .Queue) is .Some(x) { cld_wait(mut c, CloudWait { key: key.clone(), owner, state: .Restoring, item: x.serial }); return true }
+    let row = cld_row(c, owner)
+    if row is .None && save_of(c, owner) is .None {
+        // A game that is new here may have a history in the cloud.
+        if c.cloud.look_done { cloud_evaluate(mut c) }
+        if c.cloud.look_done && !cld_sought_soon(c, owner) { return false }
+        // This game comes before the others.
+        let first = c.cloud.seek.filter(|x| x.owner == owner)
+        for x in c.cloud.seek { if x.owner != owner { first.push(x.clone()) } }
+        c.cloud.seek = first
+    }
+    if !(cld_mode_of(c, owner, row) is .Sync) { return false }
+    if cld_outcome(c, owner).state is .Newer { cld_ask_start(mut c, CloudWait { key: key.clone(), owner }); look_now(mut c, "start"); return true }
+    if c.cloud.link == .Expired || c.cloud.problem is .Some(.Offline) | .Some(.Busy) | .Some(.SignedOut) { return false }
+    cld_wait(mut c, CloudWait { key: key.clone(), owner, until: c.now + CLOUD_START_WAIT })
+    look_now(mut c, "start")
+    true
+}
+
+fn cld_sought_soon(c: Core, owner: str) -> bool { c.cloud.seeking == owner || c.cloud.seek.any(|x| x.owner == owner) }
+
+/// Another start takes the place of the one that waits.
+fn cld_wait(mut c: Core, w: CloudWait) {
+    c.cloud.items.retain(|x| !(x.place is .Start) || x.serial == w.item)
+    c.cloud.wait = .Some(w.clone())
+}
+
+fn cld_ask_start(mut c: Core, w: CloudWait) {
+    let o = cld_outcome(c, w.owner)
+    if o.heads.is_empty() { cld_start_now(mut c, w); return }
+    let serial = cld_add_item(mut c, w.owner, o.heads[0], .Start)
+    cld_wait(mut c, CloudWait { state: .Ask, item: serial, problem: .None, detail: "", ..w.clone() })
+    if !c.watched { raise(mut c, "") }
+    cld_plan_step(mut c, serial)
+}
+
+/// The look is over, or the time is.
+fn cloud_start_tick(mut c: Core) {
+    let .Some(w) = c.cloud.wait.clone() else { return }
+    if !(w.state is .Looking) { return }
+    if cld_outcome(c, w.owner).state is .Newer { cld_ask_start(mut c, w); return }
+    let reads = c.cloud.read_busy || !c.cloud.read_queue.is_empty()
+    let open = c.cloud.link == .Connected && (c.cloud.looking || reads || cld_sought_soon(c, w.owner) || c.cloud.inspect_queued.contains(w.owner))
+    if !open || c.now >= w.until { cld_start_now(mut c, w) }
+}
+
+fn cld_start_now(mut c: Core, w: CloudWait) {
+    c.cloud.wait = .None
+    c.cloud.pass = w.key.clone()
+    if w.tray { c.tray.seq = c.launch_seq + 1u64 }
+    launch(mut c, w.key, .Play)
+    if w.tray { c.tray.seq = c.launch_seq }
+    c.cloud.pass = ""
+}
+
+fn cld_start_failed(mut c: Core, w: CloudWait, problem: gn.contract.CloudProblem, detail: str) {
+    c.cloud.wait = .Some(CloudWait { state: .Failed, item: 0, problem: .Some(problem), detail: detail.clone(), ..w.clone() })
+    if !c.watched { raise(mut c, "") }
+}
+
+/// The user said yes before the plan was ready.
+fn cld_start_planned(mut c: Core, serial: u64) {
+    let .Some(w) = c.cloud.wait.clone() else { return }
+    if w.item != serial || !(w.state is .Restoring) { return }
+    let .Some(x) = cld_item(c, serial) else { return }
+    if !(x.place is .Start) || !(x.step is .Planned) { return }
+    if x.problem is .Some(p) {
+        c.cloud.items.retain(|i| i.serial != serial)
+        cld_start_failed(mut c, w, p, x.detail)
+        return
+    }
+    if !c.cloud.items.any(|i| i.place is .Queue) { c.cloud.run_done = 0; c.cloud.run_total = 0 }
+    c.cloud.run_total += 1u64
+    cld_put_item(mut c, CloudItem { place: .Queue, ..x.clone() })
+    cld_run_next(mut c)
+}
+
+fn cld_answer_start(mut c: Core, a: gn.contract.CloudStartAnswer) {
+    let .Some(w) = c.cloud.wait.clone() else { return }
+    match a {
+        .RestoreAndPlay => {
+            if !(w.state is .Ask) { return }
+            c.cloud.wait = .Some(CloudWait { state: .Restoring, ..w.clone() })
+            cld_start_planned(mut c, w.item)
+        }
+        .PlayHere => {
+            if w.state is .Restoring { return }
+            cld_wait(mut c, CloudWait { item: 0, ..w.clone() })
+            cld_start_now(mut c, w)
+        }
+        .Cancel => {
+            c.cloud.wait = .None
+            // A restore that the user confirmed goes on, but the game does not start after it.
+            c.cloud.items.retain(|x| !(x.place is .Start))
+        }
+    }
+}
+
+/// A game that GameNode did not start runs, and the cloud has newer saves for it. The game is not stopped.
+fn cloud_started_elsewhere(mut c: Core, key: str) {
+    if !cld_available(c) { return }
+    if c.cloud.launched.lookup(key) is .Some(at) && c.now - at < CLOUD_OWN_START { return }
+    let owner = saves_owner(c, key)
+    let o = cld_outcome(c, owner)
+    if owner.is_empty() || !(o.state is .Newer) || o.heads.is_empty() { return }
+    if !c.cloud.told.insert(o.heads[0].clone()) { return }
+    let t = host_texts(c)
+    c.jobs.push(.Notify { title: cld_title(c, owner), text: t.cloud_newer.clone() })
+}
+
+// --- the picture -------------------------------------------------------------------------------
+
+fn cld_shown_version(c: Core, id: str) -> gn.contract.CloudVersion {
+    match cld_version(c, id) { .Some(v) => cld_contract_version(c, v, true), .None => gn.contract.CloudVersion { id: id.clone() } }
+}
+
+fn cld_plan_view(c: Core) -> Option<gn.contract.CloudPlan> {
+    let mine = c.cloud.items.filter(|x| x.place is .Dialog)
+    if mine.is_empty() { return .None }
+    let games = [gn.contract.CloudPlanGame { owner: x.owner.clone(), title: x.title.clone(), version: cld_shown_version(c, x.version), targets: x.targets.clone(), registry_stays: x.registry_stays, problem: x.problem, detail: x.detail.clone() } for x in mine]
+    .Some(gn.contract.CloudPlan { games, ready: !mine.any(|x| !(x.step is .Planned)) })
+}
+
+fn cld_run_view(c: Core) -> Option<gn.contract.CloudRun> {
+    let queue = c.cloud.items.filter(|x| x.place is .Queue)
+    if queue.is_empty() { return .None }
+    let now = queue.find(|x| !(x.step is .Planned)) ?? queue[0].clone()
+    .Some(gn.contract.CloudRun { owner: now.owner.clone(), done: c.cloud.run_done, total: std.num.max(c.cloud.run_total, 1u64) })
+}
+
+fn cld_start_view(c: Core) -> Option<gn.contract.CloudStart> {
+    let .Some(w) = c.cloud.wait.clone() else { return .None }
+    let out = gn.contract.CloudStart { key: w.key.clone(), owner: w.owner.clone(), title: cld_title(c, w.owner), state: w.state, problem: w.problem, detail: w.detail.clone() }
+    if cld_item(c, w.item) is .Some(x) {
+        out.version = .Some(cld_shown_version(c, x.version))
+        out.targets = x.targets.clone()
+        out.registry_stays = x.registry_stays
+        if x.problem is .Some(p) { out.problem = .Some(p); out.detail = x.detail.clone() }
+    }
+    .Some(out)
+}

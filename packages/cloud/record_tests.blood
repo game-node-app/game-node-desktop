@@ -1,0 +1,212 @@
+namespace gn.cloud
+
+const REC_MAPPING: str = "---\nname: Game\ndrives:\n  drive-0: \"\"\nbackups:\n  - name: backup-1.zip\n    when: \"2026-12-27T20:01:11Z\"\n    os: windows\n    files:\n      C:/Users/ana/Documents/Game/save.sav:\n        hash: aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d\n        size: 5\n    registry:\n      hash: ~\n    children: []\n"
+
+const REC_SHA: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const REC_SHA1: str = "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
+
+fn rec_places() -> Places { Places { system: .Windows, user: "C:/Users/ana", game: "C:/Games/Game", chosen: "C:/Saves" } }
+
+fn rec_record() -> Record {
+    let p = rec_places()
+    let content = content_of(REC_MAPPING, "backup-1.zip", p.clone()) ?? Content {}
+    Record {
+        form: FORM,
+        version: "version-0001",
+        parents: ["parent-0001"],
+        ancestors: ["ancestor-01"],
+        game: "game-000001",
+        keys: ["store:epic:123", "list:My Game"],
+        title: "My Game",
+        computer: "Ana PC",
+        computer_id: "computer-01",
+        time: 1700000000000,
+        seconds: .Some(120),
+        size: 42u64,
+        sha256: REC_SHA,
+        places: p,
+        content,
+        mapping: REC_MAPPING,
+        copy: "backup-1.zip",
+    }
+}
+
+fn good_text() -> str { to_text(rec_record()) }
+
+fn bad_record(r: Record) -> bool { match read(to_text(r), 100000u64) { .Bad => true, _ => false } }
+
+test "a record goes to text and comes back" {
+    let r = rec_record()
+    let text = to_text(r.clone())
+    assert !text.is_empty()
+    match read(text.clone(), text.len()) {
+        .Good(got) => {
+            assert got == r
+            assert got.content.files.len() == 1u64 && got.content.files[0].sha1 == REC_SHA1
+        }
+        _ => assert false
+    }
+    assert read(text.clone(), text.len() - 1u64) is .Bad
+    assert read("", 100u64) is .Bad
+    assert read("{", 100u64) is .Bad
+    // Another form: a newer app leaves it alone, an older or broken one is bad.
+    assert read(text.replace("\"form\":1", "\"form\":2"), 10000u64) is .NewerForm
+    assert read(text.replace("\"form\":1", "\"form\":0"), 10000u64) is .Bad
+    assert read(text.replace("\"form\":1,", ""), 10000u64) is .Bad
+    // Unknown fields are not guessed.
+    assert read(text.replace("\"form\":1", "\"form\":1,\"extra\":1"), 10000u64) is .Bad
+    assert read("{\"form\":2,\"what\":true}", 10000u64) is .NewerForm
+}
+
+test "read refuses what an untrusted record may not say" {
+    let base = rec_record()
+    assert !bad_record(base.clone())
+    // Ids: letters, digits, - and _, 8 to 64 bytes.
+    for id in ["short", "has space 1", "bad:chars1", "a".repeat(65u64)] {
+        assert bad_record(Record { version: id.clone(), ..base.clone() })
+        assert bad_record(Record { game: id.clone(), ..base.clone() })
+        assert bad_record(Record { computer_id: id.clone(), ..base.clone() })
+        assert bad_record(Record { parents: [id.clone()], ..base.clone() })
+        assert bad_record(Record { ancestors: [id.clone()], ..base.clone() })
+    }
+    assert bad_record(Record { version: "version-0001", parents: ["version-0001"], ..base.clone() })
+    assert bad_record(Record { parents: ["parent-0001", "parent-0001"], ..base.clone() })
+    assert bad_record(Record { ancestors: ["ancestor-01", "ancestor-01"], ..base.clone() })
+    // Lists have limits.
+    let many_parents: Vec<str> = []
+    for n in 0..65u64 { many_parents.push("parent-${n}") }
+    assert bad_record(Record { parents: many_parents, ..base.clone() })
+    let many_anc: Vec<str> = []
+    for n in 0..201u64 { many_anc.push("ancestor-${n}") }
+    assert bad_record(Record { ancestors: many_anc, ..base.clone() })
+    let many_keys: Vec<str> = []
+    for n in 0..17u64 { many_keys.push("store:x:${n}") }
+    assert bad_record(Record { keys: many_keys, ..base.clone() })
+    assert bad_record(Record { keys: ["not a key"], ..base.clone() })
+    assert bad_record(Record { keys: ["store:x:1", "store:x:1"], ..base.clone() })
+    // Hashes and sizes.
+    assert bad_record(Record { sha256: "abc", ..base.clone() })
+    assert bad_record(Record { sha256: "g".repeat(64u64), ..base.clone() })
+    assert bad_record(Record { content: Content { files: [ContentFile { path: "<user>/a", size: 1u64, sha1: "abc" }] }, ..base.clone() })
+    assert bad_record(Record { content: Content { registry: "abc" }, ..base.clone() })
+    assert bad_record(Record { content: Content { files: [], registry: "" }, ..base.clone() })
+    assert bad_record(Record { seconds: .Some(-1i64), ..base.clone() })
+    // The copy is a plain name that ends in .zip.
+    for copy in ["../backup-1.zip", "/backup-1.zip", "a/backup-1.zip", "a\\\\backup-1.zip", "backup-1", ".zip", ".hidden.zip", "a:b.zip", "backup-1.zip/.."] {
+        assert bad_record(Record { copy: copy.clone(), ..base.clone() })
+    }
+    // The mapping holds exactly this copy, and the content is what it gives.
+    let two = "${REC_MAPPING}  - name: backup-2.zip\n    when: \"2026-12-27T20:02:00Z\"\n    os: windows\n    files: {}\n    registry:\n      hash: ~\n    children: []\n"
+    assert bad_record(Record { mapping: two, ..base.clone() })
+    assert bad_record(Record { copy: "backup-2.zip", ..base.clone() })
+    assert bad_record(Record { mapping: REC_MAPPING.replace("backup-1.zip", "other.zip"), ..base.clone() })
+    let other_content = Content { files: [ContentFile { path: "<user>/Other/save.sav", size: 5u64, sha1: REC_SHA1 }], registry: "" }
+    assert bad_record(Record { content: other_content.clone(), ..base.clone() })
+    assert bad_record(Record { content: Content { files: [ContentFile { size: 6u64, ..other_content.files[0].clone() }], registry: "" }, ..base.clone() })
+    // Places fit the system.
+    assert bad_record(Record { places: Places { system: .Prefix, prefix: "", ..rec_places() }, ..base.clone() })
+    assert bad_record(Record { places: Places { prefix: "/pfx", ..rec_places() }, ..base.clone() })
+    // Shown texts have no control characters and at most 200 bytes.
+    let raw = to_text(base.clone())
+    assert read(raw.replace("\"title\":\"My Game\"", "\"title\":\"bad\\nline\""), 100000u64) is .Bad
+    assert read(raw.replace("\"computer\":\"Ana PC\"", "\"computer\":\"bad\\tname\""), 100000u64) is .Bad
+    let long_title = "a".repeat(201u64)
+    assert read(raw.replace("\"title\":\"My Game\"", "\"title\":\"${long_title}\""), 100000u64) is .Bad
+    let long_pc = "a".repeat(201u64)
+    assert read(raw.replace("\"computer\":\"Ana PC\"", "\"computer\":\"${long_pc}\""), 100000u64) is .Bad
+}
+
+test "shown cuts text at a character and takes control characters out" {
+    assert shown("one\n two\tthree\r") == "one twothree"
+    assert shown("a\u{1}b\u{7f}c") == "abc"
+    assert shown("a".repeat(300u64)).len() == 200u64
+    assert shown("é".repeat(150u64)).len() == 200u64
+    let emoji = shown("😀".repeat(100u64))
+    assert emoji.len() <= 200u64 && emoji.len() == 200u64
+    assert shown("€".repeat(100u64)).len() == 198u64
+    // A record made from a long title is cut in its text.
+    let r = Record { title: "😀".repeat(100u64), computer: "PC\nOne".clone(), ..rec_record() }
+    match read(to_text(r), 100000u64) {
+        .Good(got) => {
+            assert got.title.len() == 200u64 && got.computer == "PCOne"
+        }
+        _ => assert false
+    }
+}
+
+test "properties of a record give what a list call needs" {
+    let r = rec_record()
+    let p = props(r.clone())
+    assert p.lookup("kind") == .Some("record")
+    assert p.lookup("form") == .Some("1")
+    assert p.lookup("game") == .Some(r.game.clone())
+    assert p.lookup("version") == .Some(r.version.clone())
+    assert p.lookup("content") == .Some(r.content.mark())
+    assert p.lookup("computer_id") == .Some(r.computer_id.clone())
+    assert p.lookup("time") == .Some("1700000000000")
+    assert p.lookup("p0") == .Some("parent-0001") && p.lookup("p1") is .None
+    assert p.lookup("k0") == .Some(key_mark("store:epic:123")) && p.lookup("k1") == .Some(key_mark("list:My Game")) && p.lookup("k2") is .None
+    assert p.lookup("more") is .None
+    assert p.len() <= 30u64
+    for k in p.keys() { assert k.len() + p.lookup(k).unwrap_or("").len() <= 124u64 }
+    let k = known(p.clone()) ?? Known { id: "", content: "" }
+    assert k.id == r.version && k.parents == ["parent-0001"] && k.ancestors.is_empty() && k.content == r.content.mark() && k.time == 1700000000000
+    assert key_mark("store:epic:123").len() == 32u64
+    assert key_marks(p) == [key_mark("store:epic:123"), key_mark("list:My Game")]
+
+    // Not a record, another form, or a bad value: nothing.
+    let q = p.clone()
+    q.insert("kind", "zip")
+    assert known(q) is .None
+    let q = p.clone()
+    q.insert("form", "2")
+    assert known(q) is .None
+    let q = p.clone()
+    q.insert("version", "bad")
+    assert known(q) is .None
+    let q = p.clone()
+    q.insert("content", "zz")
+    assert known(q) is .None
+    let q = p.clone()
+    q.insert("p2", "parent-0002")
+    assert known(q) is .None
+    let q = p.clone()
+    q.insert("p0", "bad")
+    assert known(q) is .None
+    let q = p.clone()
+    q.insert("more", "1")
+    assert known(q) is .None
+    // Too many properties, or one too large, is not accepted.
+    let q = p.clone()
+    for n in 0..30u64 { q.insert("x${n}", "v") }
+    assert known(q) is .None
+    let q = p.clone()
+    q.insert("big", "a".repeat(122u64))
+    assert known(q) is .None
+}
+
+test "many parents and keys use the spare properties and say when to read" {
+    let r = rec_record()
+    let parents: Vec<str> = []
+    for n in 0..12u64 { parents.push("parent-${n}") }
+    r.parents = parents
+    let keys: Vec<str> = []
+    for n in 0..10u64 { keys.push("store:x:${n}") }
+    r.keys = keys
+    let p = props(r.clone())
+    assert p.len() == 29u64 && p.lookup("more") is .None
+    assert p.lookup("p11") == .Some("parent-11") && p.lookup("k9") == .Some(key_mark("store:x:9"))
+    let k = known(p) ?? Known { id: "", content: "" }
+    assert k.id == r.version && k.parents.len() == 12u64
+    // One more parent does not fit: a property says so, and known asks for the record.
+    r.parents.push("parent-12")
+    let p = props(r.clone())
+    assert p.len() == 30u64 && p.lookup("more") == .Some("1") && p.lookup("p11") == .Some("parent-11")
+    assert known(p) is .None
+    // One more key does not fit either.
+    r.parents.pop() ?? ""
+    r.keys.push("store:x:10")
+    let p = props(r.clone())
+    assert p.len() == 30u64 && p.lookup("more") == .Some("1") && p.lookup("k9") == .Some(key_mark("store:x:9"))
+    assert known(p) is .None
+}

@@ -1,0 +1,2380 @@
+/// Cloud saves through the whole engine: real Ludusavi, the fake Drive server on 127.0.0.1, and the real core.
+namespace gn.engine
+
+const CT_OPEN_CODE: u64 = 0
+const CT_OPEN_REFUSE: u64 = 1
+const CT_OPEN_NO_BROWSER: u64 = 2
+const CT_OPEN_WAIT: u64 = 3
+const CT_OPEN_SECRET_SLOW: u64 = 4
+
+/// The computer of the tests: real files and Ludusavi, secrets and the browser in memory.
+layer Desk.Cloud(lab: std.sync.Shared<std.sync.Mutex<Lab>>, mode: std.sync.Shared<std.sync.Atomic<u64>>): gn.os.Desk needs { gn.os.Desk, std.sys.Net, std.sys.Clock } {
+    fn secret_get(name: str) -> str fails { gn.os.DeskError } {
+        std.sync.Shared.with_mutex(lab, |mut l| l.sent.push("secret_get $name"))
+        match std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup(name)) { .Some(s) => s.clone(), .None => fail gn.os.DeskError.NotFound }
+    }
+    fn secret_set(name: str, value: str) -> () fails { gn.os.DeskError } {
+        std.sync.Shared.with_mutex(lab, |mut l| { l.sent.push("secret_set $name"); l.secrets.insert(name.clone(), value.clone()) })
+        let m = std.sync.Shared.with(mode, |a| a.load(.SeqCst))
+        if m == CT_OPEN_SECRET_SLOW { std.sys.Clock.sleep(std.time.millis(400)) }
+    }
+    fn secret_delete(name: str) -> () fails { gn.os.DeskError } {
+        let refuse = std.sync.Shared.with_mutex(lab, |mut l| { l.sent.push("secret_delete $name"); l.refuse })
+        if refuse { fail gn.os.DeskError.Denied }
+        std.sync.Shared.with_mutex(lab, |mut l| { let _ = l.secrets.remove(name) })
+    }
+    fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
+    fn pick_folder(title: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
+    fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
+    fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } {
+        let (list, blind) = std.sync.Shared.with_mutex(lab, |mut l| { l.rules = rules.clone(); (l.procs.clone(), l.blind) })
+        if blind { fail gn.os.DeskError.Failed }
+        if list.is_empty() { gn.os.Desk.processes(rules)? } else { list }
+    }
+    fn arguments(pid: u32) -> Vec<str> fails { gn.os.DeskError } { gn.os.Desk.arguments(pid)? }
+    fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { gn.os.Desk.inspect(path)? }
+    fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }
+    fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { gn.os.Desk.programs(folder)? }
+    fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { gn.os.Desk.unpack(archive, dest, limit)? }
+    fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { gn.os.DeskError } {
+        let out = gn.os.Desk.run(dir, args.clone(), seconds)?
+        let opens = std.sync.Shared.with_mutex(lab, |mut l| l.helper_mode == "opens")
+        if opens && args.contains("backup") && !args.contains("--preview") {
+            let file = std.sync.Shared.with_mutex(lab, |mut l| l.save_file.clone())
+            let exe = if file.is_empty() { "game.exe".clone() } else { file.clone() }
+            std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [gn.os.Process { pid: 9u32, parent: 1u32, started: 1, exe: exe.clone() }] })
+        }
+        out
+    }
+    fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { fail gn.os.DeskError.Failed }
+    fn spawn_with(dir: str, args: Vec<str>, env: Vec<(str, str)>, log: str) -> u32 fails { gn.os.DeskError } { fail gn.os.DeskError.Failed }
+    fn stop(pid: u32) -> () fails { gn.os.DeskError } {}
+    fn stop_marked(name: str, value: str) -> () fails { gn.os.DeskError } {}
+    fn open(target: str) -> () fails { gn.os.DeskError } {
+        std.sync.Shared.with_mutex(lab, |mut l| l.opened.push(target.clone()))
+        let m = std.sync.Shared.with(mode, |a| a.load(.SeqCst))
+        if m == CT_OPEN_NO_BROWSER { fail gn.os.DeskError.NoHandler }
+        if m == CT_OPEN_WAIT { return }
+        let at = target.find("?") ?? return
+        let query = target[at + 1u64..target.len()].clone()
+        let redirect = ""
+        let state = ""
+        for part in query.split("&") {
+            if part.is_empty() { continue }
+            let cut = part.find("=") ?? part.len()
+            let k = gn.net.form_decode(part[0u64..cut].clone()) ?? ""
+            let v = if cut < part.len() { gn.net.form_decode(part[cut + 1u64..part.len()].clone()) ?? "" } else { "" }
+            if k == "redirect_uri" { redirect = v } else if k == "state" { state = v }
+        }
+        if redirect.is_empty() || state.is_empty() { return }
+        let rest = if redirect.starts_with("http://") { redirect[7u64..redirect.len()].clone() } else { return }
+        let slash = rest.find("/") ?? rest.len()
+        let hostport = rest[0u64..slash].clone()
+        let colon = hostport.rfind(":") ?? return
+        let port = std.num.parse_u64(hostport[colon + 1u64..hostport.len()].clone()) ?? return
+        let c = try { std.sys.Net.connect(std.sys.SocketAddr.localhost(port.to_u16()), .None)? } catch { _ => return }
+        let answer = if m == CT_OPEN_REFUSE { "error=access_denied" } else { "code=test-code" }
+        let request = "GET /?${answer}&state=${state}\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+        let _ = try { std.sys.Net.send(c, std.bytes.of_str(request))?; true } catch { _ => false }
+        std.sys.Net.close_quiet(move c)
+    }
+    fn copy_text(text: str) -> () fails { gn.os.DeskError } {}
+    fn reg_get(key: str, name: str) -> Option<str> { .None }
+    fn reg_set(key: str, name: str, value: str) -> () fails { gn.os.DeskError } {}
+    fn reg_delete(key: str, name: str) -> () fails { gn.os.DeskError } {}
+}
+
+fn ct_put(path: str, text: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path.clone()))?; std.sys.Fs.write(path, std.bytes.of_str(text))?; true } catch { _ => false }
+}
+
+fn ct_read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+fn ct_setup(dir: str, client: gn.drive.Client, program: str, manifest: str) -> Setup {
+    Setup { home: "$dir/home", computer: "test-pc", cloud: client.clone(), windows: true, save_tool: SaveTool { helper: program.clone(), manifest: manifest.clone(), data: "$dir/tool" }, ..setup("$dir/data") }
+}
+
+fn ct_worker(c: Core, client: gn.drive.Client) -> CloudWorker {
+    CloudWorker { client: client.clone(), paths: c.setup.paths.clone(), home: c.setup.home.clone(), windows: c.setup.windows, computer: c.setup.computer.clone(), sign_in_line: "Sign in to Google Drive".clone() }
+}
+
+fn ct_cloud_text(e: CloudEvent) -> str {
+    let text = ""
+    match e {
+        .SignInOpened { gen, serial } => text = "${gen} ${serial}"
+        .SignInEnded { gen, serial, result } => {
+            text = "${gen} ${serial}"
+            match result {
+                .Connected { account, about, problem } => {
+                    text.push(account.name.clone()); text.push(account.computer.clone()); text.push(account.folder.clone())
+                    match about { .Some(a) => { text.push(a.account.clone()) }, .None => {} }
+                    text.push("${problem is .Some(_)}")
+                }
+                _ => {}
+            }
+        }
+        .About { gen, about, problem } => {
+            text = "${gen} ${problem is .Some(_)}"
+            match about { .Some(a) => { text.push(a.account.clone()) }, .None => {} }
+        }
+        .Looked { gen, serial, ok, problem, files } => {
+            text = "${gen} ${serial} ${ok} ${problem is .Some(_)}"
+            for f in files {
+                text.push(f.id.clone()); text.push(f.name.clone()); text.push(f.parent.clone())
+                for (k, v) in f.props.entries() { text.push(k.clone()); text.push(v.clone()) }
+            }
+        }
+        .Records { gen, serial, results, problem } => {
+            text = "${gen} ${serial} ${problem is .Some(_)}"
+            for r in results {
+                text.push(r.version.clone())
+                match r.read { .Good(rec) => text.push(gn.cloud.to_text(rec)), _ => {} }
+            }
+        }
+        .UploadProgress { gen, version, percent } => text = "${gen} ${version} ${percent}"
+        .UploadDone { gen, done } => {
+            text = "${gen} ${done.version} ${done.owner} ${done.game} ${done.profile} ${done.destination} ${done.copy} ${done.record_file} ${done.zip_file} ${done.folder} ${done.content} ${done.title} ${done.computer} ${done.computer_id}"
+            for k in done.keys { text.push(k.clone()) }
+            for p in done.parents { text.push(p.clone()) }
+        }
+        .UploadFailed { gen, version, owner, problem, detail } => text = "${gen} ${version} ${owner} ${problem is .Some(_)} ${detail}"
+        .UploadStopped { gen, version, owner } => text = "${gen} ${version} ${owner}"
+        .RetentionDone { gen, game, deleted, failed } => { text = "${gen} ${game} ${failed}"; for d in deleted { text.push(d.clone()) } }
+        .OrphansDone { gen } => text = "${gen}"
+        .DeletedGame { gen, owner, game, ok, problem, detail } => text = "${gen} ${owner} ${game} ${ok} ${problem is .Some(_)} ${detail}"
+        .Disconnected { gen } => text = "${gen}"
+        .Forgotten { gen } => text = "${gen}"
+        .Cleaned { gen } => text = "${gen}"
+        .Downloaded { gen, serial, path, problem, detail } => text = "${gen} ${serial} $path $detail"
+    }
+    text
+}
+
+/// One job of the core. The list of saves is the one of the test: nothing here asks the internet.
+fn ct_run(j: Job) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } { if !(j is .Local(.RefreshManifest { .. })) { run_job(j.clone()) } }
+
+fn ct_settle(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, mut w: CloudWorker, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, client: gn.drive.Client) needs { Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Net } {
+    let saving = std.sync.Shared.with_mutex(lab, |mut l| l.saving)
+    provide { Inbox.Lab(lab) } {
+        provide { gn.drive.Cloud.Google(client.clone()) } {
+            for _ in 0..4000u64 {
+                if c.cloud.stop != 0u64 || c.cloud.reopen != 0u64 {
+                    let stop = c.cloud.stop
+                    let reopen = c.cloud.reopen
+                    std.sync.Shared.with_mutex(ex, |mut x| { x.cloud_stop = stop; x.cloud_reopen = reopen })
+                }
+                let stop_seq = std.sync.Shared.with_mutex(ex, |mut x| x.cloud_stop)
+                for job in std.mem.take(mut c.writes) {
+                    if !is_secret(job) { run_store(job, mut saving) }
+                    else if std.sync.Shared.with_mutex(lab, |mut l| { if l.holds { l.held.push(job.clone()) }; l.holds }) {}
+                    else if run_secret(job) is .Some(next) { run_store(next, mut saving) }
+                }
+                for j in std.mem.take(mut c.jobs) {
+                    if j is .Cloud(cj) { cloud_job(mut w, cj.clone(), c.now, stop_seq, ex) } else { ct_run(j) }
+                }
+                for j in std.mem.take(mut c.long) {
+                    if j is .Cloud(cj) { cloud_job(mut w, cj.clone(), c.now, stop_seq, ex) } else { ct_run(j) }
+                }
+                let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+                for m in got {
+                    if m is .Cloud(e) { let txt = ct_cloud_text(e.clone()); std.sync.Shared.with_mutex(lab, |mut l| l.sent.push(txt.clone())) }
+                    c.nonce = "abc"; c.handle(m.clone())
+                }
+                if c.jobs.is_empty() && c.writes.is_empty() && c.long.is_empty() && got.is_empty() {
+                    if c.cloud.look_wanted && c.cloud.next_look <= c.now && c.cloud.link is .Connected && !c.cloud.looking {
+                        c.tick()
+                        continue
+                    }
+                    break
+                }
+            }
+        }
+    }
+    std.sync.Shared.with_mutex(lab, |mut l| { l.saving = saving })
+    c.publish()
+    assert saving is .Never || c.snap.storage_problem is .None
+}
+
+fn ct_entry(mut c: Core, n: u64, title: str, dir: str) {
+    let key = "shop:${n}"
+    c.m.entries.insert(key.clone(), gn.library.Entry { key: key.clone(), provider: "shop".clone(), store_id: "${n}", name: .Some(title.clone()), install_dir: dir.clone(), installed: true, owned: true })
+}
+
+fn ct_save(mut c: Core, n: u64, title: str, definition: str) {
+    put_save(mut c, gn.store.Save { p: gn.contract.SaveProfile { id: "p${n}", installation: "shop:${n}", title: title.clone(), support: .Supported }, hash: "test".clone(), definition: definition.clone() })
+}
+
+fn ct_ready(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, mut w: CloudWorker, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, client: gn.drive.Client, cid: str) needs { Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Net } {
+    std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert("cloud-google", "refresh-1".clone()))
+    let acc = gn.store.CloudAccount { provider: "google", name: "fake@example.com".clone(), connected_at: c.now, computer_id: cid.clone(), computer: "test-pc".clone(), folder: "".clone(), first_run_done: true }
+    c.cloud.docs.account = .Some(acc.clone())
+    c.cloud.link = .Connected
+    c.writes.push(.Write([.CloudAccount(.Some(acc.clone()))]))
+    c.cloud.look_wanted = true
+    c.cloud.look_force = true
+    c.cloud.next_look = c.now
+    c.tick()
+    ct_settle(mut c, lab, mut w, ex, client)
+}
+
+fn ct_cloud_files(world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>>) -> Vec<gn.drive.FakeFile> {
+    std.sync.Shared.with_mutex(world, |mut w| w.files.clone())
+}
+
+
+fn ct_put_sparse(path: str, size: u64) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path.clone()))?; true } catch { _ => false }
+    let fd = try { std.sys.Fs.open(path, std.sys.OpenHow.ReadWriteCreateTrunc)? } catch { _ => return }
+    let _ = try { std.sys.Fs.truncate(fd, size)?; true } catch { _ => false }
+    std.sys.Fs.close_quiet(move fd)
+}
+
+fn ct_ready_first(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, mut w: CloudWorker, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, client: gn.drive.Client, cid: str) needs { Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Net } {
+    std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert("cloud-google", "refresh-1".clone()))
+    let acc = gn.store.CloudAccount { provider: "google", name: "fake@example.com".clone(), connected_at: c.now, computer_id: cid.clone(), computer: "test-pc".clone(), folder: "".clone(), first_run_done: false }
+    c.cloud.docs.account = .Some(acc.clone())
+    c.cloud.link = .Connected
+    c.writes.push(.Write([.CloudAccount(.Some(acc.clone()))]))
+    cld_first_start(mut c)
+    c.cloud.look_wanted = true
+    c.cloud.look_force = true
+    c.cloud.next_look = c.now
+    c.tick()
+    ct_settle(mut c, lab, mut w, ex, client)
+}
+
+fn ct_has_local_work(c: Core) -> bool {
+    if !c.writes.is_empty() { return true }
+    if c.jobs.any(|j| !(j is .Cloud(_))) { return true }
+    if c.long.any(|j| !(j is .Cloud(_))) { return true }
+    false
+}
+
+/// Runs the local lane and the database, and leaves the cloud jobs for the caller.
+fn ct_settle_local(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let saving = std.sync.Shared.with_mutex(lab, |mut l| l.saving)
+    provide { Inbox.Lab(lab) } {
+        for _ in 0..2000u64 {
+            for job in std.mem.take(mut c.writes) {
+                if !is_secret(job) { run_store(job, mut saving) }
+                else if std.sync.Shared.with_mutex(lab, |mut l| { if l.holds { l.held.push(job.clone()) }; l.holds }) {}
+                else if run_secret(job) is .Some(next) { run_store(next, mut saving) }
+            }
+            let cloud_jobs: Vec<Job> = []
+            for j in std.mem.take(mut c.jobs) {
+                if j is .Cloud(_) { cloud_jobs.push(j.clone()) } else { ct_run(j) }
+            }
+            for j in cloud_jobs { c.jobs.push(j.clone()) }
+            let cloud_long: Vec<Job> = []
+            for j in std.mem.take(mut c.long) {
+                if j is .Cloud(_) { cloud_long.push(j.clone()) } else { ct_run(j) }
+            }
+            for j in cloud_long { c.long.push(j.clone()) }
+            let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+            for m in got {
+                if m is .Cloud(e) { let txt = ct_cloud_text(e.clone()); std.sync.Shared.with_mutex(lab, |mut l| l.sent.push(txt.clone())) }
+                c.handle(m.clone())
+            }
+            if !ct_has_local_work(c) && got.is_empty() { break }
+        }
+    }
+    std.sync.Shared.with_mutex(lab, |mut l| { l.saving = saving })
+    c.publish()
+    assert saving is .Never || c.snap.storage_problem is .None
+}
+
+/// Runs the core until the first cloud upload waits, and returns the upload jobs that it did not run.
+fn ct_settle_held(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, mut w: CloudWorker, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, client: gn.drive.Client) -> Vec<CloudJob> needs { Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Net } {
+    let held: Vec<CloudJob> = []
+    let saving = std.sync.Shared.with_mutex(lab, |mut l| l.saving)
+    provide { Inbox.Lab(lab) } {
+        provide { gn.drive.Cloud.Google(client.clone()) } {
+            for _ in 0..4000u64 {
+                if c.cloud.stop != 0u64 || c.cloud.reopen != 0u64 {
+                    let stop = c.cloud.stop
+                    let reopen = c.cloud.reopen
+                    std.sync.Shared.with_mutex(ex, |mut x| { x.cloud_stop = stop; x.cloud_reopen = reopen })
+                }
+                let stop_seq = std.sync.Shared.with_mutex(ex, |mut x| x.cloud_stop)
+                for job in std.mem.take(mut c.writes) {
+                    if !is_secret(job) { run_store(job, mut saving) }
+                    else if std.sync.Shared.with_mutex(lab, |mut l| { if l.holds { l.held.push(job.clone()) }; l.holds }) {}
+                    else if run_secret(job) is .Some(next) { run_store(next, mut saving) }
+                }
+                for j in std.mem.take(mut c.jobs) {
+                    if j is .Cloud(cj) {
+                        if cj is .Upload { held.push(cj.clone()) } else { cloud_job(mut w, cj.clone(), c.now, stop_seq, ex) }
+                    } else { ct_run(j) }
+                }
+                for j in std.mem.take(mut c.long) {
+                    if j is .Cloud(cj) {
+                        if cj is .Upload { held.push(cj.clone()) } else { cloud_job(mut w, cj.clone(), c.now, stop_seq, ex) }
+                    } else { ct_run(j) }
+                }
+                let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+                for m in got { c.handle(m.clone()) }
+                if !held.is_empty() && !ct_has_local_work(c) && got.is_empty() { break }
+                if !ct_has_local_work(c) && got.is_empty() && c.jobs.is_empty() && c.long.is_empty() {
+                    if c.cloud.look_wanted && c.cloud.next_look <= c.now && c.cloud.link is .Connected && !c.cloud.looking {
+                        c.tick()
+                        continue
+                    }
+                    break
+                }
+            }
+        }
+    }
+    std.sync.Shared.with_mutex(lab, |mut l| { l.saving = saving })
+    c.publish()
+    assert saving is .Never || c.snap.storage_problem is .None
+    held
+}
+
+/// Runs one cloud job with its own worker, as the cloud lane of the app does.
+fn ct_run_cloud(now: i64, client: gn.drive.Client, paths: gn.os.DataPaths, home: str, windows: bool, computer: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, job: CloudJob) needs { gn.os.Desk, gn.net.Http, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    let w = CloudWorker { client: client.clone(), paths: paths.clone(), home: home.clone(), windows, computer: computer.clone(), sign_in_line: "Sign in to Google Drive".clone() }
+    provide { Inbox.Lab(lab) } {
+        provide { gn.drive.Cloud.Google(client.clone()) } {
+            let stop_seq = std.sync.Shared.with_mutex(ex, |mut x| x.cloud_stop)
+            cloud_job(mut w, job, now, stop_seq, ex)
+        }
+    }
+}
+
+fn ct_cloud_of(world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>>, kind: str) -> Vec<gn.drive.FakeFile> {
+    std.sync.Shared.with_mutex(world, |mut w| w.files.filter(|f| f.props.lookup("kind") == .Some(kind.clone())))
+}
+
+fn ct_read_all(dir: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    let list = try { std.sys.Fs.list(dir)? } catch { _ => return out }
+    for e in list {
+        if e.kind is .File {
+            let text = try { std.sys.Fs.read_text(gn.os.join(dir.clone(), e.name.clone()))? } catch { _ => "" }
+            out.push(text)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+test "cloud: the first connection sends the copy of a game and ends the first run" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = gn.drive.Fake.client(base)
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s, 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "one!")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                c.handle(.Command(.Cloud(.Connect)))
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                assert c.snap.cloud.available && c.snap.cloud.link is .Connected
+                assert c.snap.cloud.account == "fake@example.com"
+                let g = c.snap.cloud.game("shop:10") ?? assert false
+                assert g.state is .InSync && g.mode is .Sync
+                assert c.snap.cloud.first_run is .Some(fr) && fr.finished && fr.copies == 1u64 && fr.sent == 1u64
+                let files = ct_cloud_files(world)
+                let roots = files.filter(|f| f.props.lookup("kind") == .Some("root"))
+                let games = files.filter(|f| f.props.lookup("kind") == .Some("game"))
+                let zips = files.filter(|f| f.props.lookup("kind") == .Some("zip"))
+                let records = files.filter(|f| f.props.lookup("kind") == .Some("record"))
+                assert roots.len() == 1u64 && roots[0].name == "GameNode Saves"
+                assert games.len() == 1u64 && games[0].name == "Portal" && games[0].parent == roots[0].id
+                assert zips.len() == 1u64 && zips[0].name.ends_with(".zip") && zips[0].parent == games[0].id
+                assert records.len() == 1u64 && records[0].name.ends_with(".json") && records[0].parent == games[0].id
+                let record = gn.cloud.read(std.text.from_utf8(records[0].content.clone()) ?? "", 8_388_608u64)
+                assert record is .Good(r) && r.title == "Portal" && r.parents.is_empty() && r.computer == "test-pc" && r.copy.ends_with(".zip")
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) == .Some("refresh-1")
+                assert !c.snap.cloud.games.is_empty() && g.synced_at is .Some(_)
+            }
+        } }
+    }
+}
+
+test "cloud: a copy made offline is sent when the connection returns" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-off")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let probe = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})?
+        let port = try { std.sys.Net.local_port(probe)? } catch { e => { std.sys.Net.close_quiet(move probe); fail e } }
+        std.sys.Net.close_quiet(move probe)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${port.to_u64()}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            let c = Core.new(s, 1_700_000_000i64)
+            let w = ct_worker(c, client.clone())
+            ct_settle(mut c, lab, mut w, ex, client.clone())
+            ct_put("$dir/games/10/saves/a.sav", "one!")
+            ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+            ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+            ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-offline")
+            assert c.snap.cloud.problem is .Some(.Offline)
+            let g = c.snap.cloud.game("shop:10") ?? assert false
+            assert g.state is .Waiting
+            assert c.cloud.docs.uploads.len() == 1u64
+            assert c.snap.local.jobs.any(|j| j.state is .Successful)
+            let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+            defer std.sys.Net.close_quiet(move l)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                c.handle(.Command(.Cloud(.Look)))
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                assert c.snap.cloud.problem is .None
+                let g2 = c.snap.cloud.game("shop:10") ?? assert false
+                assert g2.state is .InSync
+                assert c.cloud.docs.uploads.is_empty()
+                assert gn.drive.Fake.count(world, "begin") == 1u64
+                assert ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("record")).len() == 1u64
+            }
+        } }
+    }
+}
+
+test "cloud: a stop after the zip before the record continues with the same version" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-stop")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s.clone(), 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "one!")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                gn.drive.Fake.cut_at(world, "put", 1u64)
+                ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-restart")
+                let zips = ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("zip"))
+                let records = ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("record"))
+                assert zips.len() == 1u64 && records.is_empty()
+                assert c.cloud.docs.uploads.len() == 1u64
+                let version = c.cloud.docs.uploads[0].version.clone()
+                let begins = gn.drive.Fake.count(world, "begin")
+                gn.drive.Fake.clear_faults(world)
+                // The app starts again from the saved data.
+                let c2 = Core.new(s, 1_700_000_100i64)
+                let w2 = ct_worker(c2, client.clone())
+                ct_settle(mut c2, lab, mut w2, ex, client.clone())
+                assert c2.cloud.docs.uploads.is_empty()
+                assert c2.cloud.docs.versions.len() == 1u64 && c2.cloud.docs.versions[0].id == version
+                let g = c2.snap.cloud.game("shop:10") ?? assert false
+                assert g.state is .InSync
+                assert gn.drive.Fake.count(world, "begin") == begins
+                assert ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("zip")).len() == 1u64
+                assert ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("record")).len() == 1u64
+            }
+        } }
+    }
+}
+
+test "cloud: a zip in the cloud with other bytes of the same size is sent again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-stop")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s.clone(), 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "one!")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                gn.drive.Fake.cut_at(world, "put", 1u64)
+                ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-restart")
+                let zips = ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("zip"))
+                let records = ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("record"))
+                assert zips.len() == 1u64 && records.is_empty()
+                assert c.cloud.docs.uploads.len() == 1u64
+                let version = c.cloud.docs.uploads[0].version.clone()
+                std.sync.Shared.with_mutex(world, |mut w| { for n in 0..w.files.len() { if w.files[n].props.lookup("kind") == .Some("zip") { w.files[n].content[40] = 255u8 - w.files[n].content[40] } } })
+                let old = zips[0].id.clone()
+                gn.drive.Fake.clear_faults(world)
+                // The app starts again from the saved data.
+                let c2 = Core.new(s, 1_700_000_100i64)
+                let w2 = ct_worker(c2, client.clone())
+                ct_settle(mut c2, lab, mut w2, ex, client.clone())
+                assert c2.cloud.docs.uploads.is_empty()
+                assert c2.cloud.docs.versions.len() == 1u64 && c2.cloud.docs.versions[0].id == version
+                let g = c2.snap.cloud.game("shop:10") ?? assert false
+                assert g.state is .InSync
+                let now = ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("zip"))
+                let .Good(record) = gn.cloud.read(std.text.from_utf8_lossy(ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("record"))[0].content), CLOUD_RECORD_LIMIT) else { assert false; return }
+                assert now[0].id != old && record.sha256 == std.enc.hex_str(std.crypto.sha256(now[0].content))
+                assert ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("zip")).len() == 1u64
+                assert ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("record")).len() == 1u64
+            }
+        } }
+    }
+}
+
+test "cloud: a full Drive holds back the upload until the user tries again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-full")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s, 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "one!")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                gn.drive.Fake.set_full(world, true)
+                ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-full")
+                assert c.snap.cloud.problem is .Some(.Full)
+                let g = c.snap.cloud.game("shop:10") ?? assert false
+                assert g.state is .Waiting && g.problem is .None
+                assert ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("record")).is_empty()
+                assert c.local.metas.len() == 1u64
+                assert c.snap.local.jobs.any(|j| j.state is .Successful)
+                let begins = gn.drive.Fake.count(world, "begin")
+                gn.drive.Fake.set_full(world, false)
+                c.handle(.Command(.Cloud(.Retry("shop:10".clone()))))
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                assert c.snap.cloud.problem is .None
+                let g2 = c.snap.cloud.game("shop:10") ?? assert false
+                assert g2.state is .InSync
+                assert gn.drive.Fake.count(world, "begin") == begins + 1u64
+                assert ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("record")).len() == 1u64
+                assert ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("zip")).len() == 1u64
+            }
+        } }
+    }
+}
+
+test "cloud: a sign-in that ends without a connection says why and saves nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-signin")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_REFUSE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let client = gn.drive.Fake.client("http://127.0.0.1:9")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            let c = Core.new(s, 1_700_000_000i64)
+            let w = ct_worker(c, client.clone())
+            ct_settle(mut c, lab, mut w, ex, client.clone())
+            c.handle(.Command(.Cloud(.Connect)))
+            ct_settle(mut c, lab, mut w, ex, client.clone())
+            assert c.snap.cloud.available && c.snap.cloud.link is .NotConnected
+            assert c.snap.cloud.sign_in_error is .Some(.Refused)
+            assert c.snap.cloud.sign_in_errors == 1u64
+            assert c.snap.cloud.account.is_empty() && c.cloud.docs.account is .None
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) is .None
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened.len()) == 1u64
+            std.sync.Shared.with(open_mode, |a| a.store(CT_OPEN_NO_BROWSER, .SeqCst))
+            c.handle(.Command(.Cloud(.Connect)))
+            ct_settle(mut c, lab, mut w, ex, client.clone())
+            assert c.snap.cloud.link is .NotConnected
+            assert c.snap.cloud.sign_in_error is .Some(.NoBrowser)
+            assert c.snap.cloud.sign_in_errors == 2u64
+            assert c.cloud.docs.account is .None
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) is .None
+        } }
+    }
+}
+
+test "cloud: a game with mode Off is not copied and not sent" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-off")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s, 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "one!")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                c.handle(.Command(.Cloud(.SetMode { owner: "shop:10".clone(), mode: .Off })))
+                ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-mode-off")
+                let g = c.snap.cloud.game("shop:10") ?? assert false
+                assert g.mode is .Off && g.state is .Off
+                assert ct_cloud_files(world).is_empty()
+                assert c.cloud.docs.uploads.is_empty() && c.local.metas.is_empty()
+                assert gn.drive.Fake.count(world, "begin") == 0u64
+            }
+        } }
+    }
+}
+
+test "cloud: Disconnect keeps every file and connecting again does not send equal saves" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-disc")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s, 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "one!")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-disc")
+                let files_before = ct_cloud_files(world).len()
+                let begins = gn.drive.Fake.count(world, "begin")
+                assert files_before == 4u64 && begins == 1u64
+                assert c.local.metas.len() == 1u64
+                c.handle(.Command(.Cloud(.Disconnect)))
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                assert c.snap.cloud.link is .NotConnected && c.snap.cloud.account.is_empty()
+                assert c.cloud.docs.account is .None && c.cloud.docs.versions.is_empty() && c.cloud.docs.uploads.is_empty()
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) is .None
+                assert ct_cloud_files(world).len() == files_before
+                assert c.local.metas.len() == 1u64
+                assert gn.drive.Fake.count(world, "revoke") == 0u64
+                // Connecting again uses the same account and finds the same saves.
+                c.handle(.Command(.Cloud(.Connect)))
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                assert c.snap.cloud.link is .Connected && c.snap.cloud.account == "fake@example.com"
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) == .Some("refresh-1")
+                let g = c.snap.cloud.game("shop:10") ?? assert false
+                assert g.state is .InSync
+                assert gn.drive.Fake.count(world, "begin") == begins
+                assert ct_cloud_files(world).len() == files_before
+                assert c.cloud.docs.versions.len() == 1u64
+                assert c.cloud.docs.uploads.is_empty()
+                assert gn.drive.Fake.count(world, "revoke") == 0u64
+                let fr = c.snap.cloud.first_run ?? assert false
+                assert fr.finished && fr.copies == 1u64 && fr.sent == 1u64
+            }
+        } }
+    }
+}
+
+test "cloud: Disconnect works with no network and never calls revoke" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-disc-off")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let client = gn.drive.Fake.client("http://127.0.0.1:${port.to_u64()}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            let c = Core.new(s, 1_700_000_000i64)
+            let w = ct_worker(c, client.clone())
+            ct_settle(mut c, lab, mut w, ex, client.clone())
+            ct_put("$dir/games/10/saves/a.sav", "one!")
+            ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+            ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-disc-off")
+                assert c.cloud.docs.versions.len() == 1u64
+            }
+            // No server now: the listener is still open, but nothing answers.
+            c.handle(.Command(.Cloud(.Disconnect)))
+            ct_settle(mut c, lab, mut w, ex, client.clone())
+            assert c.snap.cloud.link is .NotConnected && c.snap.cloud.account.is_empty()
+            assert c.cloud.docs.account is .None
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) is .None
+            assert gn.drive.Fake.count(world, "revoke") == 0u64
+            assert c.local.metas.len() == 1u64
+        } }
+    }
+}
+
+test "cloud: a copy made while the game is open is not sent and a fresh zip follows" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-open")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s, 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "one!")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-open")
+                assert c.cloud.docs.versions.len() == 1u64
+                let begins = gn.drive.Fake.count(world, "begin")
+                std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/games/10/saves/a.sav".clone(); l.helper_mode = "opens".clone() })
+                ct_put("$dir/games/10/saves/a.sav", "two!")
+                c.handle(.Command(.Local(.BackUp("shop:10".clone()))))
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                assert c.local.metas.any(|m| m.reason is .WhileOpen)
+                assert c.cloud.docs.versions.len() == 1u64
+                assert c.cloud.docs.uploads.is_empty()
+                assert gn.drive.Fake.count(world, "begin") == begins
+                assert ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("record")).len() == 1u64
+                // The game ended. The saves on the disk are sent as a new zip, not the WhileOpen copy.
+                std.sync.Shared.with_mutex(lab, |mut l| { l.procs = []; l.helper_mode = "".clone() })
+                cloud_check_invalid(mut c, "shop:10")
+                c.tick()
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                assert c.cloud.docs.versions.len() == 2u64
+                let g = c.snap.cloud.game("shop:10") ?? assert false
+                assert g.state is .InSync
+                let records = ct_cloud_files(world).filter(|f| f.props.lookup("kind") == .Some("record"))
+                assert records.len() == 2u64
+                let v1 = c.cloud.docs.versions.find(|v| v.parents.is_empty()) ?? assert false
+                let found_zip = false
+                let found_child = false
+                for f in records {
+                    let rec = gn.cloud.read(std.text.from_utf8(f.content.clone()) ?? "", 8_388_608u64)
+                    if rec is .Good(r) {
+                        if r.parents.len() == 1u64 && r.parents[0] == v1.id && r.copy.ends_with(".zip") { found_child = true }
+                        if r.version != v1.id && r.copy.ends_with(".zip") { found_zip = true }
+                    }
+                }
+                assert found_child && found_zip
+                assert c.cloud.checks.lookup("shop:10") is .Some(x) && x.newest_while_open
+            }
+        } }
+    }
+}
+
+test "cloud: one hour in the tray asks the cloud only for a few lists" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-hour")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s, 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "one!")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-hour")
+                gn.drive.Fake.reset_counts(world)
+                c.local.next_manifest = c.now + 86_400i64
+                for _ in 0..60u64 {
+                    c.now += 60i64
+                    c.tick()
+                    ct_settle(mut c, lab, mut w, ex, client.clone())
+                }
+                let lists = gn.drive.Fake.count(world, "list")
+                assert lists >= 3u64 && lists <= 5u64
+                assert gn.drive.Fake.count(world, "media") == 0u64
+                assert gn.drive.Fake.count(world, "token") <= 1u64
+                assert gn.drive.Fake.count(world, "begin") == 0u64 && gn.drive.Fake.count(world, "put") == 0u64
+                assert c.snap.cloud.link is .Connected && c.snap.cloud.problem is .None
+            }
+        } }
+    }
+}
+
+test "cloud: the first run does not copy a game whose automatic protection is off" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-auto-off")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s, 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "one!")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                c.local.settings.automatic = false
+                ct_ready_first(mut c, lab, mut w, ex, client.clone(), "cid-auto-off")
+                let g = c.snap.cloud.game("shop:10") ?? assert false
+                assert g.state is .Unsent
+                assert c.local.metas.is_empty() && c.local.works.is_empty()
+                assert ct_cloud_files(world).is_empty()
+                let fr = c.snap.cloud.first_run ?? assert false
+                assert fr.finished && fr.copies == 0u64 && fr.sent == 0u64
+                assert c.snap.cloud.problem is .None
+            }
+        } }
+    }
+}
+
+test "cloud: retention keeps ten versions, never the head, and leaves foreign files" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-ret")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s, 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "version 1")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-ret10")
+                let ids: Vec<str> = [c.cloud.docs.versions[0].id.clone()]
+                let game_folder = ct_cloud_of(world, "game")[0].id.clone()
+                std.sync.Shared.with_mutex(world, |mut w| w.files.push(gn.drive.FakeFile { id: "foreign-1".clone(), name: "keep-me.txt".clone(), parent: game_folder.clone(), folder: false, props: Map.new(), content: std.bytes.of_str("keep"), size: 4u64, created: c.now }))
+                let last_id = c.cloud.docs.versions[0].id.clone()
+                for n in 2..12u64 {
+                    ct_put("$dir/games/10/saves/a.sav", "version ${n}")
+                    c.handle(.Command(.Local(.BackUp("shop:10".clone()))))
+                    ct_settle(mut c, lab, mut w, ex, client.clone())
+                    for v in c.cloud.docs.versions.clone() {
+                        if !ids.contains(v.id.clone()) {
+                            ids.push(v.id.clone())
+                            last_id = v.id.clone()
+                        }
+                    }
+                }
+                assert ids.len() == 11u64
+                assert c.cloud.docs.versions.len() == 10u64
+                assert c.cloud.docs.games.len() == 1u64
+                let row = c.cloud.docs.games[0].clone()
+                let heads = gn.cloud.heads(cld_known(c, row.game.clone()))
+                assert heads.len() == 1u64 && heads[0] == last_id && row.base == last_id
+                let recs = ct_cloud_of(world, "record")
+                let zips = ct_cloud_of(world, "zip")
+                assert recs.len() == 10u64 && zips.len() == 10u64
+                assert ct_cloud_files(world).any(|f| f.id == "foreign-1")
+                let present_ids: Vec<str> = c.cloud.docs.versions.map(|v| v.id.clone())
+                let gone: Vec<str> = ids.filter(|id| !present_ids.contains(id.clone()))
+                assert gone.len() == 1u64 && gone[0] != row.base
+                assert c.local.metas.len() >= 10u64
+                assert c.snap.local.jobs.any(|j| j.state is .Successful)
+                let g = c.snap.cloud.game("shop:10") ?? assert false
+                assert g.state is .InSync
+            }
+        } }
+    }
+}
+
+test "cloud: a cancelled sign-in during the token exchange saves no secret" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-cancel-token")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let paths = gn.os.DataPaths.at("$dir/data")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                gn.drive.Fake.slow_at(world, "token", 1u64, 400u64)
+                provide { Inbox.Lab(lab) } {
+                    provide { gn.drive.Cloud.Google(client.clone()) } {
+                        let job = fork {
+                            let worker = CloudWorker { client: client.clone(), paths: paths.clone(), home: "$dir/home".clone(), windows: true, computer: "test-pc".clone(), sign_in_line: "Sign in".clone() }
+                            cloud_job(mut worker, .SignIn { gen: 1u64, serial: 1u64, stop: 0u64 }, 1_700_000_000i64, 0u64, ex)
+                        }
+                        for _ in 0..200u64 {
+                            if gn.drive.Fake.count(world, "token") >= 1u64 { break }
+                            try { std.tasks.sleep(std.time.millis(5))? } catch { _ => break }
+                        }
+                        assert gn.drive.Fake.count(world, "token") == 1u64
+                        std.sync.Shared.with_mutex(ex, |mut x| x.cloud_stop = 1u64)
+                        std.tasks.Task.join_ok(move job)
+                    }
+                }
+                let ended = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+                assert ended.any(|m| match m { .Cloud(.SignInEnded { result, .. }) => result is .Cancelled, _ => false })
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) is .None
+                assert gn.drive.Fake.count(world, "about") == 0u64
+            }
+        } }
+    }
+}
+
+test "cloud: a cancelled sign-in after about and after saving the secret leaves no secret" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-cancel-late")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let paths = gn.os.DataPaths.at("$dir/data")
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                // A stop during about: the token must never reach the keyring.
+                let ex1 = exchange()
+                gn.drive.Fake.reset_counts(world)
+                gn.drive.Fake.clear_faults(world)
+                gn.drive.Fake.slow_at(world, "about", 1u64, 400u64)
+                provide { Inbox.Lab(lab) } {
+                    provide { gn.drive.Cloud.Google(client.clone()) } {
+                        let job = fork {
+                            let worker = CloudWorker { client: client.clone(), paths: paths.clone(), home: "$dir/home".clone(), windows: true, computer: "test-pc".clone(), sign_in_line: "Sign in".clone() }
+                            cloud_job(mut worker, .SignIn { gen: 1u64, serial: 1u64, stop: 0u64 }, 1_700_000_000i64, 0u64, ex1)
+                        }
+                        for _ in 0..200u64 {
+                            if gn.drive.Fake.count(world, "about") >= 1u64 { break }
+                            try { std.tasks.sleep(std.time.millis(5))? } catch { _ => break }
+                        }
+                        assert gn.drive.Fake.count(world, "about") == 1u64
+                        std.sync.Shared.with_mutex(ex1, |mut x| x.cloud_stop = 1u64)
+                        std.tasks.Task.join_ok(move job)
+                    }
+                }
+                let ended1 = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+                assert ended1.any(|m| match m { .Cloud(.SignInEnded { result, .. }) => result is .Cancelled, _ => false })
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) is .None
+                assert !std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|x| x.starts_with("secret_set")))
+                release_exchange(move ex1)
+                // A stop after secret_set: the job deletes the secret again.
+                std.sync.Shared.with(open_mode, |a| a.store(CT_OPEN_SECRET_SLOW, .SeqCst))
+                let ex2 = exchange()
+                defer release_exchange(move ex2)
+                gn.drive.Fake.reset_counts(world)
+                gn.drive.Fake.clear_faults(world)
+                std.sync.Shared.with_mutex(lab, |mut l| { l.sent = []; l.inbox = [] })
+                provide { Inbox.Lab(lab) } {
+                    provide { gn.drive.Cloud.Google(client.clone()) } {
+                        let job = fork {
+                            let worker = CloudWorker { client: client.clone(), paths: paths.clone(), home: "$dir/home".clone(), windows: true, computer: "test-pc".clone(), sign_in_line: "Sign in".clone() }
+                            cloud_job(mut worker, .SignIn { gen: 2u64, serial: 2u64, stop: 0u64 }, 1_700_000_000i64, 0u64, ex2)
+                        }
+                        for _ in 0..200u64 {
+                            if std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|x| x.starts_with("secret_set"))) { break }
+                            try { std.tasks.sleep(std.time.millis(5))? } catch { _ => break }
+                        }
+                        assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|x| x.starts_with("secret_set")))
+                        std.sync.Shared.with_mutex(ex2, |mut x| x.cloud_stop = 1u64)
+                        std.tasks.Task.join_ok(move job)
+                    }
+                }
+                let ended2 = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+                assert ended2.any(|m| match m { .Cloud(.SignInEnded { result, .. }) => result is .Cancelled, _ => false })
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) is .None
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|x| x.starts_with("secret_delete")))
+            }
+        } }
+    }
+}
+
+test "cloud: a sign-in whose about says SignedOut fails and saves no secret" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-about-out")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let paths = gn.os.DataPaths.at("$dir/data")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                gn.drive.Fake.fail_at(world, "about", 1u64, 401u32, "invalid_grant".clone())
+                gn.drive.Fake.fail_at(world, "about", 2u64, 401u32, "invalid_grant".clone())
+                provide { Inbox.Lab(lab) } {
+                    provide { gn.drive.Cloud.Google(client.clone()) } {
+                        let worker = CloudWorker { client: client.clone(), paths: paths.clone(), home: "$dir/home".clone(), windows: true, computer: "test-pc".clone(), sign_in_line: "Sign in".clone() }
+                        cloud_job(mut worker, .SignIn { gen: 1u64, serial: 1u64, stop: 0u64 }, 1_700_000_000i64, 0u64, ex)
+                    }
+                }
+                let ended = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+                assert ended.any(|m| match m { .Cloud(.SignInEnded { result, .. }) => result is .Failed(.Unreachable), _ => false })
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) is .None
+                assert !std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|x| x.starts_with("secret_set")))
+                assert gn.drive.Fake.count(world, "about") == 2u64
+            }
+        } }
+    }
+}
+
+test "cloud: a failed secret delete is tried again at the start and blocks the old secret" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-forget")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            let marker = "$dir/data/cloud/forget"
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s.clone(), 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "one!")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-forget")
+                assert c.cloud.docs.versions.len() == 1u64
+                // The keyring refuses the delete. The connection ends at once, and the marker stays.
+                std.sync.Shared.with_mutex(lab, |mut l| l.refuse = true)
+                c.handle(.Command(.Cloud(.Disconnect)))
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                assert c.snap.cloud.link is .NotConnected && c.snap.cloud.account.is_empty()
+                assert c.cloud.docs.account is .None
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) == .Some("refresh-1")
+                assert (std.sys.Fs.exists(marker.clone()) ?? false) && ct_read(marker.clone()).is_empty()
+                assert gn.drive.Fake.count(world, "revoke") == 0u64
+                // While the marker exists, a job of the cloud lane never reads or uses the old token.
+                let gets_before = std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|x| x.starts_with("secret_get")).len())
+                gn.drive.Fake.reset_counts(world)
+                ct_run_cloud(1_700_000_010i64, client.clone(), c.setup.paths.clone(), c.setup.home.clone(), c.setup.windows, c.setup.computer.clone(), lab, ex, .Look { gen: 999u64, serial: 1u64 })
+                assert gn.drive.Fake.count(world, "token") == 0u64 && gn.drive.Fake.count(world, "list") == 0u64
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|x| x.starts_with("secret_get")).len()) == gets_before
+                let looked = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+                assert looked.any(|m| match m { .Cloud(.Looked { ok, problem, .. }) => !ok && problem is .Some(.SignedOut), _ => false })
+                // A new start deletes the old secret and removes the marker.
+                std.sync.Shared.with_mutex(lab, |mut l| l.refuse = false)
+                let deletes_before = std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|x| x.starts_with("secret_delete")).len())
+                let c2 = Core.new(s.clone(), 1_700_000_020i64)
+                let w2 = ct_worker(c2, client.clone())
+                ct_settle(mut c2, lab, mut w2, ex, client.clone())
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) is .None
+                assert !(std.sys.Fs.exists(marker.clone()) ?? false)
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|x| x.starts_with("secret_delete")).len()) == deletes_before + 1u64
+                // Another start with no marker does not ask the keyring to delete anything.
+                let deletes_clean = std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|x| x.starts_with("secret_delete")).len())
+                let c3 = Core.new(s, 1_700_000_030i64)
+                let w3 = ct_worker(c3, client.clone())
+                ct_settle(mut c3, lab, mut w3, ex, client.clone())
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|x| x.starts_with("secret_delete")).len()) == deletes_clean
+                // A new sign-in that saves its token also removes a marker that was there.
+                ct_put(marker.clone(), "")
+                c3.handle(.Command(.Cloud(.Connect)))
+                ct_settle(mut c3, lab, mut w3, ex, client.clone())
+                assert c3.snap.cloud.link is .Connected && c3.snap.cloud.account == "fake@example.com"
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) == .Some("refresh-1")
+                assert !(std.sys.Fs.exists(marker.clone()) ?? false)
+                assert gn.drive.Fake.count(world, "revoke") == 0u64
+            }
+        } }
+    }
+}
+
+test "cloud: an account name that arrives later keeps the connection and resets a different account" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-name")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s.clone(), 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                let old_acc = gn.store.CloudAccount { provider: "google", name: "old@example.com".clone(), connected_at: c.now - 100i64, computer_id: "cid-old0001".clone(), computer: "old-pc".clone(), first_run_done: true }
+                let old_row = gn.store.CloudGame { owner: "shop:10".clone(), game: "oldgame0001".clone(), base: "oldversion01".clone(), base_profile: "p10".clone(), base_copy: "old.zip".clone(), linked: false }
+                let old_ver = gn.store.CloudVersion { id: "oldversion01".clone(), game: "oldgame0001".clone(), record_file: "oldrecord01".clone(), zip_file: "oldzip00001".clone(), folder: "oldfolder01".clone(), content: "abcdef".clone(), title: "Old".clone(), computer: "old-pc".clone(), computer_id: "cid-old0001".clone(), created_at: c.now - 100i64 }
+                let old_up = gn.store.CloudUpload { version: "oldupload01".clone(), owner: "shop:10".clone(), profile: "p10".clone(), destination: "$dir/data/backups".clone(), copy: "old.zip".clone(), created_at: c.now - 100i64, ready_at: c.now + 1000i64 }
+                c.cloud.docs.account = .Some(old_acc.clone())
+                c.cloud.docs.games = [old_row.clone()]
+                c.cloud.docs.versions = [old_ver.clone()]
+                c.cloud.docs.uploads = [old_up.clone()]
+                c.cloud.link = .Expired
+                c.cloud.look_done = true
+                std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert("cloud-google".clone(), "old-refresh".clone()))
+                c.writes.push(.Write([.CloudAccount(.Some(old_acc.clone())), .CloudGame(old_row.clone()), .CloudVersions { game: "oldgame0001".clone(), list: [old_ver.clone()] }, .CloudUpload(old_up.clone())]))
+                ct_settle_local(mut c, lab, ex)
+                assert c.cloud.docs.versions.len() == 1u64 && c.cloud.docs.uploads.len() == 1u64
+                // The first about fails with Busy: no empty name may reach the database.
+                gn.drive.Fake.fail_at(world, "about", 1u64, 503u32, "".clone())
+                c.handle(.Command(.Cloud(.Connect)))
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                assert c.snap.storage_problem is .None
+                assert c.snap.cloud.link is .Connected && c.snap.cloud.account == "fake@example.com"
+                assert c.cloud.docs.account is .Some(a) && a.name == "fake@example.com"
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) == .Some("refresh-1")
+                assert gn.drive.Fake.count(world, "about") == 2u64
+                // The different account found by the later about cleared the old base, versions and uploads.
+                assert c.cloud.docs.versions.is_empty() && c.cloud.docs.uploads.is_empty()
+                let row = c.cloud.docs.games[0].clone()
+                assert row.base.is_empty() && row.base_copy.is_empty() && row.game.is_empty()
+                assert c.local.metas.is_empty()
+                // The connection and its row survive a restart.
+                let c2 = Core.new(s, 1_700_000_100i64)
+                let w2 = ct_worker(c2, client.clone())
+                ct_settle(mut c2, lab, mut w2, ex, client.clone())
+                assert c2.snap.cloud.link is .Connected && c2.snap.cloud.account == "fake@example.com"
+                assert c2.cloud.docs.versions.is_empty() && c2.cloud.docs.uploads.is_empty()
+                assert c2.snap.storage_problem is .None
+            }
+        } }
+    }
+}
+
+test "cloud: a new sign-in does not reuse an upload session of the earlier connection" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-pending")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s, 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "one!")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-pend")
+                assert c.cloud.docs.versions.len() == 1u64
+                assert gn.drive.Fake.count(world, "begin") == 1u64
+                ct_put("$dir/games/10/saves/a.sav", "two!")
+                gn.drive.Fake.reset_counts(world)
+                gn.drive.Fake.cut_at(world, "part", 1u64)
+                c.handle(.Command(.Local(.BackUp("shop:10".clone()))))
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                assert c.cloud.docs.versions.len() == 1u64 && c.cloud.docs.uploads.len() == 1u64
+                assert w.pending is .Some(_)
+                assert gn.drive.Fake.count(world, "begin") == 1u64
+                gn.drive.Fake.clear_faults(world)
+                // A new sign-in replaces the connection; the old upload session must not be used again.
+                let begins_before = gn.drive.Fake.count(world, "begin")
+                let reached_before = gn.drive.Fake.count(world, "reached")
+                c.cloud.link = .Expired
+                c.handle(.Command(.Cloud(.Connect)))
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                assert c.snap.cloud.link is .Connected
+                assert w.pending is .None
+                // The copy that waited goes out by itself, once.
+                assert gn.drive.Fake.count(world, "begin") == begins_before + 1u64
+                assert gn.drive.Fake.count(world, "reached") == reached_before
+                assert c.cloud.docs.versions.len() == 2u64
+                let g = c.snap.cloud.game("shop:10") ?? assert false
+                assert g.state is .InSync
+            }
+        } }
+    }
+}
+
+test "cloud: saves already equal are InSync without an upload" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-equal")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s, 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                ct_put("$dir/games/10/saves/a.sav", "one!")
+                ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                ct_ready(mut c, lab, mut w, ex, client.clone(), "cid-equal")
+                assert c.cloud.docs.versions.len() == 1u64
+                let begins = gn.drive.Fake.count(world, "begin")
+                // A later copy with the same saves does not become a new version.
+                c.handle(.Command(.Local(.BackUp("shop:10".clone()))))
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                assert c.cloud.docs.versions.len() == 1u64
+                assert c.cloud.docs.uploads.is_empty()
+                assert gn.drive.Fake.count(world, "begin") == begins
+                assert ct_cloud_of(world, "record").len() == 1u64
+                let g = c.snap.cloud.game("shop:10") ?? assert false
+                assert g.state is .InSync
+            }
+        } }
+    }
+}
+
+test "cloud: the first run of thirty games sends small saves, lists large ones and leaves unknown ones" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-thirty")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| { l.game_dir = "$dir/games/10".clone(); l.shop_dir = "$dir/shop".clone() })
+            let manifest = ""
+            for n in 6u64..16u64 {
+                manifest.push("\"Game ${n}\":\n  files:\n    \"<base>/saves\": {}\n  shop:\n    id: ${n}\n")
+            }
+            ct_put("$dir/manifest.yaml", manifest)
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c = Core.new(s, 1_700_000_000i64)
+                let w = ct_worker(c, client.clone())
+                ct_settle(mut c, lab, mut w, ex, client.clone())
+                for n in 1u64..5u64 {
+                    ct_put("$dir/games/${n}/saves/a.sav", "save ${n}")
+                    ct_entry(mut c, n, "Game ${n}", "$dir/games/${n}")
+                    ct_save(mut c, n, "Game ${n}", "files:\n  \"<base>/saves\": {}\n")
+                }
+                ct_put_sparse("$dir/games/5/saves/big.sav", 120_000_000u64)
+                ct_entry(mut c, 5u64, "Game 5", "$dir/games/5")
+                ct_save(mut c, 5u64, "Game 5", "files:\n  \"<base>/saves\": {}\n")
+                for n in 6u64..16u64 {
+                    ct_put("$dir/games/${n}/saves/a.sav", "save ${n}")
+                    ct_entry(mut c, n, "Game ${n}", "$dir/games/${n}")
+                }
+                for n in 16u64..31u64 { ct_entry(mut c, n, "Game ${n}", "$dir/games/${n}") }
+                ct_ready_first(mut c, lab, mut w, ex, client.clone(), "cid-thirty")
+                let fr = c.snap.cloud.first_run ?? assert false
+                assert fr.finished && fr.total == 30u64 && fr.done == 30u64
+                assert fr.copies == 14u64 && fr.sent == 14u64
+                assert fr.large.len() == 1u64 && fr.large[0].owner == "shop:5" && fr.large[0].bytes > 104_857_600u64
+                assert fr.unknown.len() == 15u64
+                assert fr.unknown.contains("Game 16".clone()) && fr.unknown.contains("Game 30".clone())
+                assert c.cloud.docs.versions.len() == 14u64
+                assert ct_cloud_of(world, "record").len() == 14u64
+                assert ct_cloud_of(world, "zip").len() == 14u64
+                assert !c.local.metas.any(|m| m.installation == "shop:5")
+                let g5 = c.snap.cloud.game("shop:5") ?? assert false
+                assert g5.state is .Unsent
+                assert c.cloud.docs.account is .Some(a) && a.first_run_done
+                assert c.snap.cloud.problem is .None
+                assert c.snap.storage_problem is .None
+            }
+        } }
+    }
+}
+
+fn ct_patch_record_time(world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>>, version: str, time: i64) {
+    std.sync.Shared.with_mutex(world, |mut w| {
+        for i in 0..w.files.len() {
+            let f = w.files[i].clone()
+            if f.props.lookup("kind") != .Some("record".clone()) || f.props.lookup("version") != .Some(version.clone()) { continue }
+            let text = std.text.from_utf8(f.content.clone()) ?? ""
+            match gn.cloud.read(text, 8_388_608u64) {
+                .Good(r) => {
+                    let next = gn.cloud.Record { time, ..r.clone() }
+                    let nt = gn.cloud.to_text(next.clone())
+                    let bytes = std.bytes.of_str(nt)
+                    w.files[i] = gn.drive.FakeFile { props: gn.cloud.props(next), content: bytes.clone(), size: bytes.len(), ..f.clone() }
+                }
+                _ => {}
+            }
+        }
+    })
+}
+
+test "cloud: a wrong clock keeps equal saves in sync and a later version newer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-clock")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let base_time = 1_700_000_000i64
+            let dir_a = "$dir/a"
+            let dir_b = "$dir/b"
+            let file_a = gn.os.DataPaths.at("$dir/a/data").database_file()
+            let file_b = gn.os.DataPaths.at("$dir/b/data").database_file()
+            let _ = try { std.sys.Fs.make_dir_all("$dir/a/data")?; true } catch { _ => false }
+            let _ = try { std.sys.Fs.make_dir_all("$dir/b/data")?; true } catch { _ => false }
+            let s_a = ct_setup(dir_a.clone(), client.clone(), program.clone(), "$dir/a/manifest.yaml")
+            let s_b = ct_setup(dir_b.clone(), client.clone(), program.clone(), "$dir/b/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c_a = Core.new(s_a.clone(), base_time)
+                let w_a = ct_worker(c_a, client.clone())
+                let v1 = ""
+                std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/a/games/10".clone())
+                provide { sql.sqlite.Open(file_a.clone(), gn.store.open_options()) } {
+                    gn.store.prepare()?
+                    ct_settle(mut c_a, lab, mut w_a, ex, client.clone())
+                    ct_put("$dir/a/games/10/saves/a.sav", "one!")
+                    ct_entry(mut c_a, 10u64, "Portal", "$dir/a/games/10")
+                    ct_save(mut c_a, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                    ct_ready(mut c_a, lab, mut w_a, ex, client.clone(), "cid-clock-a")
+                    assert c_a.cloud.docs.versions.len() == 1u64
+                    v1 = c_a.cloud.docs.versions[0].id.clone()
+                }
+                ct_patch_record_time(world, v1.clone(), base_time)
+                let c_b = Core.new(s_b.clone(), base_time + 86_400i64)
+                let w_b = ct_worker(c_b, client.clone())
+                std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/b/games/10".clone())
+                provide { sql.sqlite.Open(file_b.clone(), gn.store.open_options()) } {
+                    gn.store.prepare()?
+                    ct_settle(mut c_b, lab, mut w_b, ex, client.clone())
+                    ct_put("$dir/b/games/10/saves/a.sav", "one!")
+                    ct_entry(mut c_b, 10u64, "Portal", "$dir/b/games/10")
+                    ct_save(mut c_b, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                    ct_ready(mut c_b, lab, mut w_b, ex, client.clone(), "cid-clock-b")
+                    // One day ahead, with the same saves: no upload.
+                    assert c_b.cloud.docs.versions.len() == 1u64
+                    assert gn.drive.Fake.count(world, "begin") == 1u64
+                    let g = c_b.snap.cloud.game("shop:10") ?? assert false
+                    assert g.state is .InSync
+                    assert c_b.cloud.docs.games[0].base == v1
+                    // The second computer sends a child one day later.
+                    ct_put("$dir/b/games/10/saves/a.sav", "two!")
+                    c_b.handle(.Command(.Local(.BackUp("shop:10".clone()))))
+                    ct_settle(mut c_b, lab, mut w_b, ex, client.clone())
+                    assert c_b.cloud.docs.versions.len() == 2u64
+                    let v2 = c_b.cloud.docs.versions.find(|v| v.id != v1) ?? assert false
+                    assert v2.parents.len() == 1u64 && v2.parents[0] == v1
+                    ct_patch_record_time(world, v2.id.clone(), base_time + 86_400i64)
+                }
+                // The first computer has a clock behind the child, and still sees it as newer.
+                c_a.now = base_time + 3_600i64
+                std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/a/games/10".clone())
+                provide { sql.sqlite.Open(file_a.clone(), gn.store.open_options()) } {
+                    c_a.handle(.Command(.Cloud(.Look)))
+                    ct_settle(mut c_a, lab, mut w_a, ex, client.clone())
+                    assert c_a.cloud.docs.versions.len() == 2u64
+                    assert gn.drive.Fake.count(world, "begin") == 2u64
+                    let g = c_a.snap.cloud.game("shop:10") ?? assert false
+                    assert g.state is .Newer
+                    assert g.heads.len() == 1u64 && g.heads[0].id != v1
+                }
+            }
+        } }
+    }
+}
+
+test "cloud: two computers sending from the same base give a conflict and KeepHere follows every head" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-two")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let base_time = 1_700_000_000i64
+            let file_a = gn.os.DataPaths.at("$dir/a/data").database_file()
+            let file_b = gn.os.DataPaths.at("$dir/b/data").database_file()
+            let _ = try { std.sys.Fs.make_dir_all("$dir/a/data")?; true } catch { _ => false }
+            let _ = try { std.sys.Fs.make_dir_all("$dir/b/data")?; true } catch { _ => false }
+            let s_a = ct_setup("$dir/a".clone(), client.clone(), program.clone(), "$dir/a/manifest.yaml")
+            let s_b = ct_setup("$dir/b".clone(), client.clone(), program.clone(), "$dir/b/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let c_a = Core.new(s_a.clone(), base_time)
+                let w_a = ct_worker(c_a, client.clone())
+                let v1 = ""
+                std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/a/games/10".clone())
+                provide { sql.sqlite.Open(file_a.clone(), gn.store.open_options()) } {
+                    gn.store.prepare()?
+                    ct_settle(mut c_a, lab, mut w_a, ex, client.clone())
+                    ct_put("$dir/a/games/10/saves/a.sav", "one!")
+                    ct_entry(mut c_a, 10u64, "Portal", "$dir/a/games/10")
+                    ct_save(mut c_a, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                    ct_ready(mut c_a, lab, mut w_a, ex, client.clone(), "cid-two-a001")
+                    assert c_a.cloud.docs.versions.len() == 1u64
+                    v1 = c_a.cloud.docs.versions[0].id.clone()
+                }
+                let c_b = Core.new(s_b.clone(), base_time)
+                let w_b = ct_worker(c_b, client.clone())
+                let v2 = ""
+                std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/b/games/10".clone())
+                provide { sql.sqlite.Open(file_b.clone(), gn.store.open_options()) } {
+                    gn.store.prepare()?
+                    ct_settle(mut c_b, lab, mut w_b, ex, client.clone())
+                    ct_put("$dir/b/games/10/saves/a.sav", "one!")
+                    ct_entry(mut c_b, 10u64, "Portal", "$dir/b/games/10")
+                    ct_save(mut c_b, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                    ct_ready(mut c_b, lab, mut w_b, ex, client.clone(), "cid-two-b001")
+                    assert c_b.cloud.docs.versions.len() == 1u64 && c_b.cloud.docs.games[0].base == v1
+                    ct_put("$dir/b/games/10/saves/a.sav", "two!")
+                    c_b.handle(.Command(.Local(.BackUp("shop:10".clone()))))
+                    ct_settle(mut c_b, lab, mut w_b, ex, client.clone())
+                    assert c_b.cloud.docs.versions.len() == 2u64
+                    let bv = c_b.cloud.docs.versions.find(|v| v.id != v1) ?? assert false
+                    assert bv.parents.len() == 1u64 && bv.parents[0] == v1
+                    v2 = bv.id.clone()
+                }
+                let v2a = ""
+                std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/a/games/10".clone())
+                provide { sql.sqlite.Open(file_a.clone(), gn.store.open_options()) } {
+                    ct_put("$dir/a/games/10/saves/a.sav", "three!")
+                    c_a.handle(.Command(.Local(.BackUp("shop:10".clone()))))
+                    ct_settle(mut c_a, lab, mut w_a, ex, client.clone())
+                    assert c_a.cloud.docs.versions.len() == 2u64
+                    let av = c_a.cloud.docs.versions.find(|v| v.id != v1) ?? assert false
+                    assert av.parents.len() == 1u64 && av.parents[0] == v1 && av.id != v2
+                    v2a = av.id.clone()
+                }
+                assert ct_cloud_of(world, "record").len() == 3u64
+                provide { sql.sqlite.Open(file_a.clone(), gn.store.open_options()) } {
+                    c_a.handle(.Command(.Cloud(.Look)))
+                    ct_settle(mut c_a, lab, mut w_a, ex, client.clone())
+                    let g = c_a.snap.cloud.game("shop:10") ?? assert false
+                    assert g.state is .Conflict
+                    let row = c_a.cloud.docs.games[0].clone()
+                    let all_heads = gn.cloud.heads(cld_known(c_a, row.game.clone()))
+                    assert all_heads.len() == 2u64 && all_heads.contains(v2.clone()) && all_heads.contains(v2a.clone())
+                    assert g.here is .Some(h) && h.id == v2a && g.heads.len() == 1u64 && g.heads[0].id == v2
+                }
+                std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/b/games/10".clone())
+                provide { sql.sqlite.Open(file_b.clone(), gn.store.open_options()) } {
+                    c_b.handle(.Command(.Cloud(.Look)))
+                    ct_settle(mut c_b, lab, mut w_b, ex, client.clone())
+                    let g = c_b.snap.cloud.game("shop:10") ?? assert false
+                    assert g.state is .Conflict
+                    assert g.here is .Some(h) && h.id == v2 && g.heads.len() == 1u64 && g.heads[0].id == v2a
+                }
+                // KeepHere sends one fresh version with every head as parent.
+                std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/a/games/10".clone())
+                provide { sql.sqlite.Open(file_a.clone(), gn.store.open_options()) } {
+                    ct_put("$dir/a/games/10/saves/a.sav", "four!")
+                    c_a.handle(.Command(.Cloud(.KeepHere("shop:10".clone()))))
+                    ct_settle(mut c_a, lab, mut w_a, ex, client.clone())
+                    c_a.handle(.Command(.Cloud(.Look)))
+                    ct_settle(mut c_a, lab, mut w_a, ex, client.clone())
+                    let joined = c_a.cloud.docs.versions.find(|v| v.id != v1 && v.id != v2 && v.id != v2a) ?? assert false
+                    assert joined.parents.len() == 2u64
+                    assert joined.parents.contains(v2.clone()) && joined.parents.contains(v2a.clone())
+                    let g = c_a.snap.cloud.game("shop:10") ?? assert false
+                    assert g.state is .InSync
+                }
+            }
+        } }
+    }
+}
+
+fn ct_has_needle(text: str, needles: Vec<str>) -> bool {
+    for n in needles { if !n.is_empty() && text.contains(n.clone()) { return true } }
+    false
+}
+
+fn ct_tree_text(dir: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    let list = try { std.sys.Fs.list(dir.clone())? } catch { _ => return out }
+    for e in list {
+        let path = gn.os.join(dir.clone(), e.name.clone())
+        if e.kind is .Dir { out.push(ct_tree_text(path)) }
+        else {
+            let bytes = try { std.sys.Fs.read(path)? } catch { _ => [] }
+            out.push(std.text.from_utf8_lossy(bytes))
+            out.push("\n")
+        }
+    }
+    out
+}
+
+fn ct_query_value(url: str, key: str) -> str {
+    let at = url.find("?") ?? return ""
+    let rest = url[at + 1u64..url.len()].clone()
+    for part in rest.split("&") {
+        let cut = part.find("=") ?? part.len()
+        let k = gn.net.form_decode(part[0u64..cut].clone()) ?? ""
+        if k == key {
+            if cut < part.len() { return gn.net.form_decode(part[cut + 1u64..part.len()].clone()) ?? "" }
+        }
+    }
+    ""
+}
+
+fn ct_snapshot_text(c: Core) -> str {
+    let v = c.snap.cloud
+    let text = "${v.account} ${v.versions_of}"
+    for g in v.games {
+        text.push(g.owner.clone()); text.push(g.title.clone()); text.push(g.detail.clone())
+        for h in g.heads { text.push(h.id.clone()); text.push(h.computer.clone()) }
+        if g.here is .Some(h) { text.push(h.id.clone()); text.push(h.computer.clone()) }
+    }
+    for h in v.histories { text.push(h.game.clone()); text.push(h.title.clone()); text.push(h.computer.clone()) }
+    for ver in v.versions { text.push(ver.id.clone()); text.push(ver.computer.clone()) }
+    if v.first_run is .Some(fr) {
+        for l in fr.large { text.push(l.owner.clone()); text.push(l.entry_key.clone()); text.push(l.title.clone()) }
+        for u in fr.unknown { text.push(u.clone()) }
+    }
+    for r in v.results { text.push(r.owner.clone()); text.push(r.title.clone()); text.push(r.detail.clone()) }
+    if v.plan is .Some(pl) { for g in pl.games { text.push(g.owner.clone()); text.push(g.title.clone()); text.push(g.detail.clone()) } }
+    if v.run is .Some(rn) { text.push(rn.owner.clone()) }
+    if v.start is .Some(st) { text.push(st.owner.clone()); text.push(st.title.clone()); text.push(st.detail.clone()) }
+    text
+}
+
+test "cloud: no token, code or session address is in messages, logs, data or snapshot" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-leak")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| l.game_dir = "$dir/games/10".clone())
+            let db = gn.os.DataPaths.at("$dir/data").database_file()
+            let s = ct_setup(dir.clone(), client.clone(), program.clone(), "$dir/manifest.yaml")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            provide { sql.sqlite.Open(db, gn.store.open_options()) } {
+                gn.store.prepare()?
+                scope {
+                    let server = fork { gn.drive.Fake.serve(l, world) }
+                    defer { gn.drive.Fake.stop(l); server.join_ok() }
+                    let c = Core.new(s, 1_700_000_000i64)
+                    let w = ct_worker(c, client.clone())
+                    ct_settle(mut c, lab, mut w, ex, client.clone())
+                    ct_put("$dir/games/10/saves/a.sav", "one!")
+                    ct_entry(mut c, 10u64, "Portal", "$dir/games/10")
+                    ct_save(mut c, 10u64, "Portal", "files:\n  \"<base>/saves\": {}\n")
+                    c.handle(.Command(.Cloud(.Connect)))
+                    ct_settle(mut c, lab, mut w, ex, client.clone())
+                    assert c.snap.cloud.link is .Connected && c.snap.cloud.account == "fake@example.com"
+                    assert c.cloud.docs.versions.len() == 1u64
+                    ct_settle_local(mut c, lab, ex)
+                    let captured = std.sync.Shared.with_mutex(lab, |mut l| l.sent.clone())
+                    let state = std.sync.Shared.with_mutex(lab, |mut l| if l.opened.is_empty() { "" } else { ct_query_value(l.opened[0].clone(), "state") })
+                    assert !state.is_empty()
+                    let needles: Vec<str> = ["refresh-1".clone(), "access-1".clone(), "test-code".clone(), "fake-secret".clone(), "127.0.0.1".clone(), "Bearer".clone(), "state=".clone(), "redirect_uri".clone(), "/upload/session".clone(), state.clone()]
+                    let msg_text = std.text.join(captured, "\n")
+                    assert !ct_has_needle(msg_text, needles.clone())
+                    let lines = std.text.join(c.lines, "\n")
+                    assert !ct_has_needle(lines, needles.clone())
+                    let tree = ct_tree_text("$dir/data")
+                    assert !ct_has_needle(tree, needles.clone())
+                    let snap = ct_snapshot_text(c)
+                    assert !ct_has_needle(snap, needles.clone())
+                    let details = ""
+                    for (k, v) in c.cloud.details.entries() { details.push(k.clone()); details.push(v.clone()) }
+                    assert !ct_has_needle(details, needles.clone())
+                }
+            }
+        } }
+    }
+}
+
+test "cloud: a sign-in stopped before the exchange calls no token and saves no secret" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-cancel-before")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let paths = gn.os.DataPaths.at("$dir/data")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                std.sync.Shared.with_mutex(ex, |mut x| x.cloud_stop = 1u64)
+                provide { Inbox.Lab(lab) } {
+                    provide { gn.drive.Cloud.Google(client.clone()) } {
+                        let worker = CloudWorker { client: client.clone(), paths: paths.clone(), home: "$dir/home".clone(), windows: true, computer: "test-pc".clone(), sign_in_line: "Sign in".clone() }
+                        cloud_job(mut worker, .SignIn { gen: 1u64, serial: 1u64, stop: 0u64 }, 1_700_000_000i64, 0u64, ex)
+                    }
+                }
+                let ended = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+                assert ended.any(|m| match m { .Cloud(.SignInEnded { result, .. }) => result is .Cancelled, _ => false })
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) is .None
+                assert gn.drive.Fake.count(world, "token") == 0u64
+            }
+        } }
+    }
+}
+
+test "cloud: a sign-in without an answer ends after its time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-late")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_WAIT)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, sql.sqlite.Memory, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let paths = gn.os.DataPaths.at("$dir/data")
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                provide { Inbox.Lab(lab) } {
+                    provide { gn.drive.Cloud.Google(client.clone()) } {
+                        let worker = CloudWorker { client: client.clone(), paths: paths.clone(), home: "$dir/home".clone(), windows: true, computer: "test-pc".clone(), sign_in_line: "Sign in".clone(), sign_in_limit: 1 }
+                        cloud_job(mut worker, .SignIn { gen: 1u64, serial: 1u64, stop: 0u64 }, 1_700_000_000i64, 0u64, ex)
+                    }
+                }
+                let ended = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+                assert ended.any(|m| match m { .Cloud(.SignInEnded { result, .. }) => result is .Failed(.TimedOut), _ => false })
+                // Nothing listens for the browser any more.
+                let link = gn.net.form_decode(std.sync.Shared.with_mutex(lab, |mut l| l.opened[0].clone())) ?? ""
+                let at = (link.find("redirect_uri=http://127.0.0.1:") ?? assert false) + 30u64
+                let end = at
+                while end < link.len() && link.byte(end) >= '0' && link.byte(end) <= '9' { end += 1u64 }
+                let port = std.num.parse_u64(link[at..end].clone())?
+                assert port > 0u64 && (try { std.sys.Net.close_quiet(move std.sys.Net.connect(std.sys.SocketAddr.localhost(port.to_u16()), .None)?); false } catch { _ => true })
+                assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("cloud-google")) is .None
+                assert gn.drive.Fake.count(world, "token") == 0u64
+            }
+        } }
+    }
+}
+
+fn ct_plain(link: gn.contract.CloudLink) -> Core {
+    let client = gn.drive.Client { id: "test.apps.googleusercontent.com" }
+    let c = Core.new(ct_setup("/tmp/gn-none", client, "/none", "/none"), 1_700_000_000i64)
+    c.booted = true
+    c.cloud.docs.account = .Some(gn.store.CloudAccount { provider: "google", name: "fake@example.com", connected_at: c.now, computer_id: "cid-plain", computer: "test-pc", folder: "", first_run_done: true })
+    c.cloud.link = link
+    c.cloud.look_done = true
+    c.cloud.look_good = true
+    c.cloud.next_look = c.now + 900i64
+    c.cloud.last_look = c.now
+    c
+}
+
+fn ct_check(owner: str, content: str) -> CloudInspectResult {
+    CloudInspectResult { owner: owner.clone(), ok: true, has_saves: true, content: content.clone(), bytes: 4u64, profile: "p", destination: "/tmp/gn-none/copies", copy: "backup-1.zip" }
+}
+
+test "cloud: a sign-in again that is cancelled or fails keeps the account and can disconnect" {
+    let c = ct_plain(.Expired)
+    c.handle(.Command(.Cloud(.Connect)))
+    c.handle(.Command(.Cloud(.CancelConnect)))
+    assert c.cloud.link is .Expired && c.cloud.problem is .Some(.SignedOut)
+    c.handle(.Command(.Cloud(.Connect)))
+    c.handle(.Cloud(.SignInEnded { gen: c.cloud.gen, serial: c.cloud.sign_in_serial, result: .Failed(.TimedOut) }))
+    assert c.cloud.link is .Expired && c.cloud.docs.account is .Some(_)
+    c.handle(.Command(.Cloud(.Disconnect)))
+    assert c.cloud.link is .NotConnected && c.cloud.docs.account is .None
+}
+
+test "cloud: a stop also counts for an upload that still waits in the lane" {
+    let c = ct_plain(.Connected)
+    let row = gn.store.CloudUpload { version: "version-1", owner: "shop:1", profile: "p", destination: "d", copy: "c.zip", parents: [], created_at: c.now, attempts: 0u64, ready_at: c.now, zip_file: "" }
+    cld_start_upload(mut c, row, cld_upload_ask_for(c, row, ct_check("shop:1", ""), .None))
+    let asked: Option<u64> = .None
+    for j in c.jobs { if j is .Cloud(.Upload { stop, .. }) { asked = .Some(stop) } }
+    c.handle(.Command(.Cloud(.Disconnect)))
+    assert asked is .Some(_) && asked != .Some(c.cloud.stop)
+}
+
+test "cloud: a full cloud still reads records, and its uploads go on when there is space" {
+    let c = ct_plain(.Connected)
+    c.cloud.problem = .Some(.Full)
+    c.cloud.used = .Some(100u64)
+    c.cloud.limit = .Some(100u64)
+    cld_add_reads(mut c, [CloudReadAsk { version: "version-1", id: "f", size: 1u64 }])
+    assert c.cloud.read_busy
+    c.handle(.Cloud(.About { gen: c.cloud.gen, about: .Some(CloudAbout { account: "fake@example.com", used: 100u64, limit: .Some(100u64) }), problem: .None }))
+    assert c.cloud.problem is .Some(.Full)
+    c.handle(.Cloud(.About { gen: c.cloud.gen, about: .Some(CloudAbout { account: "fake@example.com", used: 40u64, limit: .Some(100u64) }), problem: .None }))
+    assert c.cloud.problem is .None
+}
+
+test "cloud: looks come sooner while there is no connection" {
+    let c = ct_plain(.Connected)
+    for wait in [60i64, 120i64, 600i64, 900i64, 900i64] {
+        c.cloud.looking = true
+        c.handle(.Cloud(.Looked { gen: c.cloud.gen, serial: c.cloud.look_serial, ok: false, problem: .Some(.Offline), files: [] }))
+        assert c.cloud.next_look == c.now + wait
+    }
+    c.cloud.looking = true
+    c.handle(.Cloud(.Looked { gen: c.cloud.gen, serial: c.cloud.look_serial, ok: true, problem: .None, files: [] }))
+    assert c.cloud.look_fails == 0u64 && c.cloud.next_look == c.now + 900i64
+}
+
+test "cloud: a copy that went away does not hold a game, and Keep here ends without saves" {
+    let c = ct_plain(.Connected)
+    ct_entry(mut c, 1u64, "Portal", "/tmp/gn-none/1")
+    ct_save(mut c, 1u64, "Portal", "files: {}\n")
+    c.cloud.copy_queued.insert("shop:1")
+    c.cloud.keep_here.insert("shop:1", [])
+    let none = ct_check("shop:1", "")
+    none.has_saves = false
+    c.cloud.checks.insert("shop:1", none)
+    cloud_evaluate(mut c)
+    assert !c.cloud.copy_queued.contains("shop:1") && !c.cloud.keep_here.contains("shop:1")
+    // A copy that failed waits before the next try, also for Keep here.
+    let changed = ct_check("shop:1", "")
+    changed.changed = true
+    c.cloud.checks.insert("shop:1", changed)
+    c.cloud.keep_here.insert("shop:1", [])
+    c.cloud.copy_retry_at.insert("shop:1", c.now + 30i64)
+    cloud_evaluate(mut c)
+    assert c.local.works.is_empty()
+}
+
+test "cloud: the lookups of a pass say the same as without them, and a quiet app makes few passes" {
+    let c = ct_plain(.Connected)
+    for (n, title) in [(1u64, "Portal"), (2u64, "Portal"), (3u64, "Braid")] { ct_entry(mut c, n, title, "/tmp/gn-none/$n"); ct_save(mut c, n, title, "files: {}\n") }
+    for (id, game) in [("version-1", "game-one1"), ("version-2", "game-one1"), ("version-3", "game-two2")] { c.cloud.docs.versions.push(gn.store.CloudVersion { id: id.clone(), game: game.clone(), record_file: "f", folder: "d", content: "x", computer_id: "x", created_at: 1i64 }) }
+    let owners = ["shop:1", "shop:2", "shop:3"].to_vec()
+    let alone = owners.map(|o| cld_alone(c, o, cld_list_title(c, o)))
+    let known = cld_known(c, "game-one1")
+    cld_index(mut c)
+    assert alone == [false, false, true] && owners.map(|o| cld_alone(c, o, cld_list_title(c, o))) == alone
+    assert known.len() == 2u64 && cld_known(c, "game-one1") == known && cld_known(c, "game-none") == []
+    assert cld_version(c, "version-3") is .Some(v) && v.game == "game-two2"
+    assert cld_version(c, "version-9") is .None
+    cld_index_end(mut c)
+    c.cloud.docs.versions = []
+    for o in owners { let none = ct_check(o, ""); none.has_saves = false; c.cloud.checks.insert(o.clone(), none) }
+    cloud_evaluate(mut c)
+    assert c.cloud.next_pass == c.now + 60i64
+    c.handle(.Local(.Restored { id: "shop:1", meta: .None, error: "" }))
+    assert c.cloud.next_pass == 0i64 && !c.cloud.checks.contains("shop:1")
+}
+
+test "cloud: a store game that never started on Linux asks for its first start" {
+    let c = ct_plain(.Connected)
+    c.setup.windows = false
+    ct_entry(mut c, 1u64, "Portal", "/games/1")
+    c.cloud.docs.versions.push(gn.store.CloudVersion { id: "v1", game: "g1", record_file: "r1", content: "x" })
+    let (record, _) = rt_version(gn.cloud.Places { system: .Windows, user: "C:/Users/ana" }, [("C:/Users/ana/a.sav", "one")], "")?
+    c.cloud.records.insert("v1", record)
+    assert cld_compat_problem(c, "shop:1", "v1", .Linux) == .Some(.NoPrefix)
+    // It started, and its saves are those of a Linux program.
+    c.cloud.checks.insert("shop:1", ct_check("shop:1", "y"))
+    assert cld_compat_problem(c, "shop:1", "v1", .Linux) == .Some(.OtherSystem)
+    assert cld_compat_problem(c, "shop:1", "v1", .Prefix) is .None
+}
+
+/// One game with a history of one version, which this computer has.
+fn ct_synced() -> Core {
+    let c = ct_plain(.Connected)
+    ct_entry(mut c, 1u64, "Zorbit Trail", "/tmp/gn-none/1")
+    ct_save(mut c, 1u64, "Zorbit Trail", "files: {}\n")
+    c.cloud.docs.versions.push(gn.store.CloudVersion { id: "v1", game: "g1", record_file: "r1", content: "one", title: "Zorbit Trail", computer_id: "cid-other", created_at: 1i64 })
+    c.cloud.anc_known.insert("v1")
+    c.cloud.docs.games.push(gn.store.CloudGame { owner: "shop:1", game: "g1", base: "v1", linked: true })
+    c.cloud.checks.insert("shop:1", ct_check("shop:1", "one"))
+    cloud_evaluate(mut c)
+    c
+}
+
+fn ct_newer(mut c: Core) {
+    c.cloud.docs.versions.push(gn.store.CloudVersion { id: "v2", game: "g1", record_file: "r2", content: "two", title: "Zorbit Trail", computer_id: "cid-other", created_at: 2i64, parents: ["v1"] })
+    c.cloud.anc_known.insert("v2")
+    c.cloud.ancestors.insert("v2", ["v1"])
+    let (record, _) = rt_version(gn.cloud.Places { system: .Linux, user: "/home/ana" }, [("/home/ana/a.sav", "two")], "") ?? return
+    c.cloud.records.insert("v2", record)
+}
+
+fn ct_inspects(c: Core) -> u64 { c.local.lane.filter(|j| j is .CloudInspect { .. }).len() + c.long.filter(|j| j is .Local(.CloudInspect { .. })).len() + c.jobs.filter(|j| j is .Local(.CloudInspect { .. })).len() }
+
+test "cloud: an answer about saves that changed in the meantime does not count" {
+    let c = ct_synced()
+    assert cld_outcome(c, "shop:1").state is .InSync
+    c.cloud.checks.remove("shop:1")
+    cloud_evaluate(mut c)
+    assert c.cloud.inspect_queued.contains("shop:1")
+    // The game ends now, while the worker still looks.
+    cloud_check_invalid(mut c, "shop:1")
+    c.handle(.Local(.CloudInspected(ct_check("shop:1", "one"))))
+    assert !c.cloud.checks.contains("shop:1") && c.cloud.inspect_queued.contains("shop:1")
+    c.handle(.Local(.CloudInspected(ct_check("shop:1", "two"))))
+    assert c.cloud.checks.lookup("shop:1") is .Some(x) && x.content == "two" && !c.cloud.inspect_queued.contains("shop:1")
+}
+
+test "cloud: a look by the user reads the saves again and keeps the state until the answer" {
+    let c = ct_synced()
+    c.handle(.Command(.Cloud(.Look)))
+    assert c.cloud.inspect_queued.contains("shop:1") && c.cloud.checks.contains("shop:1")
+    assert cld_outcome(c, "shop:1").state is .InSync
+}
+
+test "cloud: nothing is sent before a look had an answer, and a failed look is no check" {
+    let c = ct_synced()
+    c.cloud.look_done = false
+    c.cloud.look_good = false
+    c.cloud.looked_at = .None
+    c.cloud.docs.uploads.push(gn.store.CloudUpload { version: "v9", owner: "shop:1", profile: "p", destination: "/tmp/gn-none/copies", copy: "backup-2.zip", parents: ["v1"], created_at: c.now, ready_at: c.now })
+    c.cloud.checks.insert("shop:1", CloudInspectResult { copy: "backup-2.zip", ..ct_check("shop:1", "new") })
+    c.cloud.looking = true
+    c.handle(.Cloud(.Looked { gen: c.cloud.gen, serial: c.cloud.look_serial, ok: false, problem: .Some(.Refused), files: [] }))
+    c.cloud.problem = .None
+    cloud_evaluate(mut c)
+    assert c.cloud.uploading.is_empty() && c.cloud.looked_at is .None && c.cloud.docs.uploads.len() == 1u64
+    c.cloud.look_good = true
+    cloud_evaluate(mut c)
+    assert c.cloud.uploading == "v9"
+}
+
+test "cloud: a game that gets another history during an upload keeps the new one" {
+    for unlink in [false, true] {
+        let c = ct_synced()
+        c.cloud.docs.versions.push(gn.store.CloudVersion { id: "x1", game: "g2", record_file: "r3", content: "other", title: "Quibble Bay", computer_id: "cid-other", created_at: 1i64 })
+        c.cloud.anc_known.insert("x1")
+        c.cloud.docs.uploads.push(gn.store.CloudUpload { version: "v9", owner: "shop:1", profile: "p", destination: "/tmp/gn-none/copies", copy: "backup-2.zip", parents: ["v1"], created_at: c.now, ready_at: c.now })
+        c.cloud.checks.insert("shop:1", CloudInspectResult { copy: "backup-2.zip", ..ct_check("shop:1", "new") })
+        cloud_evaluate(mut c)
+        assert c.cloud.uploading == "v9"
+        let stop = c.cloud.stop
+        c.handle(.Command(.Cloud(if unlink { gn.contract.CloudInput.Unlink("shop:1") } else { gn.contract.CloudInput.Link { owner: "shop:1", game: "g2" } })))
+        assert c.cloud.stop == stop + 1u64 && !c.cloud.docs.uploads.any(|u| u.version == "v9")
+        // The stop came too late.
+        c.handle(.Cloud(.UploadDone { gen: c.cloud.gen, done: CloudUploadDone { version: "v9", owner: "shop:1", game: "g1", profile: "p", destination: "d", record_file: "r9", zip_file: "z9", folder: "f9", title: "Zorbit Trail", computer: "test-pc", computer_id: "cid-plain", created_at: c.now, play_seconds: .None, bytes: 4u64, keys: [], parents: ["v1"], content: "new", copy: "backup-2.zip" } }))
+        let row = cld_row(c, "shop:1") ?? assert false
+        assert row.game != "g1" && row.base != "v9" && row.linked != unlink
+        assert c.cloud.docs.versions.any(|v| v.id == "v9" && v.game == "g1")
+    }
+}
+
+test "cloud: a game without automatic copies still shows what the cloud has" {
+    let c = ct_synced()
+    c.local.settings.automatic = false
+    c.cloud.checks.insert("shop:1", CloudInspectResult { changed: true, content: "", ..ct_check("shop:1", "") })
+    cloud_evaluate(mut c)
+    assert cld_outcome(c, "shop:1").state is .Unsent && c.cloud.docs.uploads.is_empty() && c.local.works.is_empty()
+    ct_newer(mut c)
+    cloud_evaluate(mut c)
+    assert cld_outcome(c, "shop:1").state is .Conflict && c.cloud.docs.uploads.is_empty() && c.local.works.is_empty()
+}
+
+test "cloud: nothing sends a history again while it is being deleted" {
+    let c = ct_synced()
+    c.handle(.Command(.Cloud(.DeleteGame("shop:1"))))
+    c.handle(.Command(.Cloud(.SetMode { owner: "shop:1", mode: .Sync })))
+    assert cld_row(c, "shop:1") is .Some(r) && r.mode is .Some(.Off)
+    c.handle(.Cloud(.DeletedGame { gen: c.cloud.gen, owner: "shop:1", game: "g1", ok: true, problem: .None, detail: "" }))
+    c.handle(.Command(.Cloud(.SetMode { owner: "shop:1", mode: .Sync })))
+    assert cld_row(c, "shop:1") is .Some(r) && r.mode is .Some(.Sync) && !c.cloud.docs.versions.any(|v| v.game == "g1")
+}
+
+test "cloud: the first run goes on when a game goes away during it" {
+    let c = ct_synced()
+    c.cloud.first_run = .Some(gn.contract.CloudFirstRun { done: 0u64, total: 1u64, copies: 0u64, sent: 0u64, large: [], unknown: [], finished: false })
+    c.cloud.first_phase = 1u64
+    c.cloud.first_active = "shop:9"
+    cloud_evaluate(mut c)
+    assert c.cloud.first_run is .Some(fr) && fr.finished
+}
+
+test "cloud: a start of a new game waits until its history is known" {
+    let c = ct_plain(.Connected)
+    ct_entry(mut c, 1u64, "Zorbit Trail", "/tmp/gn-none/1")
+    ct_entry(mut c, 2u64, "Quibble Bay", "/tmp/gn-none/2")
+    c.cloud.docs.versions.push(gn.store.CloudVersion { id: "v1", game: "g1", record_file: "r1", content: "one", title: "Zorbit Trail", computer_id: "cid-other", created_at: 1i64 })
+    c.cloud.anc_known.insert("v1")
+    assert !cloud_holds_start(mut c, "shop:2")
+    assert cloud_holds_start(mut c, "shop:1") && c.cloud.wait is .Some(w) && w.state is .Looking
+}
+
+fn ct_list_file(version: str, game: str) -> CloudListFile {
+    let props: Map<str, str> = Map.new()
+    for x in [("kind", "record"), ("form", "1"), ("version", version.clone()), ("game", game.clone()), ("content", "0123456789abcdef0123456789abcdef"), ("time", "5"), ("computer_id", "cid-other")] { props.insert(x.0.clone(), x.1.clone()) }
+    CloudListFile { id: "f-$version", name: "n", size: 3u64, created: 1i64, parent: "p", props }
+}
+
+test "cloud: an entry whose id is a path is not a version and not a file" {
+    let c = ct_synced()
+    cld_apply_look(mut c, [ct_list_file("../../../../tmp/gn-x", "game-0001"), ct_list_file("version-0002", "../game"), ct_list_file("version-0003", "game-0001")])
+    assert [v.id.clone() for v in c.cloud.docs.versions] == ["version-0003"]
+    assert !c.cloud.need_read.contains("../../../../tmp/gn-x") && !c.cloud.record_files.contains("../../../../tmp/gn-x")
+    // The worker has its own look at the name.
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-cloud-name")?
+        defer temp.close()?
+        let w = CloudWorker { client: gn.drive.Client {}, paths: gn.os.DataPaths.at("${temp.path()}/data") }
+        cache_write(w, "../../escaped", "x")
+        cache_write(w, "version-0001", "x")
+        assert !(std.sys.Fs.exists("${temp.path()}/data/escaped.json")?) && std.sys.Fs.exists(record_path(w, "version-0001"))?
+        assert cache_read(w, "../../escaped", 1u64) is .None
+    }
+}
+
+test "cloud return: a stop of other work does not hold a download for ever" {
+    let c = ct_synced()
+    ct_newer(mut c)
+    c.cloud.items.push(CloudItem { serial: 7u64, owner: "shop:1", title: "Zorbit Trail", version: "v2", place: .Queue, step: .Downloading })
+    c.jobs = []
+    c.handle(.Cloud(.Downloaded { gen: c.cloud.gen, serial: 7u64, path: "", problem: .None, detail: "" }))
+    assert c.jobs.any(|j| j is .Cloud(.Download { serial: 7u64, .. })) && cld_item(c, 7u64) is .Some(_)
+    // After Disconnect the item is gone, and nothing starts again.
+    c.cloud.items = []
+    c.jobs = []
+    c.handle(.Cloud(.Downloaded { gen: c.cloud.gen, serial: 7u64, path: "", problem: .None, detail: "" }))
+    assert c.jobs.is_empty()
+}
+
+test "cloud return: a restore that stopped in the middle leaves a question and sends nothing" {
+    for wrote in [false, true] {
+        let c = ct_synced()
+        ct_newer(mut c)
+        c.cloud.items.push(CloudItem { serial: 7u64, owner: "shop:1", title: "Zorbit Trail", version: "v2", place: .Queue, step: .Restoring })
+        c.handle(.Local(.CloudRestored(CloudRestored { serial: 7u64, owner: "shop:1", version: "v2", wrote, problem: .Some(.Local), inspect: ct_check("shop:1", "mix") })))
+        c.cloud.checks.insert("shop:1", ct_check("shop:1", if wrote { "mix" } else { "one" }))
+        cloud_evaluate(mut c)
+        assert cld_outcome(c, "shop:1").state is .Conflict == wrote && c.cloud.docs.uploads.is_empty()
+    }
+}
+
+test "cloud: Keep here follows only the versions that the user saw" {
+    let c = ct_synced()
+    ct_newer(mut c)
+    // The user answered when `v1` was the newest version, and `v2` came before the copy was sent.
+    c.cloud.checks.insert("shop:1", CloudInspectResult { copy: "backup-2.zip", profile: "p", ..ct_check("shop:1", "mine") })
+    c.cloud.keep_here.insert("shop:1", ["v1"])
+    cloud_evaluate(mut c)
+    assert c.cloud.docs.uploads.len() == 1u64 && c.cloud.docs.uploads[0].parents == ["v1"]
+}
+
+test "cloud: a look by the user does not take an answer about the saves before it" {
+    let c = ct_synced()
+    c.cloud.inspect_queued.insert("shop:1")
+    c.handle(.Command(.Cloud(.Look)))
+    c.handle(.Local(.CloudInspected(ct_check("shop:1", "one"))))
+    assert c.cloud.inspect_queued.contains("shop:1")
+    c.handle(.Local(.CloudInspected(ct_check("shop:1", "two"))))
+    assert c.cloud.checks.lookup("shop:1") is .Some(x) && x.content == "two"
+}
+
+test "cloud: the first run goes on when a game goes away with its copy still waiting" {
+    let c = ct_synced()
+    c.cloud.first_run = .Some(gn.contract.CloudFirstRun { done: 0u64, total: 1u64, copies: 0u64, sent: 0u64, large: [], unknown: [], finished: false })
+    c.cloud.first_phase = 1u64
+    c.cloud.first_active = "shop:1"
+    c.cloud.copy_queued.insert("shop:1")
+    c.local.works.push(gn.store.Work { j: gn.contract.BackupJob { id: "j", installation: "shop:1", profile: "p", state: .Queued, ready_at: c.now + 99i64 } })
+    cloud_evaluate(mut c)
+    assert c.cloud.first_run is .Some(fr) && !fr.finished
+    c.local.saves = []
+    cloud_evaluate(mut c)
+    assert c.cloud.first_run is .Some(fr) && fr.finished
+}
+
+test "cloud return: a start whose new plan is not possible says so" {
+    let c = ct_synced()
+    ct_newer(mut c)
+    c.cloud.items.push(CloudItem { serial: 7u64, owner: "shop:1", title: "Zorbit Trail", version: "v2", place: .Start, step: .Planning })
+    c.cloud.wait = .Some(CloudWait { key: "shop:1", owner: "shop:1", state: .Restoring, item: 7u64 })
+    c.cloud.plan_again.insert(7u64)
+    c.cloud.damaged.insert("v2")
+    c.handle(.Local(.CloudPlanned(CloudPlanned { serial: 7u64, owner: "shop:1", version: "v2", inspect: ct_check("shop:1", "one") })))
+    assert c.cloud.wait is .Some(w) && w.state is .Failed && w.problem == .Some(.Damaged)
+}
+
+test "cloud return: an older version does not replace saves that changed after the plan" {
+    for changed in [false, true] {
+        let c = ct_synced()
+        ct_newer(mut c)
+        c.cloud.items.push(CloudItem { serial: 7u64, owner: "shop:1", title: "Zorbit Trail", version: "v2", kind: .Older, step: .Planning })
+        c.handle(.Local(.CloudPlanned(CloudPlanned { serial: 7u64, owner: "shop:1", version: "v2", inspect: CloudInspectResult { changed, ..ct_check("shop:1", "one") } })))
+        assert cld_item(c, 7u64) is .Some(x) && x.step is .Planned && x.present == if changed { Option<str>.None } else { .Some("one") }
+    }
+}
+
+test "cloud: after a deletion that failed another mode never deletes" {
+    let c = ct_synced()
+    c.handle(.Command(.Cloud(.DeleteGame("shop:1"))))
+    let game = cld_row(c, "shop:1") is .Some(r) && !r.game.is_empty()
+    assert game && c.cloud.deleting.contains("shop:1")
+    c.handle(.Cloud(.DeletedGame { gen: c.cloud.gen, owner: "shop:1", game: "g1", ok: false, problem: .Some(.Offline), detail: "" }))
+    // The mode that is already set keeps the message.
+    c.handle(.Command(.Cloud(.SetMode { owner: "shop:1", mode: .Off })))
+    assert c.cloud.delete_error.lookup("shop:1") is .Some(_)
+    c.handle(.Command(.Cloud(.SetMode { owner: "shop:1", mode: .Sync })))
+    assert c.cloud.delete_error.lookup("shop:1") is .None
+    c.handle(.Command(.Cloud(.Retry("shop:1"))))
+    assert !c.cloud.deleting.contains("shop:1")
+}
+
+test "cloud: a new sign-in keeps the work and accepts the answers of the old one" {
+    let c = ct_synced()
+    let gen = c.cloud.gen
+    c.cloud.link = .Expired
+    c.cloud.looking = true
+    c.cloud.deleting.insert("shop:1")
+    c.cloud.keep_here.insert("shop:2", ["v1"])
+    c.cloud.items.push(CloudItem { serial: 7u64, owner: "shop:1", title: "Zorbit Trail", version: "v1", step: .Restoring })
+    let state = cld_outcome(c, "shop:1").state
+    c.handle(.Command(.Cloud(.Connect)))
+    assert c.cloud.link == .Connecting && c.cloud.gen == gen
+    // The answers come while the browser is open. They do not end the sign-in.
+    c.handle(.Cloud(.Looked { gen, serial: c.cloud.look_serial, ok: false, problem: .Some(.SignedOut), files: [] }))
+    c.handle(.Cloud(.DeletedGame { gen, owner: "shop:1", game: "g1", ok: false, problem: .Some(.SignedOut), detail: "" }))
+    assert c.cloud.link == .Connecting && !c.cloud.looking && c.cloud.deleting.is_empty()
+    assert c.cloud.delete_error.lookup("shop:1") is .Some(_)
+    // Nothing that waits was forgotten, also when the user changes their mind.
+    c.handle(.Command(.Cloud(.CancelConnect)))
+    assert c.cloud.link == .Expired && c.cloud.keep_here.contains("shop:2") && cld_item(c, 7u64) is .Some(_)
+}
+
+test "cloud: another account drops the work of the first" {
+    let c = ct_synced()
+    let gen = c.cloud.gen
+    c.cloud.link = .Expired
+    c.handle(.Command(.Cloud(.Connect)))
+    let .Some(old) = c.cloud.docs.account.clone() else { assert false; return }
+    let account = gn.store.CloudAccount { name: "other@example.invalid", ..old }
+    c.handle(.Cloud(.SignInEnded { gen, serial: c.cloud.sign_in_serial, result: .Connected { account, about: .None, problem: .None } }))
+    assert c.cloud.link == .Connected && c.cloud.gen == gen + 1u64 && c.cloud.docs.versions.is_empty()
+}
+
+test "a copy that waits uses the present rule after the rule changed" {
+    let c = ct_synced()
+    let .Some(s) = save_of(c, "shop:1") else { assert false; return }
+    c.local.works = [gn.store.Work { j: gn.contract.BackupJob { id: "j", installation: "shop:1", profile: s.p.id.clone(), state: .Queued, ready_at: 0 }, revision: s.p.revision }]
+    let p = gn.contract.SaveProfile { revision: s.p.revision + 1u64, ..s.p.clone() }
+    put_save(mut c, gn.store.Save { p, ..s.clone() })
+    drive_backups(mut c)
+    assert c.local.backing_up && c.local.works[0].j.state is .Running && c.local.works[0].revision == s.p.revision + 1u64
+}

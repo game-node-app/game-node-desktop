@@ -1,0 +1,225 @@
+namespace gn.cloud
+
+/// Why a portable path cannot be placed on this computer.
+@derive(Copy, Eq, Show)
+pub enum PlaceFault { NoPlace, BadName }
+
+/// The local path of a portable path, or why it has none.
+@derive(Eq, Show)
+pub enum Located { At(str), Refused(PlaceFault) }
+
+const RESERVED: [str; 22] = [
+    "con", "prn", "aux", "nul",
+    "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+    "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+]
+
+fn norm_linux(path: str) -> str {
+    let out = gn.contract.cut_slashes(path.clone())
+    if out.is_empty() && !path.is_empty() { "/" } else { out }
+}
+
+struct Choice { len: u64 = 0, mark: str = "", rel: str = "" }
+
+fn is_drive_path(path: str) -> bool {
+    path.len() >= 3u64 && std.text.is_ascii_alpha(path.byte(0u64)) && path.byte(1u64) == ':' && path.byte(2u64) == '/'
+}
+
+fn windows_mark(path: str) -> bool {
+    path.starts_with("<user>") || path.starts_with("<documents>") || path.starts_with("<public>") || path.starts_with("<programData>") || path.starts_with("<drive:") || (path.len() >= 3u64 && std.text.is_ascii_alpha(path.byte(0u64)) && path.byte(1u64) == ':' && (path.byte(2u64) == '/' || path.byte(2u64) == '\\'))
+}
+
+/// The form in which two portable paths are compared.
+pub fn compared(path: str) -> str {
+    if windows_mark(path) { gn.text.lower(gn.contract.slashes(path)) } else { path.clone() }
+}
+
+/// Where the text after the characters of `head` starts. A small letter can have another number of bytes than its capital.
+fn same_chars(path: str, head: str) -> u64 {
+    let left: u64 = 0
+    for _ in head.chars() { left += 1u64 }
+    let at: u64 = 0
+    for c in path.chars() {
+        if left == 0u64 { break }
+        left -= 1u64
+        at += if c < 0x80u32 { 1u64 } else if c < 0x800u32 { 2u64 } else if c < 0x10000u32 { 3u64 } else { 4u64 }
+    }
+    at
+}
+
+fn consider(path_norm: str, base_raw: str, mark: str, fold: bool, windows: bool, best: Choice) -> Choice {
+    let base = if windows { gn.contract.plain_path(base_raw) } else { norm_linux(base_raw) }
+    if base.is_empty() { return best.clone() }
+    let p = if fold { gn.text.lower(path_norm.clone()) } else { path_norm.clone() }
+    let b = if fold { gn.text.lower(base.clone()) } else { base.clone() }
+    let rel = if p == b { "" } else if p.len() > b.len() && p.starts_with(b.clone()) && p.byte(b.len()) == '/' { path_norm[same_chars(path_norm, b)..path_norm.len()].clone() } else { return best.clone() }
+    if base.len() > best.len { Choice { len: base.len(), mark: mark.clone(), rel } } else { best.clone() }
+}
+
+/// The portable form of a path on the computer `p`.
+pub fn portable(path: str, p: Places) -> str {
+    let win = p.system is .Windows
+    let norm = if win { gn.contract.plain_path(path) } else { norm_linux(path) }
+    let best = Choice {}
+    if p.system is .Linux {
+        best = consider(norm.clone(), p.user.clone(), "<linuxHome>", false, false, best)
+    } else {
+        best = consider(norm.clone(), p.user.clone(), "<user>", win, win, best)
+        best = consider(norm.clone(), p.documents.clone(), "<documents>", win, win, best)
+        if win {
+            best = consider(norm.clone(), "C:/Users/Public".clone(), "<public>", true, true, best)
+            best = consider(norm.clone(), "C:/ProgramData".clone(), "<programData>", true, true, best)
+        } else if !p.prefix.is_empty() {
+            let prefix = norm_linux(p.prefix.clone())
+            best = consider(norm.clone(), "$prefix/drive_c/users/Public".clone(), "<public>", false, false, best)
+            best = consider(norm.clone(), "$prefix/drive_c/ProgramData".clone(), "<programData>", false, false, best)
+            best = consider(norm.clone(), "$prefix/drive_c".clone(), "<drive:c>", false, false, best)
+        }
+    }
+    if is_drive_path(norm.clone()) {
+        let base = norm[0u64..2u64].clone()
+        let letter = gn.text.lower(norm[0u64..1u64].clone())
+        best = consider(norm.clone(), base, "<drive:$letter>", true, win, best)
+    }
+    best = consider(norm.clone(), p.game.clone(), "<game>", win, win, best)
+    best = consider(norm.clone(), p.chosen.clone(), "<chosen>", win, win, best)
+    for n in 0..p.saves.len() {
+        best = consider(norm.clone(), p.saves[n].clone(), "<saves:$n>", win, win, best)
+    }
+    if best.len > 0u64 { "${best.mark}${best.rel}" } else { path.clone() }
+}
+
+fn bad_windows_segment(seg: str) -> bool {
+    if seg.is_empty() || seg == "." || seg == ".." { return true }
+    for c in seg.chars() {
+        if c < 0x20u32 || (c >= 0x7Fu32 && c <= 0x9Fu32) { return true }
+        if c == '\\' || c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*' { return true }
+    }
+    let last = seg.byte(seg.len() - 1u64)
+    if last == '.' || last == ' ' { return true }
+    let stop = seg.find(".") ?? seg.len()
+    let stem = gn.text.lower(seg[0u64..stop].clone())
+    for r in RESERVED { if stem == r { return true } }
+    false
+}
+
+fn bad_linux_segment(seg: str) -> bool {
+    if seg.is_empty() || seg == "." || seg == ".." { return true }
+    for n in 0..seg.len() { if seg.byte(n) == 0u8 { return true } }
+    false
+}
+
+fn check_tail(tail: str, windows: bool) -> bool {
+    if tail.is_empty() { return true }
+    if !tail.starts_with("/") { return false }
+    let body = tail[1u64..tail.len()].clone()
+    if body.is_empty() { return false }
+    for seg in body.split("/") {
+        if if windows { bad_windows_segment(seg) } else { bad_linux_segment(seg) } { return false }
+    }
+    true
+}
+
+fn mark_base(mark: str, p: Places) -> Option<(str, bool)> {
+    if mark == "<user>" {
+        if p.system is .Linux || p.user.is_empty() { return .None }
+        return .Some((p.user.clone(), p.system is .Windows))
+    }
+    if mark == "<documents>" {
+        if p.system is .Linux || p.documents.is_empty() { return .None }
+        return .Some((p.documents.clone(), p.system is .Windows))
+    }
+    if mark == "<public>" {
+        if p.system is .Windows { return .Some(("C:/Users/Public".clone(), true)) }
+        if p.system is .Prefix && !p.prefix.is_empty() { return .Some(("${norm_linux(p.prefix.clone())}/drive_c/users/Public".clone(), false)) }
+        return .None
+    }
+    if mark == "<programData>" {
+        if p.system is .Windows { return .Some(("C:/ProgramData".clone(), true)) }
+        if p.system is .Prefix && !p.prefix.is_empty() { return .Some(("${norm_linux(p.prefix.clone())}/drive_c/ProgramData".clone(), false)) }
+        return .None
+    }
+    if mark == "<linuxHome>" {
+        if p.system is .Linux && !p.user.is_empty() { return .Some((p.user.clone(), false)) }
+        return .None
+    }
+    if mark == "<game>" {
+        if p.game.is_empty() { return .None }
+        return .Some((p.game.clone(), p.system is .Windows))
+    }
+    if mark == "<chosen>" {
+        if p.chosen.is_empty() { return .None }
+        return .Some((p.chosen.clone(), p.system is .Windows))
+    }
+    if mark.starts_with("<saves:") && mark.ends_with(">") {
+        let inner = mark[7u64..mark.len() - 1u64].clone()
+        if inner.is_empty() { return .None }
+        for n in 0..inner.len() { if !std.text.is_ascii_digit(inner.byte(n)) { return .None } }
+        let index = std.num.parse_u64(inner) ?? return .None
+        if index >= p.saves.len() || p.saves[index].is_empty() { return .None }
+        return .Some((p.saves[index].clone(), p.system is .Windows))
+    }
+    if mark.starts_with("<drive:") && mark.ends_with(">") {
+        let inner = mark[7u64..mark.len() - 1u64].clone()
+        if inner.len() != 1u64 || !std.text.is_ascii_alpha(inner.byte(0u64)) { return .None }
+        let letter = gn.text.lower(inner.clone())
+        if p.system is .Windows { return .Some(("${std.text.upper(inner)}:".clone(), true)) }
+        if p.system is .Prefix && letter == "c" && !p.prefix.is_empty() { return .Some(("${norm_linux(p.prefix.clone())}/drive_c".clone(), false)) }
+        return .None
+    }
+    .None
+}
+
+/// The local path of a portable path, or why it has none.
+pub fn locate(path: str, p: Places) -> Located {
+    if path.starts_with("<") {
+        let gt = path.find(">") ?? return .Refused(.NoPlace)
+        let mark = path[0u64..gt + 1u64].clone()
+        let rest = path[gt + 1u64..path.len()].clone()
+        let .Some((base, windows)) = mark_base(mark, p.clone()) else { return .Refused(.NoPlace) }
+        if !check_tail(rest.clone(), windows) { return .Refused(.BadName) }
+        let base_norm = if windows { gn.contract.plain_path(base) } else { norm_linux(base) }
+        if base_norm.is_empty() { return .Refused(.NoPlace) }
+        if rest.is_empty() {
+            if mark.starts_with("<drive:") && windows { return .At("$base_norm/".clone()) }
+            return .At(base_norm)
+        }
+        return .At("$base_norm$rest")
+    }
+    if p.system is .Windows {
+        if !is_drive_path(gn.contract.slashes(path.clone())) { return .Refused(.NoPlace) }
+        let tail = path[2u64..path.len()].clone()
+        if !check_tail(tail, true) { return .Refused(.BadName) }
+        return .At(path.clone())
+    }
+    if !path.starts_with("/") || path.starts_with("//") { return .Refused(.NoPlace) }
+    let body = path[1u64..path.len()].clone()
+    if body.is_empty() { return .Refused(.BadName) }
+    for seg in body.split("/") { if bad_linux_segment(seg) { return .Refused(.BadName) } }
+    .At(path.clone())
+}
+
+/// The local path of a portable path, or nothing.
+pub fn local(path: str, p: Places) -> Option<str> {
+    match locate(path, p) {
+        .At(s) => .Some(s)
+        .Refused(_) => .None
+    }
+}
+
+/// The local paths of a list of portable paths, or the first problem.
+pub fn local_all(paths: Vec<str>, p: Places) -> Result<Vec<str>, PlaceFault> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for path in paths {
+        match locate(path, p.clone()) {
+            .At(s) => {
+                let key = if p.system is .Windows { gn.text.lower(gn.contract.slashes(s.clone())) } else { s.clone() }
+                if !seen.insert(key) { return .Err(.BadName) }
+                out.push(s)
+            }
+            .Refused(f) => return .Err(f)
+        }
+    }
+    .Ok(out)
+}

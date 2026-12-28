@@ -1,0 +1,18 @@
+namespace gamenode
+
+fn computer_name_from(computer: str, host: str, hostname_file: str, windows: bool) -> str {
+    let c = computer.trim().clone()
+    if !c.is_empty() { return c }
+    let h = host.trim().clone()
+    if !h.is_empty() { return h }
+    if !windows {
+        let t = hostname_file.trim().clone()
+        if !t.is_empty() { return t }
+    }
+    ""
+}
+
+fn computer_name() -> str needs { std.sys.Env, std.sys.Fs } {
+    let file = if std.os.windows() { "".clone() } else { try { std.sys.Fs.read_text("/etc/hostname")? } catch { _ => "".clone() } }
+    computer_name_from(std.sys.Env.var_non_empty("COMPUTERNAME") ?? "", std.sys.Env.var_non_empty("HOSTNAME") ?? "", file, std.os.windows())
+}

@@ -1,0 +1,63 @@
+/// The folders of a record and where they are on this computer, for `redirects` of Ludusavi.
+///
+/// The Wine translation of Ludusavi only changes the placeholders of the save rules (such as `<winDocuments>`)
+/// while it looks for saves. It does not change the paths stored in a `mapping.yaml`, so a restore needs these
+/// redirects for the user, Public, ProgramData and the drive of a prefix too. Ludusavi picks the longest source
+/// folder first, so the general drive folder is a fallback below the more exact ones.
+namespace gn.cloud
+
+fn norm_linux_folder(raw: str) -> str {
+    let out = gn.contract.cut_slashes(raw.clone())
+    if out.is_empty() && !raw.is_empty() { "/" } else { out }
+}
+
+fn add_pair(mut pairs: Vec<(str, str)>, a_raw: str, b_raw: str, from: Places, to: Places) {
+    if a_raw.is_empty() || b_raw.is_empty() { return }
+    let a = if a_raw == "C:/" { "C:/".clone() } else if from.system is .Windows { gn.contract.plain_path(a_raw) } else { norm_linux_folder(a_raw) }
+    let b = if b_raw == "C:/" { "C:/".clone() } else if to.system is .Windows { gn.contract.plain_path(b_raw) } else { norm_linux_folder(b_raw) }
+    if a.is_empty() || b.is_empty() { return }
+    let same = if from.system is .Windows && to.system is .Windows { gn.text.lower(a.clone()) == gn.text.lower(b.clone()) } else { a == b }
+    if same { return }
+    for p in pairs.clone() {
+        if p.0 == a && p.1 == b { return }
+    }
+    pairs.push((a, b))
+}
+
+/// The source folders and their places here, longest source first.
+pub fn redirects(from: Places, to: Places) -> Vec<(str, str)> {
+    let pairs: Vec<(str, str)> = []
+    add_pair(mut pairs, from.user.clone(), to.user.clone(), from.clone(), to.clone())
+    add_pair(mut pairs, from.documents.clone(), to.documents.clone(), from.clone(), to.clone())
+    add_pair(mut pairs, from.game.clone(), to.game.clone(), from.clone(), to.clone())
+    add_pair(mut pairs, from.chosen.clone(), to.chosen.clone(), from.clone(), to.clone())
+    let nsave = std.num.min(from.saves.len(), to.saves.len())
+    for i in 0..nsave {
+        add_pair(mut pairs, from.saves[i].clone(), to.saves[i].clone(), from.clone(), to.clone())
+    }
+    let fp = norm_linux_folder(from.prefix.clone())
+    let tp = norm_linux_folder(to.prefix.clone())
+    if from.system is .Prefix && to.system is .Prefix {
+        if !fp.is_empty() && !tp.is_empty() {
+            add_pair(mut pairs, "$fp/drive_c/users/Public".clone(), "$tp/drive_c/users/Public".clone(), from.clone(), to.clone())
+            add_pair(mut pairs, "$fp/drive_c/ProgramData".clone(), "$tp/drive_c/ProgramData".clone(), from.clone(), to.clone())
+            add_pair(mut pairs, "$fp/drive_c".clone(), "$tp/drive_c".clone(), from.clone(), to.clone())
+        }
+    } else if from.system is .Windows && to.system is .Prefix {
+        if !tp.is_empty() {
+            add_pair(mut pairs, "C:/Users/Public".clone(), "$tp/drive_c/users/Public".clone(), from.clone(), to.clone())
+            add_pair(mut pairs, "C:/ProgramData".clone(), "$tp/drive_c/ProgramData".clone(), from.clone(), to.clone())
+            add_pair(mut pairs, "C:/".clone(), "$tp/drive_c".clone(), from.clone(), to.clone())
+        }
+    } else if from.system is .Prefix && to.system is .Windows {
+        if !fp.is_empty() {
+            add_pair(mut pairs, "$fp/drive_c/users/Public".clone(), "C:/Users/Public".clone(), from.clone(), to.clone())
+            add_pair(mut pairs, "$fp/drive_c/ProgramData".clone(), "C:/ProgramData".clone(), from.clone(), to.clone())
+            add_pair(mut pairs, "$fp/drive_c".clone(), "C:/".clone(), from.clone(), to.clone())
+        }
+    }
+    pairs.sort_by(|a, b| {
+        if a.0.len() != b.0.len() { b.0.len().cmp(a.0.len()) } else { std.text.cmp(a.0.clone(), b.0.clone()) }
+    })
+    pairs
+}

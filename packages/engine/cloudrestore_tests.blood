@@ -1,0 +1,925 @@
+/// Versions of the cloud on this computer, with the real backup program: the checks of the worker.
+namespace gn.engine
+
+fn rt_sha1(text: str) -> str { std.enc.hex_str(std.crypto.sha1(std.bytes.of_str(text))) }
+
+/// A version with these files, as the backup program of the other computer makes it. `registry`: values of Windows.
+fn rt_version(places: gn.cloud.Places, files: Vec<(str, str)>, registry: str) -> (gn.cloud.Record, Vec<u8>) fails { zip.Error } {
+    let copy = "backup-20261227T200000Z.zip"
+    let windows = places.system is .Windows
+    let drive = if windows { "drive-C" } else { "drive-0" }
+    let mapping = "---\nname: Title Of The Source\ndrives:\n  $drive: \"${if windows { "C:" } else { "" }}\"\nbackups:\n  - name: $copy\n    when: \"2026-12-27T20:00:00Z\"\n    os: ${if windows { "windows" } else { "linux" }}\n    files:\n"
+    let a = zip.Archive.new()
+    for (path, text) in files {
+        mapping.push("      ${quoted(path)}:\n        hash: ${rt_sha1(text)}\n        size: ${text.len()}\n")
+        a.put("$drive/${if windows { path[3u64..path.len()].clone() } else { path[1u64..path.len()].clone() }}", std.bytes.of_str(text), .Deflated)?
+    }
+    if !registry.is_empty() { a.put("registry.yaml", std.bytes.of_str(registry), .Deflated)? }
+    mapping.push("    registry:\n      hash: ${if registry.is_empty() { "~" } else { rt_sha1(registry) }}\n    children: []\n")
+    let bytes = a.to_bytes()
+    let r = gn.cloud.Record { version: "version-0001", game: "game-0001", title: "Portal", computer: "Other", computer_id: "other-pc-0001", time: 1i64, size: bytes.len(), sha256: std.enc.hex_str(std.crypto.sha256(bytes)), places: places.clone(), content: gn.cloud.Content {}, mapping, copy }
+    r.content = gn.cloud.content_of(r.mapping, r.copy, r.places) ?? gn.cloud.Content {}
+    (r, bytes)
+}
+
+/// The game of this computer. `prefix` empty: a native game of Linux.
+fn rt_ask(dir: str, program: str, prefix: str, definition: str, record: gn.cloud.Record) -> CloudRestoreAsk {
+    let system: gn.cloud.System = if prefix.is_empty() { .Linux } else { .Prefix }
+    let x = saves_exec(dir)
+    x.tool.helper = program.clone()
+    x.save.definition = definition.clone()
+    x.wine = prefix.clone()
+    if system is .Linux { x.game.r.executable = "$dir/Portal/portal" }
+    CloudRestoreAsk { serial: 1u64, owner: "g1", record: record.clone(), list: [x], base: CloudPlaceBase { system, home: "$dir/home", game: "$dir/Portal", prefix: prefix.clone() }, data_dir: "$dir/data" }
+}
+
+/// Every file below `dir` with its content.
+fn rt_tree(dir: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    let list = try { std.sys.Fs.list(dir)? } catch { _ => return "" }
+    list.sort_by(|a, b| std.text.cmp(a.name.clone(), b.name.clone()))
+    for e in list {
+        let path = "$dir/${e.name}"
+        if e.kind is .Dir { out.push("$path/\n"); out.push(rt_tree(path)) } else { out.push("$path = ${ct_read(path)}\n") }
+    }
+    out
+}
+
+/// The game, its prefix and a folder that is not its own.
+fn rt_saves(dir: str) -> str needs { std.sys.Fs } { "${rt_tree("$dir/Portal")}${rt_tree("$dir/pfx")}${rt_tree("$dir/elsewhere")}" }
+
+fn rt_run(ask: CloudRestoreAsk, bytes: Vec<u8>, present: Option<str>) -> (CloudPlanned, CloudRestored) needs { gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { std.sys.IoError } {
+    let plan = cloud_plan(ask)
+    std.sys.Fs.make_dir_all("${ask.data_dir}/cloud/restores")?
+    let zip = "${ask.data_dir}/cloud/restores/zip-1"
+    std.sys.Fs.write(zip, bytes)?
+    let done = cloud_restore(ask, zip, present, plan.targets, 1_800_000_000i64)
+    // Neither the zip nor the folder of the check stays.
+    assert (std.sys.Fs.list("${ask.data_dir}/cloud/restores") ?? []).is_empty()
+    (plan, done)
+}
+
+fn rt_windows() -> gn.cloud.Places { gn.cloud.Places { system: .Windows, user: "C:/Users/ana", documents: "C:/Users/ana/OneDrive/Documentos", game: "C:/Games/Portal" } }
+
+const RT_RULE: str = "files:\n  \"<winDocuments>/My Games/Portal\": {}\n  \"<winAppData>/Portal/*.cfg\": {}\n  \"<base>/saves\": {}\nregistry:\n  HKEY_CURRENT_USER/Software/Portal: {}\n"
+
+/// The layout and the record are those of Windows; the zip is made here, because no Windows program runs in this test.
+test "cloud restore: saves of Windows come into the prefix of the game" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let pfx = "$dir/pfx"
+            let docs = "$pfx/drive_c/users/steamuser/Documents/My Games/Portal"
+            let (r, bytes) = rt_version(rt_windows(), [("C:/Users/ana/OneDrive/Documentos/My Games/Portal/a.sav", "new"), ("C:/Users/ana/AppData/Roaming/Portal/x.cfg", "cfg"), ("C:/Games/Portal/saves/slot 1/b.sav", "slot")], "---\nHKEY_CURRENT_USER:\n  Software\\Portal:\n    level:\n      sz: seven\n")?
+            // Without the prefix nothing is possible.
+            let ask = rt_ask(dir, program, pfx, RT_RULE, r)
+            assert cloud_plan(ask).problem == .Some(.NoPrefix)
+            ct_put("$docs/a.sav", "old")
+            ct_put("$pfx/user.reg", "keep")
+            ct_put("$dir/Portal/portal.exe", "exe")
+            let (plan, done) = rt_run(ask, bytes, .None)?
+            assert plan.problem is .None && plan.registry_stays
+            assert plan.targets.len() == 3u64 && plan.targets.contains("$docs/a.sav") && plan.targets.contains("$dir/Portal/saves/slot 1/b.sav")
+            assert done.problem is .None && done.wrote
+            assert ct_read("$docs/a.sav") == "new" && ct_read("$dir/Portal/saves/slot 1/b.sav") == "slot" && ct_read("$pfx/drive_c/users/steamuser/AppData/Roaming/Portal/x.cfg") == "cfg"
+            assert ct_read("$pfx/user.reg") == "keep"
+            // The former save is in the history two times: the usual copy and the one of what was replaced.
+            assert done.metas.any(|m| m.reason is .Recovery)
+            assert done.inspect.ok && !done.inspect.changed && done.inspect.copy.ends_with(".zip")
+            // Only the registry value is not here.
+            let bare = gn.cloud.Content { registry: "", ..r.content.clone() }
+            assert done.inspect.content == bare.mark()
+        } }
+    }
+}
+
+test "cloud restore: another prefix, user and game folder" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let pfx = "$dir/pfx"
+            let there = "/home/deck/.steam/compatdata/620/pfx"
+            let places = gn.cloud.Places { system: .Prefix, user: "$there/drive_c/users/steamuser", documents: "$there/drive_c/users/steamuser/Documents", game: "/run/media/deck/SD/Portal", prefix: there.clone() }
+            let (r, bytes) = rt_version(places, [("$there/drive_c/users/steamuser/Documents/My Games/Portal/a.sav", "new"), ("/run/media/deck/SD/Portal/saves/b.sav", "slot"), ("$there/user.reg", "registry of the other prefix")], "")?
+            assert r.content.files.len() == 2u64
+            ct_put("$pfx/drive_c/users/bob/desk.txt", "x")
+            ct_put("$pfx/user.reg", "keep")
+            ct_put("$dir/Portal/portal.exe", "exe")
+            let (plan, done) = rt_run(rt_ask(dir, program, pfx, RT_RULE, r), bytes, .Some(""))?
+            assert plan.problem is .None && plan.registry_stays && plan.targets.len() == 2u64
+            assert done.problem is .None
+            assert ct_read("$pfx/drive_c/users/bob/Documents/My Games/Portal/a.sav") == "new" && ct_read("$dir/Portal/saves/b.sav") == "slot"
+            assert ct_read("$pfx/user.reg") == "keep"
+            // The record can say that it is from this very prefix.
+            let same = gn.cloud.Places { system: .Prefix, user: "$pfx/drive_c/users/bob", documents: "$pfx/drive_c/users/bob/Documents", game: "$dir/Portal", prefix: pfx.clone() }
+            let (own, own_bytes) = rt_version(same, [("$pfx/drive_c/users/bob/Documents/My Games/Portal/a.sav", "newer"), ("$pfx/user.reg", "changed")], "")?
+            let (own_plan, own_done) = rt_run(rt_ask(dir, program, pfx, RT_RULE, own), own_bytes, .None)?
+            assert own_plan.registry_stays && own_plan.targets.len() == 1u64 && own_done.problem is .None
+            assert ct_read("$pfx/drive_c/users/bob/Documents/My Games/Portal/a.sav") == "newer" && ct_read("$pfx/user.reg") == "keep"
+            // The other way: a computer with Windows. Only the plan of the paths can run here.
+            let back = gn.cloud.redirects(places, rt_windows())
+            assert back.contains(("$there/drive_c/users/steamuser/Documents", "C:/Users/ana/OneDrive/Documentos")) && back.contains(("/run/media/deck/SD/Portal", "C:/Games/Portal"))
+            assert [gn.cloud.local(f.path, rt_windows()) ?? "" for f in r.content.files].contains("C:/Users/ana/OneDrive/Documentos/My Games/Portal/a.sav")
+        } }
+    }
+}
+
+test "cloud restore: what is not safe changes nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let pfx = "$dir/pfx"
+            let docs = "$pfx/drive_c/users/steamuser/Documents/My Games/Portal"
+            ct_put("$docs/a.sav", "old")
+            ct_put("$dir/Portal/portal.exe", "exe")
+            ct_put("$dir/elsewhere/b.sav", "precious")
+            std.sys.Fs.symlink("$dir/elsewhere", "$docs/linked")?
+            let good = "C:/Users/ana/OneDrive/Documentos/My Games/Portal/a.sav"
+            let w = rt_windows()
+            let linux = gn.cloud.Places { system: .Linux, user: "/home/ana", game: "/games/portal" }
+            let list: Vec<(str, gn.cloud.Places, Vec<(str, str)>, str, gn.contract.CloudProblem)> = [
+                ("another game", w.clone(), [(good.clone(), "new"), ("C:/Users/ana/OneDrive/Documentos/My Games/Braid/a.sav", "x")], "", .NoPlace)
+                ("the program", w.clone(), [(good.clone(), "new"), ("C:/Games/Portal/portal.exe", "x")], "", .NoPlace)
+                ("a link that leads out", w.clone(), [(good.clone(), "new"), ("C:/Users/ana/OneDrive/Documentos/My Games/Portal/linked/b.sav", "x")], "", .NoPlace)
+                ("only registry", w.clone(), [], "---\nHKEY_CURRENT_USER:\n  Software\\Portal:\n    level:\n      sz: seven\n", .OnlyRegistry)
+                ("native", linux, [("/home/ana/.local/share/Portal/a.sav", "x")], "", .OtherSystem)
+            ]
+            for (name, places, files, registry, want) in list {
+                let (r, bytes) = rt_version(places, files, registry)?
+                let before = rt_saves(dir)
+                let (plan, done) = rt_run(rt_ask(dir, program, pfx, RT_RULE, r), bytes, .None)?
+                if plan.problem != .Some(want) || done.problem != .Some(want) || done.wrote { std.sys.Stdio.eprintln("$name: ${std.json.encode(plan.problem)} ${plan.detail} ${std.json.encode(done.problem)} ${done.detail}"); assert false }
+                assert before == rt_saves(dir)
+            }
+            // A record that says other things than its mapping, a path that climbs, and a zip that is cut.
+            let (r, bytes) = rt_version(w, [(good.clone(), "new")], "")?
+            let climbs = gn.cloud.Record { mapping: r.mapping.replace("Portal/a.sav", "Portal/../../../a.sav"), ..r.clone() }
+            let lies = gn.cloud.Record { content: gn.cloud.Content { files: [gn.cloud.ContentFile { path: "<documents>/My Games/Portal/other.sav", size: 3u64, sha1: rt_sha1("new") }] }, ..r.clone() }
+            let before = rt_saves(dir)
+            for bad in [climbs, lies] {
+                let (plan, done) = rt_run(rt_ask(dir, program, pfx, RT_RULE, bad), bytes, .None)?
+                assert plan.problem is .Some(.Damaged) | .Some(.NoPlace) | .Some(.BadName) && done.problem == plan.problem && !done.wrote
+                assert before == rt_saves(dir)
+            }
+            let cut = bytes[0u64..bytes.len() - 30u64].to_vec()
+            let (plan, done) = rt_run(rt_ask(dir, program, pfx, RT_RULE, r), cut, .None)?
+            assert plan.problem is .None && done.problem == .Some(.Damaged) && !done.wrote
+            assert before == rt_saves(dir)
+            // Other saves than those of the plan.
+            let (_, late) = rt_run(rt_ask(dir, program, pfx, RT_RULE, r), bytes, .Some("something else"))?
+            assert late.problem == .Some(.SavesChanged) && !late.wrote && ct_read("$docs/a.sav") == "old"
+        } }
+    }
+}
+
+fn rt_covers(rule: str, path: str) -> bool { rule_covers(rule.split("/"), path.split("/"), 0u64, 0u64) }
+
+test "a rule covers its place and what is below it, and nothing beside it" {
+    assert rt_covers("/a/b", "/a/b") && rt_covers("/a/b", "/a/b/c/d") && !rt_covers("/a/b", "/a/bc") && !rt_covers("/a/b", "/a")
+    assert rt_covers("/a/*/c", "/a/x/c/d") && !rt_covers("/a/*/c", "/a/x/y/c") && rt_covers("/a/*.sav", "/a/1.sav") && !rt_covers("/a/*.sav", "/a/1.sav.bak")
+    assert rt_covers("/a/**/g.srm", "/a/g.srm") && rt_covers("/a/**/g.srm", "/a/x/y/g.srm") && !rt_covers("/a/**/g.srm", "/b/g.srm")
+    assert rt_covers("/a/[[]x[]]/?", "/a/[x]/1") && !rt_covers("/a/[[]x[]]", "/a/x") && rt_covers("/a/s*t*.x", "/a/start.x")
+    assert rt_covers("/a/slot[0,1,3]", "/a/slot3") && !rt_covers("/a/slot[0,1,3]", "/a/slot2") && rt_covers("/a/s[0-9].sav", "/a/s7.sav") && !rt_covers("/a/s[0-9].sav", "/a/sx.sav")
+    assert rt_covers("/a/[!.]*", "/a/x.sav") && !rt_covers("/a/[!.]*", "/a/.x") && !rt_covers("/a/[b", "/a/[b") && !rt_covers("/a/[]", "/a/]")
+    assert rt_covers("/a/?.sav", "/a/é.sav") && !rt_covers("/a/??.sav", "/a/é.sav") && rt_covers("/a/[é]x", "/a/éx")
+    assert rule_base("/a/[[]x[]]/*.sav") == "/a/[x]" && rule_base("C:/Saves/**/x") == "C:/Saves"
+    let p = gn.cloud.Places { system: .Prefix, user: "/p/drive_c/users/u", prefix: "/p" }
+    assert cloud_rule_path("<winDocuments>/G", p) == "/p/drive_c/users/u/Documents/G" && cloud_rule_path("<winProgramData>/G/<storeUserId>", p) == "/p/drive_c/ProgramData/G/*"
+    assert cloud_rule_path("<winDir>/G", p).is_empty() && cloud_rule_path("D:/G", p).is_empty() && cloud_rule_path("C:/G", p) == "/p/drive_c/G" && cloud_rule_path("/x/<unknown>/a", p).is_empty()
+}
+
+test "cloud restore: the saves of an emulator go between Windows and Linux, also into a Flatpak" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let there = "C:/Users/ana/Documents/Dolphin Emulator"
+            let places = gn.cloud.Places { system: .Windows, user: "C:/Users/ana", documents: "C:/Users/ana/Documents", saves: ["$there/GC", "$there/Wii/title"] }
+            let (r, bytes) = rt_version(places, [("$there/GC/MemoryCardA.USA.raw", "card"), ("$there/Wii/title/00010000/52534245/data/s.bin", "wii")], "")?
+            let id = "org.DolphinEmu.dolphin-emu"
+            let mine = "$dir/home/.var/app/$id/data/dolphin-emu"
+            let emulator = EmulatorPlace { places: Places { windows: false, home: "$dir/home", names: Map.new() }, definition: "dolphin", program: id, file: "" }
+            ct_put("$dir/home/.local/share/dolphin-emu/GC/other.raw", "other")
+            let ask = rt_ask(dir, program, "", place_rules(emulator, ""), r)
+            // A game of a store keeps the refusal.
+            assert cloud_plan(ask).problem == .Some(.OtherSystem)
+            ask.owner = "emulator:e1"
+            ask.list[0].game.r.id = "emulator:e1"
+            ask.list[0].save.p.installation = "emulator:e1"
+            ask.base.emulator = .Some(emulator)
+            let (plan, done) = rt_run(ask, bytes, .None)?
+            if plan.problem is .Some(_) || done.problem is .Some(_) { std.sys.Stdio.eprintln("${std.json.encode(plan.problem)} ${plan.detail} ${std.json.encode(done.problem)} ${done.detail}") }
+            assert plan.problem is .None && done.problem is .None
+            assert ct_read("$mine/GC/MemoryCardA.USA.raw") == "card" && ct_read("$mine/Wii/title/00010000/52534245/data/s.bin") == "wii"
+            assert ct_read("$dir/home/.local/share/dolphin-emu/GC/other.raw") == "other"
+        } }
+    }
+}
+
+// --- whole computers ---------------------------------------------------------------------------
+
+/// One computer of the user: its core, its worker and its database.
+struct RtPc { c: Core, w: CloudWorker, dir: str, file: str, games: u64 = 0 }
+
+fn rt_pc(dir: str, name: str, client: gn.drive.Client, program: str) -> RtPc needs { std.sys.Fs } {
+    let own = "$dir/$name"
+    let _ = try { std.sys.Fs.make_dir_all("$own/data")?; true } catch { _ => false }
+    let c = Core.new(Setup { computer: name.clone(), ..ct_setup(own, client, program, "$own/manifest.yaml") }, 1_700_000_000i64)
+    RtPc { w: ct_worker(c, client), c: move c, dir: own.clone(), file: gn.os.DataPaths.at("$own/data").database_file() }
+}
+
+fn rt_settle(mut p: RtPc, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Net } fails { sql.Error } {
+    let mine = [("$n", RT_TITLES[n - 1u64].clone(), "${p.dir}/games/$n") for n in 1u64..=p.games]
+    std.sync.Shared.with_mutex(lab, |mut l| { l.game_dir = "${p.dir}/games/10"; l.more_games = mine.clone() })
+    provide { sql.sqlite.Open(p.file.clone(), gn.store.open_options()) } {
+        gn.store.prepare()?
+        ct_settle(mut p.c, lab, mut p.w, ex, p.w.client.clone())
+    }
+}
+
+/// Games 1 to `games` with the rule `<base>/saves`, and a connection that is there already.
+fn rt_connect(mut p: RtPc, games: u64, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Net } fails { sql.Error } {
+    p.games = games
+    rt_settle(mut p, lab, ex)?
+    for n in 1u64..=games {
+        let _ = try { std.sys.Fs.make_dir_all("${p.dir}/games/$n")?; true } catch { _ => false }
+        ct_entry(mut p.c, n, RT_TITLES[n - 1u64], "${p.dir}/games/$n")
+        ct_save(mut p.c, n, RT_TITLES[n - 1u64], "files:\n  \"<base>/saves\": {}\n")
+    }
+    provide { sql.sqlite.Open(p.file.clone(), gn.store.open_options()) } { ct_ready(mut p.c, lab, mut p.w, ex, p.w.client.clone(), "cid-${gn.contract.leaf_of(p.dir)}-0001") }
+}
+
+const RT_TITLES: [str; 3] = ["Zorbit Trail", "Quibble Bay", "Flandor Keep"]
+
+fn rt_ask_for(mut p: RtPc, x: gn.contract.CloudInput, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Net } fails { sql.Error } {
+    p.c.now += 5i64
+    p.c.handle(.Command(.Cloud(x.clone())))
+    rt_settle(mut p, lab, ex)?
+}
+
+/// Writes a save and copies it, as after a session.
+fn rt_play(mut p: RtPc, n: u64, text: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Net } fails { sql.Error } {
+    p.c.now += 5i64
+    // The backup program names a copy by its second.
+    std.sys.Clock.sleep(std.time.millis(1100))
+    ct_put(rt_save(p, n), text)
+    p.c.handle(.Command(.Local(.BackUp("shop:$n"))))
+    rt_settle(mut p, lab, ex)?
+}
+
+fn rt_save(p: RtPc, n: u64) -> str { "${p.dir}/games/$n/saves/a.sav" }
+fn rt_game(p: RtPc, n: u64) -> gn.contract.CloudGame { p.c.snap.cloud.game("shop:$n") ?? gn.contract.CloudGame { owner: "", entry_key: "", title: "" } }
+fn rt_plan_of(p: RtPc) -> gn.contract.CloudPlan { p.c.snap.cloud.plan.clone() ?? gn.contract.CloudPlan {} }
+/// The local copies of game 1.
+fn rt_copies(p: RtPc) -> u64 needs { std.sys.Fs } { rt_tree(p.c.local.settings.destination).split(".zip = ").len() - 1u64 }
+/// Shows the cloud state when `ok` is false.
+fn rt_ok(p: RtPc, ok: bool) -> bool needs { std.sys.Stdio } { if !ok { std.sys.Stdio.eprintln(rt_words(p)) }; ok }
+fn rt_words(p: RtPc) -> str {
+    let out = ""
+    for g in p.c.snap.cloud.games { out.push("${g.owner}: ${std.text.show(g.state)} ${std.json.encode(g.problem)} ${g.detail} heads ${g.heads.len()}\n") }
+    for r in p.c.snap.cloud.results { out.push("result ${r.owner}: ${std.json.encode(r.problem)} ${r.detail}\n") }
+    for g in rt_plan_of(p).games { out.push("plan ${g.owner}: ${std.json.encode(g.problem)} ${g.detail} ${std.text.join(g.targets, " ")}\n") }
+    for x in p.c.cloud.items { out.push("item ${x.owner} place ${if x.place is .Queue { "queue" } else { "other" }} planned ${x.step is .Planned}\n") }
+    out
+}
+
+test "cloud return: a newer version comes after the plan, and an older one becomes the newest" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let a = rt_pc(dir, "a", client, program)
+                let b = rt_pc(dir, "b", client, program)
+                ct_put(rt_save(a, 1u64), "one")
+                rt_connect(mut a, 1u64, lab, ex)?
+                rt_connect(mut b, 1u64, lab, ex)?
+                assert rt_ok(b, rt_game(b, 1u64).state is .Newer)
+                let v1 = rt_game(b, 1u64).heads[0].id.clone()
+                gn.drive.Fake.reset_counts(world)
+                rt_ask_for(mut b, .Plan([("shop:1", v1.clone())]), lab, ex)?
+                let plan = rt_plan_of(b)
+                assert rt_ok(b, plan.ready && plan.games.len() == 1u64 && plan.games[0].problem is .None && plan.games[0].targets == [rt_save(b, 1u64)])
+                assert ct_read(rt_save(b, 1u64)).is_empty() && gn.drive.Fake.count(world, "media") == 0u64
+                // Nothing happens without the yes.
+                rt_ask_for(mut b, .CancelPlan, lab, ex)?
+                assert b.c.snap.cloud.plan is .None && ct_read(rt_save(b, 1u64)).is_empty()
+                rt_ask_for(mut b, .Plan([("shop:1", v1.clone())]), lab, ex)?
+                rt_ask_for(mut b, .ConfirmPlan, lab, ex)?
+                assert rt_ok(b, ct_read(rt_save(b, 1u64)) == "one" && rt_game(b, 1u64).state is .InSync)
+                assert b.c.snap.cloud.results.len() == 1u64 && b.c.snap.cloud.results[0].problem is .None && b.c.snap.cloud.run is .None
+                assert b.c.cloud.docs.games[0].base == v1
+                rt_ask_for(mut b, .Look, lab, ex)?
+                assert ct_cloud_of(world, "record").len() == 1u64
+                // The next session here follows the version of the other computer.
+                rt_play(mut b, 1u64, "two!", lab, ex)?
+                rt_ask_for(mut a, .Look, lab, ex)?
+                assert rt_ok(a, rt_game(a, 1u64).state is .Newer)
+                let v2 = rt_game(a, 1u64).heads[0].id.clone()
+                rt_ask_for(mut a, .Plan([("shop:1", v2.clone())]), lab, ex)?
+                rt_ask_for(mut a, .ConfirmPlan, lab, ex)?
+                assert rt_ok(a, ct_read(rt_save(a, 1u64)) == "two!" && rt_game(a, 1u64).state is .InSync)
+                // An older version comes back, and the other computer gets it as the newest.
+                rt_ask_for(mut a, .Plan([("shop:1", v1.clone())]), lab, ex)?
+                rt_ask_for(mut a, .ConfirmPlan, lab, ex)?
+                assert rt_ok(a, ct_read(rt_save(a, 1u64)) == "one" && rt_game(a, 1u64).state is .InSync)
+                let last = a.c.cloud.docs.versions.find(|v| v.id != v1 && v.id != v2) ?? assert false
+                assert last.parents == [v2.clone()] && last.id == a.c.cloud.docs.games[0].base
+                rt_ask_for(mut b, .Look, lab, ex)?
+                assert rt_game(b, 1u64).state is .Newer && rt_game(b, 1u64).heads[0].id == last.id
+            }
+        } }
+    }
+}
+
+test "cloud return: three games of which one has a conflict, and a damaged version" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let a = rt_pc(dir, "a", client, program)
+                let b = rt_pc(dir, "b", client, program)
+                for n in 1u64..=3u64 { ct_put(rt_save(a, n), "from a $n") }
+                ct_put(rt_save(b, 2u64), "from b")
+                rt_connect(mut a, 3u64, lab, ex)?
+                rt_connect(mut b, 3u64, lab, ex)?
+                assert rt_ok(b, rt_game(b, 1u64).state is .Newer && rt_game(b, 2u64).state is .Conflict && rt_game(b, 3u64).state is .Newer)
+                let all = [("shop:$n", rt_game(b, n).heads[0].id.clone()) for n in 1u64..=3u64]
+                rt_ask_for(mut b, .Plan(all.clone()), lab, ex)?
+                let plan = rt_plan_of(b)
+                assert plan.ready && [g.owner.clone() for g in plan.games] == ["shop:1", "shop:3"]
+                // The bytes of the first game change in the cloud. The other one still comes back.
+                std.sync.Shared.with_mutex(world, |mut w| { for n in 0..w.files.len() { if w.files[n].props.lookup("kind") == .Some("zip") && w.files[n].props.lookup("version") == .Some(all[0].1.clone()) { w.files[n].content[50] = 1u8 - w.files[n].content[50] % 2u8 } } })
+                rt_ask_for(mut b, .ConfirmPlan, lab, ex)?
+                let results = b.c.snap.cloud.results.clone()
+                assert rt_ok(b, results.len() == 2u64 && results[0].problem == .Some(.Damaged) && results[1].problem is .None)
+                assert ct_read(rt_save(b, 1u64)).is_empty() && ct_read(rt_save(b, 2u64)) == "from b" && ct_read(rt_save(b, 3u64)) == "from a 3"
+                assert rt_ok(b, rt_game(b, 1u64).state is .Newer && rt_game(b, 2u64).state is .Conflict && rt_game(b, 3u64).state is .InSync)
+                assert (std.sys.Fs.list("$dir/b/data/cloud/restores") ?? []).is_empty()
+                rt_ask_for(mut b, .CloseResults, lab, ex)?
+                assert b.c.snap.cloud.results.is_empty()
+            }
+        } }
+    }
+}
+
+test "cloud return: the cloud side of a conflict wins, and no saves are lost" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let a = rt_pc(dir, "a", client, program)
+                let b = rt_pc(dir, "b", client, program)
+                let d = rt_pc(dir, "d", client, program)
+                ct_put(rt_save(a, 1u64), "one")
+                ct_put(rt_save(b, 1u64), "one")
+                ct_put(rt_save(d, 1u64), "one")
+                rt_connect(mut a, 1u64, lab, ex)?
+                rt_connect(mut b, 1u64, lab, ex)?
+                rt_connect(mut d, 1u64, lab, ex)?
+                rt_play(mut a, 1u64, "from a", lab, ex)?
+                // This computer played without seeing it. Its saves are not in the cloud yet.
+                rt_play(mut b, 1u64, "from b", lab, ex)?
+                rt_ask_for(mut b, .Look, lab, ex)?
+                assert rt_ok(b, rt_game(b, 1u64).state is .Conflict)
+                let theirs = rt_game(b, 1u64).heads[0].id.clone()
+                rt_ask_for(mut b, .KeepCloud { owner: "shop:1", version: theirs.clone() }, lab, ex)?
+                assert rt_ok(b, rt_plan_of(b).ready && rt_plan_of(b).games[0].problem is .None)
+                rt_ask_for(mut b, .ConfirmPlan, lab, ex)?
+                assert rt_ok(b, ct_read(rt_save(b, 1u64)) == "from a" && b.c.snap.cloud.results[0].problem is .None)
+                rt_ask_for(mut b, .Look, lab, ex)?
+                assert rt_ok(b, rt_game(b, 1u64).state is .InSync)
+                let own = gn.cloud.Content { files: [gn.cloud.ContentFile { path: "<game>/saves/a.sav", size: 6u64, sha1: rt_sha1("from b") }] }
+                assert b.c.cloud.docs.versions.any(|v| v.content == own.mark())
+                let heads = gn.cloud.heads(cld_known(b.c, b.c.cloud.docs.games[0].game))
+                assert heads.len() == 1u64 && (cld_version(b.c, heads[0]) ?? assert false).parents.len() == 2u64
+                // The other computers get one newer version, and no conflict.
+                rt_ask_for(mut d, .Look, lab, ex)?
+                assert rt_ok(d, rt_game(d, 1u64).state is .Newer && rt_game(d, 1u64).heads.len() == 1u64)
+                rt_ask_for(mut a, .Look, lab, ex)?
+                assert rt_ok(a, rt_game(a, 1u64).state is .InSync)
+            }
+        } }
+    }
+}
+
+test "cloud return: a start asks for the newer version, and the game starts after it came" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let a = rt_pc(dir, "a", client, program)
+                let b = rt_pc(dir, "b", client, program)
+                ct_put(rt_save(a, 1u64), "one")
+                rt_connect(mut a, 1u64, lab, ex)?
+                rt_connect(mut b, 1u64, lab, ex)?
+                assert rt_ok(b, rt_game(b, 1u64).state is .Newer)
+                let starts = b.c.launch_seq
+                let raised = b.c.snap.raise
+                b.c.watched = false
+                b.c.handle(.Command(.Launch { key: "shop:1", kind: .Play }))
+                rt_settle(mut b, lab, ex)?
+                let ask = b.c.snap.cloud.start.clone() ?? assert false
+                assert ask.state is .Ask && ask.problem is .None && ask.targets == [rt_save(b, 1u64)] && ask.version is .Some(_)
+                assert b.c.launch_seq == starts && b.c.snap.raise == raised + 1u64
+                // The same button again changes nothing, and Cancel starts nothing.
+                b.c.handle(.Command(.Launch { key: "shop:1", kind: .Play }))
+                rt_settle(mut b, lab, ex)?
+                assert b.c.snap.cloud.start is .Some(_) && b.c.launch_seq == starts && b.c.snap.raise == raised + 1u64
+                rt_ask_for(mut b, .AnswerStart(.Cancel), lab, ex)?
+                assert b.c.snap.cloud.start is .None && b.c.launch_seq == starts && ct_read(rt_save(b, 1u64)).is_empty()
+                // The download fails: nothing changes, and the game does not start by itself.
+                b.c.handle(.Command(.Launch { key: "shop:1", kind: .Play }))
+                rt_settle(mut b, lab, ex)?
+                gn.drive.Fake.reset_counts(world)
+                for n in 1u64..=9u64 { gn.drive.Fake.fail_at(world, "media", n, 503u32, "") }
+                rt_ask_for(mut b, .AnswerStart(.RestoreAndPlay), lab, ex)?
+                let failed = b.c.snap.cloud.start.clone() ?? assert false
+                assert failed.state is .Failed && failed.problem is .Some(_)
+                assert b.c.launch_seq == starts && ct_read(rt_save(b, 1u64)).is_empty() && rt_game(b, 1u64).state is .Newer
+                gn.drive.Fake.clear_faults(world)
+                // The start again asks again, and yes brings the saves first.
+                b.c.now += 60i64
+                rt_ask_for(mut b, .Look, lab, ex)?
+                b.c.handle(.Command(.Launch { key: "shop:1", kind: .Play }))
+                rt_settle(mut b, lab, ex)?
+                rt_ask_for(mut b, .AnswerStart(.RestoreAndPlay), lab, ex)?
+                assert rt_ok(b, ct_read(rt_save(b, 1u64)) == "one" && b.c.launch_seq == starts + 1u64 && b.c.snap.cloud.start is .None)
+                // Nothing is newer now: a short look, and the game starts.
+                b.c.now += 60i64
+                b.c.snap.launch = .None
+                b.c.handle(.Command(.Launch { key: "shop:1", kind: .Play }))
+                rt_settle(mut b, lab, ex)?
+                b.c.tick()
+                rt_settle(mut b, lab, ex)?
+                assert b.c.launch_seq == starts + 2u64 && b.c.snap.cloud.start is .None
+            }
+        } }
+    }
+}
+
+test "cloud return: a start plays with the saves here, and never waits longer than three seconds" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let a = rt_pc(dir, "a", client, program)
+                let b = rt_pc(dir, "b", client, program)
+                ct_put(rt_save(a, 1u64), "one")
+                rt_connect(mut a, 1u64, lab, ex)?
+                rt_connect(mut b, 1u64, lab, ex)?
+                let starts = b.c.launch_seq
+                b.c.handle(.Command(.Launch { key: "shop:1", kind: .Play }))
+                rt_settle(mut b, lab, ex)?
+                rt_ask_for(mut b, .AnswerStart(.PlayHere), lab, ex)?
+                assert b.c.launch_seq == starts + 1u64 && b.c.snap.cloud.start is .None
+                assert ct_read(rt_save(b, 1u64)).is_empty() && rt_game(b, 1u64).state is .Newer
+                // The cloud never answers. The jobs of this start stay with nobody.
+                let mine = a.c.launch_seq
+                a.c.now += 60i64
+                a.c.handle(.Command(.Launch { key: "shop:1", kind: .Play }))
+                assert a.c.launch_seq == mine && a.c.cloud.wait is .Some(_)
+                a.c.now += 2i64
+                a.c.tick()
+                assert a.c.launch_seq == mine
+                a.c.now += 1i64
+                a.c.tick()
+                assert a.c.launch_seq == mine + 1u64 && a.c.cloud.wait is .None
+                // With a cloud that is known to be away, there is no wait at all.
+                a.c.snap.launch = .None
+                a.c.cloud.problem = .Some(.Offline)
+                a.c.handle(.Command(.Launch { key: "shop:1", kind: .Play }))
+                assert a.c.launch_seq == mine + 2u64
+            }
+        } }
+    }
+}
+
+test "cloud return: a conflict stays when the saves here cannot be sent, and a game that opens stops a restore" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let a = rt_pc(dir, "a", client, program)
+                let b = rt_pc(dir, "b", client, program)
+                ct_put(rt_save(a, 1u64), "from a")
+                ct_put(rt_save(b, 1u64), "from b")
+                rt_connect(mut a, 1u64, lab, ex)?
+                rt_connect(mut b, 1u64, lab, ex)?
+                assert rt_ok(b, rt_game(b, 1u64).state is .Conflict)
+                let theirs = rt_game(b, 1u64).heads[0].id.clone()
+                rt_ask_for(mut b, .KeepCloud { owner: "shop:1", version: theirs.clone() }, lab, ex)?
+                gn.drive.Fake.reset_counts(world)
+                for n in 1u64..=9u64 { gn.drive.Fake.fail_at(world, "begin", n, 503u32, "") }
+                rt_ask_for(mut b, .ConfirmPlan, lab, ex)?
+                assert rt_ok(b, b.c.snap.cloud.results.len() == 1u64 && b.c.snap.cloud.results[0].problem is .Some(_))
+                assert ct_read(rt_save(b, 1u64)) == "from b" && gn.drive.Fake.count(world, "media") == 0u64
+                assert b.c.cloud.docs.uploads.is_empty() && b.c.snap.cloud.run is .None
+                gn.drive.Fake.clear_faults(world)
+                b.c.now += 4000i64
+                rt_ask_for(mut b, .Look, lab, ex)?
+                assert rt_ok(b, rt_game(b, 1u64).state is .Conflict && ct_cloud_of(world, "record").len() == 1u64)
+                // The game opens after the plan.
+                rt_ask_for(mut b, .KeepCloud { owner: "shop:1", version: theirs.clone() }, lab, ex)?
+                assert rt_ok(b, rt_plan_of(b).ready && rt_plan_of(b).games[0].problem is .None)
+                b.c.play.runs.insert("shop:1", Run { started: b.c.now, last_seen: b.c.now, session: "", first: b.c.now, since: b.c.now })
+                b.c.handle(.Command(.Cloud(.ConfirmPlan)))
+                assert b.c.cloud.items.is_empty() && b.c.cloud.results.len() == 1u64 && b.c.cloud.results[0].problem == .Some(.GameRunning)
+                b.c.play.runs.remove("shop:1")
+                rt_settle(mut b, lab, ex)?
+                assert ct_read(rt_save(b, 1u64)) == "from b"
+                // The saves change after the plan.
+                rt_ask_for(mut b, .KeepCloud { owner: "shop:1", version: theirs.clone() }, lab, ex)?
+                ct_put(rt_save(b, 1u64), "newer from b")
+                rt_ask_for(mut b, .ConfirmPlan, lab, ex)?
+                let newer = gn.cloud.Content { files: [gn.cloud.ContentFile { path: "<game>/saves/a.sav", size: 12u64, sha1: rt_sha1("newer from b") }] }
+                // They went to the cloud before the other side replaced them.
+                assert b.c.cloud.docs.versions.any(|v| v.content == newer.mark())
+                assert rt_ok(b, ct_read(rt_save(b, 1u64)) == "from a" && rt_game(b, 1u64).state is .InSync)
+            }
+        } }
+    }
+}
+
+test "cloud return: a game that is new on this computer gets its history before its first play" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let a = rt_pc(dir, "a", client, program)
+                let b = rt_pc(dir, "b", client, program)
+                ct_put(rt_save(a, 1u64), "one")
+                ct_put("$dir/b/manifest.yaml", "Zorbit Trail:\n  files:\n    \"<base>/saves\": {}\n  shop:\n    id: 1\nQuibble Moor:\n  files:\n    \"<base>/saves\": {}\n")
+                rt_connect(mut a, 1u64, lab, ex)?
+                rt_connect(mut b, 0u64, lab, ex)?
+                assert b.c.cloud.docs.versions.len() == 1u64 && b.c.snap.cloud.games.is_empty()
+                b.games = 2u64
+                for n in 1u64..=2u64 { std.sys.Fs.make_dir_all("${b.dir}/games/$n")?; ct_entry(mut b.c, n, RT_TITLES[n - 1u64], "${b.dir}/games/$n") }
+                b.c.now += 100i64
+                b.c.tick()
+                rt_settle(mut b, lab, ex)?
+                assert rt_ok(b, rt_game(b, 1u64).state is .Newer && save_of(b.c, "shop:2") is .None)
+                let starts = b.c.launch_seq
+                b.c.handle(.Command(.Launch { key: "shop:1", kind: .Play }))
+                rt_settle(mut b, lab, ex)?
+                rt_ask_for(mut b, .AnswerStart(.RestoreAndPlay), lab, ex)?
+                assert rt_ok(b, ct_read(rt_save(b, 1u64)) == "one" && b.c.launch_seq == starts + 1u64)
+            }
+        } }
+    }
+}
+
+test "cloud return: a game that started elsewhere gives one message for a version, and Disconnect stops a restore" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let a = rt_pc(dir, "a", client, program)
+                let b = rt_pc(dir, "b", client, program)
+                ct_put(rt_save(a, 1u64), "one")
+                rt_connect(mut a, 1u64, lab, ex)?
+                rt_connect(mut b, 1u64, lab, ex)?
+                for _ in 0..3u64 { cloud_started_elsewhere(mut b.c, "shop:1") }
+                assert b.c.jobs.filter(|j| j is .Notify { .. }).len() == 1u64
+                b.c.jobs = []
+                // A start by this app says nothing: its question came before.
+                b.c.cloud.told = Set.new()
+                b.c.cloud.launched.insert("shop:1", b.c.now)
+                cloud_started_elsewhere(mut b.c, "shop:1")
+                assert b.c.jobs.is_empty()
+                let v = rt_game(b, 1u64).heads[0].id.clone()
+                rt_ask_for(mut b, .Plan([("shop:1", v.clone())]), lab, ex)?
+                b.c.handle(.Command(.Cloud(.ConfirmPlan)))
+                let serial = b.c.cloud.items[0].serial
+                let late = b.c.cloud.checks.lookup("shop:1") ?? assert false
+                b.c.handle(.Command(.Cloud(.Disconnect)))
+                assert b.c.cloud.items.is_empty()
+                // The answer of the worker comes too late.
+                b.c.handle(.Local(.CloudRestored(CloudRestored { serial, owner: "shop:1", version: v, inspect: late })))
+                rt_settle(mut b, lab, ex)?
+                assert b.c.snap.cloud.link is .NotConnected && b.c.cloud.docs.games.all(|g| g.base.is_empty())
+                assert ct_read(rt_save(b, 1u64)).is_empty() && b.c.snap.cloud.run is .None
+            }
+        } }
+    }
+}
+
+test "cloud return: a version that comes during Keep here stays, and a stop after a restore sends nothing twice" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let a = rt_pc(dir, "a", client, program)
+                let b = rt_pc(dir, "b", client, program)
+                let d = rt_pc(dir, "d", client, program)
+                for x in ["a", "b", "d"] { ct_put("$dir/$x/games/1/saves/a.sav", "one") }
+                rt_connect(mut a, 1u64, lab, ex)?
+                rt_connect(mut b, 1u64, lab, ex)?
+                rt_connect(mut d, 1u64, lab, ex)?
+                rt_play(mut a, 1u64, "from a", lab, ex)?
+                rt_play(mut b, 1u64, "from b", lab, ex)?
+                rt_ask_for(mut b, .Look, lab, ex)?
+                assert rt_ok(b, rt_game(b, 1u64).state is .Conflict)
+                // The user says yes here, and the third computer sends another version before the upload.
+                b.c.handle(.Command(.Cloud(.KeepHere("shop:1"))))
+                rt_play(mut d, 1u64, "from d", lab, ex)?
+                rt_ask_for(mut d, .Look, lab, ex)?
+                rt_ask_for(mut d, .KeepHere("shop:1"), lab, ex)?
+                assert rt_ok(d, rt_game(d, 1u64).state is .InSync)
+                let late = d.c.cloud.docs.games[0].base.clone()
+                rt_settle(mut b, lab, ex)?
+                rt_ask_for(mut b, .Look, lab, ex)?
+                assert rt_ok(b, rt_game(b, 1u64).state is .Conflict && rt_game(b, 1u64).heads.any(|h| h.id == late) && ct_read(rt_save(b, 1u64)) == "from b")
+                // A stop between the restore and its row: the saves are those of the version, so nothing goes out again.
+                rt_ask_for(mut b, .KeepCloud { owner: "shop:1", version: late.clone() }, lab, ex)?
+                rt_ask_for(mut b, .ConfirmPlan, lab, ex)?
+                assert rt_ok(b, ct_read(rt_save(b, 1u64)) == "from d" && rt_game(b, 1u64).state is .InSync)
+                rt_ask_for(mut a, .Look, lab, ex)?
+                assert rt_ok(a, rt_game(a, 1u64).state is .Newer)
+                rt_ask_for(mut a, .Plan([("shop:1", rt_game(a, 1u64).heads[0].id.clone())]), lab, ex)?
+                let row = a.c.cloud.docs.games[0].clone()
+                rt_ask_for(mut a, .ConfirmPlan, lab, ex)?
+                assert rt_ok(a, ct_read(rt_save(a, 1u64)) == "from d" && rt_game(a, 1u64).state is .InSync)
+                let records = ct_cloud_of(world, "record").len()
+                a.c.cloud.docs.games[0] = row
+                a.c.cloud.checks = Map.new()
+                rt_ask_for(mut a, .Look, lab, ex)?
+                assert rt_ok(a, rt_game(a, 1u64).state is .InSync && ct_cloud_of(world, "record").len() == records)
+            }
+        } }
+    }
+}
+
+test "cloud return: an ended sign-in holds the uploads, and local copies go on" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let a = rt_pc(dir, "a", client, program)
+                ct_put(rt_save(a, 1u64), "one")
+                rt_connect(mut a, 1u64, lab, ex)?
+                assert a.c.cloud.docs.versions.len() == 1u64
+                // The app starts again, and Google refuses the refresh token.
+                std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert("cloud-google", "bad-refresh"))
+                a.w = ct_worker(a.c, client)
+                let copies = rt_copies(a)
+                rt_play(mut a, 1u64, "two!", lab, ex)?
+                rt_play(mut a, 1u64, "three", lab, ex)?
+                assert a.c.snap.cloud.link is .Expired && a.c.cloud.docs.account is .Some(_)
+                assert a.c.cloud.docs.versions.len() == 1u64 && !a.c.cloud.docs.uploads.is_empty()
+                assert rt_copies(a) == copies + 2u64
+                rt_ask_for(mut a, .Connect, lab, ex)?
+                assert rt_ok(a, a.c.snap.cloud.link is .Connected && rt_game(a, 1u64).state is .InSync)
+                assert a.c.cloud.docs.uploads.is_empty() && a.c.cloud.docs.versions.len() == 2u64
+            }
+        } }
+    }
+}
+
+test "cloud return: a local copy ends while an upload is slow" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let world: std.sync.Shared<std.sync.Mutex<gn.drive.FakeWorld>> = std.sync.Shared.new_mutex(gn.drive.FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let open_mode = std.sync.Shared.new_atomic<u64>(CT_OPEN_CODE)
+        defer std.sync.Shared.release_atomic(move open_mode)
+        let l = gn.drive.Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let client = gn.drive.Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        provide { gn.os.Native, Stores.Lab(lab), gn.plugin_host.Services.Nothing, gn.net.Http.Live, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { Desk.Cloud(lab, open_mode) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let ex = exchange()
+            defer release_exchange(move ex)
+            scope {
+                let server = fork { gn.drive.Fake.serve(l, world) }
+                defer { gn.drive.Fake.stop(l); server.join_ok() }
+                let a = rt_pc(dir, "a", client, program)
+                ct_put(rt_save(a, 1u64), "one")
+                rt_connect(mut a, 1u64, lab, ex)?
+                let copies = rt_copies(a)
+                std.sys.Clock.sleep(std.time.millis(1100))
+                ct_put(rt_save(a, 1u64), "two!")
+                a.c.now += 5i64
+                a.c.handle(.Command(.Local(.BackUp("shop:1"))))
+                provide { sql.sqlite.Open(a.file.clone(), gn.store.open_options()) } {
+                    let held = ct_settle_held(mut a.c, lab, mut a.w, ex, client)
+                    assert held.len() == 1u64 && !a.c.cloud.uploading.is_empty() && rt_copies(a) == copies + 1u64
+                    std.sys.Clock.sleep(std.time.millis(1100))
+                    ct_put(rt_save(a, 1u64), "three")
+                    a.c.now += 5i64
+                    a.c.handle(.Command(.Local(.BackUp("shop:1"))))
+                    ct_settle_local(mut a.c, lab, ex)
+                    assert rt_copies(a) == copies + 2u64 && !a.c.cloud.uploading.is_empty()
+                    for j in held { a.c.jobs.push(.Cloud(j.clone())) }
+                }
+                rt_settle(mut a, lab, ex)?
+                a.c.now += 60i64
+                rt_ask_for(mut a, .Look, lab, ex)?
+                assert rt_ok(a, rt_game(a, 1u64).state is .InSync && a.c.cloud.docs.uploads.is_empty())
+                let heads = gn.cloud.heads(cld_known(a.c, a.c.cloud.docs.games[0].game))
+                let newest = gn.cloud.Content { files: [gn.cloud.ContentFile { path: "<game>/saves/a.sav", size: 5u64, sha1: rt_sha1("three") }] }
+                assert heads.len() == 1u64 && (cld_version(a.c, heads[0]) ?? assert false).content == newest.mark()
+            }
+        } }
+    }
+}

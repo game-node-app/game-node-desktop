@@ -1,0 +1,863 @@
+/// Saves in the cloud and on the user's other computers: settings, the page, the window before a
+/// start, and the state of one game.
+namespace gn.views
+
+/// The one cloud of today. The texts speak of "the cloud" and take a name only where it matters, such as for the account.
+const CLOUD_NAME: str = "Google Drive"
+const CLOUD_MAX: f32 = 860.0
+const CLOUD_SYNC_ROW: f32 = 36.0
+const CLOUD_SYNC_VIEW: f32 = 360.0
+const CLOUD_FOLD: u64 = 10
+
+/// This build can show the cloud, and the sign-in is connected or must be made again.
+fn cloud_linked(a: App) -> bool {
+    let c = a.snap.cloud
+    c.available && (c.link is .Connected | .Expired)
+}
+
+fn cloud_problem(a: App, p: Option<gn.contract.CloudProblem>, detail: str) -> str {
+    let .Some(x) = p else { return "" }
+    match x {
+        .Offline => a.t1("Cloud::There is no connection to {}. GameNode tries again by itself.", CLOUD_NAME)
+        .SignedOut => a.t1("Cloud::{} does not accept the sign-in any more. Connect again.", CLOUD_NAME)
+        .Full => a.t1("Cloud::{} has no space left. Free some space there, or turn the cloud off for this game.", CLOUD_NAME)
+        .Busy => a.t1("Cloud::{} asks to wait. GameNode tries again by itself.", CLOUD_NAME)
+        .Refused => a.t1("Cloud::{} did not accept the request. Try again.", CLOUD_NAME)
+        .Damaged => a.t("Cloud::The copy from the cloud is damaged. Try again.")
+        .Missing => a.t("Cloud::The copy is not in the cloud any more.")
+        .NewerApp => a.t("Cloud::A newer version of GameNode made this copy. Update GameNode.")
+        .OtherSystem => a.t("Cloud::These saves are of another system and do not work with this game here.")
+        .OnlyRegistry => a.t("Cloud::These saves have only settings of Windows, which do not work on this computer.")
+        .NoPrefix => a.t("Cloud::Start the game once on this computer, then try again.")
+        .NoPlace => cloud_named(a.t("Cloud::A file of this copy has no safe place on this computer."), detail)
+        .BadName => cloud_named(a.t("Cloud::A file name of this copy does not work on this computer."), detail)
+        .GameRunning => a.t("Cloud::The game is running. Close it and try again.")
+        .SavesChanged => a.t("Cloud::The saves changed in the meantime. Look at them again.")
+        .Local => local_error(a, detail)
+    }
+}
+
+/// A text with the file that it speaks of.
+fn cloud_named(text: str, name: str) -> str { if name.is_empty() { text.clone() } else { "$text $name" } }
+
+/// The problem of a game. After a deletion that failed the mode is Off: it never tries again by itself.
+fn cloud_game_problem(a: App, g: gn.contract.CloudGame) -> str {
+    if g.mode is .Off && g.state is .Failed {
+        if g.problem is .Some(p) && p is .SignedOut && a.snap.cloud.link is .Expired { return cloud_problem(a, .Some(p), "") }
+        return a.t("Cloud::The copies were not deleted from the cloud. Check your connection and try again.")
+    }
+    cloud_problem(a, g.problem, g.detail.clone())
+}
+
+fn cloud_sign_in_error(a: App, e: gn.contract.CloudSignInError) -> str {
+    a.t1(match e {
+        .Refused => "Cloud::{} did not allow the sign-in. Try again."
+        .TimedOut => "Cloud::The sign-in took too long. Try again."
+        .NoBrowser => "Cloud::GameNode could not open your browser. Try again."
+        .Unreachable => "Cloud::{} could not be reached. Check your connection and try again."
+        .NotSaved => "Cloud::GameNode could not save the sign-in. Check your system credential storage and try again."
+    }, CLOUD_NAME)
+}
+
+/// "Today at 14:20", "Yesterday at 9:05" or "Nov 15, 2026 at 14:20".
+fn cloud_when(a: App, at: i64) -> str {
+    let days = local_day(a, a.snap.now) - local_day(a, at)
+    let time = time_text(a, at)
+    if days <= 0 { return a.tp("drmFree.todayAt", [("time", time)]) }
+    if days == 1 { return a.tp("drmFree.yesterdayAt", [("time", time)]) }
+    let d = local_date(a, at)
+    let month = month_name(a, d.month.to_u64())
+    a.tp("drmFree.dateAt", [("date", if a.loc is .PtBr { "${d.day.to_u64()} de $month" } else { "$month ${d.day.to_u64()}" }), ("time", time)])
+}
+
+fn cloud_computer(a: App, v: gn.contract.CloudVersion) -> str {
+    if v.own { return a.t("Cloud::This computer") }
+    if v.computer.is_empty() { return a.t("Cloud::Another computer") }
+    v.computer.clone()
+}
+
+/// The play time, or nothing when nobody knows it.
+fn cloud_play(a: App, seconds: Option<i64>) -> str { if seconds is .Some(s) { long_time(a, .Some(s)) } else { "" } }
+fn cloud_parts(parts: [str]) -> str { let out = ""; for p in parts { if !p.is_empty() { if !out.is_empty() { out.push(" · ") }; out.push(p) } }; out }
+
+fn cloud_version_line(a: App, v: gn.contract.CloudVersion) -> str {
+    let when = if v.created_at > 0 { cloud_when(a, v.created_at) } else { "" }
+    cloud_parts([cloud_computer(a, v), when, cloud_play(a, v.play_seconds)])
+}
+
+fn cloud_state_text(a: App, g: gn.contract.CloudGame) -> str {
+    match g.state {
+        .Off => ""
+        .Unsent => a.t("Cloud::Not in the cloud yet")
+        .InSync => if g.synced_at is .Some(at) { a.t1("Cloud::In sync · {}", cloud_when(a, at)) } else { a.t("Cloud::In sync") }
+        .Sending => if g.percent is .Some(p) { a.t1("Cloud::Sending · {}%", "$p") } else { a.t("Cloud::Sending…") }
+        .Waiting => if g.problem is .Some(p) { cloud_problem(a, .Some(p), g.detail.clone()) } else { a.t("Cloud::Waiting to send") }
+        .Newer => a.t("Cloud::Newer saves in the cloud")
+        .Conflict => a.t("Cloud::Choose which saves to use")
+        .Blocked => if g.problem is .Some(p) { cloud_problem(a, .Some(p), g.detail.clone()) } else { a.t("Cloud::Cannot come to this computer") }
+        .Failed => if g.problem is .Some(_) { cloud_game_problem(a, g) } else { a.t("Cloud::The saves were not sent") }
+    }
+}
+
+fn cloud_state_look(g: gn.contract.CloudGame) -> (gn.uikit.IconName, u32) {
+    match g.state {
+        .Off => (.CloudOff, gn.uikit.COLOR_TEXT_DIMMED)
+        .Unsent => (.Cloud, gn.uikit.COLOR_TEXT_DIMMED)
+        .InSync => (.CloudCheck, gn.uikit.COLOR_SUCCESS)
+        .Sending => (.Loader2, gn.uikit.COLOR_BRAND)
+        .Waiting => (.Clock, gn.uikit.COLOR_WARNING)
+        .Newer => (.Cloud, gn.uikit.COLOR_BRAND)
+        .Conflict => (.AlertTriangle, gn.uikit.COLOR_WARNING)
+        .Blocked => (.AlertTriangle, gn.uikit.COLOR_WARNING)
+        .Failed => (.AlertTriangle, gn.uikit.COLOR_DANGER)
+    }
+}
+
+fn cloud_picked(a: App, owner: str) -> bool { a.value("cloud-pick:${owner}") == "1" }
+fn cloud_large_on(a: App, owner: str) -> bool { a.value("cloud-large:${owner}") == "1" }
+fn cloud_owner_title(a: App, owner: str) -> str { match a.snap.cloud.game(owner) { .Some(g) => g.title.clone(), .None => owner.clone() } }
+
+fn cloud_card(mut v: ui.View<Msg>, w: f32) -> ui.Box {
+    ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.all(16.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }
+}
+
+fn cloud_heading(mut v: ui.View<Msg>, key: str, text: str) {
+    gn.uikit.txt_fill(mut v, key, text, gn.uikit.Ink { size: 18.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+}
+
+fn cloud_cover(a: App, mut v: ui.View<Msg>, key: str, file: Option<str>, title: str, w: f32, h: f32) {
+    cover(a, mut v, key, file, title, w, h, gn.uikit.RADIUS_THUMB, false, false)
+}
+
+fn cloud_targets_box(a: App, mut v: ui.View<Msg>, list: str, targets: Vec<str>, room: f32) {
+    let chars = std.num.max<f32>(20.0, std.f32.floor((room - 26.0) / 7.23)).to_u64()
+    let lines: Vec<str> = []
+    for t in targets { for c in gn.text.chunks(t, chars) { lines.push(c.clone()) } }
+    let h = std.num.min<f32>(134.0, std.num.max<f32>(20.8, lines.len().to_f32() * 20.8))
+    v.stack("paths", ui.Box { h: .Hug, max_h: 160.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(13.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        mono_text(a, mut v, "m", list, lines, room - 26.0, h, 0.0, 20.8)
+    })
+}
+
+// ---- Settings > Backups -------------------------------------------------------------------------
+
+fn cloud_error_line(a: App, mut v: ui.View<Msg>, key: str, text: str, w: f32) {
+    v.col(key, ui.Box { h: .Hug }, |mut v| {
+        gn.uikit.hr(mut v, "h")
+        v.row("p", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.xy(16.0, 12.0) }, |mut v| {
+            gn.uikit.icon(mut v, "i", .AlertTriangle, 14.0, gn.uikit.rgb(gn.uikit.COLOR_DANGER), 2.0)
+            gn.uikit.para(mut v, "t", text, w - 54.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER, lh: 17.0 })
+        })
+    })
+}
+
+fn cloud_usage_text(a: App, c: gn.contract.CloudView) -> str {
+    let used = bytes_text(a, c.used ?? 0u64)
+    let own = bytes_text(a, c.own_bytes)
+    match c.limit {
+        .Some(limit) => a.t3("Cloud::{} of {} used · saves: {}", used, bytes_text(a, limit), own)
+        .None => a.t2("Cloud::{} used · saves: {}", used, own)
+    }
+}
+
+fn cloud_first_run(a: App, mut v: ui.View<Msg>, fr: gn.contract.CloudFirstRun, w: f32) {
+    if !fr.finished {
+        v.col("first", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 12.0, specified: true } }, |mut v| {
+            gn.uikit.hr(mut v, "h")
+            let ratio = if fr.total > 0u64 { fr.done.to_f32() / fr.total.to_f32() } else { 0.0 }
+            gn.uikit.txt_fill(mut v, "t", a.t2("Cloud::Looking at your games: {} of {}", "${fr.done}", "${fr.total}"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+            gn.uikit.progress_bar(mut v, "p", ratio, w - 32.0, 4.0)
+            gn.uikit.txt_fill(mut v, "s", a.t1("Cloud::{} in the cloud", "${fr.sent}"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        })
+        return
+    }
+    if !fr.large.is_empty() {
+        v.col("large", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 12.0, specified: true } }, |mut v| {
+            gn.uikit.hr(mut v, "h")
+            gn.uikit.txt_fill(mut v, "t", a.t("Cloud::Large saves were not sent"), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            for item in fr.large {
+                let on = cloud_large_on(a, item.owner)
+                v.row("l-${item.owner}", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+                    gn.uikit.checkbox(mut v, "c", "", if on { .On } else { .Off }, false, .Set { name: "cloud-large:${item.owner}", value: if on { "0" } else { "1" } })
+                    gn.uikit.txt_fill(mut v, "n", item.title, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                    gn.uikit.txt(mut v, "s", bytes_text(a, item.bytes), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                })
+            }
+            let picked: Vec<str> = [item.owner.clone() for item in fr.large if cloud_large_on(a, item.owner)]
+            let label = a.t("Cloud::Send selected")
+            v.row("b", ui.Box { h: .Hug, justify: .End }, |mut v| {
+                gn.uikit.button(mut v, "send", label, gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: picked.is_empty() }, .Do(.Cloud(.SendLarge(picked.clone()))))
+            })
+        })
+    }
+    if !fr.unknown.is_empty() {
+        let open = a.value("cloud-unknown") == "1"
+        v.col("unknown", ui.Box { h: .Hug, pad: ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 12.0, specified: true } }, |mut v| {
+            gn.uikit.hr(mut v, "h")
+            unfold(mut v, "u", a.tn("Cloud::1 game without known saves", "Cloud::{} games without known saves", fr.unknown.len()), open, false, .Set { name: "cloud-unknown", value: if open { "" } else { "1" } })
+            if open {
+                v.col("list", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets { left: 20.0, top: 4.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+                    for n in 0..fr.unknown.len() { gn.uikit.txt_fill(mut v, "t$n", fr.unknown[n], gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+                })
+            }
+        })
+    }
+}
+
+fn cloud_settings_group(a: App, mut v: ui.View<Msg>, w: f32) {
+    if !a.snap.cloud.available { return }
+    let c = a.snap.cloud.clone()
+    group(mut v, "cloud", a.t("Cloud::Cloud"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        match c.link {
+            .NotConnected => {
+                let label = a.t("Cloud::Connect")
+                let side = btn_w(mut v, label, false)
+                line(a, mut v, "why", w, SettingLine { label: a.t("Cloud::Continue on your other computers"), help: a.t("Cloud::Keep copies of your saves in your own cloud account.") }, |mut v| {})
+                line(a, mut v, "connect", w, SettingLine { icon: .Some(.Cloud), label: CLOUD_NAME.clone(), help: a.t("Cloud::Copies go to the folder GameNode Saves. GameNode can only see the files that it makes."), side }, |mut v| {
+                    act(mut v, "b", label, gn.uikit.Btn { kind: .Primary }, .Do(.Cloud(.Connect)))
+                })
+                if c.sign_in_error is .Some(e) { cloud_error_line(a, mut v, "err", cloud_sign_in_error(a, e), w) }
+            }
+            .Connecting => {
+                let reopen = a.t("Cloud::Open the browser again")
+                let cancel = a.t("Cancel")
+                let side = (if c.can_reopen { btn_w(mut v, reopen, true) + 8.0 } else { 0.0 }) + btn_w(mut v, cancel, false)
+                line(a, mut v, "connecting", w, SettingLine { icon: .Some(.Cloud), label: CLOUD_NAME.clone(), help: a.t("Cloud::Finish the sign-in in your browser"), side }, |mut v| {
+                    if c.can_reopen { act(mut v, "r", reopen, gn.uikit.Btn { icon: .Some(.ExternalLink) }, .Do(.Cloud(.ReopenBrowser))) }
+                    act(mut v, "c", cancel, gn.uikit.Btn { kind: .Ghost }, .Do(.Cloud(.CancelConnect)))
+                })
+            }
+            .Connected => {
+                let disconnect = a.t("Cloud::Disconnect")
+                let side = btn_w(mut v, disconnect, false)
+                let problem = c.problem
+                let help = if problem is .Some(_) { cloud_problem(a, problem, "") } else { cloud_parts([c.account.clone(), cloud_usage_text(a, c.clone())]) }
+                line(a, mut v, "account", w, SettingLine { label: CLOUD_NAME.clone(), help, help_warn: problem is .Some(_), icon: if problem is .Some(_) { .Some(.AlertTriangle) } else { .Some(.CloudCheck) }, warn: problem is .Some(_), side }, |mut v| {
+                    act(mut v, "b", disconnect, gn.uikit.Btn {}, .Show(.CloudDisconnect))
+                })
+                let looked = match c.looked_at {
+                    .Some(at) => a.t1("Cloud::Last look: {}", ago(a, at))
+                    .None => a.t("Cloud::Last look: never")
+                }
+                let look = a.t("Cloud::Look now")
+                let side_look = btn_w(mut v, look, true)
+                line(a, mut v, "look", w, SettingLine { low: true, label: looked, side: side_look }, |mut v| {
+                    act(mut v, "b", look, gn.uikit.Btn { icon: .Some(.Refresh), busy: c.looking, disabled: c.looking }, .Do(.Cloud(.Look)))
+                })
+                if c.first_run is .Some(fr) { cloud_first_run(a, mut v, fr, w) }
+            }
+            .Expired => {
+                let label = a.t("Cloud::Connect again")
+                let side = btn_w(mut v, label, true)
+                line(a, mut v, "expired", w, SettingLine { icon: .Some(.AlertTriangle), warn: true, help_warn: true, label: CLOUD_NAME.clone(), help: a.t("Cloud::The sign-in is not valid any more. Copies on this computer go on."), side }, |mut v| {
+                    act(mut v, "b", label, gn.uikit.Btn { kind: .Primary, icon: .Some(.Cloud) }, .Do(.Cloud(.Connect)))
+                })
+            }
+        }
+    })
+}
+
+// ---- The page Cloud saves -----------------------------------------------------------------------
+
+fn cloud_result_card(a: App, mut v: ui.View<Msg>, w: f32) {
+    let list = a.snap.cloud.results.clone()
+    v.col("results", cloud_card(mut v, w), |mut v| {
+        let room = w - 34.0
+        for r in list {
+            v.row("r-${r.owner}", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+                if r.problem is .Some(p) {
+                    gn.uikit.icon(mut v, "i", .AlertTriangle, 16.0, gn.uikit.rgb(gn.uikit.COLOR_DANGER), 2.0)
+                    v.col("t", ui.Box { w: .Fixed { pt: room - 26.0 }, h: .Hug, gap: 2.0 }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "n", r.title, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                        gn.uikit.para(mut v, "s", a.t1("Cloud::Not restored: {}", cloud_problem(a, .Some(p), r.detail.clone())), room - 26.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER, lh: 17.0 })
+                    })
+                } else {
+                    gn.uikit.icon(mut v, "i", .CircleCheck, 16.0, gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0)
+                    gn.uikit.txt_fill(mut v, "n", r.title, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                    gn.uikit.txt(mut v, "s", a.t("Cloud::Restored"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_SUCCESS })
+                }
+            })
+        }
+        v.row("a", ui.Box { h: .Hug, justify: .End }, |mut v| {
+            gn.uikit.button(mut v, "close", a.t("Close"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .Do(.Cloud(.CloseResults)))
+        })
+    })
+}
+
+fn cloud_conflict_half(a: App, mut v: ui.View<Msg>, key: str, owner: str, title: str, version: Option<gn.contract.CloudVersion>, cloud_id: str, w: f32) {
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 6.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        gn.uikit.txt_fill(mut v, "n", title, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        if version is .Some(vr) {
+            let when = if vr.created_at > 0 { cloud_when(a, vr.created_at) } else { "" }
+            if !when.is_empty() { gn.uikit.txt_fill(mut v, "t", when, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT }) }
+            // No size: here it is that of the files, and in the cloud that of the zip.
+            let play = cloud_play(a, vr.play_seconds)
+            if !play.is_empty() { gn.uikit.txt_fill(mut v, "m", play, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        } else {
+            gn.uikit.txt_fill(mut v, "t", "—", gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        }
+        v.row("b", ui.Box { h: .Hug, justify: .End }, |mut v| {
+            if cloud_id.is_empty() {
+                gn.uikit.button(mut v, "use", a.t("Cloud::Use these"), gn.uikit.Btn { h: 32.0 }, .Do(.Cloud(.KeepHere(owner.clone()))))
+            } else {
+                gn.uikit.button(mut v, "use", a.t("Cloud::Use these"), gn.uikit.Btn { h: 32.0 }, .Do(.Cloud(.KeepCloud { owner: owner.clone(), version: cloud_id.clone() })))
+            }
+        })
+    })
+}
+
+fn cloud_conflict_card(a: App, mut v: ui.View<Msg>, g: gn.contract.CloudGame, w: f32) {
+    let room = w - 34.0
+    let half = (room - 12.0) / 2.0
+    v.col("c-${g.owner}", cloud_card(mut v, w), |mut v| {
+        v.row("h", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+            cloud_cover(a, mut v, "cv", g.cover_file, g.title, 36.0, 48.0)
+            gn.uikit.txt_fill(mut v, "t", g.title, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        })
+        v.row("sides", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 12.0, align: .Start }, |mut v| {
+            cloud_conflict_half(a, mut v, "here", g.owner, a.t("Cloud::This computer"), g.here, "", half)
+            v.col("theirs", ui.Box { w: .Fixed { pt: half }, h: .Hug, gap: 8.0 }, |mut v| {
+                if g.heads.len() == 1u64 {
+                    let h = g.heads[0].clone()
+                    cloud_conflict_half(a, mut v, "h0", g.owner, cloud_computer(a, h.clone()), .Some(h.clone()), h.id.clone(), half)
+                } else {
+                    for n in 0..g.heads.len() {
+                        let h = g.heads[n].clone()
+                        cloud_conflict_half(a, mut v, "h$n", g.owner, cloud_computer(a, h.clone()), .Some(h.clone()), h.id.clone(), half)
+                    }
+                }
+            })
+        })
+        gn.uikit.para(mut v, "note", a.t("Cloud::The other saves stay in the history."), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+    })
+}
+
+fn cloud_newer_card(a: App, mut v: ui.View<Msg>, list: Vec<gn.contract.CloudGame>, w: f32) {
+    let room = w - 34.0
+    let many = list.len() > 1u64
+    let run = a.snap.cloud.run.clone()
+    let picked: Vec<gn.contract.CloudGame> = list.filter(|g| cloud_picked(a, g.owner))
+    let all_on = !list.is_empty() && picked.len() == list.len()
+    let some_on = !picked.is_empty()
+    let toggle_all: Msg = if all_on {
+        let toggles: Vec<Msg> = []
+        for g in list { toggles.push(.Set { name: "cloud-pick:${g.owner}", value: "0" }) }
+        .All(move toggles)
+    } else {
+        let toggles: Vec<Msg> = []
+        for g in list { toggles.push(.Set { name: "cloud-pick:${g.owner}", value: "1" }) }
+        .All(move toggles)
+    }
+    let plan: Vec<(str, str)> = []
+    for g in picked { if !g.heads.is_empty() { plan.push((g.owner.clone(), g.heads[0].id.clone())) } }
+    v.col("newer", cloud_card(mut v, w), |mut v| {
+        if many || run is .Some(_) {
+            v.row("top", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+                if many {
+                    gn.uikit.checkbox(mut v, "all", a.t("Cloud::Select all"), if all_on { .On } else if some_on { .Mixed } else { .Off }, false, toggle_all)
+                }
+                gn.uikit.flex(mut v, "f")
+                if run is .Some(r) {
+                    let title = cloud_owner_title(a, r.owner)
+                    let ratio = if r.total > 0u64 { r.done.to_f32() / r.total.to_f32() } else { 0.0 }
+                    v.col("run", ui.Box { w: .Fixed { pt: std.num.min<f32>(300.0, room * 0.55) }, h: .Hug, gap: 4.0 }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "t", a.t3("Cloud::Restoring {} ({} of {})", title, "${r.done}", "${r.total}"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                        gn.uikit.progress_bar(mut v, "p", ratio, std.num.min<f32>(300.0, room * 0.55), 4.0)
+                    })
+                } else if many {
+                    gn.uikit.button(mut v, "go", a.t1("Cloud::Restore {}", "${plan.len()}"), gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: plan.is_empty() || run is .Some(_) }, .Do(.Cloud(.Plan(plan.clone()))))
+                }
+            })
+        }
+        for n in 0..list.len() {
+            let g = list[n].clone()
+            let on = cloud_picked(a, g.owner)
+            let head: Option<gn.contract.CloudVersion> = if g.heads.is_empty() { .None } else { .Some(g.heads[0].clone()) }
+            let meta = if head is .Some(v) { cloud_version_line(a, v) } else { "" }
+            let size = if head is .Some(v) { bytes_text(a, v.bytes) } else { "—" }
+            v.col("r-${g.owner}", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+                if n > 0u64 || many || run is .Some(_) { gn.uikit.hr(mut v, "h") }
+                v.row("r", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 4.0) }, |mut v| {
+                    gn.uikit.checkbox(mut v, "c", "", if on { .On } else { .Off }, false, .Set { name: "cloud-pick:${g.owner}", value: if on { "0" } else { "1" } })
+                    cloud_cover(a, mut v, "cv", g.cover_file, g.title, 30.0, 40.0)
+                    v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "n", g.title, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                        if !meta.is_empty() { gn.uikit.txt_fill(mut v, "m", meta, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+                    })
+                    gn.uikit.txt(mut v, "s", size, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                    let can = head is .Some(_) && run is .None
+                    let vid = if head is .Some(v) { v.id.clone() } else { "" }
+                    gn.uikit.button(mut v, "b", a.t("Cloud::Restore"), gn.uikit.Btn { h: 32.0, disabled: !can }, .Do(.Cloud(.Plan([(g.owner.clone(), vid.clone())]))))
+                })
+            })
+        }
+    })
+}
+
+/// A new look can help here. A game of another system stays blocked.
+fn cloud_can_retry(g: gn.contract.CloudGame) -> bool { g.state is .Blocked && g.problem is .Some(.Damaged | .NoPrefix | .Missing | .GameRunning) }
+
+fn cloud_blocked_card(a: App, mut v: ui.View<Msg>, list: Vec<gn.contract.CloudGame>, w: f32) {
+    let room = w - 34.0
+    let again = a.t("Cloud::Try again")
+    v.col("blocked", cloud_card(mut v, w), |mut v| {
+        for g in list {
+            let retry = cloud_can_retry(g)
+            let side = if retry { btn_w(mut v, again, false) + 10.0 } else { 0.0 }
+            v.row("r-${g.owner}", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }, |mut v| {
+                cloud_cover(a, mut v, "cv", g.cover_file, g.title, 30.0, 40.0)
+                v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "n", g.title, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                    gn.uikit.para(mut v, "s", cloud_problem(a, g.problem, g.detail.clone()), room - 40.0 - side, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING, lh: 17.0 })
+                })
+                if retry { gn.uikit.button(mut v, "b", again, gn.uikit.Btn { h: 32.0 }, .Do(.Cloud(.Retry(g.owner.clone())))) }
+            })
+        }
+    })
+}
+
+fn cloud_uploads_card(a: App, mut v: ui.View<Msg>, list: Vec<gn.contract.CloudGame>, w: f32) {
+    let room = w - 34.0
+    let run = a.snap.cloud.run is .Some(_)
+    let again = a.t("Cloud::Try again")
+    v.col("uploads", cloud_card(mut v, w), |mut v| {
+        for g in list {
+            let sending = g.state is .Sending
+            let wide = room - 40.0 - (if sending { 0.0 } else { btn_w(mut v, again, false) + 10.0 })
+            let text = if sending {
+                if g.percent is .Some(p) { a.t1("Cloud::Sending · {}%", "$p") } else { a.t("Cloud::Sending…") }
+            } else if g.problem is .Some(_) { cloud_game_problem(a, g) } else if g.state is .Failed { a.t("Cloud::The saves were not sent") } else { a.t("Cloud::Waiting to send") }
+            v.row("r-${g.owner}", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }, |mut v| {
+                cloud_cover(a, mut v, "cv", g.cover_file, g.title, 30.0, 40.0)
+                v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "n", g.title, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                    gn.uikit.para(mut v, "s", text, wide, gn.uikit.Ink { size: 12.0, color: if g.state is .Failed { gn.uikit.COLOR_DANGER } else { gn.uikit.COLOR_TEXT_DIMMED }, lh: 17.0 })
+                    if sending { gn.uikit.progress_bar(mut v, "p", (g.percent ?? 0u64).to_f32() / 100.0, wide, 4.0) }
+                })
+                if !sending {
+                    gn.uikit.button(mut v, "b", again, gn.uikit.Btn { h: 32.0, disabled: run }, .Do(.Cloud(.Retry(g.owner.clone()))))
+                }
+            })
+        }
+    })
+}
+
+fn cloud_sync_row(a: App, mut v: ui.View<Msg>, n: u64, g: gn.contract.CloudGame, w: f32) {
+    v.row_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: CLOUD_SYNC_ROW }, gap: 12.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }, |mut v| {
+        gn.uikit.icon(mut v, "i", .CloudCheck, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_MUTED), 2.0)
+        gn.uikit.txt_fill(mut v, "t", g.title, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+        let when = if g.synced_at is .Some(at) { cloud_when(a, at) } else { "" }
+        gn.uikit.txt(mut v, "w", when, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+    })
+}
+
+fn cloud_sync_section(a: App, mut v: ui.View<Msg>, list: Vec<gn.contract.CloudGame>, w: f32) {
+    let expanded = a.value("cloud-sync-all") == "1"
+    let shown = if list.len() > CLOUD_FOLD && !expanded { CLOUD_FOLD } else { list.len() }
+    v.col("sync", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+        cloud_heading(mut v, "h", a.t("Cloud::In sync"))
+        if shown > 0u64 {
+            let total = shown.to_f32() * CLOUD_SYNC_ROW
+            let h = std.num.min<f32>(CLOUD_SYNC_VIEW, total)
+            let at = std.num.clamp<f32>(a.scroll("cloud-sync"), 0.0, std.num.max<f32>(0.0, total - h))
+            let first = std.f32.floor(at / CLOUD_SYNC_ROW).to_u64()
+            let end = std.num.min<u64>(shown, first + std.f32.ceil(h / CLOUD_SYNC_ROW).to_u64() + 1u64)
+            let top = first.to_f32() * CLOUD_SYNC_ROW - at
+            v.stack("list", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+                v.list("l", ui.Box { h: .Fixed { pt: h } }, ui.ListAt { first, end, anchor: first, top, sticky: .None, count: shown }, |mut v| {
+                    for n in first..end { cloud_sync_row(a, mut v, n, list[n], w) }
+                })
+                scrollbar(mut v, "cloud-sync", at, h, total)
+            })
+            wheel(mut v, "cloud-sync", h, total)
+        }
+        if list.len() > CLOUD_FOLD {
+            let label = if expanded { a.t("Cloud::Show less") } else { a.t1("Cloud::Show all {}", "${list.len()}") }
+            v.row("more", ui.Box { h: .Hug }, |mut v| {
+                link_button(mut v, "b", label, 12.0, false, .Set { name: "cloud-sync-all", value: if expanded { "" } else { "1" } })
+            })
+        }
+    })
+}
+
+fn cloud_histories(a: App, mut v: ui.View<Msg>, w: f32) {
+    let list = a.snap.cloud.histories.clone()
+    if list.is_empty() { return }
+    let open = a.value("cloud-histories") == "1"
+    let room = w - 34.0
+    v.col("histories", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        unfold(mut v, "u", a.t("Cloud::Games that are not on this computer"), open, false, .Set { name: "cloud-histories", value: if open { "" } else { "1" } })
+        if open {
+            v.col("list", cloud_card(mut v, w), |mut v| {
+                for h in list {
+                    let when = if h.created_at > 0 { cloud_when(a, h.created_at) } else { "" }
+                    v.row("r-${h.game}", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+                        gn.uikit.icon(mut v, "i", .Cloud, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+                        gn.uikit.txt_fill(mut v, "t", h.title, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                        let comp = if h.computer.is_empty() { a.t("Cloud::Another computer") } else { h.computer.clone() }
+                        gn.uikit.txt(mut v, "m", cloud_parts([comp, when]), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                    })
+                }
+            })
+        }
+    })
+}
+
+pub fn cloud_page(a: App, mut v: ui.View<Msg>) {
+    let full = std.num.max<f32>(200.0, a.w - a.sidebar_width())
+    let w = std.num.min<f32>(CLOUD_MAX, full - PAD * 2.0)
+    if !a.covered() { v.key(.Escape, ui.Mods {}, .Go(a.before_cloud)) }
+    let c = a.snap.cloud.clone()
+    v.col("cloud", ui.Box { w: .Fixed { pt: full }, h: .Fill }, |mut v| {
+        v.scroll("s", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: PAD, top: 16.0, right: PAD, bottom: 32.0, specified: true } }, |mut v| {
+            gn.uikit.button(mut v, "back", a.t("Diary::Back"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.ChevronLeft) }, .Go(a.before_cloud))
+            if !cloud_linked(a) {
+                gn.uikit.empty_state(mut v, "empty", .Cloud, a.t("Cloud::No saves in the cloud yet"), a.t("Cloud::Connect a cloud in Settings to keep copies of your saves there."), 420.0, |mut v| {
+                    gn.uikit.button(mut v, "settings", a.t("Cloud::Open settings"), gn.uikit.Btn { h: 32.0 }, .Settings(.Backups))
+                })
+                return
+            }
+            v.row("head", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, align: .End }, |mut v| {
+                gn.uikit.txt_fill(mut v, "t", a.t("Cloud::Cloud saves"), gn.uikit.Ink { size: 24.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 30.0 })
+                gn.uikit.flex(mut v, "f")
+                let looked = match c.looked_at {
+                    .Some(at) => a.t1("Cloud::Last look: {}", ago(a, at))
+                    .None => a.t("Cloud::Last look: never")
+                }
+                gn.uikit.txt(mut v, "l", looked, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                if c.link is .Expired { gn.uikit.button(mut v, "again", a.t("Cloud::Connect again"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Cloud) }, .Do(.Cloud(.Connect))) }
+                else { gn.uikit.button(mut v, "look", a.t("Cloud::Look now"), gn.uikit.Btn { kind: .Secondary, h: 32.0, icon: .Some(.Refresh), busy: c.looking, disabled: c.looking }, .Do(.Cloud(.Look))) }
+            })
+            let trouble = if c.link is .Expired { cloud_problem(a, .Some(.SignedOut), "") } else { cloud_problem(a, c.problem, "") }
+            if !trouble.is_empty() {
+                v.row("trouble", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                    gn.uikit.icon(mut v, "i", .AlertTriangle, 16.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+                    gn.uikit.para(mut v, "t", trouble, w - 24.0, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_WARNING, lh: 18.0 })
+                })
+            }
+            let conflicts = c.games.filter(|g| g.state is .Conflict)
+            let newer = c.games.filter(|g| g.state is .Newer)
+            let blocked = c.games.filter(|g| g.state is .Blocked)
+            let uploads = c.games.filter(|g| g.state is .Waiting | .Failed | .Sending)
+            let insync = c.games.filter(|g| g.state is .InSync)
+            let any = insync.is_empty() || c.run is .Some(_) || !trouble.is_empty() || !c.results.is_empty() || !conflicts.is_empty() || !newer.is_empty() || !blocked.is_empty() || !uploads.is_empty()
+            if c.games.is_empty() && c.histories.is_empty() && c.results.is_empty() && c.run is .None {
+                gn.uikit.empty_state(mut v, "empty", .Cloud, a.t("Cloud::No saves in the cloud yet"), a.t("Cloud::Copies of your saves appear here after you play."), 420.0, |mut v| {
+                    gn.uikit.button(mut v, "settings", a.t("Cloud::Open settings"), gn.uikit.Btn { h: 32.0 }, .Settings(.Backups))
+                })
+                return
+            }
+            if !c.results.is_empty() { cloud_result_card(a, mut v, w) }
+            if !conflicts.is_empty() {
+                cloud_heading(mut v, "conflict-h", a.t("Cloud::Choose which saves to use"))
+                for g in conflicts { cloud_conflict_card(a, mut v, g, w) }
+            }
+            if !newer.is_empty() || c.run is .Some(_) {
+                cloud_heading(mut v, "newer-h", a.t(if newer.is_empty() { "Cloud::Restoring the saves…" } else { "Cloud::Newer saves" }))
+                cloud_newer_card(a, mut v, newer, w)
+            }
+            if !blocked.is_empty() {
+                cloud_heading(mut v, "blocked-h", a.t("Cloud::Cannot come to this computer"))
+                cloud_blocked_card(a, mut v, blocked, w)
+            }
+            if !uploads.is_empty() {
+                cloud_heading(mut v, "uploads-h", a.t("Cloud::Waiting and failed uploads"))
+                cloud_uploads_card(a, mut v, uploads, w)
+            }
+            if !any {
+                v.row("uptodate", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+                    gn.uikit.icon(mut v, "i", .CircleCheck, 16.0, gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0)
+                    gn.uikit.txt(mut v, "t", a.t("Cloud::Everything is up to date"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                })
+            }
+            if !insync.is_empty() { cloud_sync_section(a, mut v, insync, w) }
+            // Only games that are off or without a copy: the page would be empty below its title.
+            if insync.is_empty() && conflicts.is_empty() && newer.is_empty() && blocked.is_empty() && uploads.is_empty() && c.run is .None && c.results.is_empty() {
+                gn.uikit.para(mut v, "none", a.t("Cloud::No game is in sync with the cloud yet."), w, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 18.0 })
+            }
+            cloud_histories(a, mut v, w)
+        })
+    })
+}
+
+// ---- The window before a start ------------------------------------------------------------------
+
+fn cloud_start_body(a: App, mut v: ui.View<Msg>, st: gn.contract.CloudStart, inner: f32) {
+    let room = inner
+    let version = st.version.clone()
+    if version is .Some(ver) {
+        gn.uikit.para(mut v, "v", cloud_version_line(a, ver.clone()), room, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 19.0 })
+    }
+    if st.registry_stays { gn.uikit.para(mut v, "reg", a.t("Cloud::Some settings do not come along"), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+    if !st.targets.is_empty() {
+        let open = a.value("cloud-start-open") == "1"
+        v.col("files", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+            unfold(mut v, "u", a.tn("Cloud::1 file", "Cloud::{} files", st.targets.len()), open, false, .Set { name: "cloud-start-open", value: if open { "" } else { "1" } })
+            if open { cloud_targets_box(a, mut v, "cloud-start", st.targets.clone(), room) }
+        })
+    }
+}
+
+fn cloud_start(a: App, mut v: ui.View<Msg>, st: gn.contract.CloudStart) {
+    let wide = st.state is .Ask | .Restoring
+    let width = if wide { 660.0 } else { 480.0 }
+    let w = std.num.min<f32>(width, v.width() - 32.0)
+    let inner = w - 50.0
+    if st.state is .Looking {
+        if !a.cloud_start_visible { return }
+        let p = gn.uikit.confirm(mut v, "cloud-start", .Brand, .Cloud, a.t("Cloud::Looking for newer saves…"), "", .Do(.Cloud(.AnswerStart(.Cancel))), width)
+        v.row("a", gn.uikit.actions_box(), |mut v| {
+            gn.uikit.button(mut v, "c", a.t("Cancel"), gn.uikit.Btn { kind: .Ghost, h: 32.0, esc: true }, .Do(.Cloud(.AnswerStart(.Cancel))))
+        })
+        gn.uikit.panel_end(mut v, move p)
+        return
+    }
+    if st.state is .Ask {
+        let p = gn.uikit.confirm(mut v, "cloud-start", .Brand, .Cloud, a.t1("Cloud::Newer saves of {}", st.title), "", .Do(.Cloud(.AnswerStart(.Cancel))), width)
+        cloud_start_body(a, mut v, st.clone(), inner)
+        v.row("a", gn.uikit.actions_box(), |mut v| {
+            gn.uikit.button(mut v, "restore", a.t("Cloud::Restore and play"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.CloudCheck) }, .Do(.Cloud(.AnswerStart(.RestoreAndPlay))))
+            gn.uikit.button(mut v, "here", a.t("Cloud::Play with the saves of this computer"), gn.uikit.Btn { h: 32.0 }, .Do(.Cloud(.AnswerStart(.PlayHere))))
+            gn.uikit.button(mut v, "cancel", a.t("Cancel"), gn.uikit.Btn { kind: .Ghost, h: 32.0, esc: true }, .Do(.Cloud(.AnswerStart(.Cancel))))
+        })
+        field_seen(a, "cloud-start-restore", ui.key("root").child("cloud-start").child("at").child("d").child("a").child("restore"))
+        gn.uikit.panel_end(mut v, move p)
+        return
+    }
+    if st.state is .Restoring {
+        let p = gn.uikit.confirm(mut v, "cloud-start", .Brand, .Cloud, a.t1("Cloud::Newer saves of {}", st.title), "", Msg.None, width)
+        cloud_start_body(a, mut v, st.clone(), inner)
+        v.row("busy", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.spin_icon(mut v, "i", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND))
+            gn.uikit.txt(mut v, "t", a.t("Cloud::Restoring the saves…"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+        })
+        gn.uikit.panel_end(mut v, move p)
+        return
+    }
+    let why = cloud_problem(a, st.problem, st.detail.clone())
+    let body = if why.is_empty() { a.t("Cloud::The game was not started.") } else { "$why ${a.t("Cloud::The game was not started.")}" }
+    let p = gn.uikit.confirm(mut v, "cloud-start", .Danger, .AlertTriangle, a.t("Cloud::The saves were not restored"), body, .Do(.Cloud(.AnswerStart(.Cancel))), width)
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "here", a.t("Cloud::Play with the saves of this computer"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, .Do(.Cloud(.AnswerStart(.PlayHere))))
+        gn.uikit.button(mut v, "close", a.t("Close"), gn.uikit.Btn { kind: .Ghost, h: 32.0, esc: true }, .Do(.Cloud(.AnswerStart(.Cancel))))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+// ---- The restore confirmation -------------------------------------------------------------------
+
+fn cloud_plan_game(a: App, mut v: ui.View<Msg>, g: gn.contract.CloudPlanGame, room: f32) {
+    let open = a.value("cloud-plan-open:${g.owner}") == "1"
+    let when = if g.version.created_at > 0 { cloud_when(a, g.version.created_at) } else { "" }
+    v.col("g-${g.owner}", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 4.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        gn.uikit.para(mut v, "n", g.title, room - 26.0, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 18.0 })
+        gn.uikit.txt_fill(mut v, "v", cloud_parts([cloud_computer(a, g.version), when]), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        if g.problem is .Some(p) {
+            gn.uikit.para(mut v, "p", a.t1("Cloud::Stays as it is: {}", cloud_problem(a, .Some(p), g.detail.clone())), room - 26.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER, lh: 17.0 })
+        } else {
+            if g.registry_stays { gn.uikit.txt_fill(mut v, "reg", a.t("Cloud::Some settings do not come along"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }) }
+            v.col("files", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+                unfold(mut v, "u", a.tn("Cloud::1 file", "Cloud::{} files", g.targets.len()), open, false, .Set { name: "cloud-plan-open:${g.owner}", value: if open { "" } else { "1" } })
+                if open && !g.targets.is_empty() { cloud_targets_box(a, mut v, "cloud-plan-${g.owner}", g.targets.clone(), room - 26.0) }
+            })
+        }
+    })
+}
+
+fn cloud_plan(a: App, mut v: ui.View<Msg>, plan: gn.contract.CloudPlan) {
+    let one = plan.games.len() == 1u64
+    let title = if one { plan.games[0].title.clone() } else { a.t1("Cloud::Restore the saves of {} games?", "${plan.games.len()}") }
+    let spec = gn.uikit.ModalSpec { title, w: 620.0, h: 600.0, at: a.float("plan"), footer: true, close_label: a.t("Close") }
+    let m = gn.uikit.modal(mut v, "plan", spec, .Do(.Cloud(.CancelPlan)), |e| drag("plan", e))
+    let w = m.w - 40.0
+    let can = plan.ready && plan.games.any(|g| g.problem is .None)
+    v.scroll("b", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        gn.uikit.para(mut v, "t", a.t("Cloud::They replace the saves on this computer. A copy of the present saves is made first."), w, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 18.0 })
+        if !plan.ready {
+            v.row("busy", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.spin_icon(mut v, "i", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND))
+                gn.uikit.txt(mut v, "t", a.t("Cloud::Preparing the restore…"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+            })
+        }
+        for g in plan.games { cloud_plan_game(a, mut v, g, w) }
+    })
+    gn.uikit.modal_end(mut v, move m, |e| drag("plan", e), |mut v| {
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "cancel", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, .Do(.Cloud(.CancelPlan)))
+        gn.uikit.button(mut v, "restore", a.t("Cloud::Restore"), gn.uikit.Btn { kind: .Danger, h: 32.0, disabled: !can }, .Do(.Cloud(.ConfirmPlan)))
+    })
+}
+
+// ---- Dialogs of the cloud -----------------------------------------------------------------------
+
+fn cloud_disconnect_dialog(a: App, mut v: ui.View<Msg>) {
+    let p = gn.uikit.confirm(mut v, "cloud-disconnect", .Danger, .CloudOff, a.t1("Cloud::Disconnect {}?", CLOUD_NAME), a.t1("Cloud::Nothing is deleted: your copies stay on this computer and in {}. New saves are not sent any more.", CLOUD_NAME), Msg.Hide, 460.0)
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "c", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "d", a.t("Cloud::Disconnect"), gn.uikit.Btn { kind: .Danger, h: 32.0 }, .All([.Hide, .Do(.Cloud(.Disconnect))]))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+fn cloud_delete_dialog(a: App, mut v: ui.View<Msg>, owner: str) {
+    let title = cloud_owner_title(a, owner)
+    let p = gn.uikit.confirm(mut v, "cloud-delete", .Danger, .Trash, a.t1("Cloud::Delete all copies of {} from the cloud?", title), a.t("Cloud::Copies on this computer stay. Your other computers cannot get them any more."), Msg.Hide, 460.0)
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "c", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "d", a.t("Cloud::Delete"), gn.uikit.Btn { kind: .Danger, h: 32.0 }, .All([.Hide, .Do(.Cloud(.DeleteGame(owner.clone())))]))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+// ---- The game page and the save dialog ----------------------------------------------------------
+
+fn cloud_detail_line(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, room: f32) {
+    if !cloud_linked(a) { return }
+    let owner = saves_id(a, r.key)
+    let .Some(g) = a.snap.cloud.game(owner) else { return }
+    if g.mode is .Off && !(g.state is .Failed) { return }
+    let text = cloud_state_text(a, g)
+    if text.is_empty() { return }
+    let (icon, color) = cloud_state_look(g)
+    let key = r.key.clone()
+    v.row("cloud", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 8.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(6.0, 5.0) }) }, |mut v| {
+        v.on_click(open_saves(key))
+        v.describe(0u8, text)
+        gn.uikit.spin_icon(mut v, "i", icon, 16.0, gn.uikit.rgb(color))
+        gn.uikit.para(mut v, "t", text, room - 40.0, gn.uikit.Ink { size: 12.0, color: if g.state is .InSync { gn.uikit.COLOR_TEXT_SECONDARY } else { color }, lh: 17.0 })
+    })
+}
+
+fn cloud_mode_help(a: App, mode: gn.contract.CloudMode) -> str {
+    a.t(match mode {
+        .Sync => "Cloud::Copies go to the cloud, and newer saves of your other computers come here."
+        .BackupOnly => "Cloud::Copies go to the cloud. Newer saves of your other computers do not come here."
+        .Off => "Cloud::No copies of this game go to the cloud."
+    })
+}
+
+fn cloud_save_state_action(a: App, mut v: ui.View<Msg>, g: gn.contract.CloudGame, owner: str) {
+    match g.state {
+        .Newer => {
+            let id = if g.heads.is_empty() { "" } else { g.heads[0].id.clone() }
+            gn.uikit.button(mut v, "act", a.t("Cloud::Restore"), gn.uikit.Btn { h: 32.0, disabled: id.is_empty() || a.snap.cloud.run is .Some(_) }, .Do(.Cloud(.Plan([(owner.clone(), id.clone())]))))
+        }
+        .Conflict => {
+            gn.uikit.button(mut v, "act", a.t("Cloud::Choose"), gn.uikit.Btn { h: 32.0 }, .All([.Hide, .Go(.CloudSaves)]))
+        }
+        .Failed | .Waiting => {
+            gn.uikit.button(mut v, "act", a.t("Cloud::Try again"), gn.uikit.Btn { h: 32.0 }, .Do(.Cloud(.Retry(owner.clone()))))
+        }
+        .Blocked => { if cloud_can_retry(g) { gn.uikit.button(mut v, "act", a.t("Cloud::Try again"), gn.uikit.Btn { h: 32.0 }, .Do(.Cloud(.Retry(owner.clone())))) } }
+        _ => {}
+    }
+}
+
+/// The width that the button of `cloud_save_state_action` takes.
+fn cloud_action_w(a: App, mut v: ui.View<Msg>, g: gn.contract.CloudGame) -> f32 {
+    let label = if g.state is .Newer { "Cloud::Restore" } else if g.state is .Conflict { "Cloud::Choose" } else if g.state is .Failed | .Waiting || cloud_can_retry(g) { "Cloud::Try again" } else { "" }
+    if label.is_empty() { 0.0 } else { btn_w(mut v, a.t(label), false) + 16.0 }
+}
+
+fn cloud_version_row(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.CloudVersion, owner: str, hide_restore: bool, room: f32) {
+    let when = if x.created_at > 0 { cloud_when(a, x.created_at) } else { "" }
+    let comp = cloud_computer(a, x)
+    let play = cloud_play(a, x.play_seconds)
+    v.col_ix(n, ui.Box { h: .Hug }, |mut v| {
+        v.row("r", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 10.0) }, |mut v| {
+            gn.uikit.icon(mut v, "i", .Cloud, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
+            v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                gn.uikit.txt_fill(mut v, "t", when, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                gn.uikit.txt_fill(mut v, "s", cloud_parts([comp, play]), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            })
+            // No size: that of the zip looks wrong beside the size of the files above.
+            if !hide_restore {
+                gn.uikit.button(mut v, "restore", a.t("Cloud::Restore"), gn.uikit.Btn { h: 32.0, icon: .Some(.ArrowBackUp), disabled: a.snap.cloud.run is .Some(_) }, .Do(.Cloud(.Plan([(owner.clone(), x.id.clone())]))))
+            }
+        })
+        if n + 1u64 < a.snap.cloud.versions.len() { gn.uikit.hr(mut v, "h") }
+    })
+}
+
+fn cloud_link_part(a: App, mut v: ui.View<Msg>, owner: str, linked: bool, room: f32) {
+    let histories = a.snap.cloud.histories.clone()
+    if linked {
+        gn.uikit.button(mut v, "unlink", a.t("Cloud::Undo the link"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Link) }, .Do(.Cloud(.Unlink(owner.clone()))))
+    } else {
+        v.col("link", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 6.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "title", a.t("Cloud::Link to another game in the cloud"), gn.uikit.Ink { size: 12.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_SECONDARY })
+            field_input(a, mut v, "f", "cloud-link-search", a.t("Cloud::Search games in the cloud"), a.t("Cloud::Search games in the cloud"), gn.uikit.Input { h: 32.0 })
+            let q = gn.text.fold(a.text("cloud-link-search").trim()).clone()
+            let found: Vec<gn.contract.CloudHistory> = histories.filter(|h| q.is_empty() || gn.text.fold(h.title.clone()).contains(q) || gn.text.fold(h.computer.clone()).contains(q))
+            if found.is_empty() {
+                gn.uikit.txt_fill(mut v, "none", a.t("Cloud::No other games in the cloud"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            } else {
+                v.col("list", ui.Box { w: .Fixed { pt: room }, h: .Hug, style: v.style(ui.Style { pad: ui.Insets.all(1.0), radius: gn.uikit.RADIUS_MD, border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), clip_children: true }) }, |mut v| {
+                    for n in 0..found.len() {
+                        let h = found[n]
+                        let when = if h.created_at > 0 { cloud_when(a, h.created_at) } else { "" }
+                        let comp = if h.computer.is_empty() { a.t("Cloud::Another computer") } else { h.computer.clone() }
+                        v.row_ix(n, ui.Box { w: .Fixed { pt: room - 2.0 }, h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 8.0) }, |mut v| {
+                            v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                                gn.uikit.txt_fill(mut v, "n", h.title, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                                gn.uikit.txt_fill(mut v, "m", cloud_parts([comp, when]), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                            })
+                            gn.uikit.button(mut v, "link", a.t("Cloud::Link"), gn.uikit.Btn { h: 30.0 }, .Do(.Cloud(.Link { owner: owner.clone(), game: h.game.clone() })))
+                        })
+                    }
+                })
+            }
+        })
+    }
+}
+
+fn cloud_save_section(a: App, mut v: ui.View<Msg>, owner: str, title: str, w: f32) {
+    if !cloud_linked(a) { return }
+    let g = a.snap.cloud.game(owner.clone()) ?? gn.contract.CloudGame { owner: owner.clone(), entry_key: owner.clone(), title: title.clone(), mode: .Sync, state: .Unsent }
+    let room = w - 2.0
+    v.col("gd", ui.Box { h: .Hug, gap: 10.0 }, |mut v| {
+        v.row("l", ui.Box { w: .Fixed { pt: room }, h: .Hug, align: .Center }, |mut v| {
+            caps_label(mut v, "l", a.t("Cloud::Cloud"))
+            gn.uikit.flex(mut v, "f")
+            gn.uikit.txt(mut v, "n", CLOUD_NAME, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        })
+        // A deletion that failed is told also when the mode is Off.
+        if !(g.mode is .Off) || g.state is .Failed {
+            let (icon, color) = cloud_state_look(g)
+            let text = cloud_state_text(a, g)
+            if !text.is_empty() {
+                let side = cloud_action_w(a, mut v, g)
+                v.row("state", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 8.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+                    gn.uikit.spin_icon(mut v, "i", icon, 16.0, gn.uikit.rgb(color))
+                    gn.uikit.para(mut v, "t", text, room - 50.0 - side, gn.uikit.Ink { size: 12.0, color: if g.state is .InSync { gn.uikit.COLOR_TEXT_SECONDARY } else { color }, lh: 17.0 })
+                    gn.uikit.flex(mut v, "f")
+                    cloud_save_state_action(a, mut v, g, owner)
+                })
+            }
+        }
+        let modes = [gn.uikit.Segment { label: a.t("Cloud::Sync") }, gn.uikit.Segment { label: a.t("Cloud::Backup only") }, gn.uikit.Segment { label: a.t("Cloud::Off") }]
+        let active = match g.mode { .Sync => 0u64, .BackupOnly => 1u64, .Off => 2u64 }
+        gn.uikit.segments(mut v, "mode", modes, active, 12.0, false, |n| .Do(.Cloud(.SetMode { owner: owner.clone(), mode: if n == 0u64 { .Sync } else if n == 1u64 { .BackupOnly } else { .Off } })))
+        gn.uikit.para(mut v, "help", cloud_mode_help(a, g.mode), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+        let versions = if a.snap.cloud.versions_of == owner { a.snap.cloud.versions.clone() } else { [] }
+        if versions.is_empty() {
+            gn.uikit.txt_fill(mut v, "none", a.t("Cloud::No copies in the cloud yet"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        } else if versions.len() > 1u64 || !(g.state is .InSync) {
+            // One version that is the same as the saves here: the state line says it all.
+            v.col("list", ui.Box { h: .Hug, style: v.style(ui.Style { pad: ui.Insets.all(1.0), radius: gn.uikit.RADIUS_MD, border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), clip_children: true }) }, |mut v| {
+                for n in 0..versions.len() {
+                    let hide = g.state is .InSync && n == 0u64
+                    cloud_version_row(a, mut v, n, versions[n], owner, hide, room)
+                }
+            })
+        }
+        let open = a.value("cloud-more") == "1"
+        v.col("more", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+            unfold(mut v, "u", a.t("Cloud::More"), open, false, .Set { name: "cloud-more", value: if open { "" } else { "1" } })
+            if open {
+                cloud_link_part(a, mut v, owner, g.linked, room)
+                gn.uikit.button(mut v, "delete", a.t("Cloud::Delete from the cloud"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Trash) }, .Show(.CloudDelete(owner.clone())))
+            }
+        })
+    })
+}

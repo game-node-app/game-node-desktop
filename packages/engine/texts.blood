@@ -37,6 +37,10 @@ pub struct HostTexts {
     pub pick_proton: str
     pub pick_prefix: str
     pub pick_prefix_program: str
+    /// The line of the page that the browser shows after the Google sign-in.
+    pub cloud_sign_in: str
+    /// The notification when a game runs that has newer saves in the cloud.
+    pub cloud_newer: str
 }
 
 /// For programs that show no windows, such as the tests.
@@ -44,7 +48,7 @@ pub fn HostTexts.none() -> HostTexts {
     HostTexts {
         tray_open: "", tray_quit: "", tray_running: "", drm_free: "", recap_title: "", recap_text: "", hours: "", hours_minutes: "", minutes: "", pick_watch: "", pick_game: "", kind_game: "", pick_cover: "", kind_cover: "", pick_image: "", pick_save_folder: "", pick_save_file: ""
         pick_backups: "", pick_target: "", kind_target: "", pick_plugin: "", kind_plugin: "", pick_plugin_folder: "", pick_plugin_program: ""
-        emulated: "", pick_games: "", pick_emulator: "", pick_proton: "", pick_prefix: "", pick_prefix_program: ""
+        emulated: "", pick_games: "", pick_emulator: "", pick_proton: "", pick_prefix: "", pick_prefix_program: "", cloud_sign_in: "", cloud_newer: ""
     }
 }
 

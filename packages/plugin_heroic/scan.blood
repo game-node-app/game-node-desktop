@@ -8,7 +8,9 @@
 /// | Amazon | `nile_config/nile/installed.json` | `store_cache/nile_library.json` |
 /// | Added by the user | `sideload_apps/library.json` | |
 ///
-/// Other files in these folders have the sign-ins of the stores. The plugin opens only the files of this table.
+/// The prefix of a game is in `GamesConfig/<id>.json`, and the one for the games without a choice in `config.json`.
+///
+/// Other files in these folders have the sign-ins of the stores. The plugin opens only the files that are named here.
 namespace gn.heroic
 
 /// The numbers of the stores in GameNode. The first one knows a game by its namespace, the others by its id.
@@ -17,13 +19,14 @@ const GOG: str = "5"
 const AMAZON: str = "23"
 
 @derive(std.Json)
-struct EpicPlace { title: Option<str> = .None, install_path: Option<str> = .None, is_dlc: bool = false }
+struct EpicPlace { title: Option<str> = .None, install_path: Option<str> = .None, platform: Option<str> = .None, is_dlc: bool = false }
 
 @derive(std.Json)
 struct GogPlace {
     @std.Json(rename: "appName")
     id: Option<str> = .None
     install_path: Option<str> = .None
+    platform: Option<str> = .None
     is_dlc: bool = false
 }
 @derive(std.Json)
@@ -33,7 +36,7 @@ struct GogPlaces { installed: Option<Vec<GogPlace>> = .None }
 struct AmazonPlace { id: Option<str> = .None, path: Option<str> = .None }
 
 @derive(std.Json)
-struct Install { install_path: Option<str> = .None, executable: Option<str> = .None, is_dlc: bool = false }
+struct Install { install_path: Option<str> = .None, executable: Option<str> = .None, platform: Option<str> = .None, is_dlc: bool = false }
 
 /// A game as Heroic shows it.
 @derive(std.Json)
@@ -52,8 +55,72 @@ struct Shown {
 @derive(std.Json)
 struct Library { games: Option<Vec<Shown>> = .None, library: Option<Vec<Shown>> = .None }
 
-/// An installed game, as one of the tools says it.
-struct Place { id: str, name: str = "", dir: str }
+/// An installed game, as one of the tools says it. `native` is a game for Linux, which has no prefix.
+struct Place { id: str, name: str = "", dir: str, native: bool = false }
+
+fn is_native(platform: Option<str>) -> bool { std.text.lower(text(platform)) == "linux" }
+
+@derive(std.Json)
+struct Wine {
+    @std.Json(rename: "type")
+    kind: Option<str> = .None
+}
+/// What Heroic keeps of Wine for a game, or for all games.
+@derive(std.Json)
+struct Settings {
+    @std.Json(rename: "winePrefix")
+    prefix: Option<str> = .None
+    @std.Json(rename: "wineVersion")
+    wine: Option<Wine> = .None
+}
+@derive(std.Json)
+struct Defaults {
+    @std.Json(rename: "defaultSettings")
+    settings: Option<Settings> = .None
+}
+
+const MAX_SETTINGS: u64 = 1_048_576
+
+/// The bytes of a settings file. The settings are only for the saves, so a file that cannot be read, a large one and
+/// one that is no usual file do not stop the scan.
+fn small_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } { try { .Some(std.sys.Fs.read_regular_bounded(path, MAX_SETTINGS)?.into_vec()) } catch { _ => .None } }
+
+/// What Heroic keeps for one game. Nothing when its file is there and cannot be read: the game can have a prefix of its
+/// own, and the one of all games would then be wrong.
+fn settings_of(root: str, id: str) -> Option<Settings> needs { std.sys.Fs } {
+    if id.contains("/") { return .Some(Settings {}) }
+    let path = std.path.join(root, "GamesConfig/$id.json")
+    if !(std.sys.Fs.exists(path) ?? true) { return .Some(Settings {}) }
+    let .Some(bytes) = small_file(path) else { return .None }
+    // The file also has a text with its version beside the game.
+    try { match std.json.Cursor.new(bytes).opt_field(id)? { .Some(g) => .Some(g.decode<Settings>()?), .None => .Some(Settings {}) } } catch { _ => .None }
+}
+fn defaults(root: str) -> Option<Settings> needs { std.sys.Fs } {
+    let path = std.path.join(root, "config.json")
+    if !(std.sys.Fs.exists(path) ?? true) { return .Some(Settings {}) }
+    let .Some(bytes) = small_file(path) else { return .None }
+    try { .Some(std.json.Cursor.new(bytes).decode<Defaults>()?.settings ?? Settings {}) } catch { _ => .None }
+}
+
+/// Gives each installed game for Windows its prefix. Proton keeps it in `pfx`, below the folder that the user chose.
+fn add_prefixes(mut f: Found, root: str, home: str) needs { std.sys.Fs } {
+    let all = defaults(root)
+    for n in 0..f.records.len() {
+        let id = f.records[n].id.clone()
+        if !f.records[n].installed || f.native.contains(id) { continue }
+        let .Some(own) = settings_of(root, id) else { continue }
+        let chosen = text(own.prefix)
+        // Without the settings of all games, the prefix of a game that names none is not known.
+        if chosen.is_empty() || own.wine is .None { if all is .None { continue } }
+        let usual = all.clone() ?? Settings {}
+        if chosen.is_empty() { chosen = text(usual.prefix) }
+        if chosen.is_empty() { chosen = "~/Games/Heroic/Prefixes/shared" }
+        let folder = gn.plugin_sdk.from_home(chosen, home)
+        let wine = match own.wine { .Some(w) => text(w.kind), .None => match usual.wine { .Some(w) => text(w.kind), .None => "" } }
+        let place = gn.plugin_sdk.wine_prefix(if wine == "proton" { std.path.join(folder, "pfx") } else { folder })
+        if !place.is_empty() { f.records[n].fields.insert("wine_prefix", place) }
+    }
+}
 
 fn text(s: Option<str>) -> str { match s { .Some(x) => x.trim().clone(), .None => "" } }
 
@@ -90,7 +157,7 @@ fn epic(root: str) -> Vec<Place> needs { std.sys.Fs } fails { gn.plugin.Fault } 
     let ids = all.keys()
     ids.sort()
     let out: Vec<Place> = []
-    for id in ids { if all.lookup(id) is .Some(p) { if !p.is_dlc { out.push(Place { id: id.clone(), name: text(p.title), dir: text(p.install_path) }) } } }
+    for id in ids { if all.lookup(id) is .Some(p) { if !p.is_dlc { out.push(Place { id: id.clone(), name: text(p.title), dir: text(p.install_path), native: is_native(p.platform) }) } } }
     out
 }
 
@@ -98,7 +165,7 @@ fn gog(root: str) -> Vec<Place> needs { std.sys.Fs } fails { gn.plugin.Fault } {
     let path = std.path.join(root, "gog_store/installed.json")
     let file = read<GogPlaces>(path)? ?? return []
     let .Some(list) = file.installed else { if !is_blank(path)? { fail changed(path) }; return [] }
-    [Place { id: text(p.id), dir: text(p.install_path) } for p in list if !p.is_dlc]
+    [Place { id: text(p.id), dir: text(p.install_path), native: is_native(p.platform) } for p in list if !p.is_dlc]
 }
 
 fn amazon(root: str) -> Vec<Place> needs { std.sys.Fs } fails { gn.plugin.Fault } {
@@ -109,7 +176,7 @@ fn amazon(root: str) -> Vec<Place> needs { std.sys.Fs } fails { gn.plugin.Fault 
 /// measures must not go to GameNode too.
 fn reported(category: str) -> bool { category == EPIC || category == GOG }
 
-struct Found { records: Vec<gn.plugin.Record> = [], seen: Set<str> = Set.new() }
+struct Found { records: Vec<gn.plugin.Record> = [], seen: Set<str> = Set.new(), native: Set<str> = Set.new() }
 
 fn add(mut f: Found, runner: str, category: str, uid: str, p: Place, installed: bool, owned: bool) {
     // The common files that GOG games share are in its library too.
@@ -118,6 +185,7 @@ fn add(mut f: Found, runner: str, category: str, uid: str, p: Place, installed: 
     r.fields.insert("runner", runner.clone())
     if reported(category) { r.fields.insert("local_only", "true") }
     if !uid.is_empty() { r.fields.insert("category", category.clone()); r.fields.insert("uid", uid.clone()) }
+    if p.native { let _ = f.native.insert(p.id.clone()) }
     f.records.push(r)
 }
 
@@ -129,7 +197,7 @@ fn add_store(mut f: Found, runner: str, category: str, places: Vec<Place>, libra
         let g = known.lookup(p.id)
         let name = if p.name.is_empty() { match g { .Some(x) => text(x.title), .None => "" } } else { p.name.clone() }
         let uid = if category == EPIC { match g { .Some(x) => text(x.space), .None => "" } } else { p.id.clone() }
-        add(mut f, runner, category, uid, Place { id: p.id.clone(), name, dir: p.dir.clone() }, true, g is .Some(_))
+        add(mut f, runner, category, uid, Place { id: p.id.clone(), name, dir: p.dir.clone(), native: p.native }, true, g is .Some(_))
     }
     for g in library {
         if match g.install { .Some(i) => i.is_dlc, .None => false } { continue }
@@ -147,6 +215,9 @@ fn own_folder(g: Shown) -> str {
     let program = text(i.executable)
     if program.starts_with("/") { std.path.parent(program) ?? "" } else { "" }
 }
+
+/// A web page has no program, so it has no prefix too.
+fn is_own_native(g: Shown) -> bool { match g.install { .Some(i) => is_native(i.platform) || text(i.executable).is_empty(), .None => true } }
 
 fn folder_there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
 
@@ -173,7 +244,7 @@ fn best(lists: Vec<Found>) -> Vec<gn.plugin.Record> needs { std.sys.Fs } {
 
 /// Reads every folder of Heroic that exists: the usual package and the Flatpak may both be there, and an old one may
 /// still have games that are now installed in the other. No Heroic gives no games.
-pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
+pub fn scan(roots: Vec<str>, home: str = "") -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
     let lists: Vec<Found> = []
     let first: Option<str> = .None
     for place in roots {
@@ -186,8 +257,9 @@ pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails 
         add_store(mut f, "gog", GOG, gog(root)?, shown(std.path.join(cache, "gog_library.json"))?)
         add_store(mut f, "nile", AMAZON, amazon(root)?, shown(std.path.join(cache, "nile_library.json"))?)
         for g in shown(std.path.join(root, "sideload_apps/library.json"))? {
-            if g.is_installed { add(mut f, "sideload", "", "", Place { id: text(g.app_name), name: text(g.title), dir: own_folder(g) }, true, false) }
+            if g.is_installed { add(mut f, "sideload", "", "", Place { id: text(g.app_name), name: text(g.title), dir: own_folder(g), native: is_own_native(g) }, true, false) }
         }
+        add_prefixes(mut f, root, home)
         lists.push(f)
     }
     gn.plugin.ScanAnswer { records: best(lists), root: first }

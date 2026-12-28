@@ -1,10 +1,10 @@
 {
-  "helper_version": "0.31.0",
+  "helper_version": "0.32.1",
   "manifest_revision": "b58576fb97d128089fc3017033d8b9aff695465d",
   "inputs": {
     "helper_archive": {
-      "url": "https://github.com/mtkennerly/ludusavi/releases/download/v0.31.0/ludusavi-v0.31.0-win64.zip",
-      "sha256": "f47a8ad8c708f01d2eb124704973beffab205e292f5287a10fc4a101f8d68706"
+      "url": "https://github.com/mtkennerly/ludusavi/releases/download/v0.32.1/ludusavi-v0.32.1-win64.zip",
+      "sha256": "54d7f2d086f42cb6713d5910f7596e57c26f7276d74efe5580fc1445f9c7998c"
     },
     "manifest.yaml": {
       "url": "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/b58576fb97d128089fc3017033d8b9aff695465d/data/manifest.yaml",
@@ -15,12 +15,12 @@
       "sha256": "dba5a9bdc2280142b90a68fcd76134f48e6c765f14bfde7356b19b55370b27aa"
     },
     "ludusavi-LICENSE": {
-      "url": "https://raw.githubusercontent.com/mtkennerly/ludusavi/v0.31.0/LICENSE",
+      "url": "https://raw.githubusercontent.com/mtkennerly/ludusavi/v0.32.1/LICENSE",
       "sha256": "dba5a9bdc2280142b90a68fcd76134f48e6c765f14bfde7356b19b55370b27aa"
     },
     "cli-contract.md": {
-      "url": "https://raw.githubusercontent.com/mtkennerly/ludusavi/v0.31.0/docs/cli.md",
-      "sha256": "0500761d2599de075dec8a055b31b2211079332bb8c7ae55e1845898eed8daa2"
+      "url": "https://raw.githubusercontent.com/mtkennerly/ludusavi/v0.32.1/docs/cli.md",
+      "sha256": "0640207f12edeca0d098316a89f4c63d77a1d6914500fa923960d6d5878d4228"
     }
   }
 }

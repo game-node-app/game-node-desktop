@@ -109,6 +109,22 @@ test "a release needs a public key for the updates and both notes" {
     assert release_problem(one, [("en.txt", " \n"), ("pt.txt", "Novo.")]) == "en.txt is empty"
 }
 
+test "the Google client id cannot change after the first release" {
+    let empty = "/// The Google client.\nnamespace gn.drive\n\npub const CLIENT_ID: str = \"\"\npub const CLIENT_SECRET: str = \"\"\n"
+    let first = "pub const CLIENT_ID: str = \"123.apps.googleusercontent.com\"\npub const CLIENT_SECRET: str = \"one\"\n"
+    let moved = "pub const CLIENT_ID: str = \"456.apps.googleusercontent.com\"\npub const CLIENT_SECRET: str = \"two\"\n"
+    assert client_id_in(empty).is_empty()
+    assert client_id_in(first) == "123.apps.googleusercontent.com"
+    assert client_id_problem(client_id_in(empty), client_id_in(empty)).is_empty()
+    assert client_id_problem(client_id_in(empty), client_id_in(first)).is_empty()
+    assert client_id_problem(client_id_in(first), client_id_in(first)).is_empty()
+    // Only the id counts: the secret can be rotated.
+    let rotated = "pub const CLIENT_ID: str = \"123.apps.googleusercontent.com\"\npub const CLIENT_SECRET: str = \"two\"\n"
+    assert client_id_problem(client_id_in(first), client_id_in(rotated)).is_empty()
+    let why = client_id_problem(client_id_in(first), client_id_in(moved))
+    assert why.contains("CLIENT_ID") && why.contains("Google") && why.contains("cannot see")
+}
+
 test "each version is another product of the .msi, and the commands name the installed folder" {
     let g = guid_of("0.1.0")
     assert g == guid_of("0.1.0") && g != guid_of("0.1.1") && g.len() == 36u64

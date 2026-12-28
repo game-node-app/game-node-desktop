@@ -26,3 +26,12 @@ pub fn real_folder(path: str) -> str needs { std.sys.Fs } { real_path(path, true
 
 /// The same for a file. A program that keeps other files beside it, such as a database, has them beside the real one.
 pub fn real_file(path: str) -> str needs { std.sys.Fs } { real_path(path, false) }
+
+/// The real path of a prefix of Wine, for the field `wine_prefix`: a folder that has `drive_c`. "" for all others, such
+/// as the prefix of a game that never started.
+pub fn wine_prefix(path: str) -> str needs { std.sys.Fs } {
+    if !path.starts_with("/") || real_folder(std.path.join(path, "drive_c")).is_empty() { "" } else { real_folder(path) }
+}
+
+/// A path as a person or another program writes it: `~` is the folder of the user.
+pub fn from_home(path: str, home: str) -> str { if path.starts_with("~/") { std.path.join(home, path[2u64..path.len()].clone()) } else { path.clone() } }

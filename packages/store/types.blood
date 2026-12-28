@@ -136,6 +136,89 @@ pub struct LocalDocs {
     pub proton_folders: Vec<str> = []
 }
 
+// --- saves in the cloud -------------------------------------------------------------------------
+
+/// The cloud that this computer uses. Its sign-in is in the credential store and never here.
+@derive(Eq, std.Json)
+pub struct CloudAccount {
+    /// Which cloud it is; `google` is the only one now.
+    pub provider: str
+    /// The address of the account.
+    pub name: str
+    pub connected_at: i64 = 0
+    /// The random id and the name of this computer in the records.
+    pub computer_id: str
+    pub computer: str
+    /// The folder of the app in the cloud; empty when it was not made yet.
+    pub folder: str = ""
+    /// The first look over the library ended.
+    pub first_run_done: bool = false
+}
+
+/// The cloud history of the saves of one owner.
+@derive(Eq, std.Json)
+pub struct CloudGame {
+    pub owner: str
+    /// The random id of the history; empty for an owner that only has a mode.
+    pub game: str = ""
+    /// The choice of the user; `.None` is the usual mode of the game.
+    pub mode: Option<gn.contract.CloudMode> = .None
+    /// The version that this computer last sent or restored; empty for none.
+    pub base: str = ""
+    /// The local copy with the content of `base`: its rule and its name.
+    pub base_profile: str = ""
+    pub base_copy: str = ""
+    pub synced_at: Option<i64> = .None
+    pub linked: bool = false
+    /// The user undid the link: nothing links it again but the user.
+    pub apart: bool = false
+}
+
+/// A version in the cloud, as the last look saw it.
+@derive(Eq, std.Json)
+pub struct CloudVersion {
+    pub id: str
+    pub game: str
+    /// The ids of its two files and of the folder of the game.
+    pub record_file: str
+    pub zip_file: str = ""
+    pub folder: str = ""
+    pub parents: Vec<str> = []
+    /// `gn.cloud.Content.mark`.
+    pub content: str = ""
+    pub title: str = ""
+    pub computer: str = ""
+    pub computer_id: str = ""
+    pub created_at: i64 = 0
+    pub play_seconds: Option<i64> = .None
+    pub bytes: u64 = 0
+    /// The number of its form is of a newer app.
+    pub newer_form: bool = false
+    /// `gn.cloud.key_mark` of the keys of the game.
+    pub keys: Vec<str> = []
+}
+
+/// A local copy that waits for the cloud. `version` is its id there, made before the first try, so that a second try after a
+/// stop finds what the first one left.
+@derive(Eq, std.Json)
+pub struct CloudUpload {
+    pub version: str
+    pub owner: str
+    pub profile: str
+    pub destination: str
+    pub copy: str
+    pub parents: Vec<str> = []
+    pub created_at: i64 = 0
+    pub play_seconds: Option<i64> = .None
+    pub attempts: u64 = 0
+    pub ready_at: i64 = 0
+    pub problem: Option<gn.contract.CloudProblem> = .None
+    /// The zip in the cloud, when it is there and its record is not.
+    pub zip_file: str = ""
+}
+
+pub struct CloudDocs { pub account: Option<CloudAccount> = .None, pub games: Vec<CloudGame> = [], pub versions: Vec<CloudVersion> = [], pub uploads: Vec<CloudUpload> = [] }
+
 // --- emulated games ----------------------------------------------------------------------------
 
 /// An emulator that was found, or that the user chose or described.
@@ -275,6 +358,7 @@ pub struct Start {
     pub later: str = ""
     pub later_until: i64 = 0
     pub local: LocalDocs = LocalDocs {}
+    pub cloud: CloudDocs = CloudDocs {}
     pub emulation: EmulationDocs = EmulationDocs {}
     pub tools: Vec<ToolList> = []
     pub plugins: PluginDocs = PluginDocs {}
@@ -358,6 +442,16 @@ pub enum Change {
     Backup(Work)
     DropBackup(str)
     BackupVersion(Meta)
+
+    /// The connection of this computer. `.None` ends it and forgets the versions, the uploads and `base`, but not the modes and
+    /// the links of the user.
+    CloudAccount(Option<CloudAccount>)
+    CloudGame(CloudGame)
+    /// All versions of one history that the cloud has now; an empty list for none.
+    CloudVersions { game: str, list: Vec<CloudVersion> }
+    CloudUpload(CloudUpload)
+    /// By its version.
+    DropCloudUpload(str)
 
     Emulator(Emulator)
     /// With every choice of it.

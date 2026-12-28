@@ -91,6 +91,47 @@ fn save_pattern(p: Places, place: str, program: str) -> str {
     if base.is_empty() { "" } else { "${literal_path(base[0])}${place[end + 1u64..place.len()]}" }
 }
 
+/// The last fixed folder of a place, such as `memcards`. An emulator uses the same names on each system.
+fn place_kind(place: str) -> str { gn.text.lower(gn.contract.leaf_of(rule_base(place))) }
+
+/// One folder for each kind of saves of the emulator, in the order of the definition: the one that this emulator uses
+/// here. So folder N is the same on Windows, on Linux, in a Flatpak and beside the program.
+fn emulator_folders(x: EmulatorPlace, documents: str) -> Vec<str> needs { std.sys.Fs } {
+    let .Some(d) = gn.emulation.definition(x.definition) else { return [] }
+    let s = d.system(x.places.windows)
+    let places = gn.emulation.parts(s.saves)
+    let kinds: Vec<str> = []
+    for p in places { if !kinds.contains(place_kind(p)) { kinds.push(place_kind(p)) } }
+    if kinds.is_empty() { return [] }
+    // Each root has all the kinds, one after the other.
+    let roots: Vec<Vec<str>> = []
+    let first: Vec<str> = []
+    for n in 0..places.len() / kinds.len() {
+        let group = places.slice(n * kinds.len(), (n + 1u64) * kinds.len())
+        let apart = group[0].contains("/.var/app/") || group[0].starts_with("{home}/snap/")
+        let own = if in_flatpak(x.places, x.program) { group[0].contains("/.var/app/${x.program}/") }
+            else if x.program.contains("/snap/") { group[0].starts_with("{home}/snap/") } else { !apart }
+        let real = [save_pattern(x.places, p, x.program) for p in group]
+        if real.any(|p| p.is_empty()) { continue }
+        for m in 0..real.len() { if real[m].starts_with("<winDocuments>") { real[m] = if documents.is_empty() { "" } else { "${literal_path(documents)}${real[m][14u64..real[m].len()]}" } } }
+        if real.any(|p| p.is_empty()) { continue }
+        if first.is_empty() { first = real.clone() }
+        if own { roots.push(real) }
+    }
+    if roots.is_empty() { if first.is_empty() { return [] }; roots.push(first) }
+    let use_root = roots[if roots.len() > 1u64 && x.places.windows { 1u64 } else { 0u64 }].clone()
+    let program = literal_path(gn.contract.folder_of(x.program))
+    // The data folder of an emulator is there before its first save. The folder of the program is no sign of that.
+    if roots.find(|r| r.any(|p| is_folder(rule_base(p)))) is .Some(r) { use_root = r.clone() }
+    else if roots.find(|r| !r[0].starts_with(program) && is_folder(gn.contract.folder_of(rule_base(r[0])))) is .Some(r) { use_root = r.clone() }
+    if s.save_files.is_empty() { return [gn.contract.plain_path(rule_base(p)) for p in use_root] }
+    let settings = match emulator_settings(x.places, x.definition, x.program) { .Some(p) => p.1.clone(), .None => "" }
+    let all = [rule_base(gn.contract.slashes(p)) for p in save_roots(x, use_root, settings)]
+    let last = all[all.len() - 1u64].clone()
+    for p in all { if is_folder(p) { last = p.clone(); break } }
+    [gn.contract.plain_path(last)]
+}
+
 /// The folders where an emulator with files for each game writes them. `settings` is the text of its settings file.
 fn save_roots(x: EmulatorPlace, usual: Vec<str>, settings: str) -> Vec<str> {
     let beside = literal_path(gn.contract.folder_of(x.file))

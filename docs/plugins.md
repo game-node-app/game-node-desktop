@@ -103,13 +103,14 @@ Leave it out when the store does not know; a plugin does not add up the files of
 
 `install_dir` must be the real folder of the game when the app has to find the process by it: for each record without an
 `executable`, except on Linux when the store has `process_rules`. The system reports a program with its real path, so a link
-or a junction in `install_dir` hides the running game. In Blood, `gn.plugin_sdk` has two functions for this, which need
+or a junction in `install_dir` hides the running game. In Blood, `gn.plugin_sdk` has three functions for this, which need
 `std.sys.Fs`:
 
 | Function | Result |
 |---|---|
 | `real_folder(path)` | The path of the folder with every link followed; "" when there is no such folder, also for a broken link or a loop |
 | `real_file(path)` | The same for a file |
+| `wine_prefix(path)` | The same for a prefix of Wine; "" when it has no `drive_c` |
 
 Use `real_folder` also to ask whether a folder of the store is there: `std.sys.Fs.stat` tells about the link itself, so
 a linked folder looks like something else. Keep the path of the store in a `target`, because the app asks the user again
@@ -118,12 +119,13 @@ when the target changes.
 A record is an installed game. A store without the permission `library.catalog` may also give the games that the
 user has and did not install: `"installed": false, "owned": true`. The app ignores `owned` for other stores.
 
-The `fields` of a record are texts of the plugin, and the app keeps them. Two names have a meaning for all stores:
+The `fields` of a record are texts of the plugin, and the app keeps them. Three names have a meaning for all stores:
 
 | Field | Meaning |
 |---|---|
 | `executable` | The full path of the one program of the game. Use it when `install_dir` also has programs of others, such as `/usr/bin` |
 | `local_only` | `true`: the play time that the app measures for this game stays on this computer, because GameNode gets it in another way |
+| `wine_prefix` | Only on Linux: the full path of the prefix of Wine or Proton of this game, the folder that has `drive_c`. The app finds, copies and restores the saves of the game there, and a program that runs in it counts as the running game when saves are restored. Leave it out for a game for Linux, and when the prefix is not made yet. The app ignores a relative path and a folder without `drive_c` |
 
 Without `executable`, the app counts play time while any program below `install_dir` runs. With it, only that program
 counts, and the programs that it starts. The path must be the one of the process: follow links, and name the program

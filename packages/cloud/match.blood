@@ -1,0 +1,113 @@
+/// Which cloud history is a local game (D7), and the usual cloud mode of a game.
+namespace gn.cloud
+
+/// What is known of one local game for its keys.
+pub struct GameFacts {
+    pub title: str = ""
+    pub list_title: str = ""
+    /// Exactly one local game has this title in the save list.
+    pub alone: bool = false
+    pub provider: str = ""
+    pub store_id: str = ""
+    /// The number of the store in GameNode, when all games of the provider have the same one.
+    pub category: str = ""
+    pub category_field: str = ""
+    pub uid_field: str = ""
+    pub fields: Map<str, str> = Map.new()
+    pub rom_system: str = ""
+    pub rom_hash: str = ""
+    pub emulator: str = ""
+    pub emulator_shared: bool = false
+}
+
+/// The keys of one local game for its record, and its titles for the last step of matching.
+@derive(Eq)
+pub struct GameKeys {
+    pub keys: Vec<str> = []
+    pub title: str = ""
+    pub list_title: str = ""
+    pub alone: bool = false
+}
+
+/// A link of the user between a local game and a cloud history.
+@derive(Eq)
+pub struct Link {
+    pub game: str = ""
+    pub linked: bool = false
+    /// The user said this local game is not the same game as any other.
+    pub apart: bool = false
+}
+
+/// One history in the cloud, for matching: `marks` are the `key_mark` of all keys of its versions.
+@derive(Eq)
+pub struct History { pub game: str, pub marks: Vec<str> = [] }
+
+/// How a local game meets a cloud history.
+@derive(Eq, Show)
+pub enum Match {
+    Linked(str)
+    Exact(str)
+    ByTitle(str)
+    None
+    Unclear
+}
+
+/// The keys of one game, in the order store, list, rom, emulator.
+pub fn keys_for(facts: GameFacts) -> GameKeys {
+    let keys: Vec<str> = []
+    let provider = facts.provider.trim().clone()
+    let store_id = facts.store_id.trim().clone()
+    let by_category = false
+    if !facts.category.is_empty() || !facts.category_field.is_empty() {
+        let cat = if facts.category_field.is_empty() { facts.category.trim().clone() } else { (facts.fields.lookup(facts.category_field.clone()) ?? "").trim().clone() }
+        let uid = if facts.uid_field.is_empty() { store_id.clone() } else { (facts.fields.lookup(facts.uid_field.clone()) ?? "").trim().clone() }
+        if !cat.is_empty() && !uid.is_empty() {
+            keys.push("store:${cat}:${uid}")
+            by_category = true
+        }
+    }
+    if !by_category && !provider.is_empty() && !store_id.is_empty() { keys.push("store:${provider}:${store_id}") }
+    let list_title = facts.list_title.trim().clone()
+    if !list_title.is_empty() { keys.push("list:${list_title}") }
+    let rom_system = gn.text.lower(facts.rom_system.trim().clone())
+    let rom_hash = gn.text.lower(facts.rom_hash.trim().clone())
+    if !rom_system.is_empty() && !rom_hash.is_empty() { keys.push("rom:${rom_system}:${rom_hash}") }
+    let emulator = facts.emulator.trim().clone()
+    if !emulator.is_empty() && facts.emulator_shared { keys.push("emulator:${emulator}") }
+    GameKeys { keys, title: facts.title.clone(), list_title: facts.list_title.clone(), alone: facts.alone }
+}
+
+/// The histories that have one of the keys that begin with one of `leads`.
+fn matched_games(keys: Vec<str>, histories: Vec<History>, leads: Vec<str>) -> Vec<str> {
+    let marks: Vec<str> = [key_mark(k) for k in keys if leads.any(|l| k.starts_with(l))]
+    let out: Vec<str> = []
+    for h in histories { if h.marks.any(|m| marks.contains(m)) && !out.contains(h.game) { out.push(h.game.clone()) } }
+    out
+}
+
+/// The cloud history of a local game, in the order of D7. Only the title of the save list counts: another title can
+/// belong to two games.
+pub fn game_for(owner: GameKeys, link: Link, histories: Vec<History>) -> Match {
+    if link.linked && !link.game.is_empty() { return .Linked(link.game.clone()) }
+    if link.apart { return .None }
+    let exact: Vec<Vec<str>> = [["store:"], ["rom:", "emulator:"]]
+    for leads in exact {
+        let found = matched_games(owner.keys, histories, leads)
+        if found.len() == 1u64 { return .Exact(found[0].clone()) }
+        if !found.is_empty() { return .Unclear }
+    }
+    let found = matched_games(owner.keys, histories, ["list:"])
+    if found.is_empty() { return .None }
+    if !owner.alone || found.len() > 1u64 { return .Unclear }
+    .ByTitle(found[0].clone())
+}
+
+/// The usual cloud mode of a game: BackupOnly when the save list says that its store syncs saves.
+pub fn usual_mode(cloud_marks: Vec<str>, list: str) -> gn.contract.CloudMode {
+    let wanted = gn.text.lower(list.trim().clone())
+    if wanted.is_empty() { return .Sync }
+    for mark in cloud_marks {
+        if gn.text.lower(mark.trim().clone()) == wanted { return .BackupOnly }
+    }
+    .Sync
+}

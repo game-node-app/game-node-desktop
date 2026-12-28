@@ -3,16 +3,10 @@ description: Maps changed files to affected workspace packages and CI jobs. Fail
 outputs:
   check:
     value: ${{ steps.detect.outputs.check }}
-  test_engine:
-    value: ${{ steps.detect.outputs.test_engine }}
-  test_views:
-    value: ${{ steps.detect.outputs.test_views }}
-  test_store:
-    value: ${{ steps.detect.outputs.test_store }}
-  test_core:
-    value: ${{ steps.detect.outputs.test_core }}
-  test_net_plugins:
-    value: ${{ steps.detect.outputs.test_net_plugins }}
+  test_any:
+    value: ${{ steps.detect.outputs.test_any }}
+  test_matrix:
+    value: ${{ steps.detect.outputs.test_matrix }}
   plugins:
     value: ${{ steps.detect.outputs.plugins }}
   windows:
@@ -28,10 +22,39 @@ runs:
         set -uo pipefail
 
         emit() {
-          printf '%s=%s\n' \
-            check "$1" test_engine "$2" test_views "$3" test_store "$4" \
-            test_core "$5" test_net_plugins "$6" plugins "$7" windows "$8" \
-            | tee -a "$GITHUB_OUTPUT"
+          local check=$1 test_engine=$2 test_views=$3 test_store=$4 test_core=$5 test_net_plugins=$6 plugins=$7 windows=$8
+          local items=()
+          if [[ $test_engine == true ]]; then
+            items+=('{"group":"engine-1","system_deps":"net","native_deps":"false"}')
+            items+=('{"group":"engine-2","system_deps":"net","native_deps":"false"}')
+          fi
+          if [[ $test_views == true ]]; then
+            items+=('{"group":"views","system_deps":"full","native_deps":"true"}')
+          fi
+          if [[ $test_store == true ]]; then
+            items+=('{"group":"store","system_deps":"minimal","native_deps":"false"}')
+          fi
+          if [[ $test_core == true ]]; then
+            items+=('{"group":"core","system_deps":"minimal","native_deps":"false"}')
+          fi
+          if [[ $test_net_plugins == true ]]; then
+            items+=('{"group":"net-plugins","system_deps":"net","native_deps":"false"}')
+          fi
+          local test_any=false
+          local matrix_json='[]'
+          if (( ${#items[@]} > 0 )); then
+            test_any=true
+            local joined
+            joined=$(IFS=,; printf '%s' "${items[*]}")
+            matrix_json="[$joined]"
+          fi
+          {
+            printf 'check=%s\n' "$check"
+            printf 'test_any=%s\n' "$test_any"
+            printf 'test_matrix=%s\n' "$matrix_json"
+            printf 'plugins=%s\n' "$plugins"
+            printf 'windows=%s\n' "$windows"
+          } | tee -a "$GITHUB_OUTPUT"
         }
 
         fail_open() {

@@ -275,3 +275,19 @@ Verified:
 
 Not verified: the page with real data that is enough for every card, the keyboard in a live window (simulated keys did not reach the app), a real
 sign-in, the update by the app itself, and going back to 0.8.0 after the update.
+
+## The new look of Insights — 2026-12-28
+
+The branch `feat/redesign-insights-screen`, the staged build (`scripts/gnb stage`), on CachyOS with an AMD GPU, in a virtual KWin with Xwayland, 1440×1000
+and a simulated mouse. The app had no network and no access to the real home folder. The data was a copy of a real library of 1,388 games with its covers and
+achievements, given to the guest. Its sessions, the sizes of 12 installed games and the play times of zero were made up, so that every card has data.
+
+Verified:
+
+- Insights opens from the menu of the app, and its three parts show their cards with the real covers. The page moves with the wheel.
+- "On and off" above the relationships leaves only these games, and the info button shows what the card counts.
+- The month and the settings open with their shorter texts.
+
+Verified only in `gn.demo`, with fictional data: too little data, Portuguese, and a window of 760 px.
+
+Not verified: the keyboard in a live window, and Windows.

@@ -277,3 +277,17 @@ test "the folder of an archive" {
     assert archive_folder("Top/a\nOther/b\n") is .None
     assert archive_folder("Top/a\nTop2\n") is .None
 }
+
+test "the library of a tool comes before the one of Wine, and the user has the last word" {
+    assert overrides("", ["winmm"]) == "winmm=n,b"
+    assert overrides("", ["dxgi", "winmm"]) == "dxgi,winmm=n,b"
+    assert overrides("d3d9=b", ["winmm"]) == "d3d9=b;winmm=n,b"
+    assert overrides("d3d9, WinMM.dll=b", ["winmm"]) == "d3d9, WinMM.dll=b"
+    assert value_of(sample_start().environment(), "WINEDLLOVERRIDES") is .None
+    let s = Start { libraries: ["winmm"], ..sample_start() }
+    assert value_of(s.environment(), "WINEDLLOVERRIDES") == Option.Some("winmm=n,b")
+    let user = gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "WINEDLLOVERRIDES", value: "version=n,b" }], ..gn.contract.ProtonOptions {} }
+    let both = Start { options: user, ..s.clone() }.environment().filter(|v| v.0 == "WINEDLLOVERRIDES")
+    // A later value wins at the start.
+    assert both.len() == 2u64 && both[1].1 == "version=n,b;winmm=n,b"
+}

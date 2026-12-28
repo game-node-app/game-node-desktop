@@ -151,3 +151,10 @@ test "every call names a known permission" {
     assert needed("nothing.here") is .None
     assert needed("context.get") is .Some(p) && p.is_empty()
 }
+
+test "the launch options of a store have a place for the variables" {
+    let good = provider_with("\"launch_options\":\"{variables} %command%\"")
+    assert Manifest.read(std.bytes.of_str(good), true)?.provider.launch_options == "{variables} %command%"
+    assert why(good, false) != ""
+    assert why(provider_with("\"launch_options\":\"%command%\""), true) == "launch_options"
+}

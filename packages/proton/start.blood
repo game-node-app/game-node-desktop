@@ -17,6 +17,29 @@ pub struct Start {
     pub log_dir: str
     /// `gamemoderun` when GameMode is on, else empty.
     pub gamemode_run: str
+    /// Libraries beside the game, without `.dll`, that Wine must take before its own.
+    pub libraries: Vec<str> = []
+}
+
+/// The names in a value of `WINEDLLOVERRIDES`, such as `dxgi,winmm=n,b;version=b`.
+fn overridden(value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in value.split(";") {
+        for name in part.split("=")[0].split(",") {
+            let low = gn.text.lower(name.trim())
+            out.push(if low.ends_with(".dll") { low[0u64..low.len() - 4u64].clone() } else { low })
+        }
+    }
+    out
+}
+
+/// `value` of the user with our libraries behind it. A library that the user names stays as they want it.
+pub fn overrides(value: str, libraries: Vec<str>) -> str {
+    let known = overridden(value)
+    let names = libraries.filter(|l| !known.contains(l))
+    if names.is_empty() { return value.clone() }
+    let ours = "${std.text.join(names, ",")}=n,b"
+    if value.trim().is_empty() { ours } else { "$value;$ours" }
 }
 
 /// `[gamemode_run,] "python3", umu, program, args…`.
@@ -34,6 +57,11 @@ pub fn Start.line(s: Start) -> Vec<str> {
 pub fn Start.environment(s: Start) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     for v in s.options.variables.clone() { out.push((v.name.clone(), v.value.clone())) }
+    if !s.libraries.is_empty() {
+        let mine = ""
+        for v in s.options.variables { if v.name == "WINEDLLOVERRIDES" { mine = v.value.clone() } }
+        out.push(("WINEDLLOVERRIDES".clone(), overrides(mine, s.libraries)))
+    }
     if !s.game.is_empty() { out.push((GAME_MARK.clone(), s.game.clone())) }
     if !s.mark.is_empty() { out.push((START_MARK.clone(), s.mark.clone())) }
     out.push((PREFIX_MARK.clone(), prefix_mark(s.prefix)))

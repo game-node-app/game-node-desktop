@@ -217,29 +217,111 @@ fn open_at(mut c: Core, dir: str) {
 
 fn tool_jobs(c: Core) -> u64 { c.jobs.filter(|j| j is .Tool(_)).len() + c.long.filter(|j| j is .Tool(_)).len() }
 
-test "game tools are refused where they are not supported, and a tool from before can go" {
+test "on Linux game tools are for Windows programs, and a tool that is there can always go" {
     let c = Core.new(setup("/nowhere"), 1000)
     c.jobs = []
     c.long = []
     c.settings.preferences.tool_auto_check = true
     tool_tick(mut c)
-    assert tool_jobs(c) == 0u64
+    assert c.jobs.any(|j| j is .Tool(.Fetch { .. }))
     open_at(mut c, "/games/x")
-    assert c.tools.modal is .None && tool_jobs(c) == 0u64
-    // An earlier version installed a tool here.
-    c.tools.records = [ToolRecord { entry: "shop:77", tool: "optiscaler", version: "1.0", root: "/games/x" }]
-    c.tools.releases.insert("optiscaler/stable", [gn.contract.ToolRelease { tool_id: "optiscaler", version: "1.0" }])
-    c.handle(.Command(.Tool(.Open("shop:77"))))
-    assert c.tools.modal is .Some(_)
-    assert !c.jobs.any(|j| j is .Tool(.Fetch { .. }))
+    assert c.tools.modal is .Some(_) && c.jobs.any(|j| j is .Tool(.Inspect { .. }))
+    c.handle(.Command(.Tool(.Close)))
+    // The same game as a native program.
+    let native = gn.library.Entry { key: "shop:77", provider: "shop", store_id: "77", installed: true, install_dir: "/games/x" }
+    native.fields.insert("execution", "native")
+    c.m.entries.insert("shop:77", native)
     c.jobs = []
     c.long = []
+    c.handle(.Command(.Tool(.Open("shop:77"))))
+    assert c.tools.modal is .None && tool_jobs(c) == 0u64
+    // The game was a Windows program when it got the tool.
+    c.tools.records = [ToolRecord { entry: "shop:77", tool: "optiscaler", version: "1.0", root: "/games/x" }]
+    c.handle(.Command(.Tool(.Open("shop:77"))))
     let .Some(open) = c.tools.modal.clone() else { assert false; return }
+    c.jobs = []
+    c.long = []
     c.tools.modal = .Some(gn.contract.ToolModalView { inspection: .Some(gn.contract.TargetInspection { entry_key: "shop:77", install_dir: "/games/x", selected_exe: .Some("x.exe") }), selected_version: .Some("1.0"), ..open.clone() })
     for i in [gn.contract.ToolInput.Install, .Update, .PickTarget, .RefreshVersions] { c.handle(.Command(.Tool(i.clone()))) }
     assert tool_jobs(c) == 0u64 && c.tools.modal is .Some(m) && m.operation is .None
     c.handle(.Command(.Tool(.Uninstall)))
     assert c.long.any(|j| j is .Tool(.Remove { .. }))
+}
+
+fn launch_options_for(mut c: Core, proxy: str) -> str {
+    c.handle(.Command(.Tool(.SelectProxy(proxy.clone()))))
+    c.publish()
+    match c.snap.tools.modal { .Some(m) => m.launch_options.clone(), .None => "no window" }
+}
+
+test "a store game says what its launch options need on Linux" {
+    assert launch_options("", "winmm") == "WINEDLLOVERRIDES=\"winmm=n,b\""
+    assert launch_options("{variables} %run%", "winmm") == "WINEDLLOVERRIDES=\"winmm=n,b\" %run%"
+    let c = Core.new(setup("/nowhere"), 1000)
+    open_at(mut c, "/games/x")
+    // Proton asks for these two itself.
+    assert launch_options_for(mut c, "dxgi").is_empty() && launch_options_for(mut c, "d3d12").is_empty()
+    for p in ["winmm", "version", "dbghelp", "wininet", "winhttp"] { assert launch_options_for(mut c, p) == "WINEDLLOVERRIDES=\"$p=n,b\"" }
+    let w = Core.new(Setup { windows: true, ..setup("/nowhere") }, 1000)
+    open_at(mut w, "/games/x")
+    assert launch_options_for(mut w, "winmm").is_empty()
+}
+
+test "a Windows program is known by the files that it has open" {
+    let text = "00400000-00401000 r--p 00000000 08:01 7   /opt/wine/wine64-preloader\n140000000-140001000 r--p 00000000 00:39 105   /games/My Game/bin/Game.exe\n7ff0-7ff1 rw-p 00000000 00:00 0 \n"
+    assert maps_hold(text, "/games/My Game") && !maps_hold(text, "/games/My") && !maps_hold(text, "/games/Other") && !maps_hold("", "/games")
+}
+
+test "a tool waits for a game that runs in Wine, and takes a file of the game whatever its case" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-tool-wine")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let packs = "${std.os.env("PWD") ?? "."}/packages/os/fixtures"
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), gn.net.Http.Lab(lab) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let game = "$dir/Game"
+            fake_program("$game/Game.exe")
+            put("$game/DXGI.dll", "from the game", false)
+            put("$game/optiscaler.ini", "my own", false)
+            let before = picture_of(game)
+            let paths = gn.os.DataPaths.at("$dir/data")
+            let wish = ToolWish { entry: "shop:77", title: "Game", root: game.clone(), target: "Game.exe", proxy: "dxgi", release: have_package("$dir/data", "1.0", "$packs/one.7z"), paths: paths.clone() }
+
+            // The file of the process is the loader of Wine, outside the game, and a file of the game is open in it.
+            let library = ""
+            for line in std.sys.Fs.read_text("/proc/self/maps")?.split("\n") { if library.is_empty() && line.contains("/libc.so") { library = line[(line.find("/") ?? 0u64)..line.len()].clone() } }
+            assert !library.is_empty()
+            let open = "$dir/Game/open.so"
+            let loader = "$dir/wine/wine64-preloader"
+            std.sys.Fs.make_dir_all("$dir/wine")?
+            let _ = std.sys.Fs.copy_file_with(std.sys.Fs.resolve(library)?, open, std.sys.CopyOptions { mode: .Default })?
+            std.sys.Fs.write(loader, std.sys.Fs.read(std.sys.Fs.resolve("/bin/bash")?)?)?
+            let _ = gn.os.Native.chmod(loader, 448u32)
+            let pid = gn.os.Desk.spawn_with(dir, [loader.clone(), "-c", "while :; do read -t 1 x <> <(:); done"], [("LD_PRELOAD", open.clone())], "")?
+            let refused = false
+            for _ in 0..50u64 {
+                refused = try { stand_still(game)?; false } catch { e => e.code is .GameRunning }
+                if refused { break }
+                std.tasks.sleep(std.time.millis(100))?
+            }
+            let elsewhere = try { stand_still("$dir/data")?; true } catch { _ => false }
+            gn.os.Desk.stop(pid)?
+            assert refused && elsewhere
+            for _ in 0..50u64 { if (try { stand_still(game)?; true } catch { _ => false }) { break }; std.tasks.sleep(std.time.millis(100))? }
+            std.sys.Fs.remove(open)?
+
+            install(wish, "$dir/work")?
+            let now = picture_of(game)
+            assert now.contains("DXGI.dll=main one") && now.contains("optiscaler.ini=my own")
+            assert !now.any(|x| x.starts_with("dxgi.dll") || x.starts_with("OptiScaler.ini"))
+            assert tool_libraries(paths, "shop:77") == ["dxgi"] && tool_libraries(paths, "shop:7").is_empty()
+            take_back(records(paths)[0], game, paths)?
+            assert picture_of(game) == before
+        }
+    }
 }
 
 fn tool_release(version: str, digest: Option<str>) -> gn.contract.ToolRelease {

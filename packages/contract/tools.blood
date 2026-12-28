@@ -9,6 +9,10 @@ pub enum ToolKind { Other, Upscaler }
 @derive(Copy, Eq, Show)
 pub enum ToolInstallState { Installing, Installed, Updating, Uninstalling }
 
+/// Whether Wine takes its own library in place of a file with this name beside the game, until `WINEDLLOVERRIDES` says
+/// otherwise. Proton itself asks for the file beside the game for `dxgi` and `d3d12`.
+pub fn needs_override(proxy: str) -> bool { proxy != "dxgi" && proxy != "d3d12" }
+
 pub const PROXY_DLLS: [str; 7] = ["dxgi", "winmm", "version", "dbghelp", "d3d12", "wininet", "winhttp"]
 
 @derive(Eq)
@@ -114,6 +118,8 @@ pub struct ToolModalView {
     pub anticheat_confirmed: bool = false
     pub reset_config: bool = false
     pub operation: Option<ToolOperation> = .None
+    /// What the user must put in the launch options of the store, so that Wine loads the tool. Empty when nothing is needed.
+    pub launch_options: str = ""
 }
 
 @derive(Eq)

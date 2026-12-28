@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Install, update and remove tools of others, today OptiScaler, in the folder of a game on Windows. Releases come from fixed sources, the user is warned about anti-cheat, and removing a tool gives the game folder back as it was.
+Install, update and remove tools of others, today OptiScaler, in the folder of a Windows game, on Windows and on Linux. Releases come from fixed sources, the user is warned about anti-cheat, and removing a tool gives the game folder back as it was.
 
 ## Requirements
 
@@ -13,7 +13,7 @@ formats it accepts, and how it is placed in a game folder, so that the cache, th
 resolution, the checks, the stop guard and the undo record are the same for every tool.
 
 #### Scenario: OptiScaler at start
-- **WHEN** the application starts on Windows
+- **WHEN** the application starts
 - **THEN** the list holds `optiscaler` with its GPL-3.0 license, its source address, the Stable and
   Nightly repositories, the way it is installed, and the proxy file names it accepts
 

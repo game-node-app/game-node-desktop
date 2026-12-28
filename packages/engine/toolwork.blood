@@ -63,7 +63,7 @@ pub fn tool_job(j: ToolJob) needs { Inbox, gn.net.Http, gn.os.Desk, std.sys.Fs, 
         .Pick { seq, root, title, kind } => {
             let path = ""
             let error: Option<gn.contract.ToolOperation> = .None
-            try { path = gn.os.Desk.pick_file(title, kind, "*.exe")?; path = target_in(root, path)? } catch {
+            try { path = gn.os.Desk.pick_file(title, kind, if std.os.windows() { "*.exe" } else { "*.exe;*.EXE" })?; path = target_in(root, path)? } catch {
                 gn.os.DeskError.Cancelled => { path = "" }
                 gn.os.DeskError.Unsupported => { path = ""; error = .Some(.Failed { message: "the executable picker is unsupported on this platform", code: .PickerUnsupported }) }
                 ToolError { text, code } => { path = ""; error = .Some(.Failed { message: text, code }) }
@@ -130,6 +130,13 @@ fn records(p: gn.os.DataPaths) -> Vec<ToolRecord> needs { std.sys.Fs } {
             try { out.push(std.json.decode<ToolRecord>(std.sys.Fs.read_text(gn.os.join(gn.os.join(game, b.name), RECORD))?)?) } catch { _ => {} }
         }
     }
+    out
+}
+
+/// The main libraries of the tools of a game, for Wine.
+fn tool_libraries(p: gn.os.DataPaths, entry: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for r in records(p) { if r.entry == entry && !r.proxy.is_empty() && !out.contains(r.proxy) { out.push(r.proxy.clone()) } }
     out
 }
 
@@ -309,9 +316,17 @@ fn target_in(root: str, target: str) -> str needs { gn.os.Desk } fails { ToolErr
 }
 
 /// Fails while a program of this folder runs.
-fn stand_still(root: str) -> () needs { gn.os.Desk } fails { ToolError } {
+fn stand_still(root: str) -> () needs { gn.os.Desk, std.sys.Fs } fails { ToolError } {
     let list = try { gn.os.Desk.processes([])? } catch { gn.os.DeskError.Unsupported => return, _ => fail ToolError { code: .ProcessesUnknown, text: "Failed to list running processes" } }
-    for p in list { if !p.exe.is_empty() && holds(root, p.exe) { fail ToolError { code: .GameRunning, text: "Game is running; stop the game before modifying tools" } } }
+    for p in list { if !p.exe.is_empty() && (holds(root, p.exe) || wine_runs(root, p)) { fail ToolError { code: .GameRunning, text: "Game is running; stop the game before modifying tools" } } }
+}
+
+/// Whether this is a program of Wine that has a file of the folder open: the file of such a process is the loader of Wine.
+fn wine_runs(root: str, p: gn.os.Process) -> bool needs { std.sys.Fs } {
+    if std.os.windows() || !gn.proton.WINE_PROGRAMS.any(|w| w == gn.contract.leaf_of(p.exe)) { return false }
+    // A process that just ended, or one of another user, has no answer.
+    let text = try { std.sys.Fs.read_text("/proc/${p.pid}/maps")? } catch { _ => return false }
+    maps_hold(text, root)
 }
 
 /// Whether an `.exe` is a 64-bit program; `.None` when it is no program of Windows.
@@ -384,6 +399,23 @@ fn place(root: str, rel: str) -> str needs { gn.os.Desk } fails { ToolError } {
     let full = gn.os.join(root, rel)
     if real_path(full) is .Some(real) { if holds(root, real) { return full } }
     fail ToolError { code: .TargetOutsideInstallDir, text: "Target executable path escapes the game directory: $rel" }
+}
+
+/// The place with the names that the game folder already has. Wine takes `DXGI.dll` and `dxgi.dll` as one file, but on
+/// Linux they are two, and the file of the game would stay in use.
+fn known_case(root: str, rel: str) -> str needs { std.sys.Fs } {
+    if std.os.windows() { return rel.clone() }
+    let out = ""
+    for part in rel.split("/") {
+        let dir = if out.is_empty() { root.clone() } else { gn.os.join(root, out) }
+        let name = part.clone()
+        if !there(gn.os.join(dir, part)) {
+            let low = gn.text.lower(part)
+            for e in (std.sys.Fs.list(dir) ?? []) { if gn.text.lower(e.name) == low { name = e.name.clone(); break } }
+        }
+        out = if out.is_empty() { name } else { "$out/$name" }
+    }
+    out
 }
 
 fn copy_over(from: str, to: str) -> () needs { std.sys.Fs } fails { ToolError } {
@@ -461,7 +493,8 @@ fn install(w: ToolWish, temp: str) -> () needs { gn.net.Http, gn.os.Desk, std.sy
     let folders: Vec<str> = match old { .Some(r) => r.folders.clone(), .None => [] }
     try { std.sys.Fs.make_dir_all(copies)? } catch { _ => fail trouble("the folder for copies could not be made") }
     let ready: Option<ToolError> = try {
-        for m in moves {
+        for planned in moves {
+            let m = ToolMove { to: known_case(root, planned.to), ..planned.clone() }
             let to = place(root, m.to)?
             let known: Option<ToolFile> = .None
             for f in had { if f.path == m.to { known = .Some(f.clone()) } }

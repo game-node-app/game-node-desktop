@@ -610,7 +610,11 @@ fn tool(mut w: World, i: gn.contract.ToolInput) {
             t.selected_version = .Some(t.available_versions[0].version.clone())
         }
         .SelectVersion(v) => { t.selected_version = .Some(v.clone()) }
-        .SelectProxy(p) => { t.selected_proxy = p.clone() }
+        .SelectProxy(p) => {
+            t.selected_proxy = p.clone()
+            let shown = !w.snap.info.windows && !gn.contract.is_manual_key(t.entry_key) && gn.contract.needs_override(p)
+            t.launch_options = if shown { "WINEDLLOVERRIDES=\"$p=n,b\" %command%" } else { "" }
+        }
         .SelectTarget(x) => { if t.inspection is .Some(n) { t.inspection = .Some(gn.contract.TargetInspection { selected_exe: .Some(x.clone()), ..n.clone() }) } }
         .ConfirmAntiCheat(on) => { t.anticheat_confirmed = on }
         .SetResetConfig(on) => { t.reset_config = on }

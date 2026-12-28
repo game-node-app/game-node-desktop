@@ -1,5 +1,8 @@
 # Proposal
 
+> **Replaced in part:** `add-game-tools-on-linux` offers game tools on Linux, so the delta of `desktop-game-tools` is not here any more and the
+> points about tools below are history.
+
 ## Why
 
 DRM-free games, watched folders, save backups and game tools work only on Windows. `README.md` and `docs/development.md` say this. On Linux the interface still offers some of them:

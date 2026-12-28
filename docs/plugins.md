@@ -245,7 +245,7 @@ entry that an earlier scan made for such an id is not installed after the next s
 the Linux packages uses it for the packages of Steam, Heroic and Lutris, whose desktop entries have the category Game.
 
 Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
-`install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, `compat_folders`, or these fields of `provider`. All of them
+`install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, `compat_folders`, `launch_options`, or these fields of `provider`. All of them
 are optional.
 
 `launch`, `install`, `uninstall` and `details` are addresses with `{id}` for the id of the game. They can also name a
@@ -261,6 +261,7 @@ characters. With another value, or without the field, the address does not open.
 | `save_list` | text, empty by default | The part of the public list of save folders that has the ids of this store, such as `steam`. Needs `category`; at most 48 small letters, digits, `-` and `_` |
 | `captures` | text, empty by default | Where the store keeps pictures of the screen, below its own folder, such as `shots/*/{id}`. `*` is any folder and `{id}` is the game. The session recap and the diary of the game show them |
 | `compat_folders` | list of objects | Folders with Linux compatibility tools: `path` and `install` (false by default). A relative path is below each root of the store, or it is absolute, or it starts with `~/`. It has no `..`, and there are at most 16. `install` says that the app may add and remove versions there. Only plugins of the app may have it |
+| `launch_options` | text, empty by default | How the launch options of a game take variables on Linux, with `{variables}` at their place, such as `{variables} %command%`. The window of the game tools shows it for the user to copy. Without it, the window shows only the variable. Only plugins of the app may have it |
 | `process_rules` | object | How the processes of a game tell its id on Linux; see below |
 
 ### `process_rules`

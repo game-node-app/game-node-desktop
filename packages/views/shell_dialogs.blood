@@ -11,15 +11,13 @@ struct Hit { group: str, label: str, found: Found }
 
 /// What a row of the settings needs to be on its page.
 @derive(Eq)
-enum Need { Always, Local, Background, Tools, ToolCache, Cloud }
+enum Need { Always, Local, Background, Cloud }
 
 fn App.shows(a: App, n: Need) -> bool {
     match n {
         .Always => true
         .Local => has_local(a)
         .Background => has_background(a)
-        .Tools => has_tools(a)
-        .ToolCache => has_tools(a) || a.snap.tools.total_cache_archives > 0u64
         .Cloud => a.snap.cloud.available
     }
 }
@@ -29,7 +27,7 @@ const TOPICS: [(str, str, Topic, Need); 15] = [
     ("settings.stores", "settings.detectedStores", .Stores, .Always), ("settings.stores", "drmFree.drmFreeGames", .Stores, .Local), ("settings.stores", "settings.familyMember", .Stores, .Always)
     ("settings.nav.emulators", "settings.emulators.list", .Emulators, .Always), ("settings.nav.emulators", "settings.emulators.folders", .Emulators, .Always)
     ("plugins.navTitle", "plugins.navDescription", .Plugins, .Always), ("settings.backups", "settings.automaticProtection", .Backups, .Local), ("settings.backups", "Backup destination", .Backups, .Local), ("settings.backups", "Cloud::Google Drive", .Backups, .Cloud)
-    ("settings.tools", "Tool download cache", .Tools, .ToolCache), ("settings.tools", "Supported tools", .Tools, .Tools), ("settings.about", "settings.aboutGamenodeDesktop", .About, .Always)
+    ("settings.tools", "Tool download cache", .Tools, .Always), ("settings.tools", "Supported tools", .Tools, .Always), ("settings.about", "settings.aboutGamenodeDesktop", .About, .Always)
 ]
 
 fn hits(a: App) -> Vec<Hit> {

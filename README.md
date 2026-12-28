@@ -1,7 +1,7 @@
 # GameNode Desktop
 
 **All your PC games in one light launcher.** GameNode Desktop puts the games of your stores, your emulators and your
-DRM-free folders in one library. It starts them, counts the time that you play and keeps your saves safe.
+DRM-free folders in one library. It starts them, counts the time that you play and keeps your saves safe, also in your own cloud.
 
 You do not need a GameNode account. There is no telemetry.
 
@@ -52,9 +52,18 @@ app, and choose a version, a prefix and options for each game. [More about Proto
 
 ![The Proton versions on the computer, and those that can be installed](docs/images/proton.webp)
 
+## Your saves, on all your computers
+
+- **A local copy after each session**, with a history that you can go back to.
+- **In your own cloud, if you want it**: connect your Google Drive in *Settings > Backups*, and continue on another computer, also
+  between Windows and Linux. You do not need a GameNode account, and GameNode does not get your saves.
+- **Nothing is replaced without your confirmation.** When both computers have new saves, you choose which ones to use, and the
+  others stay in the history.
+
+[How it works](docs/cloud-saves.md)
+
 ## And also
 
-- **Save backups**: a local copy after each session, with a history that you can go back to.
 - **Works offline**: your library opens without a connection, and your changes are sent when it is back.
 - **Light**: on Windows, about 15 MB of memory in the tray and 55 MB with the window open, measured with a library of
   1,385 games. Linux uses more. [How it was measured](docs/development.md#memory).
@@ -86,6 +95,7 @@ You can switch the sync off at any time. Your achievements, notes and save files
 | DRM-free games and watched folders | ✅ | ✅ |
 | DRM-free Windows games with Proton | Not needed | ✅ |
 | Save backups of store, DRM-free and emulated games | ✅ | ✅ |
+| Saves in your Google Drive | ✅ | ✅ |
 | Game tools (OptiScaler) | ✅ | – |
 
 Some parts were not yet checked with real accounts or on each system.
@@ -121,7 +131,8 @@ each change early. When you uninstall the app, your data stays on your computer.
 
 The app has no analytics and no telemetry. It is not fully isolated: to identify your games and find their covers, it sends
 their titles or store ids to GameNode. Play time goes only when you are signed in with sync on, and screenshots only when you
-send them. GameNode never gets the sign-in of your stores.
+send them. Save copies leave your computer only when you connect your own Google Drive, and they go only there. GameNode never
+gets the sign-in of your stores or of your Drive.
 
 [docs/privacy.md](docs/privacy.md) lists everything that leaves your computer.
 

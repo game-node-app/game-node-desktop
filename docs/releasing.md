@@ -126,11 +126,18 @@ mv "$1.signed" "$1"
 
 Do not write a password in the command. On GitHub, set `GAMENODE_SIGN_COMMAND` in the `release` environment (and
 optionally in `nightly` if nightly Windows installers should also be signed), and set the repository variable
-`SIGN_WINDOWS` to `true`. In both workflows, the `build` job runs with no GitHub environment and no secrets; only the
+`SIGN_WINDOWS` to `true`. In both workflows, the `build` job runs with no GitHub environment, and its only secret is the repository secret
+`GAMENODE_GOOGLE_SECRET`, which each copy of the app has ([cloud-saves.md](cloud-saves.md)); only the
 dedicated `sign-windows` job receives `GAMENODE_SIGN_COMMAND` after tests pass.
 
 The setup program has its package at its end, and a signature comes after that. The setup program finds the package
 in front of the signature. No real certificate was used yet to check this.
+
+## The Google client
+
+`GAMENODE_GOOGLE_SECRET` is a secret of the repository, not of an environment. Without it, both workflows stop at "Look for the Google
+client in the package" in this repository; a fork makes packages without saves in Google Drive. `release-plan` refuses a changed
+`CLIENT_ID`, because users would lose sight of their files. [cloud-saves.md](cloud-saves.md#the-google-client-of-a-build) has the steps.
 
 ## Each release
 
@@ -152,7 +159,7 @@ Nobody changes the version by hand.
    requests ("What's Changed") and the files. The app shows the notes under "What is new". The installed copies find the
    release in a day.
 
-A manual start of `Release` without `publish` only rehearses the build: it makes no release and uses no secret. An
+A manual start of `Release` without `publish` only rehearses the build: it makes no release and uses no secret but the one of the Google client. An
 emergency stable release is `gh workflow run release.yml -f publish=true`.
 
 `Nightly` uses the `nightly` environment and `Release` uses the `release` environment, so you can require a reviewer on

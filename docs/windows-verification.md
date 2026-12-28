@@ -364,3 +364,16 @@ Verified, with the corrected build:
 
 Not verified in this run: a real GPU, frame times, a move between two screens of different scale, round corners (this
 machine draws none for any window), a real sign-in, and the `.msi`.
+
+## Ludusavi 0.32.1: a stop and a full disk — 2026-12-27
+
+`ludusavi.exe` 0.32.1 of the Windows package ran in the same virtual machine (Windows 11 build 26200), without the app, with
+eight made-up files of 160 MB together and zip copies with zstd.
+
+- **Stopped**: the program was ended at about 5, 20, 40, 60 and 80 % of a copy (a full one took 0.8 s). Each time the earlier copy was in the
+  list and `validate` accepted it. Parts of the stopped copies stayed as `.ludusavi-tmp-*`, and the next copy that ended removed them. A sixth stop,
+  planned at 95 %, came after the end of the copy.
+- **Full disk**: on a disk of 260 MB, a copy that did not fit reported `failed` for its files. The earlier copy stayed and is valid, the space was
+  free again, and the next small copy worked.
+
+So the app writes copies directly into the history on Windows too. Not tried: a power cut, and a network folder.

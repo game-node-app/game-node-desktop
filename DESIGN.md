@@ -201,6 +201,8 @@ Use what `gn.uikit` has before you create something new.
 - **The picture of a month or a year** (`views/summary_card.blood`) has the same size: logo, period, time and
   achievements, and below them up to five covers with their times.
 - When an action is not available, keep the button visible and disabled, and give the reason near it.
+- **The cloud** is a group of its own, apart from the copies on this computer, and the provider is a row in it with its name.
+  Texts say "the cloud" and name the provider only where it matters: its sign-in, its space, a connection that fails.
 - **Settings** apply at once, except text fields, which show "Unsaved changes" with Discard and Save.
 - **Covers** decode in a worker. A missing cover shows a placeholder with the title, and the layout does not
   move when the picture arrives.

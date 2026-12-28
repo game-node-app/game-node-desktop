@@ -27,6 +27,10 @@ The app has no analytics and no telemetry. This is what leaves your computer:
   looks. Also downloads of game tools and of the list of save folders
   ([Ludusavi](https://github.com/mtkennerly/ludusavi-manifest)). On Linux, also the list of Proton releases when you open
   *Settings > Proton*, and the version that you install.
+- **Your Google Drive**: only when you connect it in *Settings > Backups*. Copies of your saves go there with a record: title and store
+  ids of the game, name and system of the computer, times, and the names and folders of the files, which can have the name of your user
+  on the computer. The app sees only the files that it made. It talks to `accounts.google.com` (in your browser),
+  `oauth2.googleapis.com` and `www.googleapis.com`. GameNode gets nothing of this ([cloud saves](cloud-saves.md)).
 - **Windows games on Linux**: the start program [umu](https://github.com/Open-Wine-Components/umu-launcher) downloads the Steam Runtime
   from `repo.steampowered.com` and looks there for a newer one. With the version *Automatic* it also gets a Proton from GitHub.
   Components of winetricks come from the servers of their makers.
@@ -35,7 +39,7 @@ The app has no analytics and no telemetry. This is what leaves your computer:
 *Settings > About > Report a problem* makes a text that you read first and copy yourself. The app does not send it.
 
 Your data is on your computer, in `%LOCALAPPDATA%\GameNode Desktop` or `~/.local/share/gamenode`.
-Sign-ins are in the Windows Credential Manager or in the keyring of Linux. Without a keyring, they are in a file that only your
+Sign-ins, also the one of your Google Drive, are in the Windows Credential Manager or in the keyring of Linux. Without a keyring, they are in a file that only your
 user can read. A keyring without a default collection asks for a new password at the first sign-in: that window is of the
 keyring, not of GameNode.
 

@@ -4,8 +4,6 @@ namespace gn.views
 const ERA_H: f32 = 216.0
 const POSTER_W: f32 = 136.0
 const POSTER_H: f32 = 252.0
-/// The colour of the hour, as the sky has it: night, sunrise, day, sunset and night again.
-const SKY_HUES: [(f32, u32); 10] = [(0.0, 0x6C6CF0), (5.0, 0x9A6BE8), (7.0, 0xFF8A6B), (10.0, 0xFFC857), (13.0, 0x5CD0E8), (16.0, 0x4C9BF0), (17.0, 0x9B84EE), (18.0, 0xFF8674), (21.0, 0xF0569A), (24.0, 0x6C6CF0)]
 const RELATIONS: [gn.contract.Relation; 6] = [.New, .Steady, .OnAndOff, .Finished, .Honeymoon, .LeftBehind]
 
 fn stories_part(a: App, mut v: ui.View<Msg>, x: gn.contract.StoriesView, w: f32) {
@@ -59,23 +57,16 @@ fn chosen_cell(a: App, grid: Vec<i64>) -> u64 {
     std.num.min<u64>(std.num.parse_u64(a.value("insights-cell")) ?? best, grid.len() - 1u64)
 }
 
-/// The colour of the sky at an hour.
-fn hour_hue(h: u64) -> u32 {
-    let at = h.to_f32()
-    for n in 1..SKY_HUES.len() {
-        let (from, to) = (SKY_HUES[n - 1u64], SKY_HUES[n])
-        if at <= to.0 { return gn.uikit.over(to.1, (at - from.0) / (to.0 - from.0), from.1) }
-    }
-    SKY_HUES[0].1
-}
+/// One colour for each part of the day, the same parts that the label names.
+fn hour_hue(h: u64) -> u32 { if h < 6u64 { gn.uikit.HUE_BLUE } else if h < 12u64 { gn.uikit.HUE_GOLD } else if h < 18u64 { gn.uikit.HUE_TEAL } else { gn.uikit.HUE_CORAL } }
 
-/// The sky behind the card, from its top to the horizon.
-fn sky_of(p: gn.contract.DayPart) -> (u32, u32) { match p { .Night => (0x10122E, 0x34307A), .Morning => (0x2A2150, 0xA2553F), .Afternoon => (0x103250, 0x2A7294), .Evening => (0x25134A, 0x96395F) } }
+/// The ground of the card, in the colour of the part of the day with the most play.
+fn sky_of(p: gn.contract.DayPart) -> u32 { match p { .Night => 0x1A2A4A, .Morning => 0x4A3210, .Afternoon => 0x10403F, .Evening => 0x4A261B } }
 
 fn fingerprint_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoriesView, w: f32) {
     let room = w - sky_pad(w) * 2.0
-    let (top, low) = sky_of(if x.fingerprint is .Ready(f) { f.part } else { .Night })
-    v.col("print", insight_sky(mut v, w, top, low), |mut v| {
+    let ground = sky_of(if x.fingerprint is .Ready(f) { f.part } else { .Night })
+    v.col("print", insight_sky(mut v, w, ground), |mut v| {
         let games: Vec<gn.contract.InsightGame> = if x.relationships is .Ready(list) && room >= 720.0 { fan_games([r.game.clone() for r in list]) } else { [] }
         let text_w = room - 36.0 - (if games.is_empty() { 0.0 } else { FAN_W + 24.0 })
         let about = if x.fingerprint is .Ready(f) { "${a.t("Insights::Sessions on this computer in the last 12 months, by the clock of this place.")} ${fingerprint_why(a, f)}" } else { a.t("Insights::Sessions on this computer in the last 12 months, by the clock of this place.") }
@@ -113,8 +104,8 @@ fn fingerprint_grid(a: App, mut v: ui.View<Msg>, grid: Vec<i64>, room: f32) {
     let pad: f32 = if room >= 480.0 { 16.0 } else { 6.0 }
     let gap: f32 = if room >= 480.0 { CELL_GAP } else { 1.0 }
     let one = std.num.max<f32>(1.0, (room - pad * 2.0 - CELL_NAMES) / 24.0 - gap)
-    let night: u32 = 0x14141C
-    v.col("panel", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.all(pad), bg: .Some(gn.uikit.rgb(0x0E0E14)), radius: gn.uikit.RADIUS_MD }) }, |mut v| {
+    let night: u32 = 0x161616
+    v.col("panel", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.all(pad), bg: .Some(gn.uikit.rgb(0x0E0E0E)), radius: gn.uikit.RADIUS_MD }) }, |mut v| {
         v.col("grid", ui.Box { w: .Fixed { pt: room - pad * 2.0 }, h: .Hug, gap, style: v.style(ui.Style { radius: gn.uikit.RADIUS_SM }) }, |mut v| {
             v.on_click(.None)
             v.describe(0u8, "${a.t("Insights::Play for each weekday and hour. Use the arrow keys.")} ${cell_text(a, grid, now)}")
@@ -198,7 +189,7 @@ fn era_tile(a: App, mut v: ui.View<Msg>, e: gn.contract.Era, w: f32) {
     game_stop(a, mut v, game, [era_title(a, e), era_months(a, e), era_time(a, e)])
     let look = match e.kind {
         .Quiet => gn.uikit.surface(ui.Color.clear(), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)))
-        .Mixed => ui.Style { radius: gn.uikit.RADIUS_MD, gradient: .Some(ui.Gradient { from: gn.uikit.rgb(0x2C3A5E), to: gn.uikit.rgb(0x3E2A56), vertical: true, rim_alpha: 0.0 }) }
+        .Mixed => ui.Style { radius: gn.uikit.RADIUS_MD, bg: .Some(gn.uikit.rgb(0x2B323A)) }
         .Game(_) => ui.Style { radius: gn.uikit.RADIUS_MD, bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)) }
     }
     v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: ERA_H }, style: v.style(ui.Style { clip_children: true, ..look }) }, |mut v| {
@@ -238,7 +229,7 @@ fn relation_text(a: App, r: gn.contract.Relation) -> (str, str) {
 
 fn relation_look(r: gn.contract.Relation) -> (u32, gn.uikit.IconName) {
     match r {
-        .New => (gn.uikit.HUE_SKY, .Sparkles), .Steady => (gn.uikit.HUE_GREEN, .Infinity), .OnAndOff => (gn.uikit.HUE_VIOLET, .Refresh)
+        .New => (gn.uikit.HUE_SKY, .Sparkles), .Steady => (gn.uikit.HUE_GREEN, .Infinity), .OnAndOff => (gn.uikit.HUE_BLUE, .Refresh)
         .Finished => (gn.uikit.HUE_GOLD, .Trophy), .Honeymoon => (gn.uikit.HUE_ROSE, .Heart), .LeftBehind => (gn.uikit.HUE_SLATE, .History)
     }
 }

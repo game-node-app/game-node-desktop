@@ -96,10 +96,10 @@ fn insight_two(mut v: ui.View<Msg>, key: str, w: f32, first: |mut ui.View<Msg>, 
 
 fn insight_card(mut v: ui.View<Msg>, w: f32) -> ui.Box { ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 16.0, style: card_style(mut v) } }
 
-/// The large card at the top of a part, on a sky from `top` to `low`.
-fn insight_sky(mut v: ui.View<Msg>, w: f32, top: u32, low: u32) -> ui.Box {
+/// The large card at the top of a part, on one flat colour.
+fn insight_sky(mut v: ui.View<Msg>, w: f32, ground: u32) -> ui.Box {
     let pad: f32 = sky_pad(w)
-    ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 20.0, style: v.style(ui.Style { pad: ui.Insets.all(pad), radius: gn.uikit.RADIUS_DIALOG, gradient: .Some(ui.Gradient { from: gn.uikit.rgb(top), to: gn.uikit.rgb(low), vertical: true, rim_alpha: 0.0 }) }) }
+    ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 20.0, style: v.style(ui.Style { pad: ui.Insets.all(pad), radius: gn.uikit.RADIUS_DIALOG, bg: .Some(gn.uikit.rgb(ground)) }) }
 }
 fn sky_pad(w: f32) -> f32 { if w >= 480.0 { 24.0 } else { 12.0 } }
 
@@ -154,15 +154,15 @@ fn hue_bar(mut v: ui.View<Msg>, key: str, ratio: f32, w: f32, h: f32, hue: u32) 
     })
 }
 
-/// Small squares, one for each thing, from the colour `from` to the colour `to`. Those after `lit` are dark.
-fn squares(mut v: ui.View<Msg>, key: str, label: str, count: u64, lit: u64, per_row: u64, size: f32, tall: f32, gap: f32, from: u32, to: u32) {
+/// Small squares, one for each thing. Those after `lit` are dark.
+fn squares(mut v: ui.View<Msg>, key: str, label: str, count: u64, lit: u64, per_row: u64, size: f32, tall: f32, gap: f32, hue: u32) {
     let rows = (count + per_row - 1u64) / per_row
     v.col(key, ui.Box { w: .Hug, h: .Hug, gap }, |mut v| {
         v.describe(0u8, label)
         for r in 0..rows {
             v.row_ix(r, ui.Box { w: .Hug, h: .Fixed { pt: tall }, gap }, |mut v| {
                 for n in r * per_row..std.num.min<u64>(count, (r + 1u64) * per_row) {
-                    let ground = if n < lit { gn.uikit.rgb(gn.uikit.over(to, n.to_f32() / std.num.max<u64>(1u64, lit).to_f32(), from)) } else { ui.Color.from_rgb(gn.uikit.COLOR_TEXT_PRIMARY, 0.07) }
+                    let ground = if n < lit { gn.uikit.rgb(hue) } else { ui.Color.from_rgb(gn.uikit.COLOR_TEXT_PRIMARY, 0.07) }
                     v.col_ix(n, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: tall }, style: v.style(ui.Style { bg: .Some(ground), radius: gn.uikit.RADIUS_XS }) }, |_| {})
                 }
             })

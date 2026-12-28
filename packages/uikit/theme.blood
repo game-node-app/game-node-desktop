@@ -53,8 +53,8 @@ pub const COLOR_BRAND_4: u32 = 0xF36742
 // Hues of charts, where each one has a meaning of its own next to its name (see DESIGN.md). Not for controls.
 pub const HUE_GOLD: u32 = 0xFFC857
 pub const HUE_CORAL: u32 = 0xFF8A5C
-pub const HUE_ROSE: u32 = 0xF472B6
-pub const HUE_VIOLET: u32 = 0xA78BFA
+pub const HUE_ROSE: u32 = 0xF2708A
+pub const HUE_BLUE: u32 = 0x5B8DEF
 pub const HUE_SKY: u32 = 0x4CC9F0
 pub const HUE_TEAL: u32 = 0x2DD4BF
 pub const HUE_GREEN: u32 = 0x3DD68C

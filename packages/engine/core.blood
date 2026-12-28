@@ -14,6 +14,10 @@ pub struct Setup {
     pub exe: str = ""
     /// `exe` is an AppImage.
     pub image: bool = false
+    /// The program that asks for the password of an administrator, for a copy from a .deb or a .rpm.
+    pub elevate: str = PKEXEC
+    /// Another place of apt or dnf, for tests. Empty uses the one of the system.
+    pub manager: str = ""
     /// That AppImage runs without FUSE, and so must its next starts.
     pub extracted: bool = false
     pub home: str = ""

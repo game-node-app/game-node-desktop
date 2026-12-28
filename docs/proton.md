@@ -80,6 +80,26 @@ asks you to start the game once.
 The save folder cannot be the whole prefix. Its `dosdevices` folder has links to every drive, and the backup program would follow them through
 the whole computer. Choose the folder of the saves in `drive_c`.
 
+## Game tools
+
+*Game tools* installs OptiScaler in the folder of a Windows game, as on Windows. A native Linux game cannot use it, so it is not offered there.
+
+The tool is a library beside the game, with the name of a library of Windows. Wine must take that file and not its own:
+
+| Name | DRM-free game | Game of a store |
+|---|---|---|
+| `dxgi.dll` (the default), `d3d12.dll` | Works | Works: Proton asks for these files itself |
+| `winmm.dll`, `version.dll`, `dbghelp.dll`, `wininet.dll`, `winhttp.dll` | Works: GameNode sets `WINEDLLOVERRIDES` at the start | You put the variable in the launch options of the game. The window shows the text to copy |
+
+For Steam, the text is `WINEDLLOVERRIDES="winmm=n,b" %command%`. GameNode does not change the launch options of Steam: Steam keeps them in a
+file that it writes itself while it runs. When you remove the tool, you can also remove the text.
+
+A `WINEDLLOVERRIDES` in the variables of a DRM-free game stays, and what it says about a library wins.
+
+Measured on 2026-12-28 with Proton Experimental 11.0-100 and a small Windows program that loads each library: without the variable only `dxgi` and
+`d3d12` came from the folder of the game; with it, all seven did. `DXGI.DLL` was taken for `dxgi.dll`, so an installation replaces a file of
+the game whatever its case. The program was found by its path in `/proc/<pid>/maps`, which is how GameNode knows that a game still runs.
+
 ## Limits
 
 - Proton is not a sandbox. A Windows program can read your files, as a Linux program can.

@@ -68,7 +68,7 @@ escolha a versão, o prefixo e as opções de cada jogo. [Mais sobre o Proton (e
 - **Funciona offline**: a biblioteca abre sem internet, e as suas mudanças são enviadas quando a conexão volta.
 - **Leve**: no Windows, cerca de 15 MB de memória na bandeja e 55 MB com a janela aberta, medidos com uma biblioteca de 1.385
   jogos. No Linux o uso é maior. [Como foi medido (em inglês)](docs/development.md#memory).
-- **Ferramentas de jogo**: instale e remova o OptiScaler em um jogo (Windows).
+- **Ferramentas de jogo**: instale e remova o OptiScaler em um jogo de Windows, também no Linux com o Proton.
 - **Plugins**: cada loja é um plugin, e você pode [criar o seu (em inglês)](docs/plugins.md) em qualquer linguagem.
 - **Português do Brasil e inglês.**
 
@@ -98,7 +98,7 @@ GameNode.
 | Jogos DRM-free de Windows com o Proton | Não precisa | ✅ |
 | Backup de saves de jogos de lojas, DRM-free e emulados | ✅ | ✅ |
 | Saves no seu Google Drive | ✅ | ✅ |
-| Ferramentas de jogo (OptiScaler) | ✅ | – |
+| Ferramentas de jogo (OptiScaler) | ✅ | Jogos de Windows com o Proton |
 
 Algumas partes ainda não foram verificadas com contas reais ou em cada sistema.
 [Esta lista (em inglês)](docs/development.md#not-verified) diz quais.

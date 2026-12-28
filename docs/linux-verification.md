@@ -238,3 +238,21 @@ Branch `feat/cloud-save-sync`, on CachyOS with an AMD GPU.
 
 Not verified: a restore from the real Google Drive, two computers, Windows, a Steam Deck, a full real Drive, and a sign-in older than
 seven days. The memory in the tray on Linux was about 1.5 MB more than before; on Windows it was not measured.
+
+## Game tools with Proton — 2026-12-28
+
+Branch `feat/linux-optiscaler-support`, on CachyOS with an AMD GPU, with Proton Experimental 11.0-100 in its Steam Linux Runtime container and temporary prefixes. The "game" was a
+small Windows program that loads the seven libraries whose names OptiScaler can take. No real game was used.
+
+Verified:
+
+- With test libraries: only `dxgi` and `d3d12` came from the game folder without `WINEDLLOVERRIDES`; with it, all seven did. `DXGI.DLL` was taken for `dxgi.dll`.
+- With the real OptiScaler 0.9.5, whose SHA-256 was equal to the published one: it started and wrote its log as `dxgi.dll` without the variable and as `winmm.dll` with it. As
+  `winmm.dll` without the variable it did not start.
+- `gn.fieldlab` with the same package: the engine installed it and gave the folder back as it was. Its checks of saves and of a start failed, because `ludusavi.exe` was not given.
+- The path of the program was in `/proc/<pid>/maps` while it ran.
+
+Not verified:
+
+- The menu of OptiScaler and its upscaling in a real game, a Steam game with the launch options, and an installation from the window of the app.
+- Other versions of Proton, Heroic, Lutris and the Epic launcher.

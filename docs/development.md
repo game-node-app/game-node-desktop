@@ -14,7 +14,8 @@ Stores are plugins: separate programs that the app starts for a job. Steam, Epic
 the installed games of the Xbox app (Windows), and for Linux Heroic, Lutris and the packages of distributions come
 with the app. [plugins.md](plugins.md) tells how they work and how to write one.
 
-These parts work only on Windows: game tools, and the GOG and Xbox plugins (their `plugin.json` names one target, `windows`).
+Only the GOG and Xbox plugins work only on Windows (their `plugin.json` names one target, `windows`). Game tools are for
+Windows programs, on Linux too ([proton.md](proton.md#game-tools)).
 DRM-free Windows games with Proton work only on Linux ([proton.md](proton.md)).
 
 ## Build and run

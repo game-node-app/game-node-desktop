@@ -383,6 +383,18 @@ fn percent(c: std.json.Cursor) -> Option<u64> {
     .Some((x * 100.0 + 0.5).to_u64())
 }
 
+/// Where Steam's answers say that the pictures are, on any of its hosts.
+const OLD_ICONS: str = "/steamcommunity/public/images/apps/"
+/// Where the pictures of all games are.
+const ICONS: str = "https://shared.akamai.steamstatic.com/community_assets/images/apps/"
+
+/// Steam still names the old place, but the pictures of newer games are only in the new one. Another address stays.
+fn icon_address(url: Option<str>) -> Option<str> {
+    let .Some(u) = url else { return .None }
+    let at = u.find(OLD_ICONS) ?? return .Some(u.clone())
+    .Some("$ICONS${u[at + OLD_ICONS.len()..u.len()]}")
+}
+
 /// The icons are addresses of pictures. `.None` when the game has no achievements.
 pub fn achievements(s: Session, id: str, language: str) -> Option<Vec<gn.plugin.Achievement>> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
     let .Some(schema) = achievement_body(api_url("/ISteamUserStats/GetSchemaForGame/v2/", [("access_token", s.token.clone()), ("key", ""), ("appid", id.clone()), ("l", language.clone()), ("format", "json")]))? else { return .None }
@@ -395,7 +407,7 @@ pub fn achievements(s: Session, id: str, language: str) -> Option<Vec<gn.plugin.
         while all.next_elem()? is .Some(a) {
             let key = (a.opt_str("name")? ?? "").trim()
             if key.is_empty() { continue }
-            out.push(gn.plugin.Achievement { id: key, name: flat(a.opt_str("displayName")? ?? ""), description: flat(a.opt_str("description")? ?? ""), hidden: (a.opt_i64("hidden")? ?? 0) != 0, icon: a.opt_str("icon")?, icon_gray: a.opt_str("icongray")? })
+            out.push(gn.plugin.Achievement { id: key, name: flat(a.opt_str("displayName")? ?? ""), description: flat(a.opt_str("description")? ?? ""), hidden: (a.opt_i64("hidden")? ?? 0) != 0, icon: icon_address(a.opt_str("icon")?), icon_gray: icon_address(a.opt_str("icongray")?) })
         }
     } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
     if out.is_empty() { return .None }

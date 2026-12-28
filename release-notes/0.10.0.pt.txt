@@ -1,0 +1,6 @@
+- Insights está de cara nova, com as capas dos seus jogos, cores e formas. Escolha uma relação para ver só os jogos dela e use o botão de informação de um cartão para ver o que ele conta.
+- As configurações e outras páginas têm menos textos, e mais curtos.
+- Insights abre bem mais rápido.
+- Insights agora fica na barra lateral, abaixo de Início. A tela Início tem um link para ele e avisa uma vez quando já há tempo de jogo suficiente.
+- A página Explorar no GameNode saiu. Você continua associando jogos e adicionando-os ao GameNode pela sua biblioteca.
+- O GameNode Desktop agora também tem um pacote .deb para Debian e Ubuntu, e um pacote .rpm para Fedora. Os dois se atualizam pelo app, e o sistema pede a senha.

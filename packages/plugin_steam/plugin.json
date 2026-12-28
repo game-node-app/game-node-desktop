@@ -73,6 +73,7 @@
       "source": "steam"
     },
     "compat_tools": true,
+    "launch_options": "{variables} %command%",
     "compat_folders": [
       {
         "path": "compatibilitytools.d",

@@ -1,6 +1,6 @@
-# Changes to Blood's `ui` 0.0.24
+# Changes to Blood's `ui` 0.0.25
 
-This folder is a copy of `ui` from the Blood 0.0.24 toolchain (MIT, see `LICENSE`). Its tests and the
+This folder is a copy of `ui` from the Blood 0.0.25 toolchain (MIT, see `LICENSE`). Its tests and the
 sources for other platforms are left out. The native libraries in `linux/third_party/wgpu/lib`
 are downloaded by `scripts/gnb deps`.
 
@@ -19,7 +19,7 @@ A change belongs here only if GameNode uses it, and each one makes the next upda
 Merge the changes between the two versions into this folder, from the top of the repository:
 
 ```sh
-old=0.0.24 new=0.0.25 tmp=$(mktemp -d)
+old=0.0.25 new=0.0.26 tmp=$(mktemp -d)
 for v in $old $new; do git clone -q --depth 1 --branch v$v https://github.com/anomalyco/blood $tmp/$v & done; wait
 git ls-files vendor/ui | while read -r f; do
   a=$tmp/$old/pkg/${f#vendor/} b=$tmp/$new/pkg/${f#vendor/}

@@ -1,0 +1,315 @@
+/// The parts Achievements and Backlog.
+namespace gn.views
+
+const FEATURE_H: f32 = 236.0
+const LANE_H: f32 = 72.0
+const RENT_H: f32 = 148.0
+/// The squares of a large card show at most this many things; the text has the whole number.
+const PACE_SQUARES: u64 = 480
+const CLOCK_YEARS: u64 = 6
+const YEAR_WEEKS: u64 = 52
+
+fn games_text(a: App, n: u64) -> str { a.tn("Insights::1 game", "Insights::{} games", n) }
+
+// --- achievements ------------------------------------------------------------------------------
+
+/// The play for one achievement.
+fn pace_of(p: gn.contract.PaceView) -> i64 { std.num.max<i64>(60, p.seconds / std.num.max<i64>(1, p.unlocks.to_i64())) }
+
+fn achievements_part(a: App, mut v: ui.View<Msg>, x: gn.contract.InsightCard<gn.contract.PaceView>, w: f32) {
+    let room = w - sky_pad(w) * 2.0
+    let about = a.t("Insights::Achievements of your connected accounts with a time inside a play on this computer.")
+    v.col("pace", insight_sky(mut v, w, 0x2B1B08, 0x7A4E10), |mut v| {
+        v.row("h", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 8.0 }, |mut v| {
+            let text_w = room - 36.0
+            v.col("t", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 12.0 }, |mut v| {
+                match x {
+                    .Ready(p) => sky_words(a, mut v, a.t1("Insights::One achievement every {}", long_time(a, .Some(pace_of(p)))), "${a.tn("Recap::1 achievement", "Recap::{} achievements", p.unlocks)} · ${short_time(a, .Some(p.seconds))} · ${games_text(a, p.games)}", text_w)
+                    .TooLittle(t) => {
+                        sky_words(a, mut v, a.t("Insights::How fast do you unlock?"), "", text_w)
+                        too_little(mut v, a.t("Insights::Needs ten achievements from plays on this computer"), a.t1("Insights::{} so far", "${t.unlocks}"), share_of(t.unlocks.to_i64(), gn.contract.PACE_UNLOCKS.to_i64()), text_w, true)
+                    }
+                }
+                about_text_of(a, mut v, "pace", about, text_w)
+            })
+            about_button(a, mut v, "pace", about, gn.uikit.COLOR_ON_PRIMARY)
+        })
+        if x is .Ready(p) {
+            let per_row = std.num.max<u64>(1u64, ((room + 4.0) / 18.0).to_u64())
+            let count = std.num.min<u64>(p.unlocks, PACE_SQUARES)
+            squares(mut v, "each", a.tn("Recap::1 achievement", "Recap::{} achievements", p.unlocks), count, count, per_row, 14.0, 14.0, 4.0, gn.uikit.HUE_CORAL, gn.uikit.HUE_GOLD)
+        }
+    })
+    let .Ready(p) = x else { return }
+    match (p.rarest.clone(), p.dry.clone()) {
+        (.Some(r), .Some(d)) => insight_two(mut v, "best", w, |mut v, one| rarest_card(a, mut v, r, one), |mut v, one| dry_card(a, mut v, d, pace_of(p), one))
+        (.Some(r), .None) => rarest_card(a, mut v, r, w)
+        (.None, .Some(d)) => dry_card(a, mut v, d, pace_of(p), w)
+        _ => {}
+    }
+}
+
+/// A card with the cover of a game behind its words.
+fn feature(a: App, mut v: ui.View<Msg>, key: str, g: gn.contract.InsightGame, words: Vec<str>, w: f32, body: |mut ui.View<Msg>, f32| -> ()) {
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: FEATURE_H }, style: v.style(ui.Style { clip_children: true, radius: gn.uikit.RADIUS_DIALOG, bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)) }) }, |mut v| {
+        game_stop(a, mut v, .Some(g.clone()), words)
+        if !(g.cover_file is .Some(f) && cover_fit(a, mut v, "art", f, 0.75, w, FEATURE_H)) { cover(a, mut v, "blank", .None, "", w, FEATURE_H, 0.0, false, false) }
+        fade(mut v, "side", w, FEATURE_H, gn.uikit.COLOR_CANVAS, 0.9, 0.45, false)
+        // The whole cover at the right, when the words have room beside it.
+        let tall = FEATURE_H - 40.0
+        let poster = if w >= 420.0 && g.cover_file is .Some(_) { tall * 0.75 } else { 0.0 }
+        if poster > 0.0 {
+            v.row("poster", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: FEATURE_H }, justify: .End, pad: ui.Insets.all(20.0) }, |mut v| { cover(a, mut v, "c", g.cover_file, g.title, poster, tall, gn.uikit.RADIUS_MD, false, false) })
+        }
+        v.col("t", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: FEATURE_H }, gap: 4.0, justify: .End, pad: ui.Insets.all(20.0) }, |mut v| { body(mut v, w - 40.0 - (if poster > 0.0 { poster + 20.0 } else { 0.0 })) })
+        if g.gone { v.row("corner", ui.Box { w: .Fixed { pt: w }, h: .Hug, justify: .End, pad: ui.Insets.all(8.0) }, |mut v| leave_button(a, mut v, g, .Overlay)) }
+    })
+}
+
+/// Of a hundred players, those who have the achievement.
+fn rarest_card(a: App, mut v: ui.View<Msg>, r: gn.contract.RareUnlock, w: f32) {
+    let game = played_title(a, r.game.title)
+    let when = a.t2("Insights::{}, in a play of {}", date_text(a, r.at), long_time(a, .Some(r.seconds)))
+    feature(a, mut v, "rarest", r.game, [a.t("Insights::Your rarest achievement"), r.name.clone(), percent_text(a, r.centi), game.clone(), when.clone()], w, |mut v, room| {
+        squares(mut v, "hundred", percent_text(a, r.centi), 100u64, std.num.clamp<u64>((r.centi + 50u64) / 100u64, 1u64, 100u64), 25u64, 7.0, 7.0, 4.0, gn.uikit.HUE_GOLD, gn.uikit.HUE_GOLD)
+        gn.uikit.gap_v(mut v, "g", 8.0)
+        gn.uikit.txt_fill(mut v, "p", percent_text(a, r.centi), gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.HUE_GOLD })
+        gn.uikit.para(mut v, "n", r.name, room, gn.uikit.Ink { size: 24.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 30.0 }, 2u64)
+        gn.uikit.txt_fill(mut v, "d", "${a.t("Insights::Your rarest achievement")} · $game", gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+    })
+}
+
+/// The longest wait next to the usual one.
+fn dry_card(a: App, mut v: ui.View<Msg>, d: gn.contract.DrySpell, usual: i64, w: f32) {
+    let game = played_title(a, d.game.title)
+    feature(a, mut v, "dry", d.game, [game.clone(), a.t("Insights::The most play between two achievements of one game"), long_time(a, .Some(d.seconds))], w, |mut v, room| {
+        let most = std.num.max<i64>(usual, d.seconds)
+        for x in [("usual", usual, gn.uikit.HUE_GOLD, a.t1("Insights::Usually {}", long_time(a, .Some(usual)))), ("wait", d.seconds, gn.uikit.HUE_CORAL, long_time(a, .Some(d.seconds)))] {
+            v.row(x.0, ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+                let w = std.num.max<f32>(8.0, std.num.min<f32>(room - 130.0, 280.0) * share_of(x.1, most))
+                hue_bar(mut v, "b", 1.0, w, 8.0, x.2)
+                gn.uikit.txt(mut v, "t", x.3, gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_DEFAULT })
+            })
+        }
+        gn.uikit.gap_v(mut v, "g", 8.0)
+        gn.uikit.para(mut v, "n", a.t1("Insights::{} without one", long_time(a, .Some(d.seconds))), room, gn.uikit.Ink { size: 24.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 30.0 }, 2u64)
+        gn.uikit.txt_fill(mut v, "d", "${a.t("Insights::Your longest wait")} · $game", gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+    })
+}
+
+// --- the backlog -------------------------------------------------------------------------------
+
+fn backlog_part(a: App, mut v: ui.View<Msg>, x: gn.contract.BacklogView, w: f32) {
+    clock_card(a, mut v, x.clock, w)
+    forecast_card(a, mut v, x.forecast, w)
+    rent_card(a, mut v, x.rent, w)
+    drop_card(a, mut v, x.drop, w)
+}
+
+/// "It counts 84 games and leaves out 126." Empty when no game is left out.
+fn counted_text(a: App, g: gn.contract.GamesCounted) -> str { if g.left_out == 0u64 { "" } else { a.t2("Insights::It counts {} and leaves out {}.", games_text(a, g.counted), "${g.left_out}") } }
+/// The same after what the card counts.
+fn with_counted(a: App, text: str, g: gn.contract.GamesCounted) -> str { let t = counted_text(a, g); if t.is_empty() { text.clone() } else { "$text $t" } }
+
+/// "About 2 years"
+fn about_text(a: App, t: gn.contract.AboutTime) -> str {
+    match t {
+        .Weeks(n) => a.tn("Insights::About 1 week", "Insights::About {} weeks", n)
+        .Months(n) => a.tn("Insights::About 1 month", "Insights::About {} months", n)
+        .Years(n) => a.tn("Insights::About 1 year", "Insights::About {} years", n)
+    }
+}
+
+/// The weeks that the backlog takes.
+fn clock_weeks(c: gn.contract.ClockCard) -> u64 { let each = std.num.max<i64>(1, c.weekly); std.num.max<i64>(1, (c.seconds + each - 1) / each).to_u64() }
+
+fn clock_card(a: App, mut v: ui.View<Msg>, x: gn.contract.InsightCard<gn.contract.ClockCard>, w: f32) {
+    let room = w - sky_pad(w) * 2.0
+    let about = with_counted(a, a.t("Insights::An estimate: the main stories of the games in your library that you never played, at your pace on this computer in the last 12 weeks. It leaves out games without a known length or play time."), match x { .Ready(c) => c.games, .TooLittle(t) => t.games })
+    v.col("clock", insight_sky(mut v, w, 0x0B2430, 0x0E5F63), |mut v| {
+        v.row("h", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 8.0 }, |mut v| {
+            let text_w = room - 36.0
+            v.col("t", ui.Box { w: .Fixed { pt: text_w }, h: .Hug, gap: 12.0 }, |mut v| {
+                match x {
+                    .TooLittle(t) => {
+                        sky_words(a, mut v, a.t("Insights::How long is your backlog?"), "", text_w)
+                        too_little(mut v, a.t("Insights::Needs 28 days of history and one hour of play each week"), a.t2("Insights::{} so far, with {} each week", a.tn("Summary::1 day", "Summary::{} days", t.days), if t.seconds < 60 { "0 min" } else { long_time(a, .Some(t.seconds)) }), std.num.min<f32>(share_of(t.days.to_i64(), gn.contract.CLOCK_DAYS.to_i64()), share_of(t.seconds, gn.contract.CLOCK_SECONDS)), text_w, true)
+                    }
+                    .Ready(c) => {
+                        if c.games.counted == 0u64 { sky_words(a, mut v, a.t("Insights::No unplayed game has a known length"), "", text_w) }
+                        else {
+                            sky_words(a, mut v, a.t1("Insights::{} of backlog", about_text(a, c.about)), "${games_text(a, c.games.counted)} · ${short_time(a, .Some(c.seconds))} · ${a.t1("Insights::{} each week", long_time(a, .Some(c.weekly)))}", text_w)
+                            if c.games.left_out > 0u64 { gn.uikit.para(mut v, "out", a.tn("Insights::1 more has no known length or play time", "Insights::{} more have no known length or play time", c.games.left_out), text_w, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_ON_PRIMARY }) }
+                        }
+                    }
+                }
+                about_text_of(a, mut v, "clock", about, text_w)
+            })
+            about_button(a, mut v, "clock", about, gn.uikit.COLOR_ON_PRIMARY)
+        })
+        // One square for each week, one line for each year.
+        if x is .Ready(c) && c.games.counted > 0u64 {
+            let weeks = std.num.min<u64>(clock_weeks(c), CLOCK_YEARS * YEAR_WEEKS)
+            let gap: f32 = if room >= 480.0 { 3.0 } else { 1.0 }
+            let one = std.num.max<f32>(1.0, (room - gap * 51.0) / 52.0)
+            squares(mut v, "weeks", about_text(a, c.about), (weeks + YEAR_WEEKS - 1u64) / YEAR_WEEKS * YEAR_WEEKS, weeks, YEAR_WEEKS, one, 16.0, gap, gn.uikit.HUE_TEAL, gn.uikit.HUE_VIOLET)
+        }
+    })
+}
+
+fn forecast_end(a: App, f: gn.contract.Forecast) -> str { match f.end { .Date(at) => a.t1("Insights::About {}", date_text(a, at)), .Far => a.t("Insights::In more than a year"), .Over => a.t("Insights::Past the usual length") } }
+fn forecast_note(a: App, f: gn.contract.Forecast) -> str { a.t2("Insights::{} of about {}", long_time(a, .Some(f.seconds)), long_time(a, .Some(f.length))) }
+
+fn forecast_card(a: App, mut v: ui.View<Msg>, x: gn.contract.InsightCard<gn.contract.ForecastCard>, w: f32) {
+    let room = w - 42.0
+    let about = with_counted(a, a.t("Insights::An estimate of the end of the main story, from your pace on this computer in the last 28 days. It leaves out games without a known length or play time."), match x { .Ready(c) => c.games, .TooLittle(t) => t.games })
+    v.col("forecast", insight_card(mut v, w), |mut v| {
+        insight_head(a, mut v, "forecast", a.t("Insights::Finish forecast"), about, room, |_| {})
+        match x {
+            .TooLittle(t) => too_little(mut v, a.t("Insights::Needs a game with a known length and two hours of play in the last 28 days"), a.t1("Insights::{} in the most played game", long_time(a, .Some(t.seconds))), share_of(t.seconds, gn.contract.FORECAST_SECONDS), room)
+            .Ready(c) => row_list(a, mut v, "insights-forecast", c.list.len(), LANE_H, room, |mut v, n, one, up, down| lane(a, mut v, n, c.list[n], one, up, down))
+        }
+    })
+}
+
+/// A game on its way to the end of its story. The cover stands where the play time is.
+fn lane(a: App, mut v: ui.View<Msg>, n: u64, f: gn.contract.Forecast, w: f32, up: Option<Msg>, down: Option<Msg>) {
+    let title = played_title(a, f.game.title)
+    let look = v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL })
+    let wide = w >= 680.0
+    let ratio = if f.end is .Over { 1.0 } else { share_of(f.seconds, f.length) }
+    let hue = gn.uikit.over(gn.uikit.HUE_GREEN, ratio, gn.uikit.HUE_SKY)
+    v.row_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: LANE_H }, gap: 16.0, align: .Center, style: look }, |mut v| {
+        game_stop(a, mut v, .Some(f.game.clone()), [title.clone(), forecast_note(a, f), forecast_end(a, f)])
+        if up is .Some(m) { v.on_key(.Up, ui.Mods {}, m.clone()) }
+        if down is .Some(m) { v.on_key(.Down, ui.Mods {}, m.clone()) }
+        if !wide { cover(a, mut v, "c", f.game.cover_file, title, 42.0, 56.0, gn.uikit.RADIUS_THUMB, false, false) }
+        v.col("t", ui.Box { w: if wide { .Fixed { pt: 200.0 } } else { .Fill }, h: .Hug, gap: 3.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", title, gn.uikit.Ink { size: 14.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.txt_fill(mut v, "s", forecast_note(a, f), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            if !wide { gn.uikit.txt_fill(mut v, "e", forecast_end(a, f), gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_DEFAULT }) }
+        })
+        if wide {
+            let track = w - 200.0 - 170.0 - 32.0
+            v.stack("lane", ui.Box { w: .Fixed { pt: track }, h: .Fixed { pt: 56.0 } }, |mut v| {
+                v.col("b", ui.Box { w: .Fixed { pt: track }, h: .Fixed { pt: 56.0 }, justify: .Center }, |mut v| { hue_bar(mut v, "bar", (ratio * (track - 60.0) + 21.0) / track, track, 8.0, hue) })
+                v.col("c", ui.Box { w: .Hug, h: .Hug, pad: offset(ratio * (track - 60.0), 0.0) }, |mut v| { cover(a, mut v, "p", f.game.cover_file, title, 42.0, 56.0, gn.uikit.RADIUS_SM, false, false) })
+            })
+            v.row("e", ui.Box { w: .Fixed { pt: 170.0 }, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.icon(mut v, "i", if f.end is .Over { .CircleCheck } else { .Flag }, 18.0, gn.uikit.rgb(if f.end is .Far { gn.uikit.COLOR_TEXT_DIMMED } else { hue }), 2.0)
+                gn.uikit.txt_fill(mut v, "t", forecast_end(a, f), gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            })
+        }
+    })
+}
+
+/// "You usually stop story games near 6 h."
+fn drop_text(a: App, g: gn.contract.DropGroup) -> str {
+    let near = long_time(a, .Some(g.seconds))
+    match g.kind {
+        .Mood(m) => a.t1(match m { .Story => "Insights::You usually stop story games near {}.", .Action => "Insights::You usually stop action games near {}.", .Challenge => "Insights::You usually stop challenging games near {}.", _ => "Insights::You usually stop relaxing games near {}." }, near)
+        .Length(l) => a.t1(match l { .Short => "Insights::You usually stop games of up to 10 h near {}.", .Medium => "Insights::You usually stop games of 10 to 30 h near {}.", _ => "Insights::You usually stop games of more than 30 h near {}." }, near)
+    }
+}
+/// The name of a group, and its colour.
+fn drop_look(a: App, k: gn.contract.DropKind) -> (str, u32) {
+    match k {
+        .Mood(m) => match m { .Story => (a.t("Insights::Story games"), gn.uikit.HUE_VIOLET), .Action => (a.t("Insights::Action games"), gn.uikit.HUE_CORAL), .Challenge => (a.t("Insights::Challenging games"), gn.uikit.HUE_ROSE), _ => (a.t("Insights::Relaxing games"), gn.uikit.HUE_TEAL) }
+        .Length(l) => (a.t(match l { .Short => "Insights::Games of up to 10 h", .Medium => "Insights::Games of 10 to 30 h", _ => "Insights::Games of more than 30 h" }), gn.uikit.HUE_SLATE)
+    }
+}
+
+fn drop_card(a: App, mut v: ui.View<Msg>, x: gn.contract.InsightCard<gn.contract.DropCard>, w: f32) {
+    let room = w - 42.0
+    let about = with_counted(a, a.t("Insights::The middle play time of games with at least 30 minutes that you have not played for more than 90 days, or that you stopped on GameNode. It leaves out games without a known mood, length or last play."), match x { .Ready(c) => c.games, .TooLittle(t) => t.games })
+    v.col("drop", insight_card(mut v, w), |mut v| {
+        insight_head(a, mut v, "drop", a.t("Insights::Where you usually stop"), about, room, |_| {})
+        match x {
+            .TooLittle(t) => too_little(mut v, a.t("Insights::Needs five stopped games of one mood or length"), a.t1("Insights::{} so far", games_text(a, t.games.counted)), share_of(t.games.counted.to_i64(), gn.contract.DROP_GAMES.to_i64()), room)
+            .Ready(c) => {
+                let most: i64 = 1
+                for g in c.groups { most = std.num.max<i64>(most, g.seconds) }
+                v.col("groups", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 16.0 }, |mut v| {
+                    for n in 0..c.groups.len() {
+                        let g = c.groups[n]
+                        let (name, hue) = drop_look(a, g.kind)
+                        v.col_ix(n, ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 6.0 }, |mut v| {
+                            v.describe(0u8, "${drop_text(a, g)} ${games_text(a, g.count)}")
+                            v.row("r", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 8.0, align: .End }, |mut v| {
+                                gn.uikit.txt(mut v, "n", name, gn.uikit.Ink { size: 14.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                                gn.uikit.txt_fill(mut v, "c", games_text(a, g.count), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                                gn.uikit.txt(mut v, "s", long_time(a, .Some(g.seconds)), gn.uikit.Ink { size: 16.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                            })
+                            hue_bar(mut v, "b", share_of(g.seconds, most), room, 10.0, hue)
+                        })
+                    }
+                })
+            }
+        }
+    })
+}
+
+fn rent_row(a: App, g: gn.contract.RentGame, most: u64) -> InsightRow {
+    let hour = g.hour ?? 0u64
+    InsightRow { game: g.game.clone(), title: played_title(a, g.game.title), note: "${bytes_text(a, g.bytes)} · ${long_time(a, .Some(g.seconds))}", side: a.t1("Insights::{} per hour", bytes_text(a, hour)), bar: .Some((hour.to_f32() / std.num.max<u64>(1u64, most).to_f32(), gn.uikit.HUE_GOLD)) }
+}
+
+/// The larger a game, the wider its tile. A few games fill the room.
+fn rent_widths(list: Vec<gn.contract.RentGame>, room: f32) -> Vec<f32> {
+    let most: u64 = 1
+    for g in list { most = std.num.max<u64>(most, g.bytes) }
+    let out: Vec<f32> = [112.0 + 228.0 * g.bytes.to_f32() / most.to_f32() for g in list]
+    let sum: f32 = 0.0
+    for x in out { sum += x }
+    let free = room - SHELF_GAP * (std.num.max<u64>(1u64, list.len()) - 1u64).to_f32()
+    if sum > 0.0 && sum < free { [x * free / sum for x in out] } else { out }
+}
+
+fn rent_card(a: App, mut v: ui.View<Msg>, x: gn.contract.InsightCard<gn.contract.RentCard>, w: f32) {
+    let room = w - 42.0
+    let about = with_counted(a, a.t("Insights::Installed games that the app has known for 14 days, and their play on this computer in the last 90 days. It leaves out games without a known size, and those played on another computer."), match x { .Ready(c) => c.games, .TooLittle(t) => t.games })
+    v.col("rent", insight_card(mut v, w), |mut v| {
+        let widths: Vec<f32> = if x is .Ready(c) { rent_widths(c.idle, room) } else { [] }
+        insight_head(a, mut v, "rent", a.t("Insights::Disk rent"), about, room, |mut v| shelf_buttons(a, mut v, "insights-idle", widths, room))
+        match x {
+            .TooLittle(t) => too_little(mut v, a.t("Insights::Needs 90 days since your first session here"), a.t1("Insights::{} of history so far", a.tn("Summary::1 day", "Summary::{} days", t.days)), share_of(t.days.to_i64(), gn.contract.RENT_DAYS.to_i64()), room)
+            .Ready(c) => {
+                if c.games.counted == 0u64 { gn.uikit.para(mut v, "less", a.t("Insights::There is no such game."), room, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
+                if !c.idle.is_empty() {
+                    v.col("idle", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 10.0 }, |mut v| {
+                        gn.uikit.para(mut v, "k", a.t2("Insights::{} in {} without play for 90 days", bytes_text(a, c.idle_bytes), games_text(a, c.idle.len())), room, gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                        shelf(a, mut v, "insights-idle", widths, room, RENT_H, |mut v, n, one| idle_tile(a, mut v, c.idle[n], one))
+                    })
+                }
+                if !c.played.is_empty() {
+                    let most: u64 = 1
+                    for g in c.played { most = std.num.max<u64>(most, g.hour ?? 0u64) }
+                    v.col("played", ui.Box { w: .Fixed { pt: room }, h: .Hug }, |mut v| { insight_rows(a, mut v, "insights-rent", c.played.len(), room, |n| rent_row(a, c.played[n], most)) })
+                }
+            }
+        }
+    })
+}
+
+fn idle_tile(a: App, mut v: ui.View<Msg>, g: gn.contract.RentGame, w: f32) {
+    let title = played_title(a, g.game.title)
+    game_stop(a, mut v, .Some(g.game.clone()), [title.clone(), bytes_text(a, g.bytes), a.t("Insights::No play here in the last 90 days")])
+    v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: RENT_H }, style: v.style(ui.Style { clip_children: true, radius: gn.uikit.RADIUS_MD, bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)) }) }, |mut v| {
+        if !(g.game.cover_file is .Some(f) && cover_fit(a, mut v, "art", f, 0.75, w, RENT_H)) { cover(a, mut v, "blank", .None, "", w, RENT_H, 0.0, false, false) }
+        fade(mut v, "f", w, RENT_H, gn.uikit.COLOR_CANVAS, 0.15, 0.95, true)
+        v.col("t", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: RENT_H }, justify: .End, pad: ui.Insets.all(12.0) }, |mut v| {
+            gn.uikit.txt_fill(mut v, "b", bytes_text(a, g.bytes), gn.uikit.Ink { size: 20.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 25.0 })
+            gn.uikit.txt_fill(mut v, "n", title, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+        })
+    })
+}
+
+fn backlog_pictures(a: App, mut out: Vec<Want>, x: gn.contract.BacklogView, w: f32) {
+    if x.forecast is .Ready(c) { let (_, first, end) = insight_shown(a, "insights-forecast", c.list.len(), LANE_H); for n in first..end { small(mut out, c.list[n].game.cover_file) } }
+    if x.rent is .Ready(c) {
+        let (_, _, first, end) = shelf_at(a, "insights-idle", rent_widths(c.idle, w - 42.0), w - 42.0)
+        for n in first..end { big(mut out, c.idle[n].game.cover_file) }
+        let (_, from, to) = insight_shown(a, "insights-rent", c.played.len(), INSIGHT_ROW)
+        for n in from..to { small(mut out, c.played[n].game.cover_file) }
+    }
+}

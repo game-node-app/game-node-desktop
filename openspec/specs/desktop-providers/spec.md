@@ -727,3 +727,11 @@ the scan SHALL fail. When dpkg ends with an error that does not mean "no package
 #### Scenario: The database of dpkg cannot be read
 - **WHEN** dpkg ends with an error because it cannot read its database
 - **THEN** the scan fails, and the installed games stay in the library
+
+### Requirement: The app is not one of its games
+The plugin of the Linux package manager SHALL leave out the package `gamenode-desktop`, as it does for the packages of Steam,
+Heroic and Lutris.
+
+#### Scenario: Installed from a package
+- **WHEN** the app was installed from its .deb or .rpm and scans the Linux packages
+- **THEN** GameNode Desktop is not in the library and does not count as a running game

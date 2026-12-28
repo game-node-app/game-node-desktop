@@ -4,7 +4,7 @@ namespace gn.dev
 fn test_seed() -> [u8; 32] { [7u8; 32] }
 fn why_not(text: str) -> str { try { let _ = seed_of(text)?; "" } catch { Stop { why, .. } => why } }
 
-test "the description of a release has the size and the hash of both files" {
+test "the description of a release has the size and the hash of each file" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("gn-release")?
         defer dir.close()?
@@ -15,13 +15,15 @@ test "the description of a release has the size and the hash of both files" {
         let bad = try { let _ = release_text(dist, notes, "2026-12-24")?; "" } catch { Stop { why, .. } => why }
         assert bad.contains("x86_64.AppImage is not there")
         save("$dist/${archive_name(false)}", ['a'])?
+        for kind in ["deb", "rpm"] { save("$dist/${package_name(kind)}", ['a', 'b', 'c'])? }
         let info = std.json.decode<ReleaseInfo>(release_text(dist, notes, "2026-12-24")?)?
         assert info.schema == 1u64 && info.version == VERSION && info.date == "2026-12-24"
         assert info.notes.en == "One \"new\" thing.\nTwo." && info.notes.pt == "Uma coisa."
         let w = info.files.lookup("windows-x64") ?? ReleaseFile { name: "", size: 0u64, sha256: "" }
         assert w.name == "GameNode-Desktop-Setup-$VERSION.exe" && w.size == 3u64
         assert w.sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        assert info.files.len() == 2u64
+        assert (info.files.lookup("linux-x64-deb") ?? w).name == package_name("deb") && (info.files.lookup("linux-x64-rpm") ?? w).name == package_name("rpm")
+        assert info.files.len() == 4u64
     }
 }
 

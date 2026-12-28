@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- The password is asked for each update. The program installs only a package with a signature of GameNode
+     (packages/engine/updateroot.blood). -->
+<policyconfig>
+  <vendor>GameNode</vendor>
+  <vendor_url>https://github.com/game-node-app/game-node-desktop</vendor_url>
+  <icon_name>gamenode</icon_name>
+  <action id="app.gamenode.desktop.update">
+    <description>Update GameNode Desktop</description>
+    <description xml:lang="pt_BR">Atualizar o GameNode Desktop</description>
+    <message>Authentication is needed to install the new version of GameNode Desktop</message>
+    <message xml:lang="pt_BR">É preciso se autenticar para instalar a nova versão do GameNode Desktop</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/opt/gamenode/gamenode</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--install-package</annotate>
+  </action>
+</policyconfig>

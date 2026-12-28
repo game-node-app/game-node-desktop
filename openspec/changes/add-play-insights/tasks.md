@@ -42,6 +42,11 @@ Each group has its own commits and its own note in `.changeset`, and all groups 
 - [x] 5.2 Move the explanations behind info buttons and shorten the texts in both languages. Verify: `scripts/gnb texts --check`.
 - [x] 5.3 Look at each part in the demo with much and little data, in both languages, narrow and wide, and in the program on native Linux. Verify: `docs/linux-verification.md`.
 
+## 6. Easy to find
+
+- [x] 6.1 Put Insights below Home in the sidebar and take it out of the app menu, and add its link to the week on Home. Verify: a screen test for each way in and back.
+- [x] 6.2 Offer it once on Home when the fingerprint is ready, and keep in the database that the user saw it. Verify: an engine test at the limits, with overlapping, old and hidden sessions, and the store tests of the migration.
+
 ## Workflow follow-up
 
 - Archive the change after group 4.

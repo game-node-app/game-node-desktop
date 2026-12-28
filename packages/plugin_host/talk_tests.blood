@@ -118,7 +118,7 @@ test "a plugin that does not work gives a code" {
         assert gone.code == "ended" && gone.ended
         assert talk("$HELLO; echo 'debug text'", [], SOON)?.code == "bad_message"
         assert talk("$HELLO; echo '{\"id\":1,\"error\":\"text\"}'", [], SOON)?.code == "bad_message"
-        let slow = talk("$HELLO; read -r more", [], SECOND)?
+        let slow = talk("$HELLO; read -r more", [], 100_000_000u64)?
         assert slow.code == "slow" && slow.ended
         let long = talk("$HELLO; head -c ${gn.plugin.MAX_LINE + 1u64} /dev/zero | tr '\\0' x; read -r more", [], SOON)?
         assert long.code == "too_long" && long.ended

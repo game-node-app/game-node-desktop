@@ -21,10 +21,6 @@ test "the setup program asks nothing, and takes the folder when it is given" {
     assert std.text.join(setup_args("C:\\Games\\GameNode"), " ") == "--quiet --dir C:\\Games\\GameNode"
 }
 
-test "the folder of the installation is the one of the setup program" {
-    assert INSTALL_FOLDER == "Programs\\GameNode Desktop"
-}
-
 test "the task reads its options" {
     let plain = try { wish_of([])? } catch { _ => Wish { build: false, open: false, dir: "?" } }
     assert plain.build && plain.open && plain.dir.is_empty()

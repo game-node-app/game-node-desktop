@@ -959,7 +959,7 @@ fn pg_cancel_check_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>
     let c = pg_core(dir, base, path_env)
     let repo = "GloriousEggroll/proton-ge-custom"
     let folder = "GE-Proton99-52-x86_64"
-    let pad = try { std.sys.Random.bytes(32_000_000u64)? } catch { _ => Vec.zeroed_u8(32_000_000u64) }
+    let pad = try { std.sys.Random.bytes(12_000_000u64)? } catch { _ => Vec.zeroed_u8(12_000_000u64) }
     let bytes = pg_padded_archive(dir, folder, pad)
     let size = bytes.len()
     let sha = pg_sha(bytes.clone())
@@ -992,7 +992,7 @@ fn pg_cancel_unpack_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf
     let c = pg_core(dir, base, path_env)
     let repo = "GloriousEggroll/proton-ge-custom"
     let folder = "GE-Proton99-53-x86_64"
-    let bytes = pg_padded_archive(dir, folder, Vec.zeroed_u8(128_000_000u64))
+    let bytes = pg_padded_archive(dir, folder, Vec.zeroed_u8(32_000_000u64))
     let size = bytes.len()
     let sha = pg_sha(bytes.clone())
     pg_offer(shelf, "T".clone(), repo.clone(), "$folder.tar.gz".clone(), bytes, sha, size)

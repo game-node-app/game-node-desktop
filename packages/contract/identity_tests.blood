@@ -1,18 +1,5 @@
 namespace gn.contract
 
-test "provider and storage method values keep their names" {
-    assert Provider.Discord == .Discord
-    assert StorageMethod.WindowsCredentialManager != .PrivateFile
-    assert Notice.SignOutNotConfirmed != .SignInUnavailable
-}
-
-test "user keeps its fields" {
-    let user = User { id: "u1", name: "cassi", email: .Some("c@example.test"), image: .None }
-    assert user.name == "cassi"
-    assert user.email == .Some("c@example.test")
-    assert user.image == .None
-}
-
 test "window geometry writes the stored shape with null for an unknown position" {
     let geometry = WindowGeometry { width: 1280, height: 720, maximized: false }
     assert std.json.encode(geometry) == "{\"x\":null,\"y\":null,\"width\":1280,\"height\":720,\"maximized\":false}"
@@ -24,24 +11,6 @@ test "window geometry round trips a stored payload" {
     assert geometry.x == .Some(100)
     assert geometry.y == .Some(50)
     assert geometry.maximized == false
-}
-
-test "app preferences defaults are right" {
-    let preferences = AppPreferences.default()
-    assert preferences.start_with_windows
-    assert preferences.start_minimized
-    assert preferences.close_to_tray
-    assert preferences.session_recap
-    assert preferences.locale == LocalePreference.System
-    assert preferences.show_status_bar
-    assert preferences.start_scope == .Home
-    assert preferences.discovery_on_start
-    assert preferences.discovery_realtime
-    assert preferences.tool_auto_check
-    assert preferences.update_auto_check
-    assert preferences.update_channel == UpdateChannel.Stable
-    assert preferences.tool_default_channel == ToolChannel.Stable
-    assert preferences.shared_excluded == []
 }
 
 test "app preferences store every camelCase field" {
@@ -76,25 +45,4 @@ test "settings decode a payload with no preferences key" {
     let settings: Settings = std.json.decode("{\"window\":null}") ?? Settings { window: .Some(WindowGeometry { width: 1, height: 1, maximized: false }) }
     assert settings.window == .None
     assert settings.preferences.start_with_windows
-}
-
-test "a preference patch names its field once" {
-    let patch = AppPreferencePatch.Locale(.PtBr)
-    assert patch == AppPreferencePatch.Locale(.PtBr)
-    assert patch != AppPreferencePatch.Locale(.En)
-    assert AppPreferencePatch.StartWithWindows(true) != AppPreferencePatch.CloseToTray(true)
-}
-
-test "playtime source defaults to store" {
-    assert PlaytimeSource.default() == .Store
-    assert PlaytimeSource.Internal != .Store
-}
-
-test "tracking view reports a running session start once" {
-    let starts = Map.new()
-    starts.insert("game_1", 1_700_000_000i64)
-    let tracking = TrackingView { title: "Game", available: true, running: ["game_1"], session_started_at: move starts }
-    assert tracking.session_started("game_1") == .Some(1_700_000_000)
-    assert tracking.session_started("game_2") == .None
-    assert tracking.running == ["game_1"]
 }

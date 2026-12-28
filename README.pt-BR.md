@@ -115,8 +115,8 @@ faz a mesma instalação.
 
 **Linux**: torne o `GameNode-Desktop-x86_64.AppImage` executável (`chmod +x`) e abra. Esse arquivo se atualiza sozinho.
 
-Também há pacotes para Debian 13, Ubuntu 24.04, Fedora e versões mais novas. Eles não se atualizam sozinhos: o app avisa quando
-há uma versão nova, e você instala o novo pacote do mesmo jeito.
+Também há pacotes para Debian 13, Ubuntu 24.04, Fedora e versões mais novas. Quando você atualiza pelo app, o sistema pede
+a senha de um administrador.
 
 ```sh
 sudo apt install ./GameNode-Desktop-VERSÃO-amd64.deb    # Debian, Ubuntu

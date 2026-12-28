@@ -21,7 +21,7 @@ A stable release on GitHub has these files:
 | `GameNode-Desktop-VERSION.msi`: the setup program as a package for Windows Installer | the same command |
 | `GameNode-Desktop-x86_64.AppImage` | `scripts/gnb stage --release --archive` |
 | `GameNode-Desktop-VERSION-amd64.deb` and `GameNode-Desktop-VERSION-x86_64.rpm`: the same app for the package manager | the same command |
-| `update.json`: the version, the date, the notes, and the name, size and SHA-256 of the setup program and the AppImage | `scripts/gnb release-info --channel stable` |
+| `update.json`: the version, the date, the notes, and the name, size and SHA-256 of the setup program, the AppImage, the .deb and the .rpm | `scripts/gnb release-info --channel stable` |
 | `update.json.sig`: its Ed25519 signature | `scripts/gnb release-info --channel stable` |
 | `SHA256SUMS.txt`, covering all installers (including `.msi`) and update metadata | `.github/workflows/release.yml` |
 | `SHA256SUMS.txt.sig`: Ed25519 signature over `SHA256SUMS.txt` (domain `GameNode/release-checksums/v1\0` or `...\0nightly`) | `scripts/gnb release-sign-sums` |
@@ -203,9 +203,9 @@ The .AppImage needs `mksquashfs` (package `squashfs-tools`), and the .msi needs 
 `stage` downloads [nfpm](https://nfpm.goreleaser.com) for the .deb and the .rpm and checks its SHA-256. `packaging/linux/nfpm.yaml` has
 their names, files and dependencies. When a program of the app needs a new library, add it there for both. A nightly
 `X.Y.Z-nightly.STAMP` becomes `X.Y.Z~nightly.STAMP`, which dpkg and rpm put before `X.Y.Z`. The packages have no signature of
-their own; `SHA256SUMS.txt` covers them.
+their own; `SHA256SUMS.txt` and `update.json` cover them.
 
-`release-info` needs the setup program and the AppImage in `dist/`. It stops when a file or a note is missing, or when the public key of
+`release-info` needs the setup program, the AppImage, the .deb and the .rpm in `dist/`. It stops when a file or a note is missing, or when the public key of
 this private key is not in `update_keys.blood`. The key never goes on the command line. It comes from one of these:
 
 | Source | Contents |
@@ -229,8 +229,13 @@ or `nightly`; the signature domain follows the channel, and the default is `stab
   the app again. When something fails, the old files come back, and a window says why.
 - **Linux**: it puts the new AppImage in the place of the old one, with the same name, and asks for a restart. A folder
   that the user cannot write gives an error, and the old file stays.
-- A copy that the app cannot replace (a build, or on Linux a .deb, a .rpm or another copy that is not an AppImage) gets only a
-  button for the release page. The package manager owns the files of a .deb or a .rpm, so the user installs the new package.
+- **Linux, from a .deb or a .rpm**: `/opt/gamenode/package.txt` says which one. The app starts itself with `pkexec` as
+  `gamenode --install-package CHANNEL FOLDER`, and the system asks for the password of an administrator
+  (`packaging/linux/app.gamenode.desktop.policy`). The process of root does not trust the first one: it copies the package to a folder of root,
+  checks the signature, that the version is newer, the size and the SHA-256 again, and then runs `apt-get` or `dnf`. Without a
+  password the file stays, and *Install now* asks again.
+- A copy that the app cannot replace (a build, or a package on a system without `pkexec`, `apt-get` or `dnf`) gets only a button for the
+  release page.
 
 The .msi has the setup program inside and runs it with `--quiet` for the present user. So the app of both files is the
 same: it updates itself with the setup program, and has one line in "Installed apps". A company can install it with

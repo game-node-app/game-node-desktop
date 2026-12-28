@@ -320,3 +320,18 @@ Verified in each container:
 - The removal deletes `/opt/gamenode` and the command, and keeps the data of the user.
 
 Not verified: a real desktop session with its menu, tray and keyring, the sign-in to a store, Wayland, and the workflows, which run only on `main`.
+
+### The update of a package from the app — 2026-12-28
+
+A new build with a key only for this test, as 0.10.0 and 0.11.0, and a server in the container. A rule of polkit gave the permission in the place of
+the password, because a container has no desktop that asks.
+
+Verified:
+
+- Debian 13 and Fedora 45, in the window: Settings > About found 0.11.0, *Update* installed it with `apt-get` and `dnf`, and *Restart now* opened
+  0.11.0.
+- Fedora 45, without permission: nothing was installed, the message said why, and *Install now* worked later without a new download.
+- Ubuntu 24.04, the process of root alone: it refused a changed package, a file without an end, a changed description, the other channel and the
+  same version again. A good package was installed, and no folder stayed in `/var/cache`.
+
+Not verified: the question for the password in a real desktop.

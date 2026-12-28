@@ -118,7 +118,7 @@ jobs:
           windows: ${{ matrix.system == 'windows' }}
       - name: Use the date of the commit
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-      # mksquashfs makes the .AppImage on Linux; wixl and msibuild make the .msi on Windows.
+      # mksquashfs makes the .AppImage on Linux, and `stage` downloads nfpm for the .deb and the .rpm; wixl and msibuild make the .msi on Windows.
       - name: Install the packaging programs
         env:
           SYSTEM: ${{ matrix.system }}
@@ -282,7 +282,9 @@ jobs:
           setup="GameNode-Desktop-Setup-$VERSION.exe"
           msi="GameNode-Desktop-$VERSION.msi"
           image="GameNode-Desktop-x86_64.AppImage"
-          for file in "$setup" "$msi" "$image"; do
+          deb="GameNode-Desktop-$VERSION-amd64.deb"
+          rpm="GameNode-Desktop-$VERSION-x86_64.rpm"
+          for file in "$setup" "$msi" "$image" "$deb" "$rpm"; do
             if [[ ! -s dist/$file ]]; then echo "::error::dist/$file is missing"; exit 1; fi
             cp "dist/$file" "$RUNNER_TEMP/release/"
           done
@@ -296,6 +298,8 @@ jobs:
           setup="GameNode-Desktop-Setup-$VERSION.exe"
           msi="GameNode-Desktop-$VERSION.msi"
           image="GameNode-Desktop-x86_64.AppImage"
+          deb="GameNode-Desktop-$VERSION-amd64.deb"
+          rpm="GameNode-Desktop-$VERSION-x86_64.rpm"
           {
             # The first release has only the notes that a person wrote.
             if [[ -f release-notes/$VERSION.md ]]; then cat "release-notes/$VERSION.md"; else cat "release-notes/$VERSION.en.txt"; fi
@@ -310,6 +314,8 @@ jobs:
             echo "- Windows, x86-64: \`$setup\`"
             echo "- Windows, x86-64, the same as a package for Windows Installer: \`$msi\`"
             echo "- Linux, x86-64: \`$image\`"
+            echo "- Debian and Ubuntu, x86-64: \`$deb\`"
+            echo "- Fedora, x86-64: \`$rpm\`"
             echo
             if [[ -f dist/signed ]]; then
               echo "The files for Windows have a signature."

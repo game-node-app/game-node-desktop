@@ -320,6 +320,22 @@ fn today() -> str needs { std.sys.Env, std.sys.Clock } {
     std.time.format_rfc3339(now)[0u64..10u64].clone()
 }
 
+/// The secret of the Google client. Without it the app shows no saves in the cloud.
+const GOOGLE_SECRET: str = "GNB_GOOGLE_SECRET"
+
+/// Writes the secret into the package, or removes the one of an earlier build. The text never goes to the output.
+fn stage_google_secret(out: str, secret: str) -> () needs { std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let path = "$out/assets/google-secret.txt"
+    let text = secret.trim()
+    if text.is_empty() {
+        if there(path) { try { std.sys.Fs.remove(path)? } catch { _ => fail stop("cannot remove $path") } }
+        say("no $GOOGLE_SECRET: this package has no saves in Google Drive")
+        return
+    }
+    if !text.starts_with("GOCSPX-") || text.contains("\n") || text.contains(" ") { fail stop("$GOOGLE_SECRET is not the secret of a Google client") }
+    save(path, std.bytes.of_str("$text\n"))?
+}
+
 fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { Stop } {
     let (windows, release, want_archive, with_setup) = (has(options, "--windows"), has(options, "--release"), has(options, "--archive"), has(options, "--with-setup"))
     if !(std.os.env(SIGN) ?? "").trim().is_empty() {
@@ -374,6 +390,7 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     save("$out/assets/licenses.txt", notices)?
     copy_if_changed("$top/LICENSE", "$out/LICENSE.txt")?
     save("$out/assets/version.txt", std.bytes.of_str("${version()}\n${today()}\n"))?
+    stage_google_secret(out, std.os.env(GOOGLE_SECRET) ?? "")?
     say(out)
     if want_archive { archive(top, out, windows, release, setup_built)? }
 }

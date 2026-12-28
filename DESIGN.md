@@ -27,6 +27,8 @@ When this document and the code disagree, fix whichever one is wrong in the same
    borders. Large padding is kept for modals and empty states.
 5. **One accent.** Brand orange `#F15025` marks the primary action, the current selection and focus.
    Do not use it for decoration. Only the charts of Insights have more colours: the `HUE_*` of section 2.
+   No violet or purple, and no gradient as decoration: a ground is one flat colour. Only a dark veil that keeps
+   text readable over a cover may fade.
 6. **Dark only.** There is no light theme, theme switcher or premium palette.
 7. **Never block the UI thread.** Loading, scanning and syncing appear as inline status, never as a
    frozen window.
@@ -71,7 +73,7 @@ All values are sRGB. The constants are in `packages/uikit/theme.blood`.
 | Danger | `#E5484D` | `COLOR_DANGER` | Destructive actions, errors |
 | Scroll bar | `#FFFFFF` | `COLOR_SCROLLBAR` | Thumb, with `SCROLLBAR_THUMB_ALPHA` (0.22) or, under the pointer, `SCROLLBAR_HOVER_ALPHA` (0.4) |
 | Shade | `#000000` | `COLOR_SHADE` | Veils over pictures, with `rgba` |
-| Chart hues | `#FFC857`, `#FF8A5C`, `#F472B6`, `#A78BFA`, `#4CC9F0`, `#2DD4BF`, `#3DD68C`, `#8A9BB8` | `HUE_GOLD`, `HUE_CORAL`, `HUE_ROSE`, `HUE_VIOLET`, `HUE_SKY`, `HUE_TEAL`, `HUE_GREEN`, `HUE_SLATE` | Charts of Insights only, one meaning for each hue in a card, always with a name or a value beside it |
+| Chart hues | `#FFC857`, `#FF8A5C`, `#F2708A`, `#5B8DEF`, `#4CC9F0`, `#2DD4BF`, `#3DD68C`, `#8A9BB8` | `HUE_GOLD`, `HUE_CORAL`, `HUE_ROSE`, `HUE_BLUE`, `HUE_SKY`, `HUE_TEAL`, `HUE_GREEN`, `HUE_SLATE` | Charts of Insights only, one meaning for each hue in a card, always with a name or a value beside it |
 
 - `subtle(colour)` gives the quiet tint of a status colour (`SUBTLE_ALPHA`, `1F` alpha, about 12 %, the value in Figma).
 - The GPU mixes colours in linear light, and Figma mixes encoded values. Use `rgba`, `over`, `veil` and
@@ -167,11 +169,11 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
   longest bar has its number. The info button beside the title tells that it counts the sessions of this computer, and since when. "More than" and
   "less than" compare whole periods only. In the first week of a month Home offers the last one in one quiet card
   below the last game.
-- **Insights** (`views/insights.blood`). `segments` choose Stories, Achievements or Backlog; each part starts with one large card on a coloured sky, and two cards stand side by side when there is room.
+- **Insights** (`views/insights.blood`). `segments` choose Stories, Achievements or Backlog; each part starts with one large card on one flat colour, and two cards stand side by side when there is room.
   The answer comes first, as a picture and a few words: covers on a shelf, one square for each achievement or week, a cover
   on its way to the end of its story, a tile as wide as its game is large. What a card counts and leaves out opens
   from its info button. With too little data a card says what it needs, with a bar for what is there, and shows no result.
-  The fingerprint has the colours of the sky at each hour and more light for more play; the chosen cell has its value as text
+  The fingerprint has one colour for each part of the day (night, morning, afternoon, evening) and more light for more play; the chosen cell has its value as text
   below it. It is one stop for Tab, and the arrow keys move inside it. Left and Right move on a shelf, Up and Down in a
   list. Long lists have virtual rows and six of them show. The words describe the play, never the person. An estimate says
   that it is one, and no card removes a game.

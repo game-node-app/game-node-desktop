@@ -4,7 +4,7 @@ namespace gn.dev
 fn test_seed() -> [u8; 32] { [7u8; 32] }
 fn why_not(text: str) -> str { try { let _ = seed_of(text)?; "" } catch { Stop { why, .. } => why } }
 
-test "the description of a release has the size and the hash of both files" {
+test "the description of a release has the size and the hash of each file" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("gn-release")?
         defer dir.close()?
@@ -15,13 +15,15 @@ test "the description of a release has the size and the hash of both files" {
         let bad = try { let _ = release_text(dist, notes, "2026-12-24")?; "" } catch { Stop { why, .. } => why }
         assert bad.contains("x86_64.AppImage is not there")
         save("$dist/${archive_name(false)}", ['a'])?
+        for kind in ["deb", "rpm"] { save("$dist/${package_name(kind)}", ['a', 'b', 'c'])? }
         let info = std.json.decode<ReleaseInfo>(release_text(dist, notes, "2026-12-24")?)?
         assert info.schema == 1u64 && info.version == VERSION && info.date == "2026-12-24"
         assert info.notes.en == "One \"new\" thing.\nTwo." && info.notes.pt == "Uma coisa."
         let w = info.files.lookup("windows-x64") ?? ReleaseFile { name: "", size: 0u64, sha256: "" }
         assert w.name == "GameNode-Desktop-Setup-$VERSION.exe" && w.size == 3u64
         assert w.sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        assert info.files.len() == 2u64
+        assert (info.files.lookup("linux-x64-deb") ?? w).name == package_name("deb") && (info.files.lookup("linux-x64-rpm") ?? w).name == package_name("rpm")
+        assert info.files.len() == 4u64
     }
 }
 
@@ -131,4 +133,17 @@ test "each version is another product of the .msi, and the commands name the ins
     assert [p.len() for p in g.split("-")] == [8u64, 4u64, 4u64, 4u64, 12u64]
     // The text goes in a statement between ' and '.
     for (_, _, _, command) in msi_actions() { assert !command.contains("'") && command.contains("\\GameNode Desktop") }
+}
+
+test "the Linux packages have the version in their names and no mark left in their description" {
+    provide { std.sys.Host } {
+        assert package_name("deb") == "GameNode-Desktop-${version()}-amd64.deb"
+        assert package_name("rpm") == "GameNode-Desktop-${version()}-x86_64.rpm"
+    }
+    let model = "version: \"@VERSION@\"\nsrc: \"@TOP@/dist\"\nsrc: \"@TOP@/LICENSE\"\n"
+    assert package_text(model, "/home/a b/app", "0.2.0-nightly.7")? == "version: \"0.2.0-nightly.7\"\nsrc: \"/home/a b/app/dist\"\nsrc: \"/home/a b/app/LICENSE\"\n"
+    for bad in ["", "/a\"b", "/a\nb"] {
+        let why = try { let _ = package_text(model, bad, "0.2.0")?; "" } catch { Stop { why, .. } => why }
+        assert why.contains("cannot be made")
+    }
 }

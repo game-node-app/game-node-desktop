@@ -2,6 +2,7 @@
 ///
 ///     gamenode [--background] [ADDRESS]
 ///     gamenode --restart                      (the program starts this itself; see `Start.again`)
+///     gamenode --install-package CHANNEL FOLDER  (`pkexec` starts this for an update; see `package_install`)
 ///     gamenode --recap-image TEXT... [FILE]    (the program starts this itself; see `card_image`)
 ///     gamenode --summary-image TEXT... [FILE]  (the same for a month or a year)
 ///
@@ -130,6 +131,20 @@ fn card_image() -> Option<u8> needs { ui.WindowHost, gn.os.Native, std.sys.Env, 
     }
 }
 
+/// This process is the one of root that installs an update: see `packages/engine/updateroot.blood`. What it trusts comes from
+/// the program and the folder of the program, never from a variable.
+fn package_install() -> Option<u8> needs { gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Fs, std.sys.Random } {
+    let args = std.os.args()
+    if args.len() == 0u64 || args[0] != gn.engine.INSTALL_PACKAGE { return .None }
+    if args.len() != 3u64 || std.os.windows() || gn.os.Native.uid() != 0u64 { return .Some(2u8) }
+    let dir = gn.contract.folder_of(gn.os.own_path())
+    let kind = gn.engine.package_kind(dir)
+    let about = lines(gn.os.join(dir, "assets/version.txt"))
+    if kind.is_empty() || about.is_empty() { return .Some(2u8) }
+    let r = gn.engine.RootAsk { version: about[0].clone(), kind: kind.clone(), keys: [UPDATE_KEYS[0].clone(), UPDATE_KEYS[1].clone()], nightly_keys: [NIGHTLY_UPDATE_KEYS[0].clone(), NIGHTLY_UPDATE_KEYS[1].clone()], manager: gn.engine.package_manager(kind) }
+    .Some(gn.engine.install_package(args[1], args[2], r))
+}
+
 /// Whether this process is the one that runs. After a change of the saved data the old process still saves and
 /// ends, so a new one waits for it: the word "background" changes nothing there.
 fn claimed(dir: str, asked: str, again: bool) -> gn.os.Instance needs { gn.os.Native, std.tasks.Tasks } {
@@ -144,6 +159,8 @@ fn claimed(dir: str, asked: str, again: bool) -> gn.os.Instance needs { gn.os.Na
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
+        // Before anything of the user is read or written: this process can be the one of root.
+        provide { gn.os.Desk.Live("/nonexistent", "") } { if package_install() is .Some(code) { return code } }
         let image = gn.os.take_image()
         if card_image() is .Some(code) { return code }
         let start = arguments()

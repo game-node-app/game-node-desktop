@@ -24,7 +24,7 @@ DRM-free Windows games with Proton work only on Linux ([proton.md](proton.md)).
 scripts/gnb deps                             # once; add --windows-sdk to build for Windows
 scripts/gnb stage                            # dist/linux/GameNode
 scripts/gnb stage --windows                  # dist/windows/GameNode
-scripts/gnb stage --release --archive        # also the .AppImage; with --windows, the .exe and the .msi
+scripts/gnb stage --release --archive        # also the .AppImage, .deb and .rpm; with --windows, the .exe and the .msi
 ```
 
 A release build takes about two minutes. Requirements: Blood 0.0.25 in `~/.blood`, Clang 16 or newer, and
@@ -47,6 +47,9 @@ For Linux, `--archive` makes `dist/GameNode-Desktop-x86_64.AppImage` with `mksqu
 (its SHA-256 is in `packages/devtool/packs.blood`) and the folder of the app behind it. While it runs, its files are in a
 folder below `/tmp` that goes away at the end. So the restart, the update and the entry of the sign-in address use the path of the
 AppImage itself (`gn.os.take_image`). The libraries of the system are not in it.
+
+It also makes a .deb and a .rpm with nfpm (`packaging/linux/nfpm.yaml`). They put the same folder in `/opt/gamenode`, a link in
+`/usr/bin/gamenode`, and the desktop entry and the icon in the folders of the system.
 
 Uninstalling keeps the user's data. The `app.gamenode` sign-in address is
 taken only while a sign-in runs, then given back to the program that had it. On Linux each copy has its own entry,

@@ -1,0 +1,104 @@
+# The .deb and the .rpm of the app. `scripts/gnb stage --release --archive` replaces @VERSION@ and @TOP@ and runs nfpm
+# (packages/devtool/packs.blood). Both have the same files as the AppImage, in /opt/gamenode.
+name: gamenode-desktop
+arch: amd64
+platform: linux
+version: "@VERSION@"
+version_schema: semver
+release: "1"
+section: games
+priority: optional
+maintainer: GameNode <support@gamenode.app>
+vendor: GameNode
+homepage: https://github.com/game-node-app/game-node-desktop
+license: GPL-3.0-only
+description: |-
+  Your game library
+  GameNode Desktop shows the games of your stores, your emulated games and your
+  DRM-free games in one library, with play time, achievements and save backups.
+
+contents:
+  - src: "@TOP@/dist/linux/GameNode"
+    dst: /opt/gamenode
+    type: tree
+  # The app reads which package manager owns it (packages/engine/updateroot.blood).
+  - src: "@TOP@/packaging/linux/package-deb.txt"
+    dst: /opt/gamenode/package.txt
+    packager: deb
+    file_info: { mode: 0644 }
+  - src: "@TOP@/packaging/linux/package-rpm.txt"
+    dst: /opt/gamenode/package.txt
+    packager: rpm
+    file_info: { mode: 0644 }
+  # The text of the question for the password, when the app updates itself.
+  - src: "@TOP@/packaging/linux/app.gamenode.desktop.policy"
+    dst: /usr/share/polkit-1/actions/app.gamenode.desktop.policy
+    file_info: { mode: 0644 }
+  # The program finds its files beside its real path, so a link is enough.
+  - src: /opt/gamenode/gamenode
+    dst: /usr/bin/gamenode
+    type: symlink
+  - src: "@TOP@/packaging/linux/gamenode.desktop"
+    dst: /usr/share/applications/gamenode.desktop
+    file_info: { mode: 0644 }
+  - src: "@TOP@/packages/gamenode/assets/gamenode.png"
+    dst: /usr/share/icons/hicolor/192x192/apps/gamenode.png
+    file_info: { mode: 0644 }
+  - src: "@TOP@/LICENSE"
+    dst: /usr/share/doc/gamenode-desktop/copyright
+    file_info: { mode: 0644 }
+
+# The libraries are the ones that `readelf -d` names for the programs in the folder. Ludusavi needs GTK 3. Only the
+# sign-in to a store needs WebKitGTK. The renderer opens Vulkan or OpenGL when it starts.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.38)
+      - libgcc-s1
+      - libglib2.0-0t64 | libglib2.0-0
+      - libsoup-3.0-0
+      - libgtk-3-0t64 | libgtk-3-0
+      - libfontconfig1
+      - libfreetype6
+      - libharfbuzz0b
+      - libwayland-client0
+      - libxcb1
+      - libxkbcommon0
+      - libvulkan1 | libegl1
+      - xdg-utils
+    recommends:
+      - libwebkit2gtk-4.1-0
+      - libwayland-cursor0
+      - libxcb-cursor0
+      - mesa-vulkan-drivers
+      - pkexec
+  rpm:
+    # Names of libraries, not of packages: distributions give other names to the packages.
+    depends:
+      - libc.so.6(GLIBC_2.38)(64bit)
+      - libgcc_s.so.1()(64bit)
+      - libglib-2.0.so.0()(64bit)
+      - libsoup-3.0.so.0()(64bit)
+      - libgtk-3.so.0()(64bit)
+      - libfontconfig.so.1()(64bit)
+      - libfreetype.so.6()(64bit)
+      - libharfbuzz.so.0()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libxcb.so.1()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - (libvulkan.so.1()(64bit) or libEGL.so.1()(64bit))
+      - xdg-utils
+    recommends:
+      - libwebkit2gtk-4.1.so.0()(64bit)
+      - libwayland-cursor.so.0()(64bit)
+      - libxcb-cursor.so.0()(64bit)
+      - mesa-vulkan-drivers
+      - polkit
+
+rpm:
+  group: Amusements/Games
+  summary: Your game library
+  compression: zstd
+  buildhost: gamenode
+deb:
+  compression: zstd

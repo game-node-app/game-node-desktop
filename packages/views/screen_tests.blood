@@ -941,7 +941,7 @@ test "the message of an update has its actions and is quiet when the engine says
     assert update_notice(a) is .None
     // Every trouble has its own text.
     let seen: Vec<str> = []
-    for t in [gn.contract.UpdateTrouble.Offline, .Server, .Signature, .Unreadable, .TooLarge, .Incomplete, .Changed, .NoSpace, .Disk, .Installer, .GameRunning] {
+    for t in [gn.contract.UpdateTrouble.Offline, .Server, .Signature, .Unreadable, .TooLarge, .Incomplete, .Changed, .NoSpace, .Disk, .Installer, .Denied, .GameRunning] {
         a.show(updated(.Available, .Some(t)))
         let text = update_body(a)
         assert !text.is_empty() && !text.starts_with("updates.") && !seen.contains(text)
@@ -956,6 +956,12 @@ test "the message of an update has its actions and is quiet when the engine says
     lx.info.windows = false
     a.show(lx)
     assert update_body(a) == a.t("updates.installingHelpLinux")
+    // A package needs an administrator, and the text says so before the system asks.
+    let packaged = updated(.Installing)
+    packaged.info.windows = false
+    packaged.updates.asks_admin = true
+    a.show(packaged)
+    assert update_body(a) == a.t("updates.installingHelpPackage")
     let rd = updated(.Ready)
     rd.info.windows = true
     a.show(rd)

@@ -10,7 +10,7 @@ The app is written in [Blood](https://github.com/anomalyco/blood). You need Linu
 ```sh
 scripts/gnb deps        # once; add --windows-sdk to build for Windows
 scripts/gnb stage       # dist/linux/GameNode; add --windows for dist/windows/GameNode
-scripts/gnb stage --release --archive    # the .AppImage; with --windows, the .exe and the .msi
+scripts/gnb stage --release --archive    # the .AppImage, .deb and .rpm; with --windows, the .exe and the .msi
 ```
 
 [Check and test](docs/development.md#check-and-test) has the checks to run before you send a change.

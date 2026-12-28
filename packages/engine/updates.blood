@@ -57,7 +57,7 @@ fn update_ask(c: Core) -> UpdateAsk {
     let s = c.setup.clone()
     let channel = c.settings.preferences.update_channel
     let base = if s.updates.is_empty() { update_base(channel) } else { s.updates.clone() }
-    UpdateAsk { base, channel, keys: channel_keys(c, channel), version: s.info.version.clone(), windows: s.windows, exe: s.exe, image: s.image, paths: s.paths }
+    UpdateAsk { base, channel, keys: channel_keys(c, channel), version: s.info.version.clone(), windows: s.windows, exe: s.exe, image: s.image, elevate: s.elevate, manager: s.manager, paths: s.paths }
 }
 
 fn updates_on(c: Core) -> bool { !channel_keys(c, c.settings.preferences.update_channel).is_empty() }
@@ -226,6 +226,8 @@ fn update_event(mut c: Core, e: UpdateEvent) {
         .Installed { seq, trouble } => {
             if seq != c.updates.seq { return }
             match trouble {
+                // The file stays, so "Install now" asks for the password again.
+                .Some(.Denied) => { info(mut c, "update: no permission to install"); c.updates.phase = .Ready; c.updates.trouble = .Some(.Denied) }
                 .Some(why) => update_stopped(mut c, why)
                 // On Windows the setup program works now, and closes this app.
                 .None => { if !c.setup.windows { info(mut c, "update: installed"); c.updates.phase = .Restart; c.updates.file = .None } }
@@ -244,7 +246,7 @@ fn update_game(c: Core) -> str {
 }
 
 fn update_publish(mut c: Core) {
-    let u = gn.contract.UpdateView { enabled: updates_on(c), phase: c.updates.phase, checking: c.updates.checking, installed: c.updates.installed, received: c.updates.received, checked_at: c.updates.checked_at, trouble: c.updates.trouble, notice: update_notice(c) }
+    let u = gn.contract.UpdateView { enabled: updates_on(c), phase: c.updates.phase, checking: c.updates.checking, installed: c.updates.installed, received: c.updates.received, asks_admin: !c.setup.windows && !c.setup.image, checked_at: c.updates.checked_at, trouble: c.updates.trouble, notice: update_notice(c) }
     if c.updates.offer is .Some(o) {
         u.version = o.version.clone()
         u.date = o.date.clone()

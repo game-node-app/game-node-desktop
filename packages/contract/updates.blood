@@ -34,6 +34,8 @@ pub enum UpdateTrouble {
     NoSpace
     Disk
     Installer
+    /// The user gave no password of an administrator, or the system could not ask for one. The file stays.
+    Denied
     GameRunning
 }
 
@@ -46,6 +48,8 @@ pub struct UpdateView {
     /// This copy was installed, so the app can put the new version in its place. For another copy it opens
     /// the page with the downloads.
     pub installed: bool = false
+    /// The system asks for the password of an administrator during the installation.
+    pub asks_admin: bool = false
     pub version: str = ""
     pub date: str = ""
     /// Plain text, in the language of the interface.

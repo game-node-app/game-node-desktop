@@ -36,8 +36,8 @@ pub shareable extern service Native {
     @target(os = "linux", os = "windows")
     fn chmod(path: [u8], mode: u32) -> i32 = "gnos_chmod"
 
-    /// The current user's numeric id, used to compare with a peer credential.
-    @target(os = "linux")
+    /// The current user's numeric id: 0 is root. Windows has no such number and always gives 0.
+    @target(os = "linux", os = "windows")
     fn uid() -> u64 = "gnos_uid"
 
     /// Free bytes available to the current user on the volume that holds `path`, or 0.

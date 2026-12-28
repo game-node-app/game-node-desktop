@@ -1,0 +1,92 @@
+/// The update of a copy that came from a .deb or a .rpm. Its files belong to root, so `pkexec` asks for the password of an
+/// administrator and starts this program again as `gamenode --install-package CHANNEL FOLDER`. That second process is the
+/// code in `install_package`.
+///
+/// It trusts nothing of the first process: any program of the user could start it, or change the files in FOLDER. It
+/// copies the package to a folder of root, and installs that copy only when the signature is one of GameNode, the
+/// version is newer than the installed one, and the size and hash are those of the signed description.
+namespace gn.engine
+
+/// The word that `packaging/linux/app.gamenode.desktop.policy` also names.
+pub const INSTALL_PACKAGE: str = "--install-package"
+pub const PKEXEC: str = "/usr/bin/pkexec"
+/// Beside the program: `deb` or `rpm`, from `packaging/linux/nfpm.yaml`.
+pub const PACKAGE_MARK: str = "package.txt"
+/// What `install_package` ends with. `pkexec` itself uses 126 and 127.
+const ROOT_BAD: u8 = 3
+const ROOT_FAILED: u8 = 4
+
+/// `deb` or `rpm` for a copy that a package manager installed in the folder `dir`, else "".
+pub fn package_kind(dir: str) -> str needs { std.sys.Fs } {
+    let text = (std.sys.Fs.read_text(gn.os.join(dir, PACKAGE_MARK)) ?? "").trim().clone()
+    if text == "deb" || text == "rpm" { text } else { "" }
+}
+
+/// The program that installs a package of this kind.
+pub fn package_manager(kind: str) -> str { if kind == "deb" { "/usr/bin/apt-get" } else { "/usr/bin/dnf" } }
+
+/// The command that installs `file`. Its variables are only these, and new files do not take the mask of the user.
+pub fn package_command(kind: str, program: str, file: str) -> Vec<str> {
+    let words: Vec<str> = ["/usr/bin/env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive", "/bin/sh", "-c", "umask 022; exec \"$$@\"", "sh", program.clone()]
+    if kind == "deb" { words.push("install"); words.push("-y"); words.push("--"); words.push(file.clone()) } else { words.push("install"); words.push("-y"); words.push(file.clone()) }
+    words
+}
+
+/// What an ended `pkexec` means. 126: the user closed the question. 127: no permission, or nobody could ask.
+pub fn root_answer(code: i64) -> Option<gn.contract.UpdateTrouble> {
+    match code { 0 => .None, 126 | 127 => .Some(.Denied), 3 => .Some(.Changed), _ => .Some(.Installer) }
+}
+
+/// Asks for the password and waits for the package manager, however long the user takes.
+fn install_as_root(ask: UpdateAsk, f: UpdateFile) -> () needs { gn.os.Desk } fails { gn.contract.UpdateTrouble } {
+    let channel = match ask.channel { .Stable => "stable", .Nightly => "nightly" }
+    let (code, _) = try { gn.os.Desk.run("", [ask.elevate.clone(), ask.exe.clone(), INSTALL_PACKAGE.clone(), channel, gn.contract.folder_of(f.path)], 0u64)? } catch { _ => fail gn.contract.UpdateTrouble.Installer }
+    if root_answer(code) is .Some(why) { fail why }
+}
+
+/// What the process of root knows by itself, and not from its caller.
+pub struct RootAsk { pub version: str, pub kind: str, pub keys: Vec<str>, pub nightly_keys: Vec<str>, pub manager: str, pub work: str = "/var/cache" }
+
+/// The start of a file, at most `most` bytes. The user can put anything there, also a file without an end.
+fn read_some(path: str, most: u64) -> Vec<u8> needs { std.sys.Fs } fails { gn.contract.UpdateTrouble } {
+    let fd = try { std.sys.Fs.open(path, .Read)? } catch { _ => fail gn.contract.UpdateTrouble.Disk }
+    defer { let _ = try { std.sys.Fs.close(move fd)?; true } catch { _ => false } }
+    let part = std.bytes.Bytes.new()
+    let out: Vec<u8> = []
+    while out.len() <= most {
+        part.clear()
+        let n = try { std.sys.Fs.read_at(fd, out.len(), std.num.min(1_048_576u64, most + 1u64 - out.len()), mut part)? } catch { _ => fail gn.contract.UpdateTrouble.Disk }
+        if n == 0u64 { return out }
+        out.push_bytes(part.view_of())
+    }
+    fail gn.contract.UpdateTrouble.TooLarge
+}
+
+fn install_checked(channel: str, from: str, dir: str, r: RootAsk) -> () needs { gn.os.Desk, std.sys.Fs } fails { gn.contract.UpdateTrouble } {
+    let (keys, domain) = match channel {
+        "stable" => (r.keys.clone(), update_domain(.Stable))
+        "nightly" => (r.nightly_keys.clone(), update_domain(.Nightly))
+        _ => fail gn.contract.UpdateTrouble.Unreadable
+    }
+    let text = read_some(gn.os.join(from, UPDATE_INFO), INFO_MOST)?
+    let mark = read_some(gn.os.join(from, "$UPDATE_INFO.sig"), SIGNATURE_MOST)?
+    let .Some((_, f)) = read_update(text, mark, keys, r.version, "linux-x64-${r.kind}", domain)? else { fail gn.contract.UpdateTrouble.Changed }
+    let bytes = read_some(gn.os.join(from, f.path), f.size)?
+    let own = gn.os.join(dir, f.path)
+    try { std.sys.Fs.write(own, bytes)? } catch { _ => fail gn.contract.UpdateTrouble.Disk }
+    check_file(UpdateFile { path: own.clone(), ..f.clone() })?
+    let (code, _) = try { gn.os.Desk.run("/", package_command(r.kind, r.manager, own), 0u64)? } catch { _ => fail gn.contract.UpdateTrouble.Installer }
+    if code != 0i64 { fail gn.contract.UpdateTrouble.Installer }
+}
+
+/// The work of the process of root: 0 when the package is installed.
+pub fn install_package(channel: str, from: str, r: RootAsk) -> u8 needs { gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random } {
+    let name = random_text(16u64)
+    if name.is_empty() || r.kind.is_empty() || !from.starts_with("/") { return ROOT_BAD }
+    let dir = gn.os.join(r.work, "gamenode-desktop-$name")
+    // Closed for others before the first file is in it, whatever mask the user has.
+    let made = try { std.sys.Fs.create_dir(dir)?; gn.os.Native.chmod(dir, 448u32) == 0i32 } catch { _ => return ROOT_FAILED }
+    let code = if !made { ROOT_FAILED } else { try { install_checked(channel, from, dir, r)?; 0u8 } catch { why => if why is .Installer | .Disk { ROOT_FAILED } else { ROOT_BAD } } }
+    let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+    code
+}

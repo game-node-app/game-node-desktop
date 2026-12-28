@@ -269,7 +269,9 @@ jobs:
           setup="GameNode-Desktop-Setup-$VERSION.exe"
           msi="GameNode-Desktop-$VERSION.msi"
           image="GameNode-Desktop-$VERSION-x86_64.AppImage"
-          for file in "$setup" "$msi" "$image"; do
+          deb="GameNode-Desktop-$VERSION-amd64.deb"
+          rpm="GameNode-Desktop-$VERSION-x86_64.rpm"
+          for file in "$setup" "$msi" "$image" "$deb" "$rpm"; do
             if [[ ! -s dist/$file ]]; then echo "::error::dist/$file is missing"; exit 1; fi
             cp "dist/$file" "$RUNNER_TEMP/release/"
           done
@@ -283,6 +285,8 @@ jobs:
           setup="GameNode-Desktop-Setup-$VERSION.exe"
           msi="GameNode-Desktop-$VERSION.msi"
           image="GameNode-Desktop-$VERSION-x86_64.AppImage"
+          deb="GameNode-Desktop-$VERSION-amd64.deb"
+          rpm="GameNode-Desktop-$VERSION-x86_64.rpm"
           {
             echo "This is a nightly build of \`main\`. It can have bugs. Stable releases come every Monday."
             echo
@@ -293,6 +297,8 @@ jobs:
             echo "- Windows, x86-64: \`$setup\`"
             echo "- Windows, x86-64, the same as a package for Windows Installer: \`$msi\`"
             echo "- Linux, x86-64: \`$image\`"
+            echo "- Debian and Ubuntu, x86-64: \`$deb\`"
+            echo "- Fedora, x86-64: \`$rpm\`"
             echo
             if [[ -f dist/signed ]]; then
               echo "The files for Windows have a signature."
@@ -312,6 +318,8 @@ jobs:
               "$RUNNER_TEMP/release/GameNode-Desktop-Setup-$VERSION.exe" \
               "$RUNNER_TEMP/release/GameNode-Desktop-$VERSION.msi" \
               "$RUNNER_TEMP/release/GameNode-Desktop-$VERSION-x86_64.AppImage" \
+              "$RUNNER_TEMP/release/GameNode-Desktop-$VERSION-amd64.deb" \
+              "$RUNNER_TEMP/release/GameNode-Desktop-$VERSION-x86_64.rpm" \
               "$RUNNER_TEMP/release/SHA256SUMS.txt" \
               "$RUNNER_TEMP/release/SHA256SUMS.txt.sig" \
               "$RUNNER_TEMP/release/update.json" \

@@ -13,6 +13,7 @@ fn updates(s: Scenario, now: i64) -> gn.contract.UpdateView {
     u.notes = if s.pt_br { "O diário mostra as conquistas de cada sessão.\nA biblioteca abre mais rápido com muitos jogos.\n\nCorrigido: um jogo fechado logo depois de abrir contava tempo demais." } else { "The diary shows the achievements of each session.\nThe library opens faster with many games.\n\nFixed: a game that closed right after its start counted too much time." }
     u.notice = true
     if s.update == "failed" { u.trouble = .Some(.Incomplete) }
+    if s.update == "package" { u.asks_admin = true }
     if s.update == "portable" { u.installed = false }
     u
 }

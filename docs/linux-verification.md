@@ -305,3 +305,33 @@ Verified:
 Verified only in tests or in `gn.demo`: the buttons of the card, the link in the week card, and Portuguese.
 
 Not verified: a restart after the card was seen, the keyboard in a live window, and Windows.
+
+## The .deb and the .rpm — 2026-12-28
+
+Packages from `scripts/gnb stage --no-build --release --archive`, with the published Linux programs of 0.9.0 and the versions
+`0.10.0-nightly.20261229000000` and `0.10.0`. Containers of Ubuntu 24.04, Ubuntu 26.04, Debian 13 and Fedora 45, with Xvfb and no network while
+the app ran.
+
+Verified in each container:
+
+- The nightly package installs with its dependencies, and the stable package of the same version upgrades it.
+- No program of the app misses a library, and the files belong to root.
+- `/usr/bin/gamenode` opens the window and all plugins answer. GameNode Desktop is not in its own library (seen on Fedora).
+- The removal deletes `/opt/gamenode` and the command, and keeps the data of the user.
+
+Not verified: a real desktop session with its menu, tray and keyring, the sign-in to a store, Wayland, and the workflows, which run only on `main`.
+
+### The update of a package from the app — 2026-12-28
+
+A new build with a key only for this test, as 0.10.0 and 0.11.0, and a server in the container. A rule of polkit gave the permission in the place of
+the password, because a container has no desktop that asks.
+
+Verified:
+
+- Debian 13 and Fedora 45, in the window: Settings > About found 0.11.0, *Update* installed it with `apt-get` and `dnf`, and *Restart now* opened
+  0.11.0.
+- Fedora 45, without permission: nothing was installed, the message said why, and *Install now* worked later without a new download.
+- Ubuntu 24.04, the process of root alone: it refused a changed package, a file without an end, a changed description, the other channel and the
+  same version again. A good package was installed, and no folder stayed in `/var/cache`.
+
+Not verified: the question for the password in a real desktop.

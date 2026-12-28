@@ -27,7 +27,7 @@ const UPDATE_SLOT: u64 = 1
 const UPDATE_LOOK: i64 = 200
 
 /// What a worker must know about this copy of the app.
-pub struct UpdateAsk { pub base: str, pub channel: gn.contract.UpdateChannel = .Stable, pub keys: Vec<str>, pub version: str, pub windows: bool, pub exe: str, pub image: bool = false, pub paths: gn.os.DataPaths }
+pub struct UpdateAsk { pub base: str, pub channel: gn.contract.UpdateChannel = .Stable, pub keys: Vec<str>, pub version: str, pub windows: bool, pub exe: str, pub image: bool = false, pub elevate: str = PKEXEC, pub manager: str = "", pub paths: gn.os.DataPaths }
 
 pub enum UpdateJob {
     /// Removes what older downloads left.
@@ -63,12 +63,13 @@ pub fn update_job(j: UpdateJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Na
         .Clean(paths) => clean_updates(paths)
         .Check { seq, ask } => {
             let installed = !installed_in(ask).is_empty()
-            let result: Result<Option<UpdateOffer>, gn.contract.UpdateTrouble> = try { .Ok(match newest_update(ask)? { .Some(x) => .Some(x.0.clone()), .None => .None }) } catch { why => .Err(why) }
+            let result: Result<Option<UpdateOffer>, gn.contract.UpdateTrouble> = try { .Ok(match newest_in(ask, description(ask)?)? { .Some(x) => .Some(x.0.clone()), .None => .None }) } catch { why => .Err(why) }
             told(.Checked { seq, installed, result })
         }
         .Install { seq, ask, file } => {
             let trouble: Option<gn.contract.UpdateTrouble> = try { run_installer(ask, file)?; .None } catch { why => .Some(why) }
-            if trouble is .Some(_) || !ask.windows { clean_updates(ask.paths) }
+            // The user can give the password later, without a second download.
+            if (trouble is .Some(_) || !ask.windows) && trouble != .Some(.Denied) { clean_updates(ask.paths) }
             told(.Installed { seq, trouble })
         }
         .Restart(exe) => told(.Restarts(try { start_again(exe)?; true } catch { _ => false }))
@@ -81,11 +82,17 @@ pub fn update_job(j: UpdateJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Na
 fn clean_updates(p: gn.os.DataPaths) needs { std.sys.Fs } { let _ = try { if there(p.updates_dir()) { std.sys.Fs.remove_tree(p.updates_dir())? }; true } catch { _ => false } }
 
 /// The folder of this copy when it can be replaced, or "". On Windows an installer must have made it: for another
-/// copy the setup program would make a second one. On Linux it must be an AppImage.
+/// copy the setup program would make a second one. On Linux it must be an AppImage, or come from a package on a system
+/// that has its package manager and can ask for the password of an administrator.
 fn installed_in(ask: UpdateAsk) -> str needs { std.sys.Fs } {
     let dir = gn.contract.folder_of(ask.exe)
     if dir.is_empty() { return "" }
-    if !ask.windows { return if ask.image && there(ask.exe) { dir } else { "" } }
+    if !ask.windows {
+        if ask.image { return if there(ask.exe) { dir } else { "" } }
+        let kind = package_kind(dir)
+        let manager = if ask.manager.is_empty() { package_manager(kind) } else { ask.manager.clone() }
+        return if !kind.is_empty() && there(ask.elevate) && there(manager) { dir } else { "" }
+    }
     let mark = try { std.sys.Fs.read_text(gn.os.join(dir, ".gamenode-desktop-install.json"))? } catch { _ => return "" }
     if mark.contains("\"app.gamenode.desktop.blood\"") { dir } else { "" }
 }
@@ -101,10 +108,20 @@ fn small_file(ask: UpdateAsk, name: str, most: u64) -> Vec<u8> needs { gn.net.Ht
     r.body.clone()
 }
 
+/// The name in the description of the file for this copy. A copy that cannot replace itself has the one of the AppImage:
+/// it only opens the page.
+fn file_kind(ask: UpdateAsk) -> str needs { std.sys.Fs } {
+    if ask.windows { return "windows-x64" }
+    let kind = if ask.image { "" } else { package_kind(gn.contract.folder_of(ask.exe)) }
+    if kind.is_empty() { "linux-x64" } else { "linux-x64-$kind" }
+}
+
+/// The description and its signature, as the server gave them.
+fn description(ask: UpdateAsk) -> (Vec<u8>, Vec<u8>) needs { gn.net.Http } fails { gn.contract.UpdateTrouble } { (small_file(ask, UPDATE_INFO, INFO_MOST)?, small_file(ask, "$UPDATE_INFO.sig", SIGNATURE_MOST)?) }
+
 /// The newest version when it is newer than this one, and its file for this system.
-fn newest_update(ask: UpdateAsk) -> Option<(UpdateOffer, UpdateFile)> needs { gn.net.Http } fails { gn.contract.UpdateTrouble } {
-    let text = small_file(ask, UPDATE_INFO, INFO_MOST)?
-    read_update(text, small_file(ask, "$UPDATE_INFO.sig", SIGNATURE_MOST)?, ask.keys, ask.version, ask.windows, update_domain(ask.channel))?
+fn newest_in(ask: UpdateAsk, d: (Vec<u8>, Vec<u8>)) -> Option<(UpdateOffer, UpdateFile)> needs { std.sys.Fs } fails { gn.contract.UpdateTrouble } {
+    read_update(d.0.clone(), d.1.clone(), ask.keys, ask.version, file_kind(ask), update_domain(ask.channel))?
 }
 
 fn plain_file(name: str, end: str) -> bool {
@@ -124,8 +141,12 @@ fn clean_notes(text: str) -> str {
     std.text.from_utf8(raw) ?? ""
 }
 
-/// Checks the signature first, and then reads the description. `.path` of the file is only its name.
-pub fn read_update(text: Vec<u8>, signature: Vec<u8>, keys: Vec<str>, version: str, windows: bool, domain: str) -> Option<(UpdateOffer, UpdateFile)> fails { gn.contract.UpdateTrouble } {
+/// The end that a file of this kind must have.
+fn end_of(kind: str) -> str { match kind { "windows-x64" => ".exe", "linux-x64-deb" => ".deb", "linux-x64-rpm" => ".rpm", _ => ".AppImage" } }
+
+/// Checks the signature first, and then reads the description. `kind` is the name of the file that is asked for, such as
+/// `linux-x64`. `.path` of the file is only its name.
+pub fn read_update(text: Vec<u8>, signature: Vec<u8>, keys: Vec<str>, version: str, kind: str, domain: str) -> Option<(UpdateOffer, UpdateFile)> fails { gn.contract.UpdateTrouble } {
     let line = std.text.from_utf8(signature.clone()) ?? ""
     let mark = std.enc.base64_decode_vec(std.bytes.of_str(line.trim()), .Standard) ?? []
     if !keys.any(|k| !k.is_empty() && gn.plugin_pack.signed(domain.clone(), text, mark, k)) { fail gn.contract.UpdateTrouble.Signature }
@@ -133,8 +154,8 @@ pub fn read_update(text: Vec<u8>, signature: Vec<u8>, keys: Vec<str>, version: s
     if u.schema != 1u64 || !gn.plugin.valid_version(u.version) || u.date.len() > 10u64 || u.notes.en.len() > NOTES_MOST || u.notes.pt.len() > NOTES_MOST { fail gn.contract.UpdateTrouble.Unreadable }
     // An old description with a good signature must not bring an old version back.
     if gn.plugin.compare(u.version, version) <= 0 { return .None }
-    let .Some(f) = u.files.lookup(if windows { "windows-x64" } else { "linux-x64" }) else { return .None }
-    if !plain_file(f.name, if windows { ".exe" } else { ".AppImage" }) || !is_sha(f.sha256) || f.size == 0u64 { fail gn.contract.UpdateTrouble.Unreadable }
+    let .Some(f) = u.files.lookup(kind) else { return .None }
+    if !plain_file(f.name, end_of(kind)) || !is_sha(f.sha256) || f.size == 0u64 { fail gn.contract.UpdateTrouble.Unreadable }
     if f.size > UPDATE_MOST { fail gn.contract.UpdateTrouble.TooLarge }
     .Some((UpdateOffer { version: u.version.clone(), date: clean_notes(u.date), notes_en: clean_notes(u.notes.en), notes_pt: clean_notes(u.notes.pt), size: f.size }, UpdateFile { path: f.name.clone(), size: f.size, sha256: f.sha256.clone() }))
 }
@@ -218,12 +239,15 @@ fn fetch_update(seq: u64, ask: UpdateAsk, offered: str, ex: std.sync.Shared<std.
 
 fn download_update(seq: u64, ask: UpdateAsk, offered: str, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) -> (UpdateOffer, UpdateFile) needs { Inbox, gn.net.Http, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { gn.contract.UpdateTrouble } {
     // The description again: the release may have changed since the user saw it.
-    let .Some((offer, f)) = newest_update(ask)? else { fail gn.contract.UpdateTrouble.Changed }
+    let told_us = description(ask)?
+    let .Some((offer, f)) = newest_in(ask, told_us)? else { fail gn.contract.UpdateTrouble.Changed }
     if gn.plugin.compare(offer.version, offered) < 0 { fail gn.contract.UpdateTrouble.Changed }
     let name = random_text(12u64)
     let dir = try { ask.paths.ensure_update_dir(name)? } catch { _ => fail gn.contract.UpdateTrouble.Disk }
     // Only this folder goes away after a failure: a new download can have begun since this one was cancelled.
     try { fetch_file(seq, ask, f, dir, ex)?; } catch { w => { let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }; fail w } }
+    // The process of root checks the signature again, so it needs both files.
+    try { std.sys.Fs.write(gn.os.join(dir, UPDATE_INFO), told_us.0)?; std.sys.Fs.write(gn.os.join(dir, "$UPDATE_INFO.sig"), told_us.1)? } catch { _ => fail gn.contract.UpdateTrouble.Disk }
     (offer.clone(), UpdateFile { path: gn.os.join(dir, f.path), ..f.clone() })
 }
 
@@ -251,7 +275,7 @@ fn run_installer(ask: UpdateAsk, f: UpdateFile) -> () needs { gn.os.Desk, gn.os.
         try { let _ = gn.os.Desk.spawn(gn.contract.folder_of(f.path), [f.path.clone(), "--update", "--dir", dir])? } catch { _ => fail gn.contract.UpdateTrouble.Installer }
         return
     }
-    replace_image(ask.exe, f)?
+    if ask.image { replace_image(ask.exe, f)? } else { install_as_root(ask, f)? }
 }
 
 /// Puts the new AppImage in the place of the old one, whole or not at all. The program that runs keeps the old file.

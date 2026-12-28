@@ -111,7 +111,18 @@ signature yet, so Windows SmartScreen shows "Windows protected your PC". Compare
 `SHA256SUMS.txt` on the release page. If it is the same, choose *More info*, then *Run anyway*. The `.msi` file makes the same
 installation.
 
-**Linux**: make `GameNode-Desktop-x86_64.AppImage` executable (`chmod +x`) and start it.
+**Linux**: make `GameNode-Desktop-x86_64.AppImage` executable (`chmod +x`) and start it. This file updates itself.
+
+There are also packages for Debian 13, Ubuntu 24.04, Fedora and newer versions. When you update from the app, your system
+asks for the password of an administrator.
+
+```sh
+sudo apt install ./GameNode-Desktop-VERSION-amd64.deb    # Debian, Ubuntu
+sudo dnf install ./GameNode-Desktop-VERSION-x86_64.rpm   # Fedora
+```
+
+To remove a package, switch off *Start at login* in the app, and then use `sudo apt remove gamenode-desktop` or
+`sudo dnf remove gamenode-desktop`.
 
 <details>
 <summary>What the AppImage needs, and how to remove it</summary>

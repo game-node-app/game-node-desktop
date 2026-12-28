@@ -8,7 +8,7 @@ version_schema: semver
 release: "1"
 section: games
 priority: optional
-maintainer: GameNode <noreply@gamenode.app>
+maintainer: GameNode <support@gamenode.app>
 vendor: GameNode
 homepage: https://github.com/game-node-app/game-node-desktop
 license: GPL-3.0-only

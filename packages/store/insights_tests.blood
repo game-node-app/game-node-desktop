@@ -126,3 +126,74 @@ fn hidden_plays() needs { sql.Db } fails { sql.Error } {
     assert load_plays("u")?.len() == 4u64
 }
 test "hidden games are not read, and removed ones are" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { hidden_plays()? } }
+
+fn got(key: str, at: i64, rarity: Option<u64>) -> PlayUnlock { PlayUnlock { keys: [key.clone()], at, name: "At $at", rarity } }
+
+test "an unlock counts from the first to the last second of a play" {
+    let rows = [row("a", 1000, 4600), row("b", 1000, 1059), row("c", 1000, 4600)]
+    let p = count_pace(rows, [got("a", 999, .None), got("a", 1000, .None), got("a", 4600, .None), got("a", 4601, .None), got("b", 1010, .None), got("other", 1010, .None)], 9000)
+    // The play of `b` is too short, and `c` has no unlock, so neither gives hours.
+    assert p.unlocks == 2u64 && p.games == ["a"] && p.seconds == 3600
+    assert p.dry == .Some(DryPlay { game: 0, seconds: 3600 }) && p.rare is .None
+    let none = count_pace(rows, [], 9000)
+    assert none.unlocks == 0u64 && none.seconds == 0 && none.dry is .None
+}
+
+test "five unlocks at one second have no play between them" {
+    let p = count_pace([row("a", 0, 3600)], [got("a", 1800, .None) for _ in 0..5u64], 9000)
+    assert p.unlocks == 5u64 && p.dry is .None
+}
+
+test "a dry spell is the play between two unlocks, and not the days" {
+    // Nine hours on three days, with two sessions of one play and their gap of 50 seconds.
+    let rows = [row("a", 0, 2 * H), row("a", D, D + 4 * H), row("a", D + 4 * H + 50, D + 5 * H + 50), row("b", D, D + 9 * H), row("a", 5 * D, 5 * D + 9 * H)]
+    let p = count_pace(rows, [got("a", 5 * D + 3 * H, .None), got("a", H, .None), got("b", D + H, .None)], 9 * D)
+    assert p.unlocks == 3u64 && p.games == ["a", "b"] && p.dry == .Some(DryPlay { game: 0, seconds: 9 * H })
+    // Play before the first and after the last unlock is no dry spell.
+    let edge = count_pace([row("a", 0, 9 * H), row("a", 2 * D, 2 * D + 9 * H)], [got("a", 9 * H, .None), got("a", 2 * D + 60, .None)], 9 * D)
+    assert edge.dry == .Some(DryPlay { game: 0, seconds: 60 })
+}
+
+test "the rarest unlock brings its play" {
+    let rows = [row("a", 0, H), row("b", 2 * H, 4 * H)]
+    let p = count_pace(rows, [got("b", 3 * H, .Some(120u64)), got("a", 60, .Some(500u64)), got("b", 3 * H + 1, .None), got("a", 9 * H, .Some(1u64))], D)
+    assert p.rare is .Some(r) && p.games[r.game] == "b" && r.rarity == 120u64 && r.name == "At ${3 * H}" && r.at == 2 * H && r.seconds == 2 * H
+}
+
+test "two files of one emulated game share an unlock" {
+    let one = PlayUnlock { keys: ["f1", "f2"], at: 5000, name: "x" }
+    let p = count_pace([row("f1", 0, 3600), row("f2", 4000, 7600)], [one.clone()], 9000)
+    assert p.unlocks == 1u64 && p.games == ["f2"]
+    assert count_pace([row("f1", 0, 9000), row("f2", 4000, 7600)], [one], 9000).unlocks == 1u64
+}
+
+test "recent play counts the parts inside 28, 84 and 90 days" {
+    let now = 200 * D
+    let b = count_backlog([row("a", now - 90 * D - H, now - 90 * D + H), row("a", now - 84 * D - H, now - 84 * D + H), row("b", now - 28 * D - H, now - 28 * D + H), row("b", now - 59, now)], .Some(5), now)
+    assert b.games[0] == RecentPlay { key: "a", days28: 0, days84: H, days90: 3 * H }
+    assert b.games[1] == RecentPlay { key: "b", days28: H, days84: 2 * H, days90: 2 * H } && b.first == .Some(5)
+}
+
+fn ach(id: str, list: Vec<gn.contract.AchievementRecord>) -> AchSave { AchSave { id: id.clone(), game: AchGame { summary: gn.contract.AchievementSummary { state: .Ready }, list: list.clone() } } }
+fn pace_reads() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    write([
+        .Achievements { store: "shop", account: "7", games: [ach("1", [won("in", .Some(Y26 + 60), .Some(20u64)), won("never", .None, .Some(1u64))]), ach("2", [won("hid", .Some(Y26 + 60), .Some(1u64))])] }
+        .Achievements { store: "shop", account: "8", games: [ach("1", [won("theirs", .Some(Y26 + 60), .Some(2u64))])] }
+        .Achievements { store: "emulated", account: "u", games: [ach("44", [won("rom", .Some(Y26 + D + 60), .None)]), ach("45", [won("lost", .Some(Y26 + D + 60), .None)])] }
+        .Session { account: "u", session: PlaySession { id: "s1", key: "shop:1", started_at: Y26, checkpoint_at: Y26 + H, ended_at: .Some(Y26 + H) } }
+        .Session { account: "u", session: PlaySession { id: "s2", key: "shop:2", started_at: Y26 - 200 * D, checkpoint_at: Y26 + H, ended_at: .Some(Y26 + H) } }
+        .Session { account: "u", session: PlaySession { id: "s3", key: "emulated:g2", started_at: Y26 + D, checkpoint_at: Y26 + D + H, ended_at: .Some(Y26 + D + H) } }
+        .Session { account: "u", session: PlaySession { id: "s4", key: "shop:1", started_at: Y26 - 95 * D, checkpoint_at: Y26 - 95 * D + H, ended_at: .Some(Y26 - 95 * D + H) } }
+    ])?
+    sql"INSERT INTO set_aside_entries (account_id, entry_key, reason) VALUES ('u', 'shop:2', 'hidden'), ('u', 'shop:1', 'removed')".exec()?
+    let list = load_play_unlocks([("shop", "7"), ("emulated", "u")], "emulated", [("44", "emulated:g1"), ("44", "emulated:g2")])?
+    assert list.len() == 3u64 && list.any(|x| x.keys == ["emulated:g1", "emulated:g2"]) && !list.any(|x| x.name.contains("theirs") || x.name.contains("never") || x.name.contains("lost"))
+    let p = count_pace(load_plays("u")?, list, Y26 + 9 * D)
+    // The hidden game gives neither its unlock nor its rarity.
+    assert p.unlocks == 2u64 && p.games == ["shop:1", "emulated:g2"] && p.rare is .Some(r) && r.name == "Name in" && r.rarity == 20u64
+    let (rows, first) = load_recent("u", Y26 + 2 * D)?
+    assert [r.entry_key.clone() for r in rows] == ["shop:1", "emulated:g2"] && first == .Some(Y26 - 95 * D)
+    assert load_recent("nobody", Y26)?.1 is .None
+}
+test "unlocks come from the connected accounts and the pairs of emulated games" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { pace_reads()? } }

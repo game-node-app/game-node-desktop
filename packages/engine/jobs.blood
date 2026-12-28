@@ -198,7 +198,9 @@ pub enum StoreJob {
     /// `owners` are the accounts at the stores; `utc_offset` is for a system that does not know its time zone.
     ReadSummary { period: gn.contract.Period, utc_offset: i64, since: Option<i64>, owners: Vec<(str, str)> }
     /// Counts one part of Insights. `request` comes back with the answer; `utc_offset` is as for the summary.
-    ReadInsights { part: gn.contract.InsightsPart, request: u64, account: str, now: i64, utc_offset: i64 }
+    /// Only the core knows the connected store accounts (`owners`), and the entries (second) of an achievement id
+    /// (first) of the emulated games (`pairs`).
+    ReadInsights { part: gn.contract.InsightsPart, request: u64, account: str, now: i64, utc_offset: i64, owners: Vec<(str, str)> = [], pairs: Vec<(str, str)> = [] }
     Log { dir: str, name: str, lines: Vec<str> }
     /// Copies of the database. These run while it is closed.
     ListCopies

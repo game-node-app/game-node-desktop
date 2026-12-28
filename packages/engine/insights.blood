@@ -14,7 +14,7 @@ pub struct Insights {
 }
 
 /// What the storage worker counted.
-pub enum InsightsAnswer { Waiting, Failed, Stories(gn.store.StoryPlay) }
+pub enum InsightsAnswer { Waiting, Failed, Stories(gn.store.StoryPlay), Achievements(gn.store.PacePlay), Backlog(gn.store.BacklogPlay) }
 
 // --- the rules of Stories ----------------------------------------------------------------------
 
@@ -176,6 +176,165 @@ fn stories_view(c: Core, s: gn.store.StoryPlay) -> gn.contract.StoriesView {
     }
 }
 
+// --- achievements ------------------------------------------------------------------------------
+
+fn pace_view(c: Core, p: gn.store.PacePlay) -> gn.contract.InsightCard<gn.contract.PaceView> {
+    if p.unlocks < gn.contract.PACE_UNLOCKS { return .TooLittle(gn.contract.TooLittle { unlocks: p.unlocks }) }
+    .Ready(gn.contract.PaceView {
+        unlocks: p.unlocks, games: p.games.len(), seconds: p.seconds
+        dry: match p.dry { .Some(d) => .Some(gn.contract.DrySpell { game: insight_game(c, p.games[d.game]), seconds: d.seconds }), .None => .None }
+        rarest: match p.rare { .Some(r) => .Some(gn.contract.RareUnlock { game: insight_game(c, p.games[r.game]), name: r.name.clone(), centi: r.rarity, at: r.at, seconds: r.seconds }), .None => .None }
+    })
+}
+
+// --- the rules of Backlog ----------------------------------------------------------------------
+
+const YEAR_LONG: i64 = 365 * DAY_LONG
+/// A game with less play was only looked at.
+const STOPPED_LEAST: i64 = 1800
+const STOPPED_AFTER: i64 = 90 * DAY_LONG
+/// A game that the app saw later has not had time to be played.
+const RENT_NEW: i64 = 14 * DAY_LONG
+const WEEK: i64 = 7 * DAY_LONG
+const CLOCK_WEEKS: i64 = 12
+
+fn row_game(r: gn.contract.Row) -> gn.contract.InsightGame { gn.contract.InsightGame { key: r.key.clone(), title: r.title.clone(), cover_file: r.cover_file.clone() } }
+fn row_status(r: gn.contract.Row) -> Option<gn.contract.EntryStatus> { match r.gamenode { .Some(g) => g.status, .None => .None } }
+fn is_done(r: gn.contract.Row) -> bool { row_status(r) is .Some(s) && s is .Finished | .Dropped }
+
+/// When a game reaches its length with the pace of the last 28 days.
+fn forecast_end(length: i64, seconds: i64, recent: i64, now: i64) -> gn.contract.ForecastEnd {
+    if seconds >= length { return .Over }
+    let wait = (length - seconds) * 28 * DAY_LONG / recent
+    if wait > YEAR_LONG { .Far } else { .Date(now + wait) }
+}
+
+/// Dates first, the nearest one before the others.
+fn forecast_order(x: gn.contract.Forecast) -> (u64, i64) { match x.end { .Date(at) => (0u64, at), .Far => (1u64, 0), .Over => (2u64, 0) } }
+
+fn forecast(rows: [gn.contract.Row], recent: Map<str, gn.store.RecentPlay>, now: i64) -> gn.contract.InsightCard<gn.contract.ForecastCard> {
+    let list: Vec<gn.contract.Forecast> = []
+    let (left_out, most): (u64, i64) = (0, 0)
+    for r in rows {
+        if r.hidden || is_done(r) { continue }
+        let .Some(p) = recent.get_view(r.key) else { continue }
+        most = std.num.max<i64>(most, p.days28)
+        if p.days28 < gn.contract.FORECAST_SECONDS { continue }
+        let (.Some(length), .Some(seconds)) = (r.traits.main_seconds, r.playtime.seconds) else { left_out += 1u64; continue }
+        list.push(gn.contract.Forecast { game: row_game(r), end: forecast_end(length, seconds, p.days28, now), seconds, length })
+    }
+    list.sort_by(|a, b| { let (x, y) = (forecast_order(a), forecast_order(b)); x.0.cmp(y.0).then(x.1.cmp(y.1)).then(a.game.key.cmp(b.game.key)) })
+    let games = gn.contract.GamesCounted { counted: list.len(), left_out }
+    if list.is_empty() { .TooLittle(gn.contract.TooLittle { seconds: most, games }) } else { .Ready(gn.contract.ForecastCard { list, games }) }
+}
+
+/// The value in the middle, or between the two in the middle.
+fn middle(list: Vec<i64>) -> i64 {
+    if list.is_empty() { return 0 }
+    let x = list.clone()
+    x.sort()
+    let n = x.len() / 2u64
+    if x.len() % 2u64 == 1u64 { x[n] } else { (x[n - 1u64] + x[n]) / 2 }
+}
+
+/// Whether the user stopped a game; `.None` when nobody knows its last play.
+fn left_alone(r: gn.contract.Row, now: i64) -> Option<bool> {
+    let status = row_status(r)
+    if r.hidden || r.running || (r.playtime.seconds ?? 0) < STOPPED_LEAST || status is .Some(s) && s is .Finished | .Ongoing { return .Some(false) }
+    if status is .Some(s) && s is .Dropped { return .Some(true) }
+    match r.playtime.last_played_at { .Some(at) => .Some(now - at > STOPPED_AFTER), .None => .None }
+}
+
+fn drop_off(rows: [gn.contract.Row], now: i64) -> gn.contract.InsightCard<gn.contract.DropCard> {
+    let kinds: [gn.contract.DropKind; 7] = [.Mood(.Story), .Mood(.Action), .Mood(.Challenge), .Mood(.Relax), .Length(.Short), .Length(.Medium), .Length(.Long)]
+    let times: Vec<Vec<i64>> = [[] for _ in 0..7u64]
+    let games = gn.contract.GamesCounted {}
+    for r in rows {
+        let is = left_alone(r, now)
+        if is is .None { games.left_out += 1u64; continue }
+        if is == .Some(false) { continue }
+        let (seconds, t) = (r.playtime.seconds ?? 0, r.traits)
+        let fits: [bool; 7] = [t.story, t.action, t.challenge, t.relax, gn.contract.GameLength.Short.fits(t.main_seconds), gn.contract.GameLength.Medium.fits(t.main_seconds), gn.contract.GameLength.Long.fits(t.main_seconds)]
+        let any = false
+        for n in 0..7u64 { if fits[n] { times[n].push(seconds); any = true } }
+        if any { games.counted += 1u64 } else { games.left_out += 1u64 }
+    }
+    let groups = [gn.contract.DropGroup { kind: kinds[n], seconds: middle(times[n]), count: times[n].len() } for n in 0..7u64 if times[n].len() >= gn.contract.DROP_GAMES]
+    if groups.is_empty() { .TooLittle(gn.contract.TooLittle { games }) } else { .Ready(gn.contract.DropCard { groups, games }) }
+}
+
+/// The whole days since the first session.
+fn days_since(first: Option<i64>, now: i64) -> u64 { match first { .Some(at) => (std.num.max<i64>(0, now - at) / DAY_LONG).to_u64(), .None => 0u64 } }
+
+fn rent(rows: [gn.contract.Row], recent: Map<str, gn.store.RecentPlay>, first: Option<i64>, now: i64) -> gn.contract.InsightCard<gn.contract.RentCard> {
+    let days = days_since(first, now)
+    if days < gn.contract.RENT_DAYS { return .TooLittle(gn.contract.TooLittle { days }) }
+    let out = gn.contract.RentCard { played: [], idle: [], idle_bytes: 0, games: gn.contract.GamesCounted {} }
+    for r in rows {
+        if r.hidden || !r.installed || now - r.added_at < RENT_NEW { continue }
+        let seconds = match recent.get_view(r.key) { .Some(p) => p.days90, .None => 0 }
+        // With a date of the store and no session here, the play was on another computer, and nobody knows how long it was.
+        let elsewhere = seconds == 0 && r.playtime.last_played_at is .Some(at) && now - at <= STOPPED_AFTER
+        let .Some(bytes) = r.size_bytes else { out.games.left_out += 1u64; continue }
+        if elsewhere { out.games.left_out += 1u64; continue }
+        out.games.counted += 1u64
+        if seconds > 0 {
+            out.played.push(gn.contract.RentGame { game: row_game(r), bytes, hour: .Some((bytes.to_f64() * 3600.0 / seconds.to_f64()).to_u64()), seconds })
+        } else {
+            out.idle.push(gn.contract.RentGame { game: row_game(r), bytes })
+            out.idle_bytes += bytes
+        }
+    }
+    out.played.sort_by(|a, b| (b.hour ?? 0u64).cmp(a.hour ?? 0u64).then(a.game.key.cmp(b.game.key)))
+    out.idle.sort_by(|a, b| b.bytes.cmp(a.bytes).then(a.game.key.cmp(b.game.key)))
+    .Ready(out)
+}
+
+/// Rounds a time for a person: weeks up to two months, then months up to two years, then years.
+fn about(days: i64) -> gn.contract.AboutTime {
+    if days <= 56 { return .Weeks(std.num.max<i64>(1, (days + 3) / 7).to_u64()) }
+    // A month has 30.44 days.
+    let months = (days * 100 + 1522) / 3044
+    if months < 24 { .Months(months.to_u64()) } else { .Years(((days * 100 + 18262) / 36525).to_u64()) }
+}
+
+/// What the library knows about one game of GameNode, from all its entries.
+struct Unplayed { played: bool = false, unknown: bool = false, done: bool = false, length: Option<i64> = .None }
+
+fn clock(rows: [gn.contract.Row], recent: Map<str, gn.store.RecentPlay>, first: Option<i64>, now: i64) -> gn.contract.InsightCard<gn.contract.ClockCard> {
+    let days = days_since(first, now)
+    let sum: i64 = 0
+    for p in recent.values_view() { sum += p.days84 }
+    // Less than 12 weeks of history cannot have the play of 12 weeks.
+    let known = std.num.clamp<i64>(match first { .Some(at) => now - at, .None => 0 }, WEEK, CLOCK_WEEKS * WEEK)
+    let weekly = sum * WEEK / known
+    if days < gn.contract.CLOCK_DAYS || weekly < gn.contract.CLOCK_SECONDS { return .TooLittle(gn.contract.TooLittle { seconds: weekly, days }) }
+    let list: Vec<Unplayed> = []
+    let index: Map<u64, u64> = Map.new()
+    for r in rows {
+        if r.hidden { continue }
+        let at = list.len()
+        if r.status.game_id() is .Some(id) { at = index.lookup(id) ?? at; index.insert(id, at) }
+        if at == list.len() { list.push(Unplayed {}) }
+        if is_done(r) { list[at].done = true }
+        match r.playtime.seconds { .Some(s) => { if s > 0 { list[at].played = true } }, .None => { list[at].unknown = true } }
+        if r.traits.main_seconds is .Some(_) { list[at].length = r.traits.main_seconds }
+    }
+    let games = gn.contract.GamesCounted {}
+    let seconds: i64 = 0
+    for x in list {
+        if x.played || x.done { continue }
+        if !x.unknown && x.length is .Some(s) { games.counted += 1u64; seconds += s } else { games.left_out += 1u64 }
+    }
+    .Ready(gn.contract.ClockCard { seconds, weekly, about: about(seconds * 7 / weekly), games })
+}
+
+fn backlog_view(rows: [gn.contract.Row], b: gn.store.BacklogPlay, now: i64) -> gn.contract.BacklogView {
+    let recent: Map<str, gn.store.RecentPlay> = Map.new()
+    for g in b.games { recent.insert(g.key.clone(), g.clone()) }
+    gn.contract.BacklogView { forecast: forecast(rows, recent, now), drop: drop_off(rows, now), rent: rent(rows, recent, b.first, now), clock: clock(rows, recent, b.first, now) }
+}
+
 // --- the page ----------------------------------------------------------------------------------
 
 fn insights_input(mut c: Core, x: gn.contract.InsightsInput) {
@@ -197,8 +356,22 @@ fn insights_ask(mut c: Core) {
     c.insights.request += 1u64
     // One question is enough when an older one still waits.
     c.writes.retain(|j| !(j is .ReadInsights { .. }))
-    c.writes.push(.ReadInsights { part, request: c.insights.request, account: c.m.account.clone(), now: c.now, utc_offset: c.setup.info.utc_offset })
+    let own = part is .Achievements
+    let owners: Vec<(str, str)> = if own { insight_owners(c) } else { [] }
+    let pairs: Vec<(str, str)> = []
+    if own { for g in c.emulation.games.values_view() { if g.achievements is .Some(id) { pairs.push(("$id", g.key())) } } }
+    c.writes.push(.ReadInsights { part, request: c.insights.request, account: c.m.account.clone(), now: c.now, utc_offset: c.setup.info.utc_offset, owners, pairs })
 }
+
+/// The accounts whose achievements count. The saved identity is enough: without a connection no store confirms it.
+fn insight_owners(c: Core) -> Vec<(str, str)> {
+    let out = [(s.info.id.clone(), s.owner()) for s in c.stores if s.enabled && s.info.has_achievements && !s.owner().is_empty()]
+    for s in c.ach.stores { if s.store == EMULATED && !s.owner.is_empty() { out.push((s.store.clone(), s.owner.clone())) } }
+    out
+}
+
+/// The achievements changed. The other parts do not count them.
+fn insights_unlocked(mut c: Core) { if c.insights.open == .Some(.Achievements) { insights_ask(mut c) } }
 
 fn insights_read(mut c: Core, request: u64, answer: InsightsAnswer) {
     if c.insights.open is .None || request != c.insights.request { return }
@@ -217,6 +390,10 @@ fn insights_publish(mut c: Core) {
         .Waiting => .Loading
         .Failed => .Failed
         .Stories(s) => if c.m.phase is .Loading { .Loading } else { .Stories(stories_view(c, s)) }
+        .Achievements(p) => if c.m.phase is .Loading { .Loading } else { .Achievements(pace_view(c, p)) }
+        .Backlog(b) => {
+            if c.m.phase is .Loading { .Loading } else { c.m.refresh(); .Backlog(backlog_view(c.m.rows, b, c.now)) }
+        }
     }
     c.snap.insights = .Some(gn.contract.InsightsView { part, state })
 }

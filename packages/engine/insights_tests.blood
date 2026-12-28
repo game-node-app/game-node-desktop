@@ -241,3 +241,170 @@ test "insights: another account gets its own count" {
         }
     }
 }
+
+// --- Backlog -----------------------------------------------------------------------------------
+
+const TODAY: i64 = 2000 * DAY_LONG
+const GB: u64 = 1073741824
+
+fn owned_row(key: str, seconds: Option<i64>, length: Option<i64>, status: Option<gn.contract.EntryStatus> = .None) -> gn.contract.Row {
+    gn.contract.Row { key: key.clone(), title: "Title $key", installed: true, playtime: gn.contract.PlaytimeView { seconds, source: .Store }, traits: gn.contract.GameTraits { known: true, main_seconds: length }, gamenode: .Some(gn.contract.RowGameNode { status }) }
+}
+fn played_ago(r: gn.contract.Row, days: i64) -> gn.contract.Row { gn.contract.Row { playtime: gn.contract.PlaytimeView { last_played_at: .Some(TODAY - days * DAY_LONG), ..r.playtime.clone() }, ..r.clone() } }
+fn matched_to(r: gn.contract.Row, id: u64) -> gn.contract.Row { gn.contract.Row { status: .Matched { game_id: id, source: .StoreId }, ..r.clone() } }
+fn row_with_size(r: gn.contract.Row, gb: u64) -> gn.contract.Row { gn.contract.Row { size_bytes: .Some(gb * GB), ..r.clone() } }
+fn recent_play(list: Vec<(str, i64, i64, i64)>) -> Map<str, gn.store.RecentPlay> {
+    let out: Map<str, gn.store.RecentPlay> = Map.new()
+    for x in list { out.insert(x.0.clone(), gn.store.RecentPlay { key: x.0.clone(), days28: x.1, days84: x.2, days90: x.3 }) }
+    out
+}
+
+test "insights: a forecast follows the pace of the last 28 days" {
+    // 30 hours, 20 played, 10 of them now.
+    assert forecast_end(30 * HOUR, 20 * HOUR, 10 * HOUR, TODAY) == .Date(TODAY + 28 * DAY_LONG)
+    assert forecast_end(30 * HOUR, 30 * HOUR, 10 * HOUR, TODAY) is .Over && forecast_end(30 * HOUR, 30 * HOUR - 1, 10 * HOUR, TODAY) is .Date(_)
+    // 365 days are 13 times 28 days and one day.
+    assert forecast_end(365 * HOUR, 0, 28 * HOUR, TODAY) == .Date(TODAY + YEAR_LONG) && forecast_end(366 * HOUR, 0, 28 * HOUR, TODAY) is .Far
+
+    let recent = recent_play([("a", 10 * HOUR, 0, 0), ("b", 7200, 0, 0), ("c", 7199, 0, 0), ("d", 9 * HOUR, 0, 0), ("e", 9 * HOUR, 0, 0), ("f", 9 * HOUR, 0, 0), ("g", 9 * HOUR, 0, 0), ("gone", 9 * HOUR, 0, 0), ("h", 9 * HOUR, 0, 0)])
+    let rows = [
+        owned_row("b", .Some(9 * HOUR), .Some(8 * HOUR)), owned_row("a", .Some(20 * HOUR), .Some(30 * HOUR)), owned_row("c", .Some(HOUR), .Some(8 * HOUR))
+        owned_row("d", .Some(HOUR), .Some(8 * HOUR), .Some(.Finished)), owned_row("e", .Some(HOUR), .Some(8 * HOUR), .Some(.Dropped))
+        owned_row("f", .Some(HOUR), .None), owned_row("g", .None, .Some(8 * HOUR)), gn.contract.Row { hidden: true, ..owned_row("h", .Some(HOUR), .Some(8 * HOUR)) }
+    ]
+    assert forecast(rows, recent, TODAY) is .Ready(x) && [f.game.key.clone() for f in x.list] == ["a", "b"] && x.list[1].end is .Over && x.games == gn.contract.GamesCounted { counted: 2, left_out: 2 }
+    assert forecast([rows[2].clone()], recent, TODAY) is .TooLittle(t) && t.seconds == 7199 && t.games.left_out == 0u64
+    assert forecast([rows[5].clone()], recent, TODAY) is .TooLittle(t) && t.games.left_out == 1u64
+}
+
+fn story_row(key: str, hours: i64) -> gn.contract.Row { let r = played_ago(owned_row(key, .Some(hours * HOUR), .None), 100); r.traits.story = true; r }
+
+test "insights: the drop-off point is the middle of five stopped games" {
+    assert middle([]) == 0 && middle([5]) == 5 && middle([9, 1, 5]) == 5 && middle([9, 1, 5, 7]) == 6
+    let rows = [story_row("s$n", [1i64, 2, 5, 6, 7, 30, 90][n]) for n in 0..7u64]
+    assert drop_off(rows, TODAY) is .Ready(x) && x.groups == [gn.contract.DropGroup { kind: .Mood(.Story), seconds: 6 * HOUR, count: 7 }] && x.games == gn.contract.GamesCounted { counted: 7, left_out: 0 }
+    // Four challenging games are too few. A game with two moods is in both groups, and counts one time.
+    for n in 0..4u64 { rows[n].traits.challenge = true }
+    assert drop_off(rows, TODAY) is .Ready(x) && x.groups.len() == 1u64 && x.games.counted == 7u64
+    rows[4].traits.challenge = true
+    rows[4].traits.main_seconds = .Some(gn.contract.SHORT_GAME)
+    assert drop_off(rows, TODAY) is .Ready(x) && x.groups.len() == 2u64 && x.groups[1] == gn.contract.DropGroup { kind: .Mood(.Challenge), seconds: 5 * HOUR, count: 5 } && x.games.counted == 7u64
+    // An even number.
+    assert drop_off([story_row("s$n", n.to_i64() + 1) for n in 0..6u64], TODAY) is .Ready(x) && x.groups[0].seconds == 3 * HOUR + 1800
+    assert drop_off([story_row("s$n", 3) for n in 0..4u64], TODAY) is .TooLittle(t) && t.games.counted == 4u64
+}
+
+test "insights: which games the user stopped" {
+    let r = owned_row("a", .Some(1800), .None)
+    assert left_alone(played_ago(r, 91), TODAY) == .Some(true) && left_alone(played_ago(r, 90), TODAY) == .Some(false)
+    assert left_alone(played_ago(owned_row("a", .Some(1799), .None), 91), TODAY) == .Some(false) && left_alone(owned_row("a", .None, .None), TODAY) == .Some(false)
+    assert left_alone(r, TODAY) is .None
+    for x in [(gn.contract.EntryStatus.Dropped, true), (.Finished, false), (.Ongoing, false)] { assert left_alone(played_ago(owned_row("a", .Some(1800), .None, .Some(x.0)), 5), TODAY) == .Some(x.1) }
+    for x in [(gn.contract.EntryStatus.Finished, false), (.Ongoing, false), (.Playing, true), (.Planned, true)] { assert left_alone(played_ago(owned_row("a", .Some(1800), .None, .Some(x.0)), 91), TODAY) == .Some(x.1) }
+    // Without a mood, a length or a last play, a stopped game is left out.
+    assert drop_off([played_ago(r, 91), r], TODAY) is .TooLittle(t) && t.games == gn.contract.GamesCounted { counted: 0, left_out: 2 }
+}
+
+test "insights: disk rent tells the room for each hour, and the games without play" {
+    let recent = recent_play([("a", 0, 0, 20 * HOUR), ("b", 0, 0, 60)])
+    let first: Option<i64> = .Some(TODAY - 90 * DAY_LONG)
+    let rows = [
+        row_with_size(owned_row("a", .Some(HOUR), .None), 60), row_with_size(owned_row("b", .Some(HOUR), .None), 1), row_with_size(owned_row("c", .None, .None), 30), row_with_size(owned_row("d", .None, .None), 120)
+        owned_row("e", .None, .None), row_with_size(played_ago(owned_row("f", .Some(HOUR), .None), 90), 500), row_with_size(played_ago(owned_row("g", .Some(HOUR), .None), 91), 2)
+        gn.contract.Row { installed: false, ..row_with_size(owned_row("h", .None, .None), 9) }, gn.contract.Row { hidden: true, ..row_with_size(owned_row("i", .None, .None), 9) }
+        gn.contract.Row { added_at: TODAY - 14 * DAY_LONG + 1, ..row_with_size(owned_row("j", .None, .None), 9) }, gn.contract.Row { added_at: TODAY - 14 * DAY_LONG, ..row_with_size(owned_row("k", .None, .None), 9) }
+    ]
+    let .Ready(x) = rent(rows, recent, first, TODAY) else { assert false; return }
+    assert [(g.game.key.clone(), g.hour) for g in x.played] == [("b", .Some(60u64 * GB)), ("a", .Some(3u64 * GB))]
+    // `f` was played on another computer, and nobody knows the size of `e`.
+    assert [g.game.key.clone() for g in x.idle] == ["d", "c", "k", "g"] && x.idle_bytes == 161u64 * GB && x.games == gn.contract.GamesCounted { counted: 6, left_out: 2 }
+    assert rent(rows, recent, .Some(TODAY - 90 * DAY_LONG + 1), TODAY) is .TooLittle(t) && t.days == 89u64
+    assert rent(rows, recent, .None, TODAY) is .TooLittle(t) && t.days == 0u64
+    assert rent([], recent, first, TODAY) is .Ready(y) && y.games.counted == 0u64
+}
+
+test "insights: the backlog clock counts each unplayed game one time" {
+    // Five hours each week.
+    let recent = recent_play([("z", 0, 60 * HOUR, 0)])
+    let first: Option<i64> = .Some(TODAY - 400 * DAY_LONG)
+    let long = matched_to(owned_row("a", .Some(0), .Some(520 * HOUR)), 1)
+    assert clock([long.clone()], recent, first, TODAY) is .Ready(x) && x.seconds == 520 * HOUR && x.weekly == 5 * HOUR && x.about == .Years(2) && x.games == gn.contract.GamesCounted { counted: 1, left_out: 0 }
+    // Two stores.
+    assert clock([long.clone(), gn.contract.Row { key: "b", ..long.clone() }], recent, first, TODAY) is .Ready(x) && x.seconds == 520 * HOUR && x.games.counted == 1u64
+    // One copy with play, or with the status of a finished game, takes the other one out.
+    assert clock([long.clone(), matched_to(owned_row("b", .Some(60), .None), 1)], recent, first, TODAY) is .Ready(x) && x.seconds == 0 && x.games == gn.contract.GamesCounted {}
+    for s in [gn.contract.EntryStatus.Finished, .Dropped] { assert clock([matched_to(owned_row("a", .Some(0), .Some(9), .Some(s)), 1)], recent, first, TODAY) is .Ready(x) && x.games == gn.contract.GamesCounted {} }
+    // An unknown play time of one copy, an unknown length, no match, and a hidden game.
+    let rest = [long.clone(), matched_to(owned_row("b", .None, .Some(520 * HOUR)), 1), matched_to(owned_row("c", .Some(0), .None), 2), owned_row("d", .Some(0), .None), gn.contract.Row { hidden: true, ..matched_to(owned_row("e", .Some(0), .Some(9)), 3) }]
+    assert clock(rest, recent, first, TODAY) is .Ready(x) && x.games == gn.contract.GamesCounted { counted: 0, left_out: 3 } && x.seconds == 0
+    // 126 of 210.
+    let many = [matched_to(owned_row("m$n", .Some(0), if n < 84u64 { .Some(HOUR) } else { .None }), n + 10u64) for n in 0..210u64]
+    assert clock(many, recent, first, TODAY) is .Ready(x) && x.games == gn.contract.GamesCounted { counted: 84, left_out: 126 }
+}
+
+test "insights: the backlog clock needs 28 days and an hour each week" {
+    let row = [matched_to(owned_row("a", .Some(0), .Some(10 * HOUR)), 1)]
+    let old: Option<i64> = .Some(TODAY - 400 * DAY_LONG)
+    assert clock(row, recent_play([("z", 0, 12 * HOUR, 0)]), old, TODAY) is .Ready(x) && x.weekly == HOUR && x.about == .Months(2)
+    assert clock(row, recent_play([("z", 0, 12 * HOUR - 12, 0)]), old, TODAY) is .TooLittle(t) && t.seconds == HOUR - 1
+    assert clock(row, recent_play([]), old, TODAY) is .TooLittle(_) && clock(row, recent_play([]), .None, TODAY) is .TooLittle(t) && t.days == 0u64
+    // Four weeks of history have the pace of four weeks.
+    let month = recent_play([("z", 0, 8 * HOUR, 0)])
+    assert clock(row, month, .Some(TODAY - 28 * DAY_LONG), TODAY) is .Ready(x) && x.weekly == 2 * HOUR && x.about == .Weeks(5)
+    assert clock(row, month, .Some(TODAY - 28 * DAY_LONG + 1), TODAY) is .TooLittle(t) && t.days == 27u64
+    assert about(0) == .Weeks(1) && about(56) == .Weeks(8) && about(57) == .Months(2) && about(700) == .Months(23) && about(728) == .Years(2) && about(3650) == .Years(10)
+}
+
+fn pace_card(c: Core) -> Option<gn.contract.InsightCard<gn.contract.PaceView>> { if c.snap.insights is .Some(v) && v.state is .Achievements(x) { .Some(x.clone()) } else { .None } }
+fn shop_unlocks(times: Vec<i64>) -> gn.store.Change {
+    let list = [gn.contract.AchievementRecord { id: "u$n", name: "U$n", unlocked: true, unlocked_at: .Some(times[n]), global_centi: .Some(100u64 + n) } for n in 0..times.len()]
+    .Achievements { store: gn.contract.provider_of(PORTAL), account: "7", games: [gn.store.AchSave { id: gn.contract.store_id_of(PORTAL), game: gn.store.AchGame { summary: gn.contract.AchievementSummary { state: .Ready }, list } }] }
+}
+
+test "insights: the pace needs ten unlocks, and each part has its own answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-insights")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            c.now = moment(2026, 12, 15, 12)
+            let from = moment(2026, 11, 9, 12)
+            saved_plays(mut c, [seen_session(1, PORTAL, from, 20 * HOUR)])
+            // Without a connection, the store did not confirm the account.
+            let .Some(n) = account_at(c, gn.contract.provider_of(PORTAL)) else { assert false; return }
+            c.stores[n].info.has_achievements = true
+            c.stores[n].saved = .Some(gn.store.SavedAccount { id: "7" })
+            c.stores[n].state = .Unreachable
+            c.ach.stores = []
+            assert insight_owners(c) == [(gn.contract.provider_of(PORTAL), "7")]
+            c.writes.push(.Write([shop_unlocks([from + n.to_i64() * HOUR for n in 0..9u64])]))
+            settle_all(mut c, lab)
+            c.handle(.Command(.Insights(.Open(.Achievements))))
+            c.publish()
+            assert c.snap.insights is .Some(v) && v.part is .Achievements && v.state is .Loading
+            settle_all(mut c, lab)
+            assert pace_card(c) is .Some(x) && x is .TooLittle(t) && t.unlocks == 9u64
+
+            // The store tells more of them, and the page counts again.
+            c.writes.push(.Write([shop_unlocks([from + (if n == 9u64 { 18 } else { n.to_i64() }) * HOUR for n in 0..10u64])]))
+            insights_unlocked(mut c)
+            settle_all(mut c, lab)
+            assert pace_card(c) is .Some(x) && x is .Ready(p) && p.unlocks == 10u64 && p.games == 1u64 && p.seconds == 20 * HOUR
+            assert pace_card(c) is .Some(x) && x is .Ready(p) && p.dry is .Some(d) && d.seconds == 10 * HOUR && d.game.title == "Portal" && p.rarest is .Some(r) && r.name == "U0" && r.centi == 100u64 && r.at == from
+
+            // Another part, and the late answer for this one.
+            let late = c.insights.request
+            c.handle(.Command(.Insights(.Open(.Backlog))))
+            c.handle(.Insights { request: late, answer: .Failed })
+            c.publish()
+            assert c.snap.insights is .Some(v) && v.part is .Backlog && v.state is .Loading
+            settle_all(mut c, lab)
+            assert c.snap.insights is .Some(v) && v.state is .Backlog(b) && b.rent is .TooLittle(t) && t.days == 36u64
+            let request = c.insights.request
+            insights_unlocked(mut c)
+            assert c.insights.request == request
+        }
+    }
+}

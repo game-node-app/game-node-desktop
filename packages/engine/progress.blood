@@ -135,7 +135,7 @@ fn progress_drop(mut c: Core, k: u64) {
     c.diary.list = if gn.contract.is_emulated_key(c.diary.key) { [] } else { c.diary.list.clone() }
     c.m.set_store_achieved(EMULATED, [])
     c.writes.push(.Write([.DropAchievements { store: EMULATED.clone(), account: c.ach.stores[k].owner.clone() }, .ProgressAccount { account: c.ach.stores[k].owner.clone(), name: "" }]))
-    summary_ask(mut c)
+    summary_ask(mut c); insights_unlocked(mut c)
 }
 
 fn progress_answered(mut c: Core, account: str, game: u64, move answer: ProgressAnswer) {

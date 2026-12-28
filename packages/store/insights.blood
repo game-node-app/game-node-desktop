@@ -213,3 +213,140 @@ fn months_of(sums: Map<(i64, u64), i64>) -> Vec<MonthPlay> {
     out.sort_by(|a, b| a.month.serial().cmp(b.month.serial()))
     out
 }
+
+// --- achievements inside plays -----------------------------------------------------------------
+
+/// A dated achievement of a connected account. `keys` are the entries that it can belong to: two files can be the
+/// same emulated game.
+pub struct PlayUnlock { pub keys: Vec<str>, pub at: i64, pub name: str = "", pub rarity: Option<u64> = .None }
+
+@derive(sql.Row)
+struct PlayUnlockRow { store_game_id: str, unlocked_at: i64, name: str, rarity: Option<u64> }
+
+/// The most play of a game between two of its unlocks.
+@derive(Copy, Eq, Show)
+pub struct DryPlay { pub game: u64, pub seconds: i64 }
+
+/// The play that gave the rarest achievement. `rarity` is in hundredths of a percent.
+@derive(Eq, Show)
+pub struct RarePlay { pub game: u64, pub name: str, pub rarity: u64, pub at: i64, pub seconds: i64 }
+
+pub struct PacePlay {
+    /// The entries with an unlock inside a play.
+    pub games: Vec<str> = []
+    pub unlocks: u64 = 0
+    /// All play of these games here.
+    pub seconds: i64 = 0
+    pub dry: Option<DryPlay> = .None
+    pub rare: Option<RarePlay> = .None
+}
+
+/// The dated unlocks of store accounts. `owners` are stores with their account. In the store of emulated games
+/// (`paired`), an unlock belongs to the entries that `pairs` gives for its id.
+pub fn load_play_unlocks(owners: [(str, str)], paired: str, pairs: [(str, str)]) -> Vec<PlayUnlock> needs { sql.Db } fails { sql.Error } {
+    let files: Map<str, Vec<str>> = Map.new()
+    for p in pairs { let list = files.lookup(p.0) ?? []; list.push(p.1.clone()); files.insert(p.0.clone(), move list) }
+    let out: Vec<PlayUnlock> = []
+    for o in owners {
+        let rows = sql"SELECT g.store_game_id AS store_game_id, a.unlocked_at AS unlocked_at, a.name AS name, a.rarity AS rarity FROM achievement_games g JOIN achievements a ON a.game = g.id WHERE g.store = ${o.0} AND g.store_account_id = ${o.1} AND a.unlocked = 1 AND a.unlocked_at IS NOT NULL".query_as<PlayUnlockRow>()?
+        for r in rows {
+            let keys: Vec<str> = if o.0 == paired { files.lookup(r.store_game_id) ?? [] } else { [gn.contract.entry_key(o.0, r.store_game_id)] }
+            if !keys.is_empty() { out.push(PlayUnlock { keys, at: r.unlocked_at, name: r.name.clone(), rarity: r.rarity }) }
+        }
+    }
+    out
+}
+
+/// The play of a game that has a second, as a place in `list`. `list` has its plays in their order.
+fn play_at(p: Plays, list: Vec<u64>, at: i64) -> Option<u64> {
+    let (lo, hi): (u64, u64) = (0, list.len())
+    while lo < hi { let mid = (lo + hi) / 2u64; if p.list[list[mid]].from <= at { lo = mid + 1u64 } else { hi = mid } }
+    if lo == 0u64 || p.list[list[lo - 1u64]].to < at { .None } else { .Some(lo - 1u64) }
+}
+
+/// Counts the unlocks that are inside a play, and the play between them.
+pub fn count_pace(rows: [PlayRow], unlocks: [PlayUnlock], now: i64) -> PacePlay {
+    let p = plays_of(rows, now)
+    let index: Map<str, u64> = Map.new()
+    for n in 0..p.keys.len() { index.insert(p.keys[n].clone(), n) }
+    // The plays of each game that count, and the seconds of the game before each of them.
+    let plays: Vec<Vec<u64>> = [[] for _ in 0..p.keys.len()]
+    let before: Vec<i64> = Vec.filled<i64>(p.list.len(), 0)
+    let sums: Vec<i64> = Vec.filled<i64>(p.keys.len(), 0)
+    for n in 0..p.list.len() {
+        let x = p.list[n]
+        if x.seconds < PLAY_LEAST { continue }
+        plays[x.game].push(n)
+        before[n] = sums[x.game]
+        sums[x.game] += x.seconds
+    }
+    let pieces: Vec<Vec<Piece>> = [[] for _ in 0..p.list.len()]
+    for x in p.pieces { pieces[x.play].push(x) }
+
+    let out = PacePlay {}
+    // The seconds of play of its game before each unlock.
+    let marks: Vec<Vec<i64>> = [[] for _ in 0..p.keys.len()]
+    for u in unlocks {
+        for key in u.keys {
+            let .Some(game) = index.lookup(key) else { continue }
+            let .Some(k) = play_at(p, plays[game], u.at) else { continue }
+            let n = plays[game][k]
+            let done = before[n]
+            for x in pieces[n] { done += shared(x.from, x.to, x.from, u.at) }
+            marks[game].push(done)
+            out.unlocks += 1u64
+            // With the same rarity, the newer one.
+            if u.rarity is .Some(r) && (match out.rare { .None => true, .Some(b) => r < b.rarity || r == b.rarity && p.list[n].from > b.at }) {
+                out.rare = .Some(RarePlay { game, name: u.name.clone(), rarity: r, at: p.list[n].from, seconds: p.list[n].seconds })
+            }
+            // Two files of one game are one unlock.
+            break
+        }
+    }
+    for game in 0..p.keys.len() {
+        if marks[game].is_empty() { continue }
+        let at = out.games.len()
+        out.games.push(p.keys[game].clone())
+        out.seconds += sums[game]
+        if out.rare is .Some(r) && r.game == game { out.rare = .Some(RarePlay { game: at, ..r.clone() }) }
+        let list = marks[game].clone()
+        list.sort()
+        for n in 1..list.len() {
+            let gap = list[n] - list[n - 1u64]
+            if gap > 0 && (out.dry is .None || out.dry is .Some(d) && gap > d.seconds) { out.dry = .Some(DryPlay { game: at, seconds: gap }) }
+        }
+    }
+    out
+}
+
+// --- recent play -------------------------------------------------------------------------------
+
+/// The seconds of a game in the last 28, 84 and 90 days.
+@derive(Eq, Show)
+pub struct RecentPlay { pub key: str, pub days28: i64 = 0, pub days84: i64 = 0, pub days90: i64 = 0 }
+
+pub struct BacklogPlay { pub games: Vec<RecentPlay> = [], pub first: Option<i64> = .None }
+
+/// No session is longer than a day, so an older one cannot reach into the 90 days.
+const RECENT_ROWS: i64 = 92 * DAY
+
+/// As `load_plays`, but only for `count_backlog`, with the start of the first session.
+pub fn load_recent(account: str, now: i64) -> (Vec<PlayRow>, Option<i64>) needs { sql.Db } fails { sql.Error } {
+    let from = now - RECENT_ROWS
+    let rows = sql"SELECT entry_key, started_at, coalesce(ended_at, checkpoint_at) AS ended_at, game_id FROM play_sessions WHERE account_id = ${account} AND started_at >= ${from} AND entry_key NOT IN (SELECT entry_key FROM set_aside_entries WHERE account_id = ${account} AND reason = 'hidden') ORDER BY started_at, id".query_as<PlayRow>()?
+    let first = sql"SELECT started_at FROM play_sessions WHERE account_id = ${account} AND entry_key NOT IN (SELECT entry_key FROM set_aside_entries WHERE account_id = ${account} AND reason = 'hidden') ORDER BY started_at LIMIT 1".scalar_opt<i64>()?
+    (rows, first)
+}
+
+pub fn count_backlog(rows: [PlayRow], first: Option<i64>, now: i64) -> BacklogPlay {
+    let p = plays_of(rows, now)
+    let games = [RecentPlay { key: k.clone() } for k in p.keys]
+    for x in p.pieces {
+        let play = p.list[x.play]
+        if play.seconds < PLAY_LEAST { continue }
+        games[play.game].days28 += shared(x.from, x.to, now - 28 * DAY, now)
+        games[play.game].days84 += shared(x.from, x.to, now - 84 * DAY, now)
+        games[play.game].days90 += shared(x.from, x.to, now - 90 * DAY, now)
+    }
+    BacklogPlay { games, first }
+}

@@ -314,7 +314,7 @@ pub fn World.release(mut w: World) {
 
 pub fn World.send(mut w: World, move c: gn.contract.Command) {
     match c {
-        .Library(input) => { if input.is_text_edit() { w.snap.edits += 1u64 }; w.m.apply(input); drain(mut w); if w.snap.insights is .Some(_) { insights_input(mut w, .Open(.Stories)) } }
+        .Library(input) => { if input.is_text_edit() { w.snap.edits += 1u64 }; w.m.apply(input); drain(mut w); if w.snap.insights is .Some(v) { insights_input(mut w, .Open(v.part)) } }
         .Auth(a) => auth(mut w, a)
         .Local(i) => local(mut w, i)
         .Proton(i) => proton(mut w, i)

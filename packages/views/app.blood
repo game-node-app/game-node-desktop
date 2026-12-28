@@ -120,6 +120,8 @@ pub enum Msg {
     Summary(Option<gn.contract.Period>)
     /// Opens the page Insights.
     Insights
+    /// Another part of the page Insights.
+    InsightsPart(gn.contract.InsightsPart)
     /// Leaves a game that is no longer in the library out of the statistics.
     LeaveOut(str)
     /// Deletes a note; a message offers to take it back.
@@ -166,6 +168,7 @@ pub struct App {
     summary_open: bool = false
     before_insights: Page = .Home
     insights_open: bool = false
+    insights_part: gn.contract.InsightsPart = .Stories
     /// The last game that `LeaveOut` hid, for the words of its message.
     left_out: str = ""
     /// The page behind the cloud saves page.
@@ -542,6 +545,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Diary(key) => { close_menu(mut a); open_diary(mut a, key) }
         .Summary(p) => { close_menu(mut a); open_summary(mut a, p) }
         .Insights => { close_menu(mut a); open_insights(mut a) }
+        .InsightsPart(p) => choose_insights(mut a, p)
         .LeaveOut(key) => leave_out(mut a, key)
         .DropNote(n) => drop_note(mut a, n)
         .DropSession(id) => { close_menu(mut a); drop_session(mut a, id) }

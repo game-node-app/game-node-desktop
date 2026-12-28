@@ -8,6 +8,12 @@ struct NoteRow { id: str, entry_key: str, written_at: i64, text: str }
 @derive(sql.Row)
 struct TotalRow { entry_key: str, seconds: i64, last_played_at: Option<i64>, game_id: Option<u64> }
 @derive(sql.Row)
+struct CounterAccountRow { entry_key: str, account: str, newest: i64 }
+@derive(sql.Row)
+struct ReadingRow { seconds: i64 }
+@derive(sql.Row)
+struct TitleRow { entry_key: str, title: str }
+@derive(sql.Row)
 struct SentRow { store: str, game_id: u64, accepted_seconds: Option<i64>, rejected_seconds: Option<i64> }
 @derive(sql.Row)
 struct SummaryRow { completed_at: i64, accepted_games: u64, stores: u64, held: u64 }
@@ -25,7 +31,11 @@ fn load_play(tx: sql.Tx, account: str) -> PlayDocs needs { sql.Db } fails { sql.
     for s in tx.query_as<SessionRow>(sql"SELECT * FROM play_sessions WHERE account_id = ${account} ORDER BY started_at, id")? { out.sessions.push(PlaySession { id: s.id.clone(), key: s.entry_key.clone(), started_at: s.started_at, ended_at: s.ended_at, checkpoint_at: s.checkpoint_at, game_id: s.game_id }) }
     for n in tx.query_as<NoteRow>(sql"SELECT * FROM diary_notes WHERE account_id = ${account} ORDER BY written_at, id")? { out.notes.push(gn.contract.DiaryNote { id: n.id.clone(), entry_key: n.entry_key.clone(), written_at: n.written_at, text: n.text.clone() }) }
     out.shared = texts_of(tx, sql"SELECT file AS value FROM sent_captures WHERE account_id = ${account} ORDER BY sent_at, file")?
-    for t in tx.query_as<TotalRow>(sql"SELECT * FROM play_totals WHERE account_id = ${account} ORDER BY entry_key")? { out.totals.push(Total { key: t.entry_key.clone(), provider: gn.contract.provider_of(t.entry_key), seconds: t.seconds, last_played: t.last_played_at, game_id: t.game_id }) }
+    let owners: Map<str, str> = Map.new()
+    // With one `max`, SQLite takes the other columns from the row that has it.
+    for r in tx.query_as<CounterAccountRow>(sql"SELECT entry_key, store_account_id AS account, max(id) AS newest FROM play_counter_readings WHERE account_id = ${account} AND store_account_id IS NOT NULL GROUP BY entry_key")? { owners.insert(r.entry_key.clone(), r.account.clone()) }
+    for r in tx.query_as<TitleRow>(sql"SELECT p.entry_key AS entry_key, p.title AS title FROM played_games p LEFT JOIN library_entries e ON e.account_id = p.account_id AND e.entry_key = p.entry_key WHERE p.account_id = ${account} AND e.entry_key IS NULL ORDER BY p.entry_key")? { out.titles.push((r.entry_key.clone(), r.title.clone())) }
+    for t in tx.query_as<TotalRow>(sql"SELECT * FROM play_totals WHERE account_id = ${account} ORDER BY entry_key")? { out.totals.push(Total { key: t.entry_key.clone(), provider: gn.contract.provider_of(t.entry_key), seconds: t.seconds, last_played: t.last_played_at, game_id: t.game_id, account: owners.lookup(t.entry_key) }) }
     for s in tx.query_as<SentRow>(sql"SELECT * FROM play_submissions WHERE account_id = ${account} ORDER BY store, game_id")? { out.sent.push(Sent { provider: s.store.clone(), game_id: s.game_id, accepted: s.accepted_seconds, rejected: s.rejected_seconds }) }
     if tx.query_opt<SummaryRow>(sql"SELECT * FROM sync_summaries WHERE account_id = ${account}")? is .Some(s) { out.summary = .Some(gn.contract.SyncSummary { completed_at: s.completed_at, accepted_games: s.accepted_games, stores: s.stores, held: s.held }) }
     for m in tx.query_as<MeasuredRow>(sql"SELECT * FROM measured_submissions WHERE account_id = ${account} ORDER BY counter_key")? { out.measured.push(MeasuredSent { key: m.counter_key.clone(), game_id: m.game_id, seconds: m.seconds, first_played: m.first_played_at, last_played: m.last_played_at, confirmed: m.confirmed, refused_game: m.refused_game_id, refused_at: m.refused_at, platform: m.platform_id }) }
@@ -50,11 +60,35 @@ fn load_play(tx: sql.Tx, account: str) -> PlayDocs needs { sql.Db } fails { sql.
 fn save_session(tx: sql.Tx, account: str, s: PlaySession) needs { sql.Db } fails { sql.Error } {
     need_account(tx, account)?
     run(tx, sql"INSERT INTO play_sessions (id, account_id, entry_key, game_id, started_at, checkpoint_at, ended_at) VALUES (${s.id}, ${account}, ${s.key}, ${s.game_id}, ${s.started_at}, ${s.checkpoint_at}, ${s.ended_at}) ON CONFLICT (id) DO UPDATE SET entry_key = excluded.entry_key, game_id = excluded.game_id, started_at = excluded.started_at, checkpoint_at = excluded.checkpoint_at, ended_at = excluded.ended_at")?
+    if tx.scalar_opt<str>(sql"SELECT title FROM played_games WHERE account_id = ${account} AND entry_key = ${s.key}")? is .Some(_) { return }
+    run(tx, sql"INSERT OR IGNORE INTO played_games (account_id, entry_key, title) SELECT account_id, entry_key, name FROM library_entries WHERE account_id = ${account} AND entry_key = ${s.key} AND name <> ''")?
+    run(tx, sql"INSERT OR IGNORE INTO played_games (account_id, entry_key, title) SELECT ${account}, ${s.key}, name FROM games WHERE id = ${s.game_id} AND name <> ''")?
+}
+
+/// Keeps the present title of a played game, also for the time after it leaves the library.
+fn save_title(tx: sql.Tx, account: str, key: str, title: str) needs { sql.Db } fails { sql.Error } {
+    if title.is_empty() { return }
+    run(tx, sql"INSERT INTO played_games (account_id, entry_key, title) VALUES (${account}, ${key}, ${title}) ON CONFLICT (account_id, entry_key) DO UPDATE SET title = excluded.title")?
 }
 
 fn save_totals(tx: sql.Tx, account: str, list: Vec<Total>) needs { sql.Db } fails { sql.Error } {
     need_account(tx, account)?
-    for t in list { run(tx, sql"INSERT OR REPLACE INTO play_totals (account_id, entry_key, seconds, last_played_at, game_id) VALUES (${account}, ${t.key}, ${t.seconds}, ${t.last_played}, ${t.game_id})")? }
+    for t in list {
+        run(tx, sql"INSERT OR REPLACE INTO play_totals (account_id, entry_key, seconds, last_played_at, game_id) VALUES (${account}, ${t.key}, ${t.seconds}, ${t.last_played}, ${t.game_id})")?
+        save_reading(tx, account, t)?
+    }
+}
+
+/// Adds a value to the history when it is not the one that the history ends with. `id` gives the order, because the
+/// clock of the computer can go back.
+fn save_reading(tx: sql.Tx, account: str, t: Total) needs { sql.Db } fails { sql.Error } {
+    let last = tx.query_opt<ReadingRow>(sql"SELECT seconds FROM play_counter_readings WHERE account_id = ${account} AND entry_key = ${t.key} ORDER BY id DESC LIMIT 1")?
+    if last is .Some(l) && l.seconds == t.seconds {
+        // A read without a known account says nothing about another account.
+        if t.account is .None { return }
+        if tx.scalar_opt<str>(sql"SELECT store_account_id FROM play_counter_readings WHERE account_id = ${account} AND entry_key = ${t.key} AND store_account_id IS NOT NULL ORDER BY id DESC LIMIT 1")? == t.account { return }
+    }
+    run(tx, sql"INSERT INTO play_counter_readings (account_id, entry_key, store_account_id, seconds, read_at) VALUES (${account}, ${t.key}, ${t.account}, ${t.seconds}, ${t.read_at})")?
 }
 
 fn save_sent(tx: sql.Tx, account: str, list: Vec<Sent>) needs { sql.Db } fails { sql.Error } {

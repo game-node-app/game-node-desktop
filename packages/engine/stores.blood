@@ -95,7 +95,8 @@ pub struct StoreSession { pub id: str, pub name: Option<str> = .None, pub token:
 @derive(Copy, Eq, std.Json)
 pub struct Counter { pub seconds: i64, pub last_played: Option<i64> = .None }
 
-pub struct StoreCounters { pub list: Vec<(str, Counter)> = [], pub error: Option<gn.contract.CatalogError> = .None }
+/// `account` is the one that was connected when the question began.
+pub struct StoreCounters { pub account: Option<str> = .None, pub list: Vec<(str, Counter)> = [], pub error: Option<gn.contract.CatalogError> = .None }
 
 pub struct StoreSync { pub session: SessionResult, pub owned: gn.library.CatalogResult = .Skipped, pub shared: gn.library.CatalogResult = .Skipped }
 

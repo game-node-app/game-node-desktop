@@ -35,8 +35,9 @@ pub fn Period.days(p: Period) -> u64 { (p.next().first_day() - p.first_day()).to
 /// Another number for each month, in the order of the calendar.
 pub fn Period.serial(p: Period) -> i64 { p.year * 12 + std.num.max<i64>(p.month.to_i64(), 1) - 1 }
 
+/// With `gone`, the game left the library and has no diary. A title that nobody knows is empty.
 @derive(Eq)
-pub struct SummaryGame { pub key: str, pub title: str, pub cover_file: Option<str> = .None, pub seconds: i64 }
+pub struct SummaryGame { pub key: str, pub title: str, pub cover_file: Option<str> = .None, pub seconds: i64, pub gone: bool = false }
 
 @derive(Eq)
 pub struct SummarySession { pub key: str, pub title: str, pub started_at: i64, pub seconds: i64, pub day: Option<i64> = .None }

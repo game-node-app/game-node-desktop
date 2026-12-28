@@ -16,7 +16,17 @@ pub struct PlaySession { pub id: str, pub key: str, pub started_at: i64, pub end
 
 /// The counter of one library entry at its store.
 @derive(std.Json)
-pub struct Total { pub key: str, pub provider: str, pub seconds: i64, pub last_played: Option<i64> = .None, pub game_id: Option<u64> = .None }
+pub struct Total {
+    pub key: str
+    pub provider: str
+    pub seconds: i64
+    pub last_played: Option<i64> = .None
+    pub game_id: Option<u64> = .None
+    /// The store account of the counter. In a total from the database, the last one that was known.
+    pub account: Option<str> = .None
+    /// When the store gave the value. A total from the database does not tell it.
+    pub read_at: i64 = 0
+}
 
 /// What GameNode accepted or refused last for a game of a store.
 @derive(std.Json)
@@ -54,6 +64,8 @@ pub struct PlayDocs {
     /// Files of the captures that the user sent to GameNode.
     pub shared: Vec<str> = []
     pub totals: Vec<Total> = []
+    /// The titles of played games that have no entry now, by the key of the entry.
+    pub titles: Vec<(str, str)> = []
     pub sent: Vec<Sent> = []
     pub summary: Option<gn.contract.SyncSummary> = .None
     pub names: Vec<(str, Inferred)> = []
@@ -417,6 +429,8 @@ pub enum Change {
     DropNote { account: str, id: str }
     /// A capture that is on GameNode now.
     Shared { account: str, file: str, at: i64 }
+    /// The title of a game that is played, which can be newer than its entry in the database.
+    PlayedTitle { account: str, key: str, title: str }
     Totals { account: str, list: Vec<Total> }
     Sent { account: str, list: Vec<Sent> }
     Summary { account: str, summary: gn.contract.SyncSummary }

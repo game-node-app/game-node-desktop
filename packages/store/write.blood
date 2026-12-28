@@ -65,6 +65,7 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
             need_account(tx, account)?
             run(tx, sql"INSERT OR REPLACE INTO sent_captures (account_id, file, sent_at) VALUES (${account}, ${file}, ${at})")?
         }
+        .PlayedTitle { account, key, title } => { need_account(tx, account)?; save_title(tx, account, key, title)? }
         .Totals { account, list } => save_totals(tx, account, list)?
         .Sent { account, list } => save_sent(tx, account, list)?
         .Summary { account, summary } => {

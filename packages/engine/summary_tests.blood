@@ -74,8 +74,8 @@ test "the page shows a period, follows the sessions and lets go of it" {
             c.now = moment(2026, 12, 15, 12)
             c.play.sessions = [
                 seen_session(1, PORTAL, moment(2026, 10, 10, 12), 7200), seen_session(2, PORTAL, moment(2026, 11, 10, 12), 3600), seen_session(3, "shop:20", moment(2026, 11, 11, 12), 10800)
-                // Too short to be one, and of a game that is not there.
-                seen_session(4, PORTAL, moment(2026, 11, 12, 12), 30), seen_session(5, "shop:99", moment(2026, 11, 13, 12), 7200)
+                // Too short to be one.
+                seen_session(4, PORTAL, moment(2026, 11, 12, 12), 30)
             ]
             c.writes.push(.Write([.Achievements { store: "shop", account: "s1", games: [
                 gn.store.AchSave { id: "10", game: gn.store.AchGame { summary: gn.contract.AchievementSummary { state: .Ready }, list: [made("a", 40u64), made("b", 900u64)] } }
@@ -234,6 +234,65 @@ test "the picture gets its covers from the page, and a closed window is no error
             c.handle(.Command(.Summary(.SaveImage(asked.clone()))))
             settle_all(mut c, lab)
             assert c.snap.images_saved == 1u64 && c.snap.image_errors == 1u64
+        }
+    }
+}
+
+test "games that left the library count, and hidden ones do not" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-summary")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            c.now = moment(2026, 12, 15, 12)
+            c.play.sessions = [seen_session(1, "shop:98", moment(2026, 11, 9, 12), 7200), seen_session(2, "shop:99", moment(2026, 11, 10, 12), 10800), seen_session(3, PORTAL, moment(2026, 11, 11, 12), 3600)]
+            c.play.titles.insert("shop:99", "Old Tale")
+            c.handle(.Command(.Summary(.Open(NOVEMBER))))
+            settle_all(mut c, lab)
+            let .Some(v) = c.snap.summary else { assert false; return }
+            assert v.seconds == 21600 && v.games == 3u64 && v.top.len() == 3u64
+            assert v.top[0].gone && v.top[0].title == "Old Tale" && v.top[0].cover_file is .None && v.longest is .Some(l) && l.title == "Old Tale"
+            // Nobody kept this title; the page has a word for it.
+            assert v.top[1].key == "shop:98" && v.top[1].gone && v.top[1].title.is_empty() && !v.top[2].gone
+
+            // A game that the user removes in this run goes on with its name.
+            c.handle(.Command(.Library(.SetHidden { keys: ["shop:99"], hidden: true })))
+            c.m.excluded.insert(PORTAL.clone())
+            c.dirty = true
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(x) && x.seconds == 10800 && x.top.len() == 2u64 && x.top[1].gone && x.top[1].title == "Portal" && !x.top.any(|g| g.key == "shop:99")
+            c.handle(.Command(.Library(.SetHidden { keys: ["shop:99"], hidden: false })))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(x) && x.seconds == 21600
+        }
+    }
+}
+
+test "the counters of a connected store carry its account" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-summary")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            assert state_of(c) is .Connected && c.play.totals.lookup(PORTAL) is .Some(t) && t.account == .Some("s1")
+            let known = sql"SELECT count(*) FROM play_counter_readings WHERE account_id = ${c.m.account} AND store_account_id = 's1' AND seconds = 7200"
+            assert known.scalar<i64>()? == 1
+            // Without its session the store reads the same value for nobody, and the next account is another one.
+            let was = c.stores[0].session.clone()
+            c.stores[0].session = .None
+            read_counters(mut c)
+            settle_all(mut c, lab)
+            assert sql"SELECT count(*) FROM play_counter_readings".scalar<i64>()? == 1 && c.play.totals.lookup(PORTAL) is .Some(t) && t.account == .Some("s1")
+            if was is .Some(s) { c.stores[0].session = .Some(StoreSession { id: "s2", ..s.clone() }) }
+            read_counters(mut c)
+            // The account of the question counts, not the one that is there when the answer comes.
+            c.stores[0].session = .None
+            settle_all(mut c, lab)
+            assert sql"SELECT count(*) FROM play_counter_readings WHERE store_account_id = 's2'".scalar<i64>()? == 1
         }
     }
 }

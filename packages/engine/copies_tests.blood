@@ -87,13 +87,8 @@ fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Erro
     provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } {
         gn.store.prepare()?
         // As a version before the last migration left it.
-        let _ = sql"DROP TABLE cloud_upload_parents".exec()?
-        let _ = sql"DROP TABLE cloud_uploads".exec()?
-        let _ = sql"DROP TABLE cloud_version_keys".exec()?
-        let _ = sql"DROP TABLE cloud_version_parents".exec()?
-        let _ = sql"DROP TABLE cloud_versions".exec()?
-        let _ = sql"DROP TABLE cloud_games".exec()?
-        let _ = sql"DROP TABLE cloud_account".exec()?
+        let _ = sql"DROP TABLE play_counter_readings".exec()?
+        let _ = sql"DROP TABLE played_games".exec()?
         let _ = sql"DELETE FROM schema_migrations WHERE version = ${gn.store.shape()}".exec()?
     }
 }

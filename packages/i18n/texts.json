@@ -740,6 +740,7 @@
   "Summary::New games": ["New games","Jogos novos"],
   "Summary::No sessions in {}": ["No sessions in {}","Nenhuma sessão em {}"],
   "Summary::Rarest achievement: {}": ["Rarest achievement: {}","Conquista mais rara: {}"],
+  "Summary::Removed game": ["Removed game","Jogo removido"],
   "Summary::Save image…": ["Save image…","Salvar imagem…"],
   "Summary::See it": ["See it","Ver"],
   "Summary::The play time is from the sessions that GameNode saw on this computer, since {}.": ["The play time is from the sessions that GameNode saw on this computer, since {}.","O tempo vem das sessões que o GameNode viu neste computador, desde {}."],

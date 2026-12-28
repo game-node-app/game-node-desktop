@@ -97,7 +97,8 @@ pub enum Msg {
 }
 
 /// A counter to read, with the session of the account when the store wants one.
-pub struct CounterAsk { pub store: str, pub start: gn.plugin_host.Start, pub session: Option<StoreSession> = .None }
+/// `account` is the store account that the counters belong to, when it is known.
+pub struct CounterAsk { pub store: str, pub account: Option<str> = .None, pub start: gn.plugin_host.Start, pub session: Option<StoreSession> = .None }
 
 pub enum Job {
     Auth { api: gn.account.Api, effect: gn.account.AuthEffect }

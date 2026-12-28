@@ -115,16 +115,28 @@ fn save_store(tx: sql.Tx, account: str, store: str, entries: Vec<gn.library.Entr
     need_account(tx, account)?
     let before: Map<str, gn.library.Entry> = Map.new()
     for e in move load_entries(tx, account, .Some(store.clone()))? { before.insert(e.key.clone(), move e) }
+    // Read only when something changed.
+    let played: Option<Set<str>> = .None
     for e in entries {
         let was = before.remove(e.key)
-        if was is .Some(w) {
-            if same_entry(w, e) { continue }
+        if was is .Some(w) && same_entry(w, e) { continue }
+        if played is .None { played = .Some(played_keys(tx, account)?) }
+        if played is .Some(p) && p.contains(e.key) { save_title(tx, account, e.key, e.name.clone() ?? "")? }
+        if was is .Some(_) {
             run(tx, sql"DELETE FROM library_entries WHERE account_id = ${account} AND entry_key = ${e.key}")?
         }
         save_entry(tx, account, e)?
     }
+    if !before.is_empty() && played is .None { played = .Some(played_keys(tx, account)?) }
+    for e in before.values_view() { if played is .Some(p) && p.contains(e.key) { save_title(tx, account, e.key, e.name.clone() ?? "")? } }
     for key in before.keys_view() { run(tx, sql"DELETE FROM library_entries WHERE account_id = ${account} AND entry_key = ${key}")? }
     if scan is .Some(s) { save_scan(tx, account, s)? }
+}
+
+fn played_keys(tx: sql.Tx, account: str) -> Set<str> needs { sql.Db } fails { sql.Error } {
+    let out: Set<str> = Set.new()
+    for k in tx.query_as<KeyRow>(sql"SELECT DISTINCT entry_key FROM play_sessions WHERE account_id = ${account}")? { let _ = out.insert(k.entry_key.clone()) }
+    out
 }
 
 fn save_scan(tx: sql.Tx, account: str, s: gn.library.Scan) needs { sql.Db } fails { sql.Error } {
@@ -161,6 +173,8 @@ fn adopt(tx: sql.Tx, account: str) needs { sql.Db } fails { sql.Error } {
     if account == GUEST || tx.scalar_opt<str>(sql"SELECT id FROM accounts WHERE id = ${GUEST}")? is .None { return }
     need_account(tx, account)?
     run(tx, sql"UPDATE play_sessions SET account_id = ${account} WHERE account_id = ${GUEST}")?
+    run(tx, sql"UPDATE play_counter_readings SET account_id = ${account} WHERE account_id = ${GUEST}")?
+    run(tx, sql"INSERT OR IGNORE INTO played_games (account_id, entry_key, title) SELECT ${account}, entry_key, title FROM played_games WHERE account_id = ${GUEST}")?
     run(tx, sql"UPDATE diary_notes SET account_id = ${account} WHERE account_id = ${GUEST}")?
     run(tx, sql"INSERT OR IGNORE INTO chosen_matches (account_id, entry_key, game_id, chosen_at, by_plugin) SELECT ${account}, entry_key, game_id, chosen_at, by_plugin FROM chosen_matches WHERE account_id = ${GUEST}")?
     run(tx, sql"INSERT OR IGNORE INTO favorites (account_id, game_id, is_favorite, pending) SELECT ${account}, game_id, 1, 1 FROM favorites WHERE account_id = ${GUEST} AND is_favorite = 1")?

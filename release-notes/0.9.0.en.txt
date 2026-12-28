@@ -1,0 +1,9 @@
+- In Insights, Achievements shows your pace, your longest dry spell and your rarest achievement.
+- In Insights, Backlog estimates when you finish your games and how long your backlog needs, and shows where you usually stop and which installed games you do not play.
+- The new Insights page tells the story of your play: the hours when you play, your game eras, your relationship with each game, your comebacks and the games that get one more run. Open it in the app menu.
+- You can leave a game that left your library out of the statistics, and take it back.
+- Page Up and Page Down now move long pages.
+- The summary of a month or a year now also counts games that left your library, with their titles.
+- The app now keeps each change of the play time that a store counts. This history stays on your computer.
+- Achievement pictures of newer Steam games show again.
+- When you move with the Tab key, a row of choices such as Grid and List now shows which one has the focus.

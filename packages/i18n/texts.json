@@ -1766,7 +1766,7 @@
   "updates.newIn": ["What is new in version {version}","Novidades da versão {version}"],
   "updates.off": ["This copy does not look for updates. New versions are on the GameNode Desktop page on GitHub.","Esta cópia não procura atualizações. As novas versões ficam na página do GameNode Desktop no GitHub."],
   "updates.openPage": ["Open the download page","Abrir a página de download"],
-  "updates.portableHelp": ["This copy was not installed, so it cannot update itself. Download the new version from its page.","Esta cópia não foi instalada, por isso não pode se atualizar. Baixe a nova versão na página dela."],
+  "updates.portableHelp": ["This copy cannot update itself. Download the new version from its page.","Esta cópia não pode se atualizar sozinha. Baixe a nova versão na página dela."],
   "updates.ready": ["Version {version} is ready to install","A versão {version} está pronta para instalar"],
   "updates.readyHelp": ["The app closes and opens again.","O app fecha e abre de novo."],
   "updates.readyHelpLinux": ["Restart the app when the installation is done.","Reinicie o app quando a instalação terminar."],

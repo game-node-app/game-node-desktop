@@ -1,0 +1,94 @@
+namespace gn.cloud
+
+fn facts_store(provider: str, store_id: str) -> GameFacts {
+    GameFacts { provider: provider.clone(), store_id: store_id.clone() }
+}
+
+fn hist(game: str, keys: Vec<str>) -> History { History { game: game.clone(), marks: [key_mark(k) for k in keys] } }
+
+fn h1(a: History) -> Vec<History> { let v: Vec<History> = []; v.push(a.clone()); v }
+fn h2(a: History, b: History) -> Vec<History> { let v = h1(a.clone()); v.push(b.clone()); v }
+
+test "keys_for builds keys from facts, with no store name in the code" {
+    let k = keys_for(GameFacts { title: "Fir Tale", list_title: "Fir Tale", alone: true, provider: "shop", store_id: "42", rom_system: "SFC", rom_hash: "ABCDEF", emulator: "card-1", emulator_shared: true })
+    assert k.keys == ["store:shop:42", "list:Fir Tale", "rom:sfc:abcdef", "emulator:card-1"]
+    assert k.title == "Fir Tale" && k.list_title == "Fir Tale" && k.alone
+    // A launcher with its own category and uid uses those of the store.
+    let fields: Map<str, str> = Map.new()
+    fields.insert("category", "1001")
+    fields.insert("uid", "fir-space")
+    let h = keys_for(GameFacts { title: "Fir", provider: "launcher", store_id: "fir", category_field: "category", uid_field: "uid", fields })
+    assert h.keys == ["store:1001:fir-space"]
+    // A missing uid falls back to the launcher key, and a shared emulator key needs the shared flag.
+    let h2 = keys_for(GameFacts { title: "X", provider: "launcher", store_id: "x", category_field: "category", uid_field: "uid", emulator: "card", emulator_shared: false })
+    assert h2.keys == ["store:launcher:x"]
+    // Nothing known: no keys.
+    assert keys_for(GameFacts { title: "X" }).keys == []
+    // Only a list title.
+    assert keys_for(GameFacts { title: "X", list_title: "Save List Title" }).keys == ["list:Save List Title"]
+}
+
+test "game_for tries the link of the user first, and apart stops the rest" {
+    let owner = keys_for(facts_store("shop", "42"))
+    let histories = h1(hist("g1", ["store:shop:42"]))
+    assert game_for(owner.clone(), Link { game: "g9", linked: true }, histories.clone()) == .Linked("g9")
+    // The link of the user wins even when the game is apart.
+    assert game_for(owner.clone(), Link { game: "g9", linked: true, apart: true }, histories.clone()) == .Linked("g9")
+    assert game_for(owner.clone(), Link { game: "g9", linked: false, apart: true }, histories.clone()) == .None
+    assert game_for(owner, Link {}, histories) == .Exact("g1")
+}
+
+test "game_for matches a store key, then a rom or emulator key, then a unique title" {
+    let owner = keys_for(GameFacts { title: "Fir Tale", list_title: "Fir Tale", alone: true, provider: "shop", store_id: "42" })
+    let h = h1(hist("g1", ["store:shop:42"]))
+    assert game_for(owner.clone(), Link {}, h) == .Exact("g1")
+    // Two histories with the same store key: unclear.
+    let hist_two = h2(hist("g1", ["store:shop:42"]), hist("g2", ["store:shop:42"]))
+    assert game_for(owner.clone(), Link {}, hist_two) == .Unclear
+    // A rom key matches a file with another name.
+    let rom = keys_for(GameFacts { title: "Another Name", rom_system: "snes", rom_hash: "abcdef" })
+    assert game_for(rom.clone(), Link {}, h1(hist("g3", ["rom:snes:abcdef"]))) == .Exact("g3")
+    assert game_for(rom, Link {}, h1(hist("g3", ["rom:snes:123456"]))) == .None
+    // Shared cards meet by the emulator key; a private definition does not.
+    let shared = keys_for(GameFacts { title: "Game A", emulator: "shared-card", emulator_shared: true })
+    assert game_for(shared, Link {}, h1(hist("g4", ["emulator:shared-card"]))) == .Exact("g4")
+    let private = keys_for(GameFacts { title: "Game A", emulator: "own-save", emulator_shared: false })
+    assert game_for(private, Link {}, h1(hist("g4", ["emulator:own-save"]))) == .None
+    // A store key has priority over a rom key of another history.
+    let both = keys_for(GameFacts { title: "T", provider: "shop", store_id: "42", rom_system: "snes", rom_hash: "abc" })
+    let h3 = h2(hist("g5", ["rom:snes:abc"]), hist("g6", ["store:shop:42"]))
+    assert game_for(both, Link {}, h3) == .Exact("g6")
+    // The title of the save list is the last step, and a title from anywhere else is none.
+    assert game_for(GameKeys { keys: ["list:X"], alone: true }, Link {}, h1(hist("g7", ["list:X"]))) == .ByTitle("g7")
+    assert game_for(GameKeys { title: "X", alone: true }, Link {}, h1(hist("g7", ["list:X"]))) == .None
+}
+
+test "two programs with the same store meet by its number, and others by the title of the save list" {
+    let fields: Map<str, str> = Map.new()
+    fields.insert("category", "1001")
+    fields.insert("uid", "fir-space")
+    let direct = keys_for(GameFacts { list_title: "Fir Tale", alone: true, provider: "one", store_id: "fir", category: "1001", uid_field: "uid", fields: fields.clone() })
+    let launcher = keys_for(GameFacts { list_title: "Fir Tale", alone: true, provider: "two", store_id: "fir", category_field: "category", uid_field: "uid", fields })
+    assert direct.keys == ["store:1001:fir-space", "list:Fir Tale"] && launcher.keys == direct.keys
+    assert game_for(launcher.clone(), Link {}, h1(hist("g-fir", direct.keys))) == .Exact("g-fir")
+    // A store without a field of its own has the number in the id of the game.
+    assert keys_for(GameFacts { provider: "three", store_id: "620", category: "1" }).keys == ["store:1:620"]
+    // Without the number of the store, the title has to do.
+    let plain = keys_for(GameFacts { list_title: "Fir Tale", alone: true, provider: "one", store_id: "fir", category: "1001", uid_field: "uid" })
+    assert plain.keys == ["store:one:fir", "list:Fir Tale"]
+    let histories = h1(hist("g-fir", plain.keys))
+    assert game_for(launcher.clone(), Link {}, histories) == .ByTitle("g-fir")
+    // Title with two local editions, or two histories: not linked, the user chooses.
+    assert game_for(GameKeys { alone: false, ..launcher.clone() }, Link {}, histories) == .Unclear
+    assert game_for(launcher, Link {}, h2(hist("g-fir", plain.keys), hist("g-other", ["list:Fir Tale"]))) == .Unclear
+    assert game_for(keys_for(GameFacts { list_title: "Other", alone: true }), Link {}, histories) == .None
+}
+
+test "usual_mode is BackupOnly when the save list marks the store" {
+    assert usual_mode(["steam", "gog"], "steam") == .BackupOnly
+    assert usual_mode(["Steam"], "steam") == .BackupOnly
+    assert usual_mode(["steam"], "gog") == .Sync
+    assert usual_mode([], "steam") == .Sync
+    assert usual_mode(["steam"], "") == .Sync
+    assert usual_mode(["gog"], "steam") == .Sync
+}

@@ -1,0 +1,10 @@
+/// `gn.cloud`: the rules for saves in a cloud: versions, records, portable paths, and which game is which.
+/// It does no I/O.
+Package {
+    name: "gn.cloud"
+    deps: [
+        Dep { name: "gn.contract" }
+        Dep { name: "gn.text" }
+    ]
+    test_caps: [.Env, .Fs, .Process, .Clock, .Random]
+}

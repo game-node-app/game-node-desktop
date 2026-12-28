@@ -1,0 +1,400 @@
+/// The record that Ludusavi keeps beside the copies of one game (`mapping.yaml`), and the rules to read it.
+namespace gn.cloud
+
+fn line_stop(text: str, at: u64, end: u64) -> u64 {
+    let n = at
+    while n < end && text.byte(n) != '\n' { n += 1u64 }
+    n
+}
+
+fn spaces(line: str) -> u64 {
+    let n = 0u64
+    while n < line.len() && line.byte(n) == ' ' { n += 1u64 }
+    n
+}
+
+fn line_of(text: str, starts: Vec<u64>, stops: Vec<u64>, i: u64) -> str { text[starts[i]..stops[i]].clone() }
+
+fn line_bounds(text: str) -> (Vec<u64>, Vec<u64>) {
+    let starts: Vec<u64> = []
+    let stops: Vec<u64> = []
+    let end = text.len()
+    let at = 0u64
+    while at < end {
+        let stop = line_stop(text, at, end)
+        starts.push(at)
+        stops.push(stop)
+        at = if stop < end { stop + 1u64 } else { end }
+    }
+    (starts, stops)
+}
+
+fn hex_value(c: u8) -> Option<u32> {
+    if c >= '0' && c <= '9' { .Some((c - '0').to_u32()) }
+    else if c >= 'a' && c <= 'f' { .Some((c - 'a').to_u32() + 10u32) }
+    else if c >= 'A' && c <= 'F' { .Some((c - 'A').to_u32() + 10u32) }
+    else { .None }
+}
+
+/// A YAML scalar as Ludusavi writes it: plain, "double" with escapes, or 'single' with ''.
+fn decode_scalar(raw: str) -> Option<str> {
+    let s = raw.trim()
+    if s.is_empty() { return .Some("") }
+    let q = s.byte(0u64)
+    if q == '"' {
+        if s.len() < 2u64 || s.byte(s.len() - 1u64) != '"' { return .None }
+        let out = ""
+        let end = s.len() - 1u64
+        let n: u64 = 1u64
+        let from = n
+        while n < end {
+            let c = s.byte(n)
+            if c == '"' { return .None }
+            if c != '\\' { n += 1u64; continue }
+            out.push(s[from..n])
+            n += 1u64
+            if n >= end { return .None }
+            let e = s.byte(n)
+            n += 1u64
+            match e {
+                '\\' => out.push("\\")
+                '"' => out.push("\"")
+                'n' => out.push("\n")
+                't' => out.push("\t")
+                'r' => out.push("\r")
+                '0' => out.push("\0")
+                '/' => out.push("/")
+                ' ' => out.push(" ")
+                'b' => out.push_scalar(8u32)
+                'f' => out.push_scalar(12u32)
+                'v' => out.push_scalar(11u32)
+                'a' => out.push_scalar(7u32)
+                'x' | 'u' | 'U' => {
+                    let size: u64 = match e { 'x' => 2u64, 'u' => 4u64, _ => 8u64 }
+                    let value: u32 = 0
+                    for _ in 0..size {
+                        if n >= end { return .None }
+                        let .Some(d) = hex_value(s.byte(n)) else { return .None }
+                        value = value * 16u32 + d
+                        n += 1u64
+                    }
+                    if value > 0x10FFFFu32 || (value >= 0xD800u32 && value <= 0xDFFFu32) { return .None }
+                    out.push_scalar(value)
+                }
+                _ => return .None
+            }
+            from = n
+        }
+        if from < end { out.push(s[from..end]) }
+        return .Some(out)
+    }
+    if q == '\'' {
+        if s.len() < 2u64 || s.byte(s.len() - 1u64) != '\'' { return .None }
+        let out = ""
+        let end = s.len() - 1u64
+        let n: u64 = 1u64
+        let from = n
+        while n < end {
+            if s.byte(n) == '\'' {
+                out.push(s[from..n])
+                if n + 1u64 < end && s.byte(n + 1u64) == '\'' { out.push("'"); n += 2u64; from = n; continue }
+                return .None
+            }
+            n += 1u64
+        }
+        if from < end { out.push(s[from..end]) }
+        return .Some(out)
+    }
+    .Some(s.clone())
+}
+
+fn norm_sha1(raw: str) -> Option<str> {
+    let s = raw.trim()
+    if s.len() != 40u64 { return .None }
+    for n in 0..40u64 {
+        if !std.text.is_ascii_hexdigit(s.byte(n)) { return .None }
+    }
+    .Some(gn.text.lower(s.clone()))
+}
+
+fn parse_u64_strict(raw: str) -> Option<u64> {
+    let s = raw.trim()
+    if s.is_empty() { return .None }
+    for n in 0..s.len() { if !std.text.is_ascii_digit(s.byte(n)) { return .None } }
+    .Some(std.num.parse_u64(s) ?? return .None)
+}
+
+/// A keyed line at the given indentation, with a YAML scalar key and nothing after its colon.
+fn parse_keyed(line: str, indent: u64) -> Option<str> {
+    if spaces(line.clone()) != indent || line.len() <= indent { return .None }
+    let rest = line[indent..line.len()].clone()
+    if rest.is_empty() || rest.byte(rest.len() - 1u64) != ':' { return .None }
+    let body = rest[0u64..rest.len() - 1u64].clone()
+    if body.is_empty() { return .None }
+    let q = body.byte(0u64)
+    if q == '"' || q == '\'' {
+        let .Some(key) = decode_scalar(body) else { return .None }
+        if key.is_empty() { return .None }
+        return .Some(key)
+    }
+    if body.byte(0u64) == ' ' || body.byte(body.len() - 1u64) == ' ' { return .None }
+    .Some(body)
+}
+
+struct Scan { header_end: u64, names: Vec<str>, from: Vec<u64>, to: Vec<u64> }
+
+/// The header and the spans of the copies of a `mapping.yaml` of a known layout.
+fn scan_mapping(text: str) -> Option<Scan> {
+    if text.is_empty() { return .None }
+    for n in 0..text.len() {
+        let c = text.byte(n)
+        if c == '\r' || c == 0u8 { return .None }
+    }
+    let (starts, stops) = line_bounds(text)
+    if starts.is_empty() { return .None }
+    let count = starts.len()
+    let i: u64 = 0
+    if line_of(text, starts, stops, i) == "---" { i += 1u64 }
+    if i >= count || !line_of(text, starts, stops, i).starts_with("name:") { return .None }
+    let first_name = line_of(text, starts, stops, i)
+    let .Some(name) = decode_scalar(first_name[5u64..first_name.len()].clone()) else { return .None }
+    let _ = name
+    i += 1u64
+    if i >= count { return .None }
+    let drives = line_of(text, starts, stops, i)
+    i += 1u64
+    if drives == "drives:" {
+        while i < count {
+            let d = line_of(text, starts, stops, i)
+            let room = spaces(d)
+            if room != 2u64 { break }
+            if !d.contains(":") { return .None }
+            i += 1u64
+        }
+    } else if drives != "drives: {}" {
+        return .None
+    }
+    if i >= count || line_of(text, starts, stops, i) != "backups:" { return .None }
+    let backups_stop = stops[i]
+    let backups_end = if backups_stop < text.len() { backups_stop + 1u64 } else { text.len() }
+    i += 1u64
+    if i >= count { return .None }
+    let names: Vec<str> = []
+    let from: Vec<u64> = []
+    let active = false
+    let stage: u64 = 0
+    while i < count {
+        let s = line_of(text, starts, stops, i)
+        if s.starts_with("  - name: ") {
+            if active && stage != 5u64 { return .None }
+            let .Some(name) = decode_scalar(s[10u64..s.len()].clone()) else { return .None }
+            if name.is_empty() || names.contains(name) { return .None }
+            names.push(name.clone())
+            from.push(starts[i])
+            stage = 0u64
+            active = true
+            i += 1u64
+            continue
+        }
+        if !active { return .None }
+        if s.is_empty() || s.trim().is_empty() { return .None }
+        let room = spaces(s)
+        if room < 4u64 { return .None }
+        if room == 4u64 {
+            let colon = s.find(":") ?? return .None
+            let key = s[4u64..colon].clone()
+            let value = s[colon + 1u64..s.len()].trim().clone()
+            if key == "when" {
+                if stage != 0u64 { return .None }
+                let .Some(v) = decode_scalar(value) else { return .None }
+                if v.is_empty() { return .None }
+                stage = 1u64
+            } else if key == "os" {
+                if stage != 1u64 { return .None }
+                let .Some(v) = decode_scalar(value) else { return .None }
+                if v.is_empty() { return .None }
+                stage = 2u64
+            } else if key == "comment" {
+                if stage != 2u64 { return .None }
+                if decode_scalar(value) is .None { return .None }
+            } else if key == "locked" {
+                if stage != 2u64 { return .None }
+                if value != "true" && value != "false" { return .None }
+            } else if key == "semantics" {
+                if stage != 2u64 || !value.is_empty() { return .None }
+            } else if key == "files" {
+                if stage != 2u64 || (!value.is_empty() && value != "{}") { return .None }
+                stage = 3u64
+            } else if key == "registry" {
+                if stage != 3u64 || (!value.is_empty() && value != "~" && value != "{}") { return .None }
+                stage = 4u64
+            } else if key == "children" {
+                if stage != 4u64 || (!value.is_empty() && value != "[]") { return .None }
+                stage = 5u64
+            } else { return .None }
+        }
+        i += 1u64
+    }
+    if !active || stage != 5u64 { return .None }
+    let to: Vec<u64> = []
+    for n in 0..from.len() {
+        if n + 1u64 < from.len() { to.push(from[n + 1u64]) } else { to.push(text.len()) }
+    }
+    .Some(Scan { header_end: backups_end, names, from, to })
+}
+
+/// The `mapping.yaml` with only the copy `copy`. The header and the block of the copy keep their bytes.
+/// `.None` when the layout is not known or the copy is not there.
+pub fn cut_mapping(text: str, copy: str) -> Option<str> {
+    if copy.is_empty() { return .None }
+    let .Some(scan) = scan_mapping(text) else { return .None }
+    let found: Option<u64> = .None
+    for n in 0..scan.names.len() {
+        if scan.names[n] == copy { found = .Some(n); break }
+    }
+    let .Some(index) = found else { return .None }
+    let header = text[0u64..scan.header_end].clone()
+    let body = text[scan.from[index]..scan.to[index]].clone()
+    .Some("$header$body")
+}
+
+/// A file line of a copy, before its path becomes portable.
+struct MappedFile { path: str, hash: str, size: u64 }
+
+/// The files and registry hash of one copy block, with strict lines.
+fn parse_copy_block(block: str, copy: str) -> Option<(Vec<MappedFile>, str)> {
+    let (starts, stops) = line_bounds(block)
+    if starts.is_empty() { return .None }
+    let count = starts.len()
+    let first = line_of(block, starts, stops, 0)
+    if !first.starts_with("  - name: ") { return .None }
+    let .Some(name) = decode_scalar(first[10u64..first.len()].clone()) else { return .None }
+    if name != copy { return .None }
+    let files: Vec<MappedFile> = []
+    let registry = ""
+    let stage: u64 = 0
+    let i: u64 = 1u64
+    while i < count {
+        let s = line_of(block, starts, stops, i)
+        if s.is_empty() || s.trim().is_empty() { return .None }
+        let room = spaces(s.clone())
+        if room != 4u64 { return .None }
+        let colon = s.find(":") ?? return .None
+        let key = s[4u64..colon].clone()
+        let value = s[colon + 1u64..s.len()].trim().clone()
+        i += 1u64
+        if key == "when" {
+            if stage != 0u64 { return .None }
+            let .Some(v) = decode_scalar(value) else { return .None }
+            if v.is_empty() { return .None }
+            stage = 1u64
+        } else if key == "os" {
+            if stage != 1u64 { return .None }
+            let .Some(v) = decode_scalar(value) else { return .None }
+            if v.is_empty() { return .None }
+            stage = 2u64
+        } else if key == "comment" {
+            if stage != 2u64 { return .None }
+            let block_scalar = value == "|" || value == "|-" || value == "|+" || value == ">" || value == ">-" || value == ">+"
+            if !block_scalar && decode_scalar(value) is .None { return .None }
+            while i < count && spaces(line_of(block, starts, stops, i)) > 4u64 { i += 1u64 }
+        } else if key == "locked" {
+            if stage != 2u64 { return .None }
+            if value != "true" && value != "false" { return .None }
+        } else if key == "semantics" {
+            if stage != 2u64 { return .None }
+            if value == "{}" { continue }
+            if !value.is_empty() { return .None }
+            if i >= count || line_of(block, starts, stops, i) != "      directories:" { return .None }
+            i += 1u64
+            while i < count && spaces(line_of(block, starts, stops, i)) > 4u64 {
+                let dir = line_of(block, starts, stops, i)
+                if spaces(dir.clone()) != 8u64 { return .None }
+                let .Some(dkey) = parse_keyed(dir, 8u64) else { return .None }
+                let _ = dkey
+                i += 1u64
+                if i >= count { return .None }
+                let kind_line = line_of(block, starts, stops, i)
+                if spaces(kind_line.clone()) != 10u64 || !kind_line.starts_with("          kind: ") { return .None }
+                let kind = kind_line[16u64..kind_line.len()].trim().clone()
+                if kind.is_empty() || decode_scalar(kind.clone()) is .None { return .None }
+                i += 1u64
+            }
+        } else if key == "files" {
+            if stage != 2u64 { return .None }
+            if value == "{}" { stage = 3u64; continue }
+            if !value.is_empty() { return .None }
+            stage = 3u64
+            while i < count && spaces(line_of(block, starts, stops, i)) > 4u64 {
+                let path_line = line_of(block, starts, stops, i)
+                if spaces(path_line.clone()) != 6u64 { return .None }
+                let .Some(path) = parse_keyed(path_line, 6u64) else { return .None }
+                i += 1u64
+                if i >= count { return .None }
+                let hash_line = line_of(block, starts, stops, i)
+                if spaces(hash_line.clone()) != 8u64 || !hash_line.starts_with("        hash: ") { return .None }
+                let .Some(hash) = norm_sha1(hash_line[14u64..hash_line.len()].clone()) else { return .None }
+                i += 1u64
+                if i >= count { return .None }
+                let size_line = line_of(block, starts, stops, i)
+                if spaces(size_line.clone()) != 8u64 || !size_line.starts_with("        size: ") { return .None }
+                let .Some(size) = parse_u64_strict(size_line[14u64..size_line.len()].clone()) else { return .None }
+                i += 1u64
+                files.push(MappedFile { path, hash, size })
+            }
+        } else if key == "registry" {
+            if stage != 3u64 { return .None }
+            if value == "{}" || value == "~" { stage = 4u64; continue }
+            if !value.is_empty() { return .None }
+            stage = 4u64
+            let seen = false
+            while i < count && spaces(line_of(block, starts, stops, i)) > 4u64 {
+                let hline = line_of(block, starts, stops, i)
+                if seen || spaces(hline.clone()) != 6u64 || !hline.starts_with("      hash: ") { return .None }
+                let hval = hline[12u64..hline.len()].trim().clone()
+                if hval == "~" { registry = "" } else {
+                    let .Some(h) = norm_sha1(hval) else { return .None }
+                    registry = h
+                }
+                seen = true
+                i += 1u64
+            }
+            if !seen { return .None }
+        } else if key == "children" {
+            if stage != 4u64 { return .None }
+            if value == "[]" { stage = 5u64; continue }
+            if !value.is_empty() { return .None }
+            stage = 5u64
+            while i < count && spaces(line_of(block, starts, stops, i)) > 4u64 { i += 1u64 }
+        } else { return .None }
+    }
+    if stage != 5u64 { return .None }
+    .Some((files, registry))
+}
+
+/// The files and registry hash of the copy `copy`, with portable paths.
+pub fn content_of(mapping: str, copy: str, p: Places) -> Option<Content> {
+    if copy.is_empty() { return .None }
+    let .Some(scan) = scan_mapping(mapping) else { return .None }
+    let found: Option<u64> = .None
+    for n in 0..scan.names.len() {
+        if scan.names[n] == copy { found = .Some(n); break }
+    }
+    let .Some(index) = found else { return .None }
+    let block = mapping[scan.from[index]..scan.to[index]].clone()
+    let .Some((raw_files, raw_registry)) = parse_copy_block(block, copy) else { return .None }
+    let prefix = if p.system is .Prefix && !p.prefix.is_empty() { gn.contract.plain_path(p.prefix.clone()) } else { "" }
+    let out: Vec<ContentFile> = []
+    let seen: Set<str> = Set.new()
+    for f in raw_files {
+        let plain = gn.contract.plain_path(f.path.clone())
+        if !prefix.is_empty() && (plain == "$prefix/system.reg" || plain == "$prefix/user.reg" || plain == "$prefix/userdef.reg") { continue }
+        let path = portable(f.path, p.clone())
+        let key = compared(path.clone())
+        if !seen.insert(key) { return .None }
+        out.push(ContentFile { path, size: f.size, sha1: f.hash.clone() })
+    }
+    out.sort_by(|a, b| std.text.cmp(compared(a.path.clone()), compared(b.path.clone())))
+    let registry = if p.system is .Windows { raw_registry } else { "" }
+    .Some(Content { files: out, registry })
+}

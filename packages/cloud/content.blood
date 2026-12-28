@@ -1,0 +1,27 @@
+namespace gn.cloud
+
+/// A short stable hash of the compared content.
+pub fn Content.mark(c: Content) -> str {
+    let files = c.files.clone()
+    files.sort_by(|a, b| {
+        let ka = compared(a.path.clone())
+        let kb = compared(b.path.clone())
+        let o = std.text.cmp(ka, kb)
+        if o != Ordering.Equal { o } else { std.text.cmp(a.path.clone(), b.path.clone()) }
+    })
+    let bytes = std.bytes.Bytes.new()
+    let reg = gn.text.lower(c.registry.clone())
+    bytes.push_u64_le(reg.len())
+    bytes.push_str(reg)
+    bytes.push_u64_le(files.len())
+    for f in files {
+        let key = compared(f.path.clone())
+        bytes.push_u64_le(key.len())
+        bytes.push_str(key)
+        bytes.push_u64_le(f.size)
+        bytes.push_u64_le(f.sha1.len())
+        bytes.push_str(f.sha1.clone())
+    }
+    let hex = std.enc.hex_str(std.crypto.sha256(std.bytes.Bytes.view_of(bytes)))
+    hex[0u64..32u64].clone()
+}

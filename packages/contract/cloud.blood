@@ -1,0 +1,238 @@
+namespace gn.contract
+
+// Copies of saves in the cloud of the user, and the saves of the user's other computers.
+
+/// `Sync` sends copies and reports newer saves. `BackupOnly` only sends copies.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CloudMode { Sync, BackupOnly, Off }
+
+/// `Unsent`: no copy of this game is in the cloud, and nothing waits. `Waiting`: a copy waits for its upload, `problem`
+/// says why when it is not only its turn. `Blocked`: a newer version cannot come to this computer, see `problem`.
+@derive(Copy, Eq, Show)
+pub enum CloudState { Off, Unsent, InSync, Sending, Waiting, Newer, Conflict, Blocked, Failed }
+
+/// Why work with the cloud waits, failed or is not possible.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CloudProblem {
+    /// No connection to the cloud. The work goes on by itself.
+    Offline
+    /// The cloud does not accept the saved sign-in any more. The user must connect again.
+    SignedOut
+    Full
+    /// The cloud asks to wait. The work goes on by itself.
+    Busy
+    /// Another answer of the cloud that the app does not understand.
+    Refused
+    /// A downloaded version is not the one that its record describes. The user can try again.
+    Damaged
+    /// The version is gone from the cloud.
+    Missing
+    /// A newer version of the app wrote the record.
+    NewerApp
+    /// The saves are of a native Linux version and the game here is the one for Windows, or the other way.
+    OtherSystem
+    /// The version has only registry values, which cannot go to this system.
+    OnlyRegistry
+    /// The prefix of the game is not there yet: the user must start the game once.
+    NoPrefix
+    /// A file of the version has no safe place on this computer. `detail` is the path.
+    NoPlace
+    /// Windows does not allow the name of a file of the version. `detail` is the name.
+    BadName
+    GameRunning
+    /// The saves are other ones than those that the user saw before the answer. Nothing was replaced.
+    SavesChanged
+    /// The work on this computer failed. `detail` is a text of `LocalProblem`.
+    Local
+}
+
+/// The connection to the cloud of the user.
+@derive(Copy, Eq, Show)
+pub enum CloudLink { NotConnected, Connecting, Connected, Expired }
+
+/// How the last sign-in ended without a connection.
+@derive(Copy, Eq, Show)
+pub enum CloudSignInError { Refused, TimedOut, NoBrowser, Unreachable, NotSaved }
+
+/// One version of the saves of a game in the cloud.
+@derive(Eq)
+pub struct CloudVersion {
+    pub id: str
+    pub computer: str = ""
+    /// This computer made it.
+    pub own: bool = false
+    pub created_at: i64 = 0
+    pub play_seconds: Option<i64> = .None
+    pub bytes: u64 = 0
+    /// No other version follows it.
+    pub head: bool = false
+}
+
+/// The cloud state of the saves of one owner; `owner` is the one of `SaveProfile.installation`.
+@derive(Eq)
+pub struct CloudGame {
+    pub owner: str
+    /// The library entry for the title and the cover.
+    pub entry_key: str
+    pub title: str
+    pub cover_file: Option<str> = .None
+    pub mode: CloudMode = .Sync
+    pub state: CloudState = .Unsent
+    pub problem: Option<CloudProblem> = .None
+    pub detail: str = ""
+    /// When this computer and the cloud last had the same saves.
+    pub synced_at: Option<i64> = .None
+    /// Of an upload that runs, from 0 to 100.
+    pub percent: Option<u64> = .None
+    /// The newer version, or each version of a conflict, without the saves of this computer.
+    pub heads: Vec<CloudVersion> = []
+    /// The saves of this computer in a conflict; `.None` when they did not change.
+    pub here: Option<CloudVersion> = .None
+    /// The user made the link to the cloud history.
+    pub linked: bool = false
+}
+
+/// A history in the cloud that no local game has, for `CloudInput.Link`.
+@derive(Eq)
+pub struct CloudHistory { pub game: str, pub title: str, pub computer: str = "", pub created_at: i64 = 0, pub versions: u64 = 0 }
+
+/// One game of a restore that the user must confirm. `problem`: it cannot be restored and stays as it is.
+@derive(Eq)
+pub struct CloudPlanGame {
+    pub owner: str
+    pub title: str
+    pub version: CloudVersion
+    /// The files that would be replaced or made.
+    pub targets: Vec<str> = []
+    /// Registry values of the version cannot go to this system.
+    pub registry_stays: bool = false
+    pub problem: Option<CloudProblem> = .None
+    pub detail: str = ""
+}
+
+@derive(Eq)
+pub struct CloudPlan { pub games: Vec<CloudPlanGame> = [], pub ready: bool = false }
+
+/// What became of one game of the last restore. No `problem` means that its saves are here.
+@derive(Eq)
+pub struct CloudResult { pub owner: str, pub title: str, pub problem: Option<CloudProblem> = .None, pub detail: str = "" }
+
+/// Restores that run now: `owner` is the present one.
+@derive(Eq)
+pub struct CloudRun { pub owner: str, pub done: u64 = 0, pub total: u64 = 1 }
+
+/// A large game that the first run found and did not send.
+@derive(Eq)
+pub struct CloudLarge { pub owner: str, pub entry_key: str, pub title: str, pub bytes: u64 = 0 }
+
+/// The first look at the library after the first connection.
+@derive(Eq)
+pub struct CloudFirstRun {
+    pub done: u64 = 0
+    pub total: u64 = 0
+    /// Copies that this run made or found, and those that are in the cloud now.
+    pub copies: u64 = 0
+    pub sent: u64 = 0
+    pub large: Vec<CloudLarge> = []
+    /// The titles of the installed games without known saves.
+    pub unknown: Vec<str> = []
+    pub finished: bool = false
+}
+
+/// `Looking`: the app asks the cloud, for at most three seconds. `Ask`: the user must choose. `Restoring`: the game starts
+/// after it. `Failed`: the game did not start; `problem` says why.
+@derive(Copy, Eq, Show)
+pub enum CloudStartState { Looking, Ask, Restoring, Failed }
+
+/// A start that waits because newer saves are in the cloud.
+@derive(Eq)
+pub struct CloudStart {
+    pub key: str
+    pub owner: str
+    pub title: str
+    pub state: CloudStartState = .Looking
+    pub version: Option<CloudVersion> = .None
+    pub registry_stays: bool = false
+    pub targets: Vec<str> = []
+    pub problem: Option<CloudProblem> = .None
+    pub detail: str = ""
+}
+
+@derive(Eq)
+pub struct CloudView {
+    /// This build has a client for the cloud. Without one the interface shows nothing about it.
+    pub available: bool = false
+    pub link: CloudLink = .NotConnected
+    /// The browser can be opened again for this sign-in.
+    pub can_reopen: bool = false
+    pub sign_in_error: Option<CloudSignInError> = .None
+    /// Grows with each sign-in that ended without a connection.
+    pub sign_in_errors: u64 = 0
+    /// The address of the account.
+    pub account: str = ""
+    /// The space of the whole account; no limit when the account has none.
+    pub used: Option<u64> = .None
+    pub limit: Option<u64> = .None
+    /// The space of the saves in it.
+    pub own_bytes: u64 = 0
+    /// What holds back all work with the cloud: `Offline`, `SignedOut`, `Full` or `Busy`.
+    pub problem: Option<CloudProblem> = .None
+    pub looked_at: Option<i64> = .None
+    pub looking: bool = false
+    pub uploads_waiting: u64 = 0
+    pub first_run: Option<CloudFirstRun> = .None
+    /// Every owner with a cloud state, by title.
+    pub games: Vec<CloudGame> = []
+    /// Histories without a local game.
+    pub histories: Vec<CloudHistory> = []
+    /// The cloud versions of the game that a page shows, newest first; `versions_of` is its owner.
+    pub versions_of: str = ""
+    pub versions: Vec<CloudVersion> = []
+    pub plan: Option<CloudPlan> = .None
+    pub run: Option<CloudRun> = .None
+    /// The results of the last restore, until the user closes them.
+    pub results: Vec<CloudResult> = []
+    pub start: Option<CloudStart> = .None
+}
+
+pub fn CloudView.game(c: CloudView, owner: str) -> Option<CloudGame> { for g in c.games { if g.owner == owner { return .Some(g.clone()) } }; .None }
+
+/// How many games wait for a choice of the user.
+pub fn CloudView.waiting(c: CloudView) -> u64 { let n: u64 = 0; for g in c.games { if g.state is .Newer | .Conflict { n += 1u64 } }; n }
+
+@derive(Copy, Eq, Show)
+pub enum CloudStartAnswer { RestoreAndPlay, PlayHere, Cancel }
+
+pub enum CloudInput {
+    Connect
+    CancelConnect
+    ReopenBrowser
+    /// Keeps all files here and in the cloud.
+    Disconnect
+    /// Looks for new versions now.
+    Look
+    /// The window has the focus again.
+    Focused
+    SetMode { owner: str, mode: CloudMode }
+    /// Sends copies of games that the first run found large.
+    SendLarge(Vec<str>)
+    /// A page shows the cloud versions of this owner: fills `CloudView.versions`. Empty when no page shows them.
+    Show(str)
+    /// Tries the upload or the restore of a game again.
+    Retry(str)
+    /// Prepares `CloudView.plan`: owner and version. More than one game for a restore of several.
+    Plan(Vec<(str, str)>)
+    ConfirmPlan
+    CancelPlan
+    /// The saves of this computer become the newest version of a conflict.
+    KeepHere(str)
+    /// The version of a conflict to use. It makes a plan first.
+    KeepCloud { owner: str, version: str }
+    CloseResults
+    AnswerStart(CloudStartAnswer)
+    /// Uses this history of the cloud for the local game, and the way back.
+    Link { owner: str, game: str }
+    Unlink(str)
+    /// Deletes all versions of a game from the cloud. Copies on this computer stay.
+    DeleteGame(str)
+}

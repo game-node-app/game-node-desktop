@@ -1,0 +1,73 @@
+namespace gn.cloud
+
+fn wpl() -> Places { Places { system: .Windows, user: "C:/Users/ana", game: "C:/Games/My Game", chosen: "C:/Saves/Chosen" } }
+
+fn ppl() -> Places { Places { system: .Prefix, prefix: "/pfx", user: "/pfx/drive_c/users/steamuser", game: "/games/My Game" } }
+
+fn lpl() -> Places { Places { system: .Linux, user: "/home/ana", game: "/home/ana/Games/My Game" } }
+
+fn map_of(header: str, copy: str, files: str, registry: str) -> str {
+    "$header  - name: $copy\n    when: \"2026-12-27T20:01:11Z\"\n    os: linux\n    files:$files    registry:\n$registry    children: []\n"
+}
+
+const C_HEAD: str = "---\nname: Game\ndrives:\n  drive-0: \"\"\nbackups:\n"
+
+test "content_of reads YAML keys and keeps the compared order" {
+    let files = "\n      C:/Users/ana/AppData/Local/Game/b.sav:\n        hash: BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\n        size: 2\n      \"C:/Users/ana/AppData/Local/Game/a: \\\"q\\\" \\x01 \\u00e9 \\\\ \\t \\n.sav\":\n        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        size: 10\n      'C:/Users/ana/Documents/it''s.sav':\n        hash: cccccccccccccccccccccccccccccccccccccccc\n        size: 1\n"
+    let reg = "      hash: 0123456789abcdef0123456789abcdef01234567\n"
+    let text = map_of(C_HEAD, "backup-1.zip", files, reg)
+    let .Some(c) = content_of(text, "backup-1.zip", wpl()) else { assert false; return }
+    assert c.registry == "0123456789abcdef0123456789abcdef01234567"
+    assert c.files.len() == 3u64
+    assert c.files[0].path == "<user>/AppData/Local/Game/a: \"q\" \u{1} \u{e9} / \t \n.sav" && c.files[0].size == 10u64 && c.files[0].sha1 == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    assert c.files[1].path == "<user>/AppData/Local/Game/b.sav" && c.files[1].sha1 == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    assert c.files[2].path == "<user>/Documents/it's.sav"
+    // No registry hash.
+    let none = map_of(C_HEAD, "backup-1.zip", files, "      hash: ~\n")
+    assert content_of(none, "backup-1.zip", wpl()).unwrap_or(Content {}).registry.is_empty()
+}
+
+test "content_of leaves out the registry files of a prefix and has no registry hash there" {
+    let files = "\n      /pfx/system.reg:\n        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        size: 1\n      /pfx/user.reg:\n        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        size: 1\n      /pfx/userdef.reg:\n        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        size: 1\n      /pfx/drive_c/users/steamuser/Documents/a.sav:\n        hash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n        size: 3\n"
+    let text = map_of(C_HEAD, "backup-1.zip", files, "      hash: 0123456789abcdef0123456789abcdef01234567\n")
+    let .Some(c) = content_of(text, "backup-1.zip", ppl()) else { assert false; return }
+    assert c.registry.is_empty()
+    assert c.files.len() == 1u64 && c.files[0].path == "<user>/Documents/a.sav"
+}
+
+test "content_of does not guess a line it does not know" {
+    let good = "\n      C:/Users/ana/Documents/a.sav:\n        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        size: 1\n"
+    let ok = map_of(C_HEAD, "backup-1.zip", good, "      hash: ~\n")
+    assert content_of(ok.clone(), "backup-1.zip", wpl()).is_some()
+    assert content_of(ok.clone(), "other.zip", wpl()) is .None
+    for bad in [
+        good.replace("size: 1", "size: -1"),
+        good.replace("size: 1", "size: 18446744073709551616"),
+        good.replace("hash: aaaa", "hash: zzzz"),
+        good.replace("hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "hash: aaa"),
+        good.replace("      C:/Users/ana/Documents/a.sav:\n", "      C:/Users/ana/Documents/a.sav: {}\n"),
+        good.replace("        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", ""),
+        good.replace("        size: 1\n", "        other: 1\n"),
+        "\n      \"C:/Users/ana/Documents/\\q.sav\":\n        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        size: 1\n",
+    ] {
+        assert content_of(map_of(C_HEAD, "backup-1.zip", bad, "      hash: ~\n"), "backup-1.zip", wpl()) is .None
+    }
+    // Two stored paths that are the same portable path are not guessed.
+    let twice = "\n      C:/Users/ana/Save.sav:\n        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        size: 1\n      C:/Users/ana/SAVE.sav:\n        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        size: 1\n"
+    assert content_of(map_of(C_HEAD, "backup-1.zip", twice, "      hash: ~\n"), "backup-1.zip", wpl()) is .None
+}
+
+test "the mark of the content is equal from Windows, a prefix and another user" {
+    let win = content_of(map_of(C_HEAD, "backup-1.zip", "\n      C:/Users/ana/AppData/Local/G/Save.sav:\n        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        size: 4\n", "      hash: ~\n"), "backup-1.zip", wpl()) ?? Content {}
+    let pfx = content_of(map_of(C_HEAD, "backup-1.zip", "\n      /pfx/drive_c/users/steamuser/AppData/Local/G/Save.sav:\n        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        size: 4\n", "      hash: ~\n"), "backup-1.zip", ppl()) ?? Content {}
+    let other = content_of(map_of(C_HEAD, "backup-1.zip", "\n      C:/Users/bob/AppData/Local/G/save.sav:\n        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        size: 4\n", "      hash: ~\n"), "backup-1.zip", Places { user: "C:/Users/bob", ..wpl() }) ?? Content {}
+    let m = win.mark()
+    assert m.len() == 32u64 && pfx.mark() == m && other.mark() == m
+    let lin = content_of(map_of(C_HEAD, "backup-1.zip", "\n      /home/ana/AppData/Local/G/Save.sav:\n        hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        size: 4\n", "      hash: ~\n"), "backup-1.zip", lpl()) ?? Content {}
+    assert lin.mark() != m
+    // Order of the list does not change the mark.
+    let a = ContentFile { path: "<user>/a", size: 1u64, sha1: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    let b = ContentFile { path: "<user>/b", size: 2u64, sha1: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+    assert Content { files: [a.clone(), b.clone()] }.mark() == Content { files: [b.clone(), a.clone()] }.mark()
+    assert Content { files: [a.clone(), b.clone()] }.mark() != Content { files: [a, ContentFile { size: 3u64, ..b }] }.mark()
+}

@@ -1,0 +1,394 @@
+namespace gn.cloud
+
+fn kv(id: str, parents: Vec<str>, content: str, time: i64) -> Known {
+    Known { id: id.clone(), parents: parents.clone(), content: content.clone(), time }
+}
+
+fn kv_anc(id: str, parents: Vec<str>, ancestors: Vec<str>, content: str, time: i64) -> Known {
+    Known { id: id.clone(), parents: parents.clone(), ancestors: ancestors.clone(), content: content.clone(), time }
+}
+
+fn one(x: Known) -> Vec<Known> { let v: Vec<Known> = []; v.push(x.clone()); v }
+fn two(x: Known, y: Known) -> Vec<Known> { let v = one(x.clone()); v.push(y.clone()); v }
+fn three(x: Known, y: Known, z: Known) -> Vec<Known> { let v = two(x.clone(), y.clone()); v.push(z.clone()); v }
+fn four(w: Known, x: Known, y: Known, z: Known) -> Vec<Known> { let v = three(w.clone(), x.clone(), y.clone()); v.push(z.clone()); v }
+fn five(v0: Known, v1: Known, v2: Known, v3: Known, v4: Known) -> Vec<Known> { let v = four(v0.clone(), v1.clone(), v2.clone(), v3.clone()); v.push(v4.clone()); v }
+fn s1(x: str) -> Vec<str> { let v: Vec<str> = []; v.push(x.clone()); v }
+fn s2(x: str, y: str) -> Vec<str> { let v = s1(x.clone()); v.push(y.clone()); v }
+
+test "heads are the versions that no other version names" {
+    let a = kv("a", [], "ca", 1)
+    let b = kv("b", ["a"], "cb", 2)
+    let c = kv("c", ["a"], "cc", 3)
+    let d = kv("d", ["b", "c"], "cd", 4)
+    assert heads([]) == []
+    assert heads(one(a.clone())) == ["a"]
+    assert heads(four(d.clone(), c.clone(), b.clone(), a.clone())) == ["d"]
+    assert heads(three(c.clone(), b.clone(), a.clone())) == ["b", "c"]
+    // A cycle and a version that names itself have no head, and do not hang.
+    let x = kv("x", ["y"], "cx", 1)
+    let y = kv("y", ["x"], "cy", 2)
+    assert heads(two(x, y)) == []
+    assert heads(one(kv("s", ["s"], "cs", 1))) == []
+}
+
+test "decide follows each row of D4" {
+    let a = kv("a", [], "ca", 100)
+    let b = kv("b", ["a"], "cb", 200)
+    let c = kv("c", ["a"], "cc", 300)
+    let just_a = one(a.clone())
+    let just_b = one(b.clone())
+    let ab = two(a.clone(), b.clone())
+    let abc = three(a.clone(), b.clone(), c.clone())
+    // Same with base a head.
+    assert decide(.Same, "ca", "a", just_a.clone()) == .InSync("a")
+    // Changed with base a head: send with base as parent.
+    assert decide(.Changed, "cb", "a", just_a.clone()) == .Send(["a"])
+    // Same, one head with base in its ancestors: pending.
+    assert decide(.Same, "ca", "a", ab.clone()) == .Pending("b")
+    // Changed, one head with base in its ancestors: conflict.
+    assert decide(.Changed, "cz", "a", ab.clone()) == .Conflict(["b"])
+    // No base, no saves here, one head: pending.
+    assert decide(.None, "", "", just_b.clone()) == .Pending("b")
+    // No base, saves here, one head of other content: conflict.
+    assert decide(.Changed, "cz", "", just_b.clone()) == .Conflict(["b"])
+    // Any, one head with equal content: in sync with this head.
+    assert decide(.Changed, "cb", "a", ab.clone()) == .InSync("b")
+    assert decide(.None, "cb", "", just_b.clone()) == .InSync("b")
+    // More than one head: conflict, even if the content equals one of them.
+    assert decide(.Same, "cb", "a", abc.clone()) == .Conflict(["b", "c"])
+    assert decide(.Changed, "cb", "a", abc.clone()) == .Conflict(["b", "c"])
+    // Ancestors unknown: conflict, not newer.
+    assert decide(.Same, "cz", "gone", just_b.clone()) == .Conflict(["b"])
+    assert decide(.Changed, "cz", "gone", just_b.clone()) == .Conflict(["b"])
+    // Base gone but known in the ancestors of the head.
+    let b_anc = kv_anc("b", ["a"], ["a"], "cb", 200)
+    let just_b_anc = one(b_anc.clone())
+    assert decide(.Same, "ca", "a", just_b_anc.clone()) == .Pending("b")
+    assert decide(.Changed, "cz", "a", just_b_anc.clone()) == .Conflict(["b"])
+    assert decide(.None, "", "a", just_b_anc.clone()) == .Pending("b")
+    // Base gone together with all others: a new root, no conflict.
+    let none_known: Vec<Known> = []
+    assert decide(.Same, "ca", "a", none_known.clone()) == .Send([])
+    assert decide(.Changed, "cz", "a", none_known.clone()) == .Send([])
+    assert decide(.None, "", "a", none_known.clone()) == .Nothing
+    // Nothing anywhere.
+    assert decide(.None, "", "", none_known.clone()) == .Nothing
+    // No base, saves here, no cloud: send a first version.
+    assert decide(.Changed, "ca", "", none_known.clone()) == .Send([])
+    // Cycles and self-names do not hang and are conflicts.
+    let cycle = two(kv("x", ["y"], "cx", 1), kv("y", ["x"], "cy", 2))
+    assert decide(.Same, "ca", "a", cycle) == .Conflict([])
+    assert decide(.Same, "ca", "a", one(kv("s", ["s"], "cs", 1))) == .Conflict([])
+    // A wrong clock changes nothing.
+    let old = kv("a", [], "ca", -9000000000)
+    let new = kv("b", ["a"], "cb", 9000000000)
+    let old_new = two(old.clone(), new.clone())
+    assert decide(.Same, "ca", "a", old_new.clone()) == .Pending("b")
+    assert decide(.Changed, "cz", "a", old_new.clone()) == .Conflict(["b"])
+    assert decide(.Same, "cb", "a", old_new) == .InSync("b")
+    // Base is the head and the saves here are gone, as after a new installation: they can come back.
+    assert decide(.None, "", "a", just_a) == .Pending("a")
+}
+
+test "ancestry walks the graph nearest first, safely and with a limit" {
+    let a = kv("a", [], "ca", 1)
+    let b = kv("b", ["a"], "cb", 2)
+    let c = kv("c", ["a"], "cc", 3)
+    let d = kv("d", ["b", "c"], "cd", 4)
+    let e = kv("e", ["d"], "ce", 5)
+    let all: Vec<Known> = [a.clone(), b.clone(), c.clone(), d.clone(), e.clone()]
+    assert ancestry(s1("e"), all.clone()) == ["d", "b", "c", "a"]
+    assert ancestry(s2("b", "c"), all.clone()) == ["a"]
+    assert ancestry(s1("a"), all.clone()) == []
+    assert ancestry([], all.clone()) == []
+    // A cycle and a self-name end.
+    let x = kv("x", ["y"], "cx", 1)
+    let y = kv("y", ["x"], "cy", 2)
+    assert ancestry(s1("x"), two(x.clone(), y.clone())) == ["y"]
+    assert ancestry(s1("s"), one(kv("s", ["s"], "cs", 1))) == []
+    // A parent whose own parents are gone still gives its known ancestors.
+    let gone = kv_anc("g", ["old"], ["old"], "cg", 1)
+    assert ancestry(s1("g"), one(gone)) == ["old"]
+    // At most ANCESTORS, nearest first.
+    let chain: Vec<Known> = []
+    for n in 0..250u64 {
+        let id = "v${n}"
+        let parents: Vec<str> = []
+        if n > 0u64 { parents.push("v${n - 1u64}") }
+        chain.push(kv(id, parents, "c${n}", n.to_i64()))
+    }
+    let got = ancestry(s1("v249"), chain)
+    assert got.len() == ANCESTORS
+    assert got[0] == "v248" && got[199] == "v49"
+}
+
+test "surplus keeps the count, never a head or guarded, oldest first by the graph" {
+    let a = kv("a", [], "ca", 100)
+    let b = kv("b", ["a"], "cb", 50)
+    let c = kv("c", ["b"], "cc", 200)
+    let d = kv("d", ["c"], "cd", 1)
+    let chain: Vec<Known> = [a.clone(), b.clone(), c.clone(), d.clone()]
+    assert surplus(chain.clone(), 4u64, []) == []
+    assert surplus(chain.clone(), 3u64, []) == ["a"]
+    assert surplus(chain.clone(), 2u64, []) == ["a", "b"]
+    assert surplus(chain.clone(), 0u64, []) == ["a", "b", "c"]
+    // Guarded versions stay, and count toward the kept ones.
+    assert surplus(chain.clone(), 2u64, ["a"]) == ["b", "c"]
+    assert surplus(chain.clone(), 0u64, ["a", "b", "c", "d"]) == []
+    // Two roots with children: time decides only between versions without an order.
+    let r1 = kv("r1", [], "c1", 100)
+    let k1 = kv("k1", ["r1"], "c2", 999)
+    let r2 = kv("r2", [], "c3", 10)
+    let k2 = kv("k2", ["r2"], "c4", 1)
+    let two_roots: Vec<Known> = [r1.clone(), k1.clone(), r2.clone(), k2.clone()]
+    // Heads k1 and k2 stay; r2 is older than r1 by time, so r2 goes first.
+    assert surplus(two_roots.clone(), 2u64, []) == ["r2", "r1"]
+    // A wrong clock never puts a child before its parent.
+    assert surplus(two(r1.clone(), k1.clone()), 1u64, []) == ["r1"]
+    assert surplus(two(r1, k1), 0u64, []) == ["r1"]
+    // Cycles and self-names do not hang.
+    let cyc = surplus(two(kv("x", ["y"], "cx", 20), kv("y", ["x"], "cy", 10)), 1u64, [])
+    assert cyc.len() == 1u64 && cyc[0] == "y"
+    assert surplus(one(kv("s", ["s"], "cs", 1)), 0u64, []) == ["s"]
+}
+
+fn find_known(list: Vec<Known>, id: str) -> Option<Known> {
+    for k in list { if k.id == id { return .Some(k.clone()) } }
+    .None
+}
+
+fn head_or_ancestor(cloud: Vec<Known>, id: str) -> bool {
+    let start = heads(cloud.clone())
+    if start.contains(id.clone()) { return true }
+    let seen: Set<str> = Set.new()
+    let queue: Vec<str> = []
+    for h in start { if seen.insert(h.clone()) { queue.push(h.clone()) } }
+    let at = 0u64
+    while at < queue.len() {
+        let cur = queue[at].clone()
+        at += 1u64
+        let .Some(k) = find_known(cloud.clone(), cur) else { continue }
+        for p in k.parents {
+            if p == id { return true }
+            if seen.insert(p.clone()) { queue.push(p.clone()) }
+        }
+        for a in k.ancestors {
+            if a == id { return true }
+            if seen.insert(a.clone()) { queue.push(a.clone()) }
+        }
+    }
+    false
+}
+
+struct SimComp { disk: str = "", base: str = "" }
+
+struct Pending { comp: u64, base_at: str, known: Known }
+
+fn remove_ids(list: Vec<Known>, ids: Vec<str>) -> Vec<Known> {
+    let out: Vec<Known> = []
+    for k in list { if !ids.contains(k.id.clone()) { out.push(k.clone()) } }
+    out
+}
+
+fn content_of_base(contents: Map<str, str>, base: str) -> Option<str> {
+    if base.is_empty() { return .None }
+    contents.lookup(base)
+}
+
+struct Sim {
+    rng: std.rand.Rng
+    cloud: Vec<Known> = []
+    comps: Vec<SimComp> = []
+    contents: Map<str, str> = Map.new()
+    created: Vec<str> = []
+    removed_by_user: Set<str> = Set.new()
+    removed_by_retention: Set<str> = Set.new()
+    pending: Vec<Pending> = []
+    next_id: u64 = 0u64
+    next_mark: u64 = 0u64
+    now: i64 = 1_000_000_000i64
+    keep: u64 = 4u64
+    parallel: u64 = 0u64
+    restored: u64 = 0u64
+    conflicts: u64 = 0u64
+    steps: u64 = 0u64
+}
+
+fn skew_of(comp: u64) -> i64 {
+    if comp == 1u64 { 86_400_000i64 } else if comp == 2u64 { -5_000i64 } else { 0i64 }
+}
+
+fn sim_new() -> Sim {
+    Sim { rng: std.rand.seeded(20261227u64), comps: [SimComp {}, SimComp {}, SimComp {}] }
+}
+
+fn roll(mut s: Sim) -> u64 { s.rng.next() }
+
+fn sim_mark(mut s: Sim) -> str {
+    s.next_mark += 1u64
+    "mark-${s.next_mark}"
+}
+
+fn sim_make(mut s: Sim, comp: u64, content: str, parents: Vec<str>, extra: Vec<Known>) -> Known {
+    let known = s.cloud.clone()
+    for k in extra { known.push(k.clone()) }
+    let anc = ancestry(parents.clone(), known)
+    s.next_id += 1u64
+    let id = "version-${s.next_id}"
+    let t = s.now + skew_of(comp)
+    s.contents.insert(id.clone(), content.clone())
+    s.created.push(id.clone())
+    Known { id: id.clone(), parents: parents.clone(), ancestors: anc, content: content.clone(), time: t }
+}
+
+fn sim_retain(mut s: Sim) {
+    let gone = surplus(s.cloud.clone(), s.keep, [])
+    if gone.is_empty() { return }
+    s.cloud = remove_ids(s.cloud.clone(), gone.clone())
+    for id in gone { if s.removed_by_retention.insert(id.clone()) {} }
+}
+
+fn sim_flush(mut s: Sim) {
+    if s.pending.is_empty() { return }
+    if s.pending.len() >= 2u64 { s.parallel += 1u64 }
+    let at = 0u64
+    while at < s.pending.len() {
+        let p = s.pending[at].clone()
+        s.cloud.push(p.known.clone())
+        if s.comps[p.comp].base == p.base_at { s.comps[p.comp].base = p.known.id.clone() }
+        at += 1u64
+    }
+    s.pending = []
+    sim_retain(mut s)
+}
+
+fn sim_decide(mut s: Sim, comp: u64) {
+    let c = s.comps[comp].clone()
+    let base_content = content_of_base(s.contents.clone(), c.base.clone())
+    let disk = if c.disk.is_empty() { Disk.None } else if !c.base.is_empty() && base_content == .Some(c.disk.clone()) { Disk.Same } else { Disk.Changed }
+    let content = if c.disk.is_empty() { "" } else { c.disk.clone() }
+    match decide(disk, content, c.base.clone(), s.cloud.clone()) {
+        .Nothing => {}
+        .InSync(id) => { s.comps[comp].base = id }
+        .Send(parents) => {
+            assert !c.disk.is_empty()
+            let k = sim_make(mut s, comp, c.disk.clone(), parents, [])
+            s.pending.push(Pending { comp, base_at: c.base.clone(), known: k })
+        }
+        .Pending(head) => {
+            // A pending restore never replaces saves that were not sent.
+            if !c.disk.is_empty() {
+                assert !c.base.is_empty() && base_content == .Some(c.disk.clone())
+            }
+            if roll(mut s) % 2u64 == 0u64 {
+                let .Some(h) = find_known(s.cloud.clone(), head) else { assert false; return }
+                assert c.disk.is_empty() || c.disk == h.content || base_content == .Some(c.disk.clone())
+                s.comps[comp].disk = h.content.clone()
+                s.comps[comp].base = h.id.clone()
+                s.restored += 1u64
+            }
+        }
+        .Conflict(hs) => {
+            s.conflicts += 1u64
+            if c.disk.is_empty() {
+                if !hs.is_empty() {
+                    let chosen = hs[roll(mut s) % hs.len()].clone()
+                    let .Some(h) = find_known(s.cloud.clone(), chosen) else { assert false; return }
+                    s.comps[comp].disk = h.content.clone()
+                    s.comps[comp].base = h.id.clone()
+                    s.restored += 1u64
+                }
+            } else if roll(mut s) % 2u64 == 0u64 {
+                // Keep the saves of this computer: one version follows all heads.
+                let k = sim_make(mut s, comp, c.disk.clone(), hs, [])
+                s.comps[comp].base = k.id.clone()
+                s.cloud.push(k)
+                sim_retain(mut s)
+            } else if !hs.is_empty() {
+                // Use the cloud: the saves here go first as a version, then the chosen one follows them and the heads.
+                let chosen = hs[roll(mut s) % hs.len()].clone()
+                let .Some(h) = find_known(s.cloud.clone(), chosen) else { assert false; return }
+                let local = sim_make(mut s, comp, c.disk.clone(), hs.clone(), [])
+                let mp: Vec<str> = [local.id.clone()]
+                for x in hs.clone() { mp.push(x.clone()) }
+                let merge = sim_make(mut s, comp, h.content.clone(), mp, [local.clone()])
+                s.cloud.push(local)
+                s.cloud.push(merge.clone())
+                s.comps[comp].disk = h.content.clone()
+                s.comps[comp].base = merge.id
+                s.restored += 1u64
+                sim_retain(mut s)
+            }
+        }
+    }
+}
+
+fn sim_delete_one(mut s: Sim) {
+    if s.cloud.is_empty() { return }
+    let at = roll(mut s) % s.cloud.len()
+    let id = s.cloud[at].id.clone()
+    s.cloud = remove_ids(s.cloud.clone(), [id.clone()])
+    if s.removed_by_user.insert(id) {}
+}
+
+fn sim_delete_all(mut s: Sim) {
+    sim_flush(mut s)
+    for k in s.cloud { if s.removed_by_user.insert(k.id.clone()) {} }
+    s.cloud = []
+}
+
+test "three computers with a fixed seed lose no version, with wrong clocks and two uploads at once" {
+    let s = sim_new()
+    // Two uploads from the same empty cloud at once: two heads, no loss.
+    s.comps[0].disk = sim_mark(mut s)
+    s.comps[1].disk = sim_mark(mut s)
+    sim_decide(mut s, 0u64)
+    sim_decide(mut s, 1u64)
+    sim_flush(mut s)
+    assert heads(s.cloud.clone()).len() == 2u64 && s.parallel >= 1u64
+    let step = 0u64
+    while step < 500u64 {
+        s.steps = step
+        s.now += 1000i64
+        let pick = roll(mut s) % 100u64
+        if pick < 30u64 {
+            let comp = roll(mut s) % 3u64
+            if roll(mut s) % 10u64 == 0u64 { s.comps[comp].disk = "" } else { s.comps[comp].disk = sim_mark(mut s) }
+        } else if pick < 65u64 {
+            let comp = roll(mut s) % 3u64
+            sim_decide(mut s, comp)
+            if roll(mut s) % 3u64 == 0u64 { sim_flush(mut s) }
+        } else if pick < 78u64 {
+            sim_flush(mut s)
+        } else if pick < 88u64 {
+            sim_decide(mut s, roll(mut s) % 3u64)
+        } else if pick < 92u64 {
+            sim_delete_one(mut s)
+        } else if pick < 95u64 {
+            sim_delete_all(mut s)
+        }
+        step += 1u64
+    }
+    sim_flush(mut s)
+    assert s.created.len() > 20u64
+    assert s.parallel >= 2u64
+    assert s.conflicts > 0u64 && s.restored > 0u64
+    assert s.removed_by_retention.len() > 0u64
+    // Every version a user made is a head, an ancestor of a head, or was chosen away by a user or the retention.
+    for id in s.created {
+        if s.removed_by_user.contains(id.clone()) || s.removed_by_retention.contains(id.clone()) { continue }
+        assert find_known(s.cloud.clone(), id.clone()).is_some()
+        assert head_or_ancestor(s.cloud.clone(), id.clone())
+    }
+}
+
+test "a deleted version between two others makes no conflict, and lost saves can come back" {
+    // `b` was deleted: only the ancestors of `c` still name `a`.
+    let list = two(kv("a", [], "ca", 1), kv_anc("c", ["b"], ["a"], "cc", 3))
+    assert heads(list) == ["c"]
+    assert decide(.Same, "ca", "a", list) == .Pending("c")
+    assert decide(.Changed, "cx", "a", list) == .Conflict(["c"])
+    // The saves of this computer are gone, whatever it had.
+    for base in ["", "a", "c", "unknown"] { assert decide(.None, "", base, list) == .Pending("c") }
+}

@@ -1,0 +1,118 @@
+/// What a version of saves says about itself. See `openspec/specs/desktop-cloud-saves` and `docs/cloud-saves.md`.
+namespace gn.cloud
+
+/// The form of the records that this app writes. A record with a greater number is of a newer app and stays alone.
+pub const FORM: u64 = 1
+/// A record names at most this many versions before its parents.
+pub const ANCESTORS: u64 = 200
+
+/// `Prefix`: a Windows game in a Wine or Proton prefix on Linux.
+@derive(Copy, Eq, Show, std.Json)
+pub enum System { Windows, Prefix, Linux }
+
+/// The folders of one computer for one game, with `/` between the parts and no `/` at the end. Empty: not known or not
+/// used. In a prefix, the Windows folders are full Linux paths below `prefix`.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Places {
+    pub system: System
+    /// The folder of the user: `C:/Users/ana`, `<prefix>/drive_c/users/steamuser`, or `/home/ana`.
+    pub user: str = ""
+    /// The Documents folder, as the system resolves it: OneDrive can move it on Windows, and in a prefix it can be a link
+    /// to the one of the Linux user. Not with `.Linux`.
+    pub documents: str = ""
+    /// The folder of the game.
+    pub game: str = ""
+    /// The prefix, with `drive_c` in it. Only with `.Prefix`.
+    pub prefix: str = ""
+    /// The folder or the file that the user chose for the saves.
+    pub chosen: str = ""
+    /// The folders of the saves of an emulator, in the order of its definition.
+    pub saves: Vec<str> = []
+}
+
+/// One saved file: where it belongs, on any computer.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct ContentFile { pub path: str, pub size: u64, pub sha1: str }
+
+/// The saves of one version. Equal content is equal here, whatever its computer, its user or its age.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Content {
+    /// By path.
+    pub files: Vec<ContentFile> = []
+    /// One hash of the registry values of Windows; empty without any. Registry files of a prefix are not here.
+    pub registry: str = ""
+}
+
+/// The `.json` file of a version.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Record {
+    pub form: u64 = FORM
+    pub version: str
+    pub parents: Vec<str> = []
+    /// Versions before the parents, the nearest first, at most `ANCESTORS`.
+    pub ancestors: Vec<str> = []
+    /// The random id of the cloud history.
+    pub game: str
+    /// `store:<store>:<id>`, `list:<title in the save list>`, `rom:<system>:<hash>`, `emulator:<definition>`.
+    pub keys: Vec<str> = []
+    pub title: str
+    pub computer: str
+    pub computer_id: str
+    pub time: i64
+    pub seconds: Option<i64> = .None
+    /// The zip as it is in the cloud.
+    pub size: u64
+    pub sha256: str
+    pub places: Places
+    pub content: Content
+    /// `mapping.yaml` of Ludusavi with only this copy.
+    pub mapping: str
+    /// The name of the copy in `mapping`, such as `backup-20261227T200111Z.zip`.
+    pub copy: str
+}
+
+/// What reading the text of a record says. `NewerForm` is a record of a newer app: leave it alone.
+@derive(Eq)
+pub enum Read {
+    Good(Record)
+    NewerForm
+    Bad
+}
+
+/// What one look at the cloud says about a version, from the properties of its record file.
+@derive(Eq)
+pub struct Known {
+    pub id: str
+    pub parents: Vec<str> = []
+    /// Empty when the record itself was not read yet.
+    pub ancestors: Vec<str> = []
+    /// `Content.mark` of its content.
+    pub content: str
+    pub time: i64 = 0
+}
+
+/// The saves of this computer.
+@derive(Copy, Eq, Show)
+pub enum Disk {
+    /// There are no saves here.
+    None
+    /// They are the ones of `base`.
+    Same
+    Changed
+}
+
+/// What to do with a game. `Send.parents` and the heads are ids of versions.
+@derive(Eq, Show)
+pub enum Verdict {
+    /// Nothing here and nothing in the cloud.
+    Nothing
+    /// The saves here are the ones of this version, which becomes `base`.
+    InSync(str)
+    Send(Vec<str>)
+    Pending(str)
+    Conflict(Vec<str>)
+}

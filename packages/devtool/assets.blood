@@ -57,10 +57,12 @@ const WEBVIEW: str = "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView
 const WEBVIEW_SUM: str = "ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74"
 
 /// The renderer for Linux, the sign-in window for Windows and, when asked, the Windows SDK.
-fn native_deps(sdk: bool) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn native_deps(sdk: bool, windows_only: bool) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let top = root()
-    let wgpu = "$top/vendor/ui/linux/third_party/wgpu/lib/libwgpu_native.so"
-    if !there(wgpu) { save(wgpu, from_zip(fetch(WGPU, WGPU_SUM)?, "lib/libwgpu_native.so")?)? }
+    if !windows_only {
+        let wgpu = "$top/vendor/ui/linux/third_party/wgpu/lib/libwgpu_native.so"
+        if !there(wgpu) { save(wgpu, from_zip(fetch(WGPU, WGPU_SUM)?, "lib/libwgpu_native.so")?)? }
+    }
     let loader = "$top/vendor/webview2/x64/WebView2Loader.dll"
     let header = "$top/packages/login/shim/windows/webview2"
     if !there(loader) || !there("$header/WebView2.h") {

@@ -42,35 +42,53 @@ fn plugin_test(windows: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     let plugins: Vec<Program> = [p.clone() for p in programs(top, system, end)? if !p.manifest.is_empty()]
     let has_jobs_env = !(std.os.env("BLOOD_JOBS") ?? "").is_empty()
     let (cpus, _) = detect_host()
-    let width = batch_concurrency()
-    let per_job = batch_blood_jobs(cpus, width)
+    let shared = shared_build_enabled()
+    let width = if shared { 1u64 } else { batch_concurrency() }
+    let per_job = if shared { default_blood_jobs(cpus, 1u64) } else { batch_blood_jobs(cpus, width) }
     let jobs: Vec<(Vec<str>, str)> = []
     let win_outs: Vec<str> = []
     // Acquire machine-wide slot before preparing views and launching the build wave.
     let slot = acquire_host_slot()?
     defer release_slot(move slot)
+    let shared_view = ""
+    let shared_db: Option<str> = .None
+    if shared {
+        let group = "plugin-test-$system"
+        let pkg_names: Vec<str> = ["gn.plugin_tool", "gn.pluginlab", "example.shelf", "example.diary"]
+        for p in plugins { pkg_names.push(p.package.clone()) }
+        let (v, _) = prepare_group_view(top, all, group, pkg_names, now_ns)?
+        shared_view = v
+        shared_db = blood_db_for(group)
+        if shared_db is .Some(d) { make_folder(folder_of(d))? }
+    }
     // Host tool runs on Linux even when building Windows test artifacts.
-    let (tool_view, _) = prepare_view(top, all, "gn.plugin_tool", now_ns)?
-    jobs.push((with_blood_jobs(["blood", "build", "gn.plugin_tool.main", "--dev", "-o", "$base/gnplugin"], per_job, has_jobs_env, std.os.windows()), tool_view))
-    // Bounded parallel wave: pluginlab, example plugins, and all bundled store plugins.
+    let tool_view = if shared { shared_view.clone() } else { prepare_view(top, all, "gn.plugin_tool", now_ns)?.0 }
+    let tool_db = if shared { shared_db.clone() } else { blood_db_for("gn.plugin_tool") }
+    if tool_db is .Some(d) { make_folder(folder_of(d))? }
+    jobs.push((with_blood_env(["blood", "build", "gn.plugin_tool.main", "--dev", "-o", "$base/gnplugin"], per_job, has_jobs_env, tool_db, std.os.windows()), tool_view))
+    // Build pluginlab, example plugins, and all bundled store plugins.
     for (package, file) in [("gn.pluginlab", "pluginlab"), ("example.shelf", "shelf"), ("example.diary", "diary")] {
-        let (v, _) = prepare_view(top, all, package, now_ns)?
+        let v = if shared { shared_view.clone() } else { prepare_view(top, all, package, now_ns)?.0 }
+        let db = if shared { shared_db.clone() } else { blood_db_for(package) }
+        if db is .Some(d) { make_folder(folder_of(d))? }
         let out_file = "$target/$file$end"
         let words: Vec<str> = ["blood", "build", "$package.main", "--dev"]
         if windows { words.push("--target"); words.push("x86_64-pc-windows-msvc") }
         words.push("-o")
         words.push(out_file)
-        jobs.push((with_blood_jobs(words, per_job, has_jobs_env, std.os.windows()), v))
+        jobs.push((with_blood_env(words, per_job, has_jobs_env, db, std.os.windows()), v))
     }
     for p in plugins {
-        let (v, _) = prepare_view(top, all, p.package, now_ns)?
+        let v = if shared { shared_view.clone() } else { prepare_view(top, all, p.package, now_ns)?.0 }
+        let db = if shared { shared_db.clone() } else { blood_db_for(p.package) }
+        if db is .Some(d) { make_folder(folder_of(d))? }
         let out_file = "$target/${p.place}"
         make_folder(folder_of(out_file))?
         let words: Vec<str> = ["blood", "build", "${p.package}.main", "--dev"]
         if windows { words.push("--target"); words.push("x86_64-pc-windows-msvc"); win_outs.push(out_file.clone()) }
         words.push("-o")
         words.push(out_file)
-        jobs.push((with_blood_jobs(words, per_job, has_jobs_env, std.os.windows()), v))
+        jobs.push((with_blood_env(words, per_job, has_jobs_env, db, std.os.windows()), v))
     }
     let _ = run_all_in_limit(jobs, width)?
     if windows { for f in win_outs { patch_windowed(f)? } }

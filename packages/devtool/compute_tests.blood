@@ -45,6 +45,12 @@ test "with_blood_jobs respects existing env and Windows" {
     assert std.text.join(with_blood_jobs(["blood", "test"], 4u64, false, false), " ") == "env BLOOD_JOBS=4 blood test"
     assert std.text.join(with_blood_jobs(["blood", "test"], 4u64, true, false), " ") == "blood test"
     assert std.text.join(with_blood_jobs(["blood", "test"], 4u64, false, true), " ") == "blood test"
+    assert std.text.join(with_blood_env(["blood", "test"], 4u64, false, .Some("/tmp/db"), false), " ") == "env BLOOD_JOBS=4 BLOOD_DB=/tmp/db blood test"
+    assert std.text.join(with_blood_env(["blood", "test"], 4u64, true, .Some("/tmp/db"), false), " ") == "env BLOOD_DB=/tmp/db blood test"
+    assert std.text.join(with_blood_env(["blood", "test"], 4u64, false, .Some("/tmp/db"), true), " ") == "blood test"
+    assert blood_db_for_env("ci-core", .None) is .None
+    assert blood_db_for_env("ci-core", .Some("  ")) is .None
+    assert blood_db_for_env("ci-core", .Some("/tmp/dbs")) == .Some("/tmp/dbs/ci-core")
 }
 
 test "views_dir_for isolates linked git worktrees automatically" {

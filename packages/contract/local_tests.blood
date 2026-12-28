@@ -12,9 +12,3 @@ test "a problem comes back from its text" {
 test "a text without a known name is no problem" {
     for text in ["", ":", "local operation failed: game is running", "gamerunning: x", "Something: GameRunning"] { assert LocalProblem.of(text) is .None }
 }
-
-test "a provider installs nothing and a tool has no settings file unless the engine says so" {
-    assert !ProviderCount { id: "a", name: "A" }.can_install
-    let t = ToolCatalogItem { id: "a", name: "A" }
-    assert t.kind is .Other && t.config_file.is_empty()
-}

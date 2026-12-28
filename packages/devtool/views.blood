@@ -56,8 +56,14 @@ fn member(all: Vec<Member>, name: str) -> Member fails { Stop } { for m in all {
 
 /// The package and all that it needs.
 pub fn closure(all: Vec<Member>, name: str) -> Vec<Member> fails { Stop } {
+    group_closure(all, [name.clone()])?
+}
+
+/// The union of all named packages and their transitive workspace dependencies.
+pub fn group_closure(all: Vec<Member>, names: [str]) -> Vec<Member> fails { Stop } {
     let out: Vec<Member> = []
-    let left: Vec<str> = [name.clone()]
+    let left: Vec<str> = []
+    for n in names { left.push(n.clone()) }
     while !left.is_empty() {
         let next = left[left.len() - 1u64].clone()
         left.truncate(left.len() - 1u64)
@@ -207,6 +213,29 @@ fn prepare_view(top: str, all: Vec<Member>, name: str, now_ns: i64) -> (str, Mem
     (view, member(used, name)?)
 }
 
+/// Prepares a shared workspace view for a group of packages.
+fn prepare_group_view(top: str, all: Vec<Member>, group: str, names: [str], now_ns: i64) -> (str, Vec<Member>) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let views = views_dir()
+    make_folder(views)?
+    let lock = try { std.sys.Fs.lock_path("$views/$group", .Exclusive)? } catch { _ => fail stop("cannot lock the view of $group") }
+    defer (move lock).release()
+    let view = "$views/$group"
+    let used = group_closure(all, names)?
+    sync_members(top, view, all, used, now_ns)?
+    ensure_locked(view, used)?
+    let targets: Vec<Member> = []
+    for n in names { targets.push(member(used, n)?) }
+    (view, targets)
+}
+
+/// True when `rest` contains an explicit `.blood` test file target.
+pub fn has_explicit_test_file(rest: [str]) -> bool {
+    for x in rest {
+        if !x.starts_with("-") && x.ends_with(".blood") { return true }
+    }
+    false
+}
+
 pub fn build_words(name: str, rest: Vec<str>, here: str, usual: str) -> (Vec<str>, str) fails { Stop } {
     let entry = "$name.main"
     let out = usual.clone()
@@ -250,19 +279,49 @@ fn blood(verb: str, name: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sy
         make_folder(folder_of(out))?
         words = w
     } else {
-        if verb != "map" { words.push(m.path.clone()) }
+        if verb != "map" && !(verb == "test" && has_explicit_test_file(rest)) { words.push(m.path.clone()) }
         for x in rest { words.push(x.clone()) }
     }
+    let db = blood_db_for(name)
+    if db is .Some(d) { make_folder(folder_of(d))? }
     if heavy {
         let (cpus, _) = detect_host()
         let slots = configured_slots()
         let has_jobs_env = !(std.os.env("BLOOD_JOBS") ?? "").is_empty()
-        words = with_blood_jobs(words, default_blood_jobs(cpus, slots), has_jobs_env, std.os.windows())
+        words = with_blood_env(words, default_blood_jobs(cpus, slots), has_jobs_env, db, std.os.windows())
+    } else if db is .Some(_) {
+        words = with_blood_env(words, 0u64, true, db, std.os.windows())
     }
     let code = run_here(words, view)?
     // A dev build looks for umu beside itself, as the staged app does.
     if code == 0u8 && dev_assets { let _ = try { stage_umu(top, "$top/dist/dev")?; true } catch { _ => false } }
     code
+}
+
+/// Runs `check` or `test` for a group of packages in one shared view and shared `BLOOD_DB`.
+fn blood_group(verb: str, group: str, names: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    if group.is_empty() || names.is_empty() { fail stop(USE) }
+    let top = root()
+    let views = views_dir()
+    make_folder(views)?
+    let slot = acquire_host_slot()?
+    defer release_slot(move slot)
+    let lock = try { std.sys.Fs.lock_path("$views/$group", .Exclusive)? } catch { _ => fail stop("cannot lock the view of $group") }
+    defer (move lock).release()
+    let all = discover_all(top)
+    let used = group_closure(all, names)?
+    let view = "$views/$group"
+    sync_members(top, view, all, used, std.sys.Clock.wall().ns)?
+    ensure_locked(view, used)?
+    let words: Vec<str> = ["blood", verb.clone()]
+    for n in names { words.push(member(used, n)?.path.clone()) }
+    let db = blood_db_for(group)
+    if db is .Some(d) { make_folder(folder_of(d))? }
+    let (cpus, _) = detect_host()
+    let slots = configured_slots()
+    let has_jobs_env = !(std.os.env("BLOOD_JOBS") ?? "").is_empty()
+    words = with_blood_env(words, default_blood_jobs(cpus, slots), has_jobs_env, db, std.os.windows())
+    run_here(words, view)?
 }
 
 /// Returns true if the package folder contains at least one `*_tests.blood` file.

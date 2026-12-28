@@ -1,7 +1,7 @@
 namespace gn.gog
 
 /// Servers that answer by address, and remember what was asked.
-layer gn.net.Http.Fake(answers: Map<str, (u32, str)>, asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>>): gn.net.Http {
+priv layer GogHttpFake(answers: Map<str, (u32, str)>, asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>>): gn.net.Http {
     fn progress(slot: u64) -> u64 { 0u64 }
     fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
         std.sync.Shared.with_mutex(asked, |mut l| l.push(request.clone()))
@@ -125,7 +125,7 @@ test "a session keeps the new text, and an answer without one keeps the old" {
     good.insert(t_token(FIRST), (200u32, TOKEN.clone()))
     good.insert(t_token(AGAIN), (200u32, "{\"access_token\":\"later\"}"))
     good.insert("https://u/users/46", (200u32, "{\"id\":\"46\",\"username\":\" Ana \"}"))
-    provide { gn.net.Http.Fake(good, asked) } {
+    provide { GogHttpFake(good, asked) } {
         let s = open_session(t_hosts(), "{\"authorization_code\":\"a+b\"}")?
         assert s.id == "46" && s.name == Option.Some("Ana") && s.token == "now"
         let kept = gn.plugin.decode<Kept>(s.credential)?
@@ -136,7 +136,7 @@ test "a session keeps the new text, and an answer without one keeps the old" {
     }
     // The new text must reach the app also when the server of the names is down.
     good.insert("https://u/users/46", (503u32, ""))
-    provide { gn.net.Http.Fake(good, asked) } {
+    provide { GogHttpFake(good, asked) } {
         let s = open_session(t_hosts(), "{\"authorization_code\":\"a+b\"}")?
         assert s.name is .None && gn.plugin.decode<Kept>(s.credential)?.refresh == "next"
     }
@@ -148,7 +148,7 @@ test "only a refused text ends the sign-in" {
     for c in [(400u32, "{\"error\":\"invalid_grant\"}", "expired"), (400u32, "{\"error\":\"invalid_client\"}", "changed"), (400u32, "<html>", "changed"), (401u32, "", "changed"), (302u32, "", "changed"), (429u32, "", "rate_limited"), (503u32, "", "server"), (200u32, "{}", "changed")] {
         let bad: Map<str, (u32, str)> = Map.new()
         bad.insert(t_token(AGAIN), (c.0, c.1.clone()))
-        provide { gn.net.Http.Fake(bad, asked) } {
+        provide { GogHttpFake(bad, asked) } {
             let r: Result<gn.plugin.Session, gn.plugin.Fault> = try { .Ok(open_session(t_hosts(), "{\"user\":\"46\",\"refresh\":\"old&text\"}")?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
             assert t_code(r) == c.2
             // The address has the text in it.
@@ -158,7 +158,7 @@ test "only a refused text ends the sign-in" {
     let refused: Map<str, (u32, str)> = Map.new()
     refused.insert("https://l/users/46/releases", (401u32, ""))
     refused.insert("https://g/clients/10/users/46/achievements", (401u32, ""))
-    provide { gn.net.Http.Fake(refused, asked) } {
+    provide { GogHttpFake(refused, asked) } {
         let a: Result<Vec<gn.plugin.Owned>, gn.plugin.Fault> = try { .Ok(owned_games(t_hosts(), t_me())?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
         let b: Result<gn.plugin.AchievementsAnswer, gn.plugin.Fault> = try { .Ok(achievements(t_hosts(), t_me(), "10", "en")?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
         assert t_code(a) == "server" && t_code(b) == "server"
@@ -172,7 +172,7 @@ test "the account gives its games, without add-ons, films and other stores" {
     answers.insert("https://l/users/46/releases", (200u32, "{\"total_count\":7,\"limit\":4,\"next_page_token\":\"p 2\",\"items\":[{\"platform_id\":\"gog\",\"external_id\":\"10\",\"owned\":true},{\"platform_id\":\"steam\",\"external_id\":\"20\",\"owned\":true},{\"platform_id\":\"gog\",\"external_id\":\"30\",\"owned\":false},{\"platform_id\":\"gog\",\"external_id\":\"40\",\"owned\":true}]}"))
     answers.insert("https://l/users/46/releases?page_token=p%202", (200u32, "{\"total_count\":7,\"items\":[{\"platform_id\":\"gog\",\"external_id\":\"50\",\"owned\":true},{\"platform_id\":\"gog\",\"external_id\":\"10\",\"owned\":true},{\"platform_id\":\"gog\",\"external_id\":\"60\",\"owned\":true}]}"))
     answers.insert("https://p/products?ids=10,40,50,60", (200u32, "[{\"id\":60,\"title\":\"Oak\",\"game_type\":\"game\"},{\"id\":10,\"title\":\" Fir Tale \",\"game_type\":\"game\"},{\"id\":40,\"title\":\"Fir Map\",\"game_type\":\"dlc\"},{\"id\":50,\"title\":\"Film\",\"game_type\":\"movie\"}]"))
-    provide { gn.net.Http.Fake(answers, asked) } {
+    provide { GogHttpFake(answers, asked) } {
         assert [(x.id.clone(), x.name.clone()) for x in owned_games(t_hosts(), t_me())?] == [("10", "Fir Tale"), ("60", "Oak")]
         // Everybody may read the names, so that server does not get the token.
         assert std.sync.Shared.with_mutex(asked, |mut l| l.all(|r| r.url.starts_with("https://p/") != r.headers.any(|h| h.1 == "Bearer now")))
@@ -181,7 +181,7 @@ test "the account gives its games, without add-ons, films and other stores" {
     for page in ["{\"total_count\":3,\"items\":[{\"platform_id\":\"gog\",\"external_id\":\"10\",\"owned\":true}]}", "{\"items\":[],\"next_page_token\":\"p 2\"}", "{}"] {
         answers.insert("https://l/users/46/releases", (200u32, page.clone()))
         answers.insert("https://l/users/46/releases?page_token=p%202", (200u32, page.clone()))
-        provide { gn.net.Http.Fake(answers, asked) } {
+        provide { GogHttpFake(answers, asked) } {
             let r: Result<Vec<gn.plugin.Owned>, gn.plugin.Fault> = try { .Ok(owned_games(t_hosts(), t_me())?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
             assert t_code(r) == "changed"
         }
@@ -198,7 +198,7 @@ test "the names are asked in groups that the server takes" {
         let some = ids[g.0..g.1].to_vec()
         answers.insert("https://p/products?ids=${std.text.join(some, ",")}", (200u32, "[${std.text.join(["{\"id\":$i,\"title\":\"G$i\",\"game_type\":\"game\"}" for i in some], ",")}]"))
     }
-    provide { gn.net.Http.Fake(answers, asked) } { assert owned_games(t_hosts(), t_me())?.len() == 120u64 }
+    provide { GogHttpFake(answers, asked) } { assert owned_games(t_hosts(), t_me())?.len() == 120u64 }
 }
 
 test "the play time comes in seconds, and a problem does not lose what was read" {
@@ -207,24 +207,24 @@ test "the play time comes in seconds, and a problem does not lose what was read"
         defer std.sync.Shared.release_mutex(move asked)
         let answers: Map<str, (u32, str)> = Map.new()
         for g in [("1", "{\"time_sum\":90}"), ("2", "{\"time_sum\":0}"), ("3", "{\"time_sum\":-4}"), ("5", "{\"time_sum\":7}")] { answers.insert("https://g/games/${g.0}/users/46/sessions", (200u32, g.1.clone())) }
-        provide { gn.net.Http.Fake(answers, asked) } {
+        provide { GogHttpFake(answers, asked) } {
             // 3 is nonsense, and the server does not know 4.
             let (list, count) = play_time(t_hosts(), t_me(), ["1", "2", "3", "4", "5"])?
             assert count == 5u64 && [(c.id.clone(), c.seconds) for c in list] == [("1", 5400), ("2", 0), ("5", 420)] && list.all(|c| c.last_played is .None)
         }
         answers.insert("https://g/games/5/users/46/sessions", (429u32, ""))
-        provide { gn.net.Http.Fake(answers, asked) } {
+        provide { GogHttpFake(answers, asked) } {
             let (list, count) = play_time(t_hosts(), t_me(), ["1", "2", "3", "4", "5", "6", "7", "8", "9"])?
             assert count == 4u64 && list.len() == 2u64
             // It stops: 9 would be in the next group.
             assert !std.sync.Shared.with_mutex(asked, |mut l| l.any(|r| r.url.contains("/games/9/")))
         }
         answers.insert("https://g/games/5/users/46/sessions", (401u32, ""))
-        provide { gn.net.Http.Fake(answers, asked) } {
+        provide { GogHttpFake(answers, asked) } {
             let r: Result<bool, gn.plugin.Fault> = try { .Ok(play_time(t_hosts(), t_me(), ["1", "2", "3", "4", "5"])?.1 > 0u64) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
             assert t_code(r) == "expired"
         }
-        provide { gn.net.Http.Fake(Map.new(), asked) } { assert play_time(t_hosts(), t_me(), ["4"])?.0.is_empty() }
+        provide { GogHttpFake(Map.new(), asked) } { assert play_time(t_hosts(), t_me(), ["4"])?.0.is_empty() }
     }
 }
 
@@ -251,7 +251,7 @@ test "the achievements say what is hidden, done and rare" {
     answers.insert("https://g/clients/10/users/46/achievements", (200u32, "{\"total_count\":2,\"limit\":1000,\"page_token\":\"0\",\"items\":[{\"achievement_id\":\"501\",\"achievement_key\":\"a\",\"visible\":true,\"name\":\"First\",\"description\":\"Do it\",\"image_url_unlocked\":\"https://images.gog.com/a.jpg\",\"image_url_locked\":\"https://images.gog.com/b.jpg\",\"date_unlocked\":\"2024-01-02T03:04:05+0000\",\"rarity\":12.5},{\"achievement_id\":\"502\",\"visible\":false,\"name\":\"Second\",\"description\":null,\"image_url_unlocked\":\"http://x/a.jpg\",\"date_unlocked\":null}]}"))
     answers.insert("https://g/clients/20/users/46/achievements", (200u32, "{\"total_count\":0,\"items\":[]}"))
     answers.insert("https://g/clients/30/users/46/achievements", (200u32, "{\"total_count\":9,\"items\":[]}"))
-    provide { gn.net.Http.Fake(answers, asked) } {
+    provide { GogHttpFake(answers, asked) } {
         let a = achievements(t_hosts(), t_me(), "10", "pt-BR")?
         assert a.known && a.achievements.len() == 2u64
         let (x, y) = (a.achievements[0].clone(), a.achievements[1].clone())

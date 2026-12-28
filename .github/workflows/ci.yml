@@ -10,6 +10,11 @@ on:
         type: string
         required: false
         default: ""
+      skip-windows:
+        description: Skip the Windows dev cross-build when the caller builds the Windows release.
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -24,6 +29,30 @@ defaults:
     shell: bash
 
 jobs:
+  # Maps changed files to affected workspace packages so docs/single-package PRs skip untouched jobs.
+  # Fails open to every job on non-PR events (Nightly/Release) or global build/CI edits.
+  changes:
+    name: Changes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      check: ${{ steps.detect.outputs.check }}
+      test_engine: ${{ steps.detect.outputs.test_engine }}
+      test_views: ${{ steps.detect.outputs.test_views }}
+      test_store: ${{ steps.detect.outputs.test_store }}
+      test_core: ${{ steps.detect.outputs.test_core }}
+      test_net_plugins: ${{ steps.detect.outputs.test_net_plugins }}
+      plugins: ${{ steps.detect.outputs.plugins }}
+      windows: ${{ steps.detect.outputs.windows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref != '' && inputs.ref || github.sha }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
+          persist-credentials: false
+      - id: detect
+        uses: ./.github/actions/ci-changes
+
   generated:
     name: Texts and icons
     runs-on: ubuntu-26.04
@@ -39,17 +68,43 @@ jobs:
           name: generated
           system-deps: minimal
           native-deps: "false"
-      - run: scripts/gnb texts --check
-      - run: scripts/gnb icons --check
-      - run: scripts/gnb emulators --check
-      - name: Look for a note of the change
-        if: github.event_name == 'pull_request'
+      - name: Run generated and changeset checks in parallel
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
-        run: scripts/gnb change-check "$BASE"
+        run: |
+          # Build `gnb` once before running parallel read-only checks.
+          scripts/gnb version > /dev/null
+          logs=$(mktemp -d)
+          trap 'rm -rf "$logs"' EXIT
+          pids=() names=()
+          start() {
+            names+=("$1")
+            shift
+            "$@" > "$logs/${#pids[@]}.log" 2>&1 &
+            pids+=($!)
+          }
+          start "texts" scripts/gnb texts --check
+          start "icons" scripts/gnb icons --check
+          start "emulators" scripts/gnb emulators --check
+          if [[ $EVENT_NAME == pull_request ]]; then
+            start "change-check" scripts/gnb change-check "$BASE"
+          fi
+          failed=0
+          for i in "${!pids[@]}"; do
+            rc=0
+            wait "${pids[$i]}" || rc=$?
+            echo "::group::${names[$i]} (exit $rc)"
+            cat "$logs/$i.log"
+            echo "::endgroup::"
+            if (( rc != 0 )); then failed=1; fi
+          done
+          exit "$failed"
 
   check:
     name: Check
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.check != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -60,19 +115,33 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           name: check
-      - run: scripts/gnb check gamenode
-      - run: scripts/gnb check gn.demo
+          system-deps: minimal
+          native-deps: "false"
+      - run: scripts/gnb group-check ci-check gamenode gn.demo
 
-  # The tests draw in a window that nobody sees and use a made-up keyring, so they need no display.
+  # Six balanced parallel test groups. Shared views + explicit BLOOD_DB compile shared workspace
+  # dependencies once per group and preserve cached verdicts across runs.
   test:
     name: Test (${{ matrix.group }})
+    needs: changes
+    if: >-
+      !cancelled() && (
+        (startsWith(matrix.group, 'engine-') && needs.changes.outputs.test_engine != 'false') ||
+        (matrix.group == 'views' && needs.changes.outputs.test_views != 'false') ||
+        (matrix.group == 'store' && needs.changes.outputs.test_store != 'false') ||
+        (matrix.group == 'core' && needs.changes.outputs.test_core != 'false') ||
+        (matrix.group == 'net-plugins' && needs.changes.outputs.test_net_plugins != 'false')
+      )
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - group: engine
+          - group: engine-1
+            system-deps: net
+            native-deps: "false"
+          - group: engine-2
             system-deps: net
             native-deps: "false"
           - group: views
@@ -81,9 +150,12 @@ jobs:
           - group: store
             system-deps: minimal
             native-deps: "false"
-          - group: others
-            system-deps: full
-            native-deps: "true"
+          - group: core
+            system-deps: minimal
+            native-deps: "false"
+          - group: net-plugins
+            system-deps: net
+            native-deps: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,56 +170,62 @@ jobs:
         env:
           GROUP: ${{ matrix.group }}
         run: |
-          names=()
+          # Verify every package with `*_tests.blood` is assigned to a CI group so new packages are never skipped.
+          assigned=" gn.engine gn.store gn.views gn.uikit gn.app gn.login gamenode gn.cloud gn.contract gn.dev gn.emulation gn.i18n gn.library gn.mock gn.plugin gn.heroic gn.plugin_host gn.lutris gn.plugin_pack gn.packages gn.plugin_sdk gn.xbox gn.proton gn.text gn.account gn.drive gn.net gn.os gn.epic gn.gog gn.steam gn.plugin_tool gn.romhash gn.setup "
           for dir in packages/*/; do
             compgen -G "${dir}*_tests.blood" > /dev/null || continue
             name=$(sed -nE 's/^    name: "(.*)",?$/\1/p' "${dir}package.blood")
-            case "$name" in
-              gn.engine) group=engine ;;
-              gn.views) group=views ;;
-              gn.store) group=store ;;
-              *) group=others ;;
-            esac
-            if [[ $group == "$GROUP" ]]; then names+=("$name"); fi
+            if [[ $assigned != *" $name "* ]]; then
+              echo "::error::package $name has tests but is not assigned to any CI test group in ci.yml"
+              exit 1
+            fi
           done
-          if (( ${#names[@]} == 0 )); then echo "::error::no package is in the group $GROUP"; exit 1; fi
-          failed=()
-          if (( ${#names[@]} == 1 )); then
-            echo "::group::${names[0]}"
-            scripts/gnb test "${names[0]}" || failed+=("${names[0]}")
-            echo "::endgroup::"
-          else
-            # Build `gnb` once before running parallel workers so they do not contend on its lock.
-            scripts/gnb version > /dev/null
-            logs=$(mktemp -d)
-            trap 'rm -rf "$logs"' EXIT
-            max_jobs=2
-            pids=()
-            running_names=()
-            flush_oldest() {
-              local pid=${pids[0]}
-              local pkg=${running_names[0]}
-              pids=("${pids[@]:1}")
-              running_names=("${running_names[@]:1}")
-              local rc=0
-              wait "$pid" || rc=$?
-              echo "::group::$pkg"
-              cat "$logs/$pkg.log"
+
+          case "$GROUP" in
+            engine-1|engine-2)
+              # Split engine test files into 2 size-balanced shards (largest first, alternating).
+              want=$(( ${GROUP#engine-} - 1 ))
+              mapfile -t ordered < <(wc -c packages/engine/*_tests.blood | sed '$d' | sort -rn | awk '{print $2}')
+              files=()
+              for i in "${!ordered[@]}"; do
+                if (( i % 2 == want )); then files+=("${ordered[$i]}"); fi
+              done
+              echo "::group::gn.engine ($GROUP: ${#files[@]} files)"
+              scripts/gnb test gn.engine "${files[@]}"
               echo "::endgroup::"
-              if (( rc != 0 )); then failed+=("$pkg"); fi
-            }
-            for name in "${names[@]}"; do
-              if (( ${#pids[@]} >= max_jobs )); then flush_oldest; fi
-              BLOOD_JOBS=2 scripts/gnb test "$name" > "$logs/$name.log" 2>&1 &
-              pids+=($!)
-              running_names+=("$name")
-            done
-            while (( ${#pids[@]} > 0 )); do flush_oldest; done
-          fi
-          if (( ${#failed[@]} > 0 )); then echo "::error::these tests failed: ${failed[*]}"; exit 1; fi
+              ;;
+            store)
+              scripts/gnb test gn.store
+              ;;
+            views)
+              echo "::group::views + uikit + app + login"
+              scripts/gnb group-test ci-views gn.views gn.uikit gn.app gn.login
+              echo "::endgroup::"
+              echo "::group::gamenode"
+              scripts/gnb test gamenode
+              echo "::endgroup::"
+              ;;
+            core)
+              scripts/gnb group-test ci-core \
+                gn.cloud gn.contract gn.dev gn.emulation gn.i18n gn.library gn.mock \
+                gn.plugin gn.heroic gn.plugin_host gn.lutris gn.plugin_pack gn.packages \
+                gn.plugin_sdk gn.xbox gn.proton gn.text
+              ;;
+            net-plugins)
+              scripts/gnb group-test ci-net-plugins \
+                gn.account gn.drive gn.net gn.os gn.epic gn.gog gn.steam \
+                gn.plugin_tool gn.romhash gn.setup
+              ;;
+            *)
+              echo "::error::unknown test group: $GROUP"
+              exit 1
+              ;;
+          esac
 
   plugins:
     name: Plugin programs
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.plugins != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -160,11 +238,15 @@ jobs:
           name: plugins
           system-deps: net
           native-deps: "false"
-      - run: scripts/gnb plugin-test
+      - env:
+          GNB_SHARED_BUILD: "1"
+        run: scripts/gnb plugin-test
 
   # It shows only that the Windows program compiles. Nothing here runs it.
   windows:
     name: Windows cross-build
+    needs: changes
+    if: ${{ !cancelled() && !inputs.skip-windows && needs.changes.outputs.windows != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -175,5 +257,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           name: windows
+          system-deps: minimal
+          native-deps: "false"
           windows: "true"
-      - run: scripts/gnb stage --windows
+      - env:
+          GNB_SHARED_BUILD: "1"
+        run: scripts/gnb stage --windows

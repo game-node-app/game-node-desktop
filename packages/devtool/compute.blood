@@ -126,10 +126,38 @@ fn acquire_host_slot() -> Option<std.sys.Fs.Lock> needs { std.sys.Env, std.sys.F
 
 /// Prepends `env BLOOD_JOBS=<jobs>` when `BLOOD_JOBS` is unset on Unix hosts.
 pub fn with_blood_jobs(words: Vec<str>, jobs: u64, has_jobs_env: bool, is_windows: bool) -> Vec<str> {
-    if has_jobs_env || is_windows || jobs == 0u64 { return words.clone() }
-    let out: Vec<str> = ["env", "BLOOD_JOBS=$jobs"]
+    with_blood_env(words, jobs, has_jobs_env, .None, is_windows)
+}
+
+/// Prepends `env` assignments for `BLOOD_JOBS` (when unset) and `BLOOD_DB` (when provided) on Unix hosts.
+pub fn with_blood_env(words: Vec<str>, jobs: u64, has_jobs_env: bool, db_path: Option<str>, is_windows: bool) -> Vec<str> {
+    if is_windows { return words.clone() }
+    let vars: Vec<str> = []
+    if !has_jobs_env && jobs > 0u64 { vars.push("BLOOD_JOBS=$jobs") }
+    if db_path is .Some(db) {
+        if !db.is_empty() { vars.push("BLOOD_DB=$db") }
+    }
+    if vars.is_empty() { return words.clone() }
+    let out: Vec<str> = ["env"]
+    for v in vars { out.push(v.clone()) }
     for w in words { out.push(w.clone()) }
     out
+}
+
+/// Resolves an explicit `BLOOD_DB` path for `view_name` when `GNB_BLOOD_DB_DIR` is set.
+pub fn blood_db_for_env(view_name: str, db_dir: Option<str>) -> Option<str> {
+    let .Some(dir) = db_dir else { return .None }
+    let trimmed = dir.trim()
+    if trimmed.is_empty() { return .None }
+    .Some("$trimmed/$view_name")
+}
+
+fn blood_db_for(view_name: str) -> Option<str> needs { std.sys.Env } {
+    blood_db_for_env(view_name, std.sys.Env.var("GNB_BLOOD_DB_DIR"))
+}
+
+fn shared_build_enabled() -> bool needs { std.sys.Env } {
+    (std.os.env("GNB_SHARED_BUILD") ?? "") == "1"
 }
 
 /// Whether `top` is a linked git worktree (its `.git` entry is a file rather than a directory).

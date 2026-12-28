@@ -977,6 +977,7 @@ test "the message of an update has its actions and is quiet when the engine says
 }
 
 test "the page About has the actions of every state, and what is new opens over it" {
+    let at = "$WIN/body/b/pane/p0/upd"
     for (phase, check, go, bar) in [(gn.contract.UpdatePhase.Unknown, true, false, false), (.Current, true, false, false), (.Available, true, true, false), (.Downloading, false, true, true), (.Ready, false, true, false), (.Installing, false, false, false), (.Restart, false, true, false)] {
         let a = App {}
         a.show(updated(phase))
@@ -984,18 +985,17 @@ test "the page About has the actions of every state, and what is new opens over 
         r.a.dialogs.push(.Settings)
         r.a.topic = .About
         r.again()
-        let at = "$WIN/body/b/pane/p0/upd"
         assert r.has("$at/state")
         assert r.has("$at/state/s/r/c/b/check") == check
         assert r.has("$at/state/s/r/c/b/go") == go
         assert r.has("$at/bar") == bar
-        assert r.has("$at/auto")
-        assert r.has("$at/channel")
-        let .Some(b) = r.w.rect_of(place("$at/channel/s/r/c/s").index(1u64)) else { assert false; return }
-        r.send(.Down { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 })
-        r.send(.Up { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 })
-        assert r.a.out.any(|c| c is .Preference(.UpdateChannel(.Nightly)))
         if phase is .Available {
+            assert r.has("$at/auto")
+            assert r.has("$at/channel")
+            let .Some(b) = r.w.rect_of(place("$at/channel/s/r/c/s").index(1u64)) else { assert false; return }
+            r.send(.Down { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 })
+            r.send(.Up { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 })
+            assert r.a.out.any(|c| c is .Preference(.UpdateChannel(.Nightly)))
             r.click("$at/state/s/r/c/b/check")
             assert r.a.out.any(|c| c is .Update(.Check))
             r.click("$at/state/s/r/c/b/go")

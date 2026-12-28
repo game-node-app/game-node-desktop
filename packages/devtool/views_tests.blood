@@ -73,3 +73,12 @@ test "a package brings each dependency once, in the order of the folders" {
 }
 
 test "a dependency that is not there has a name in the message" { assert t_closure("broken") == "no package has the name nobody" }
+
+test "group closure merges multiple packages without duplicates" {
+    let got = try { std.text.join([m.name.clone() for m in group_closure(t_all(), ["left", "right", "loop"])?], " ") } catch { Stop { why, .. } => why }
+    assert got == "right left loop base"
+    assert has_explicit_test_file(["packages/engine/cloud_tests.blood"])
+    assert has_explicit_test_file(["--slowest", "10", "packages/engine/cloud_tests.blood"])
+    assert !has_explicit_test_file(["-k", "foo"])
+    assert !has_explicit_test_file([])
+}

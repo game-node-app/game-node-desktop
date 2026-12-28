@@ -117,8 +117,19 @@ fn build_all(top: str, list: Vec<Program>, out: str, windows: bool, release: boo
     let now_ns = std.sys.Clock.wall().ns
     let has_jobs_env = !(std.os.env("BLOOD_JOBS") ?? "").is_empty()
     let (cpus, _) = detect_host()
-    let width = batch_concurrency()
-    let per_job = batch_blood_jobs(cpus, width)
+    let shared = shared_build_enabled()
+    let width = if shared { 1u64 } else { batch_concurrency() }
+    let per_job = if shared { default_blood_jobs(cpus, 1u64) } else { batch_blood_jobs(cpus, width) }
+    let shared_view = ""
+    let shared_db: Option<str> = .None
+    if shared {
+        let group = "stage-${if windows { "windows" } else { "linux" }}"
+        let pkg_names: Vec<str> = [p.package.clone() for p in list]
+        let (v, _) = prepare_group_view(top, all, group, pkg_names, now_ns)?
+        shared_view = v
+        shared_db = blood_db_for(group)
+        if shared_db is .Some(d) { make_folder(folder_of(d))? }
+    }
     let jobs: Vec<(Vec<str>, str)> = []
     let outs: Vec<str> = []
     for n in 0..list.len() {
@@ -127,13 +138,21 @@ fn build_all(top: str, list: Vec<Program>, out: str, windows: bool, release: boo
         let target = "$base_out/${p.place}"
         make_folder(folder_of(target))?
         outs.push(target.clone())
-        let (view, _) = prepare_view(top, all, p.package, now_ns)?
+        let view = if shared { shared_view.clone() } else { prepare_view(top, all, p.package, now_ns)?.0 }
+        let db = if shared { shared_db.clone() } else { blood_db_for(p.package) }
+        if db is .Some(d) { make_folder(folder_of(d))? }
         let words: Vec<str> = []
-        if windows || release || (!has_jobs_env && !std.os.windows()) {
+        let has_db = match db { .Some(d) => !d.is_empty(), .None => false }
+        if windows || release || ((!has_jobs_env || has_db) && !std.os.windows()) {
             words.push("env")
             if windows { words.push("GNB_RESOURCE=${res_paths[n]}") }
             if release { words.push("GNB_RELEASE=1") }
             if !has_jobs_env && !std.os.windows() { words.push("BLOOD_JOBS=$per_job") }
+            if !std.os.windows() {
+                if db is .Some(d) {
+                    if !d.is_empty() { words.push("BLOOD_DB=$d") }
+                }
+            }
         }
         words.push("blood")
         words.push("build")

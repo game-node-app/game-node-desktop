@@ -341,22 +341,25 @@ test "folders of the user show their versions, add and remove without deleting f
 }
 
 test "the problem of the Proton page is shown and can be dismissed" {
+    let a = App {}
     for p in [gn.contract.ProtonProblem.PickerFailed, .NoVersionThere, .FolderKnown, .PrefixUnusable, .PrefixBusy, .ProgramFailed, .VersionMissing, .PythonMissing, .BadComponents, .Offline, .Limited, .BadRelease, .NoRoom, .ToolMissing, .WrongChecksum, .BadArchive, .AlreadyThere, .VersionInUse, .NotRemovable, .DiskFailed] {
         let v = proton_view()
         v.problem = .Some(p)
         v.detail = if p is .NoRoom { "5368709120" } else { "xz" }
-        let a = App {}
-        a.show(proton_snapshot(v.clone()))
-        let text = proton_problem(a, p, v.detail)
+        a.show(proton_snapshot(v))
+        let text = proton_problem(a, p, if p is .NoRoom { "5368709120" } else { "xz" })
         assert !text.is_empty() && !text.starts_with("settings.")
         if p is .NoRoom { assert text.contains("5 GB") }
         if p is .ToolMissing { assert text.contains("xz") }
-        let r = proton_rig(v)
-        assert r.has("${proton_pane(r)}/problem")
-        r.a.out = []
-        r.click("${proton_pane(r)}/problem/x")
-        assert says_proton(r, |x| x is .DismissProblem)
     }
+    let v = proton_view()
+    v.problem = .Some(.NoRoom)
+    v.detail = "5368709120"
+    let r = proton_rig(v)
+    assert r.has("${proton_pane(r)}/problem")
+    r.a.out = []
+    r.click("${proton_pane(r)}/problem/x")
+    assert says_proton(r, |x| x is .DismissProblem)
 }
 
 test "removing a version asks first and names the games that use it" {

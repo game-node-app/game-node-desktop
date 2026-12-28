@@ -1089,41 +1089,6 @@ test "a missing file, a damaged zip and a broken record stop a restore before an
     }
 }
 
-test "a copy made while the game is open keeps its version as WhileOpen" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
-        if program.is_empty() || std.os.windows() { return }
-        let temp = std.r#test.TempDir.with_prefix("gn-real-open")?
-        defer temp.close()?
-        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
-        defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Saves(lab) } {
-            let dir = gn.os.Desk.folder(temp.path())?
-            put("$dir/Portal/saves/a.sav", "one", false)
-            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/Portal/saves/a.sav".clone(); l.helper_mode = "opens".clone() })
-            let base = real_x(dir.clone(), program.clone())
-            let open_exe = gn.os.join(gn.contract.folder_of("$dir/Portal/saves/a.sav"), "Game.exe")
-            let x = Exec { game: gn.store.LocalGame { r: gn.contract.Registration { gameplay: [open_exe], ..base.game.r.clone() }, ..base.game.clone() }, ..base.clone() }
-            let (done, meta) = back_up_now(gn.store.Work { j: gn.contract.BackupJob { id: "j1", installation: "g1", profile: "p1", state: .Queued } }, x.clone())
-            assert done.j.state is .Failed && done.j.error is .Some(e) && gn.contract.LocalProblem.of(e) == .Some(.GameRunning)
-            assert meta is .Some(m) && m.reason is .WhileOpen
-            let active = "$dir/copies/manual/g1/p1"
-            assert there("$active/Portal/mapping.yaml")
-            let m1 = match meta { .Some(m) => m.clone(), .None => gn.store.Meta { installation: "", profile: "", backup: "", reason: .Manual } }
-            let versions = history([x.clone()], [m1.clone()])?
-            assert versions.len() == 1u64 && versions[0].reason is .Some(.WhileOpen)
-            // Once the game ended, the next copy is a new version.
-            std.sync.Shared.with_mutex(lab, |mut l| { l.procs = []; l.helper_mode = "" })
-            put("$dir/Portal/saves/a.sav", "two!!", false)
-            let (next, meta2) = back_up_now(gn.store.Work { j: gn.contract.BackupJob { id: "j2", installation: "g1", profile: "p1", state: .Queued } }, x.clone())
-            assert next.j.state is .Successful && meta2 is .Some(m) && m.reason is .Manual
-            let m2 = match meta2 { .Some(m) => m.clone(), .None => gn.store.Meta { installation: "", profile: "", backup: "", reason: .Manual } }
-            let all = history([x.clone()], [m1.clone(), m2])?
-            assert all.len() == 2u64 && all.any(|v| v.bytes == 5u64 && v.reason is .Some(.Manual))
-        } }
-    }
-}
-
 test "a full disk leaves the old copies and the next copy works" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""

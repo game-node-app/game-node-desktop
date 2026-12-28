@@ -1,0 +1,185 @@
+name: CI changes
+description: Maps changed files to affected workspace packages and CI jobs. Fails open on any error.
+outputs:
+  check:
+    value: ${{ steps.detect.outputs.check }}
+  test_engine:
+    value: ${{ steps.detect.outputs.test_engine }}
+  test_views:
+    value: ${{ steps.detect.outputs.test_views }}
+  test_store:
+    value: ${{ steps.detect.outputs.test_store }}
+  test_core:
+    value: ${{ steps.detect.outputs.test_core }}
+  test_net_plugins:
+    value: ${{ steps.detect.outputs.test_net_plugins }}
+  plugins:
+    value: ${{ steps.detect.outputs.plugins }}
+  windows:
+    value: ${{ steps.detect.outputs.windows }}
+runs:
+  using: composite
+  steps:
+    - id: detect
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+      run: |
+        set -uo pipefail
+
+        emit() {
+          printf '%s=%s\n' \
+            check "$1" test_engine "$2" test_views "$3" test_store "$4" \
+            test_core "$5" test_net_plugins "$6" plugins "$7" windows "$8" \
+            | tee -a "$GITHUB_OUTPUT"
+        }
+
+        fail_open() {
+          echo "$* Running every CI job."
+          emit true true true true true true true true
+          exit 0
+        }
+
+        # Pushes, schedules, manual runs, and workflow_call (Nightly/Release) always run the full suite.
+        if [[ "$EVENT_NAME" != pull_request ]]; then
+          fail_open "Event is $EVENT_NAME."
+        fi
+
+        if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+          fail_open "Base parent HEAD^1 is unavailable."
+        fi
+
+        mapfile -t changed < <(git diff --name-only --no-renames HEAD^1 HEAD) || fail_open "git diff failed."
+        if (( ${#changed[@]} == 0 )); then
+          fail_open "No changed files detected."
+        fi
+
+        # Build package map (dir -> name) and reverse dependency map (dep -> space-separated dependents).
+        declare -A dir_to_pkg pkg_to_dir rdeps
+        for pb in packages/*/package.blood examples/plugins/*/package.blood; do
+          [[ -f $pb ]] || continue
+          dir=${pb%/package.blood}
+          pkg=$(sed -nE 's/^[[:space:]]*name:[[:space:]]*"([^"]+)".*/\1/p' "$pb" | head -n 1)
+          [[ -n $pkg ]] || continue
+          dir_to_pkg["$dir"]=$pkg
+          pkg_to_dir["$pkg"]=$dir
+          while IFS= read -r dep; do
+            [[ -n $dep ]] && rdeps["$dep"]="${rdeps[$dep]:-} $pkg"
+          done < <(grep -E 'Dep[[:space:]]*\{' "$pb" | grep -v 'source:[[:space:]]*\.Blood' | sed -nE 's/.*name:[[:space:]]*"([^"]+)".*/\1/p')
+        done
+
+        declare -A affected_src affected_test
+        windows_extra=false
+
+        for path in "${changed[@]}"; do
+          case "$path" in
+            .github/*|workspace.blood|scripts/*|vendor/*)
+              fail_open "Global build/CI file changed ($path)."
+              ;;
+            packages/devtool/*)
+              # Devtool drives checks, staging, and plugin-test; run everything when non-test devtool code changes.
+              if [[ $path == *_tests.blood ]]; then
+                affected_test["gn.dev"]=1
+              else
+                fail_open "Devtool source changed ($path)."
+              fi
+              ;;
+            packaging/windows/*)
+              windows_extra=true
+              ;;
+            packaging/linux/*)
+              affected_src["gn.dev"]=1
+              ;;
+            docs/*|openspec/*|.changeset/*|licenses/*|release-notes/*|README*.md|CONTRIBUTING.md|DESIGN.md|AGENTS.md|LICENSE|.gitignore)
+              ;;
+            packages/*/*|examples/plugins/*/*)
+              if [[ $path == examples/plugins/*/* ]]; then
+                dir=$(printf '%s' "$path" | cut -d/ -f1-3)
+              else
+                dir=$(printf '%s' "$path" | cut -d/ -f1-2)
+              fi
+              pkg=${dir_to_pkg["$dir"]:-}
+              if [[ -z $pkg ]]; then
+                fail_open "Unmapped package path changed ($path)."
+              fi
+              if [[ $path == *_tests.blood ]]; then
+                affected_test["$pkg"]=1
+              else
+                affected_src["$pkg"]=1
+              fi
+              ;;
+            *)
+              fail_open "Unclassified top-level file changed ($path)."
+              ;;
+          esac
+        done
+
+        # Compute transitive reverse dependency closure for source changes.
+        declare -A affected_all
+        queue=()
+        for p in "${!affected_src[@]}"; do
+          affected_all["$p"]=1
+          queue+=("$p")
+        done
+        head_idx=0
+        while (( head_idx < ${#queue[@]} )); do
+          cur=${queue[$head_idx]}
+          head_idx=$((head_idx + 1))
+          for dep in ${rdeps["$cur"]:-}; do
+            if [[ -z ${affected_all["$dep"]:-} ]]; then
+              affected_all["$dep"]=1
+              queue+=("$dep")
+            fi
+          done
+        done
+        # Test-only edits affect their own package's test shard and `check`, not downstream binaries.
+        declare -A affected_tests_or_src
+        for p in "${!affected_all[@]}"; do affected_tests_or_src["$p"]=1; done
+        for p in "${!affected_test[@]}"; do affected_tests_or_src["$p"]=1; done
+
+        has_any_in() {
+          local map_name=$1; shift
+          local -n m=$map_name
+          for p in "$@"; do
+            [[ -n ${m["$p"]:-} ]] && return 0
+          done
+          return 1
+        }
+
+        check=false
+        if (( ${#affected_tests_or_src[@]} > 0 )) || [[ $windows_extra == true ]]; then check=true; fi
+
+        test_engine=false
+        has_any_in affected_tests_or_src gn.engine && test_engine=true
+
+        test_views=false
+        has_any_in affected_tests_or_src gn.views gn.uikit gn.app gn.login gamenode && test_views=true
+
+        test_store=false
+        has_any_in affected_tests_or_src gn.store && test_store=true
+
+        test_core=false
+        has_any_in affected_tests_or_src \
+          gn.cloud gn.contract gn.dev gn.emulation gn.i18n gn.library gn.mock \
+          gn.plugin gn.heroic gn.plugin_host gn.lutris gn.plugin_pack gn.packages \
+          gn.plugin_sdk gn.xbox gn.proton gn.text && test_core=true
+
+        test_net_plugins=false
+        has_any_in affected_tests_or_src \
+          gn.account gn.drive gn.net gn.os gn.epic gn.gog gn.steam \
+          gn.plugin_tool gn.romhash gn.setup && test_net_plugins=true
+
+        plugins=false
+        has_any_in affected_all \
+          gn.plugin_tool gn.pluginlab example.shelf example.diary \
+          gn.steam gn.epic gn.gog gn.heroic gn.lutris gn.packages gn.xbox && plugins=true
+
+        windows=false
+        if [[ $windows_extra == true ]] || has_any_in affected_all \
+          gamenode gn.login gn.romhash gn.setup gn.steam gn.epic gn.gog gn.xbox; then
+          windows=true
+        fi
+
+        echo "Affected source closure: ${!affected_all[*]:-(none)}"
+        echo "Affected test-only packages: ${!affected_test[*]:-(none)}"
+        emit "$check" "$test_engine" "$test_views" "$test_store" "$test_core" "$test_net_plugins" "$plugins" "$windows"

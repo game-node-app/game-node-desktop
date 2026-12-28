@@ -711,3 +711,108 @@ fn proton_of_computer() needs { sql.Db } fails { sql.Error } {
     assert c.local.proton_default == Option.Some("/p") && c.local.proton_folders == ["/f"] && c.local.games[0].r.proton == game.r.proton
 }
 test "Proton choices belong to the computer, not to an account" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { proton_of_computer()? } }
+
+fn cloud_account() -> CloudAccount {
+    CloudAccount { provider: "google", name: "ana@example.com", connected_at: 1700000000, computer_id: "computer-01", computer: "Ana PC", folder: "folder-01", first_run_done: true }
+}
+
+fn cloud_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let empty = load_start()?.cloud
+    assert empty.account is .None && empty.games.is_empty() && empty.versions.is_empty() && empty.uploads.is_empty()
+
+    let account = cloud_account()
+    let game = CloudGame { owner: "shop:1", game: "game-000001", mode: .Some(.BackupOnly), base: "version-0001", base_profile: "p1", base_copy: "backup-1.zip", synced_at: .Some(1700000005), linked: true }
+    let plain = CloudGame { owner: "manual:2", game: "game-000002", mode: .Some(.Off), base: "version-0003", base_profile: "p2", base_copy: "backup-3.zip", synced_at: .Some(1700000006), apart: true }
+    let bare = CloudGame { owner: "z:3" }
+    let v1 = CloudVersion { id: "version-0001", game: "game-000001", record_file: "rec-1", zip_file: "zip-1", folder: "folder-1", parents: ["parent-0001", "parent-0002"], content: "c1", title: "Fir Tale", computer: "Ana PC", computer_id: "computer-01", created_at: 1700000001, play_seconds: .Some(120), bytes: 42u64, keys: ["store:shop:42", "list:Fir Tale"] }
+    let v2 = CloudVersion { id: "version-0002", game: "game-000001", record_file: "rec-2", parents: ["version-0001"], content: "c2", title: "Fir Tale", computer: "Bob PC", computer_id: "computer-02", created_at: 1700000002, newer_form: true, keys: ["list:Fir Tale", "rom:snes:abc"] }
+    let other = CloudVersion { id: "version-0003", game: "game-000002", record_file: "rec-3", content: "c3", title: "Other", keys: ["store:shop:9"] }
+    let upload = CloudUpload { version: "version-0009", owner: "shop:1", profile: "p1", destination: "/b", copy: "backup-9.zip", parents: ["version-0001", "version-0002"], created_at: 1700000009, play_seconds: .Some(30), attempts: 2u64, ready_at: 1700000015, problem: .Some(.Damaged), zip_file: "zip-9" }
+    let upload2 = CloudUpload { version: "version-0008", owner: "manual:2", profile: "p2", destination: "/c", copy: "backup-8.zip", ready_at: 1700000010 }
+    write([.CloudAccount(.Some(account.clone())), .CloudGame(game.clone()), .CloudGame(plain.clone()), .CloudGame(bare.clone()), .CloudVersions { game: "game-000001", list: [v1.clone(), v2.clone()] }, .CloudVersions { game: "game-000002", list: [other.clone()] }, .CloudUpload(upload.clone()), .CloudUpload(upload2.clone())])?
+    // Write again: every change replaces itself.
+    write([.CloudAccount(.Some(account.clone())), .CloudGame(game.clone()), .CloudVersions { game: "game-000001", list: [v1.clone(), v2.clone()] }, .CloudUpload(upload.clone())])?
+    let c = load_start()?.cloud
+    assert c.account == .Some(account.clone())
+    assert c.games == [plain.clone(), game.clone(), bare.clone()]
+    assert c.versions == [v1.clone(), v2.clone(), other.clone()]
+    assert c.uploads == [upload2.clone(), upload.clone()]
+    // An upload changes in place, and its parents are replaced.
+    let upload2b = CloudUpload { attempts: 3u64, problem: .Some(.Offline), parents: ["version-0003"], ..upload2.clone() }
+    write([.CloudUpload(upload2b.clone())])?
+    let u2 = load_start()?.cloud.uploads.filter(|u| u.version == upload2.version)
+    assert u2.len() == 1u64 && u2[0] == upload2b && u2[0].parents == ["version-0003"]
+    assert count(sql"SELECT count(*) FROM cloud_version_parents")? == 3
+    assert count(sql"SELECT count(*) FROM cloud_version_keys")? == 5
+
+    // Every reason of a waiting upload fits its column.
+    let problems: Vec<gn.contract.CloudProblem> = [.Offline, .SignedOut, .Full, .Busy, .Refused, .Damaged, .Missing, .NewerApp, .OtherSystem, .OnlyRegistry, .NoPrefix, .NoPlace, .BadName, .GameRunning, .Local]
+    for n in 0..problems.len() {
+        let id = "version-20${n}"
+        write([.CloudUpload(CloudUpload { version: id.clone(), owner: "shop:1", profile: "p", destination: "/b", copy: "b.zip", problem: .Some(problems[n]) })])?
+        let got = load_start()?.cloud.uploads.filter(|u| u.version == id)
+        assert got.len() == 1u64 && got[0].problem == .Some(problems[n])
+    }
+
+    // Dropping an upload removes its parents too.
+    write([.DropCloudUpload(upload.version.clone())])?
+    assert load_start()?.cloud.uploads.filter(|u| u.version == upload.version).is_empty()
+    assert count(sql"SELECT count(*) FROM cloud_upload_parents WHERE version = 'version-0009'")? == 0
+    assert count(sql"SELECT count(*) FROM cloud_upload_parents")? == 1
+
+    // One history alone is replaced; the other keeps its versions and keys.
+    write([.CloudVersions { game: "game-000001", list: [] }])?
+    let c2 = load_start()?.cloud
+    assert c2.versions == [other.clone()]
+    assert count(sql"SELECT count(*) FROM cloud_version_parents WHERE version IN ('version-0001', 'version-0002')")? == 0
+
+    // A version that is in another history now moves there, and does not stop the write.
+    write([.CloudVersions { game: "game-000004", list: [CloudVersion { game: "game-000004", ..other.clone() }] }])?
+    assert [v.game.clone() for v in load_start()?.cloud.versions] == ["game-000004"]
+
+    // A disconnect forgets the account, versions, uploads and base, and keeps mode, link and apart.
+    write([.CloudAccount(.None)])?
+    let c3 = load_start()?.cloud
+    assert c3.account is .None && c3.versions.is_empty() && c3.uploads.is_empty()
+    assert count(sql"SELECT count(*) FROM cloud_version_parents")? == 0 && count(sql"SELECT count(*) FROM cloud_version_keys")? == 0
+    assert count(sql"SELECT count(*) FROM cloud_upload_parents")? == 0
+    let kept = c3.games.filter(|g| g.owner == "shop:1")
+    assert kept.len() == 1u64 && kept[0].game == "game-000001" && kept[0].mode == .Some(.BackupOnly) && kept[0].linked && !kept[0].apart
+    assert kept[0].base.is_empty() && kept[0].base_profile.is_empty() && kept[0].base_copy.is_empty() && kept[0].synced_at is .None
+    let apart = c3.games.filter(|g| g.owner == "manual:2")
+    assert apart.len() == 1u64 && apart[0].game.is_empty() && apart[0].mode == .Some(.Off) && !apart[0].linked && apart[0].apart
+    assert apart[0].base.is_empty() && apart[0].base_profile.is_empty() && apart[0].base_copy.is_empty() && apart[0].synced_at is .None
+    let bare_kept = c3.games.filter(|g| g.owner == "z:3")
+    assert bare_kept.len() == 1u64 && bare_kept[0] == bare
+
+    // The checks of the tables refuse what cannot be.
+    assert fails([.CloudGame(CloudGame { owner: "" })])
+    assert fails([.CloudUpload(CloudUpload { version: "", owner: "shop:1", profile: "p", destination: "/b", copy: "b.zip" })])
+    assert fails([.CloudVersions { game: "game-000001", list: [CloudVersion { id: "", game: "game-000001", record_file: "r" }] }])
+}
+test "saves in the cloud survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { cloud_round_trip()? } }
+
+fn older_cloud() needs { sql.Db } fails { sql.Error } {
+    let first: Vec<sql.Migration> = []
+    for m in migrations() { if m.version < 19 { first.push(m.clone()) } }
+    let _ = sql.migrate(first)?
+    sql"INSERT INTO backup_versions (owner, profile, backup_id, reason, play_seconds, created_at) VALUES ('g', 'p', '1', 'AfterSession', 60, 10)".exec()?
+    sql"INSERT INTO backup_versions (owner, profile, backup_id, reason, play_seconds, created_at) VALUES ('g', 'p', '2', 'Manual', NULL, 20)".exec()?
+    sql"INSERT INTO backup_versions (owner, profile, backup_id, reason, play_seconds, created_at) VALUES ('shop:1', 'p2', '3', 'Recovery', 30, 30)".exec()?
+    prepare()?
+    assert shape() == 19i64
+    let l = load_start()?.local
+    assert l.metas.len() == 3u64
+    assert l.metas[0].installation == "g" && l.metas[0].backup == "1" && l.metas[0].reason == .AfterSession && l.metas[0].seconds == .Some(60) && l.metas[0].created == 10
+    assert l.metas[1].backup == "2" && l.metas[1].reason == .Manual && l.metas[1].seconds is .None && l.metas[1].created == 20
+    assert l.metas[2].installation == "shop:1" && l.metas[2].profile == "p2" && l.metas[2].backup == "3" && l.metas[2].reason == .Recovery && l.metas[2].seconds == .Some(30)
+    // A copy made while the game was open has its own reason, and the older rows stay.
+    write([.BackupVersion(Meta { installation: "g", profile: "p", backup: "4", reason: .WhileOpen, seconds: .Some(5), created: 40 })])?
+    let m = load_start()?.local.metas
+    assert m.len() == 4u64 && m.any(|x| x.backup == "4" && x.reason == .WhileOpen && x.seconds == .Some(5))
+    assert count(sql"SELECT count(*) FROM backup_versions")? == 4
+    let c = load_start()?.cloud
+    assert c.account is .None && c.games.is_empty() && c.versions.is_empty() && c.uploads.is_empty()
+}
+test "a database from before the cloud keeps its copies" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_cloud()? } }

@@ -230,9 +230,8 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
         }
         .Search { op, query, purpose } => {
             let games: Vec<gn.library.Game> = []
-            let complete = true
-            try { let (g, all) = api.search(query)?; games = g; complete = all } catch { e => { error = .Some(e) } }
-            event(.Searched { op, purpose, games, complete, error })
+            try { let (g, _) = api.search(query)?; games = g } catch { e => { error = .Some(e) } }
+            event(.Searched { op, purpose, games, error })
         }
         .ReadFacts { op, ids } => {
             let list: Vec<gn.library.GameFacts> = []

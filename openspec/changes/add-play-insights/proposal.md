@@ -53,11 +53,12 @@ Each card says what it counts, and what it still needs when there is too little 
 - `desktop-playtime`: the changes of a store counter are kept.
 - `desktop-local-state`: the titles of played games are kept for each account.
 - `desktop-summary`: games that left the library count.
-- `desktop-shell`: the app menu and the command palette open Insights.
+- `desktop-shell` and `desktop-library`: the sidebar and the command palette open Insights.
+- `desktop-home`: the week leads to Insights, and one card offers it when there is enough play.
 
 ## Impact
 
-- Packages: `store` (one migration, new reads), `engine`, `contract`, `views`, `i18n`, `mock`, `demo`, and `uikit` only when an icon is missing.
+- Packages: `store` (two migrations, new reads), `engine`, `contract`, `views`, `i18n`, `mock`, `demo`, and `uikit` only when an icon is missing.
 - Documents: `DESIGN.md`, `docs/development.md`, `docs/privacy.md`, and one note in `.changeset` for each step.
 - No new dependency, network request, permission or plugin field.
 - An older version of the app refuses the new form of the data, as with each migration. The copy before the update is the way back.

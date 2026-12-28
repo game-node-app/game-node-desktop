@@ -1,20 +1,27 @@
 /// Insights: what the sessions of this computer say about habits and games. The engine counts; this page only draws.
 namespace gn.views
 
-const INSIGHT_ROW: f32 = 52.0
+/// Past this width the page stays in the middle.
+const INSIGHTS_MAX: f32 = 1280.0
+/// From this width on, two cards stand next to each other.
+const INSIGHTS_PAIR: f32 = 720.0
+const INSIGHT_ROW: f32 = 56.0
 const INSIGHT_ROWS: u64 = 6
+const SHELF_GAP: f32 = 10.0
 /// The long lists, which begin at their first row when the page opens.
 const INSIGHT_LISTS: [str; 5] = ["insights-eras", "insights-games", "insights-forecast", "insights-idle", "insights-rent"]
+/// What the user chose on the page: an hour, a relationship, and the card that explains itself.
+const INSIGHT_CHOICES: [str; 3] = ["insights-cell", "insights-relation", "insights-about"]
 const INSIGHT_PARTS: [gn.contract.InsightsPart; 3] = [.Stories, .Achievements, .Backlog]
-const CELL_H: f32 = 18.0
-const CELL_GAP: f32 = 2.0
+const CELL_H: f32 = 22.0
+const CELL_GAP: f32 = 3.0
 const CELL_NAMES: f32 = 40.0
 
 /// Opens the page over the page of now. Back from here and from a summary that opened it never goes in a circle.
 fn open_insights(mut a: App) {
     let from = if a.page is .Diary { a.before_diary } else { a.page }
     if !(from is .Insights) && !(from is .Summary && a.before_summary is .Insights) { a.before_insights = if from is .SignIn { .Home } else { from } }
-    if !(a.page is .Diary && from is .Insights) { a.insights_part = .Stories; for k in INSIGHT_LISTS { a.scrolls.insert(k.clone(), 0.0) }; let _ = a.values.remove("insights-cell") }
+    if !(a.page is .Diary && from is .Insights) { a.insights_part = .Stories; for k in INSIGHT_LISTS { a.scrolls.insert(k.clone(), 0.0) }; for k in INSIGHT_CHOICES { let _ = a.values.remove(k) } }
     a.page = .Insights
     if a.insights_open { return }
     a.insights_open = true
@@ -39,196 +46,268 @@ fn leave_out(mut a: App, key: str) {
 
 pub fn insights_page(a: App, mut v: ui.View<Msg>) {
     let full = std.num.max<f32>(200.0, a.w - a.sidebar_width())
-    let w = std.num.min<f32>(DIARY_MAX, full - PAD * 2.0)
+    let w = std.num.min<f32>(INSIGHTS_MAX, full - PAD * 2.0)
+    let left = PAD + std.num.max<f32>(0.0, (full - PAD * 2.0 - w) / 2.0)
     if !a.covered() { v.key(.Escape, ui.Mods {}, .Go(a.before_insights)) }
     v.col("insights", ui.Box { w: .Fixed { pt: full }, h: .Fill }, |mut v| {
-        v.scroll("s", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: PAD, top: 16.0, right: PAD, bottom: 32.0, specified: true } }, |mut v| {
-            v.row("top", ui.Box { w: .Fixed { pt: w }, h: .Hug, align: .Center }, |mut v| {
-                gn.uikit.button(mut v, "back", a.t("Diary::Back"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.ChevronLeft) }, .Go(a.before_insights))
-            })
-            v.col("head", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0 }, |mut v| {
-                gn.uikit.txt_fill(mut v, "n", a.t("Insights::Insights"), gn.uikit.Ink { size: 24.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 30.0 })
-                gn.uikit.segments(mut v, "parts", [gn.uikit.Segment { label: part_name(a, p) } for p in INSIGHT_PARTS], (INSIGHT_PARTS.find_index(|p| p == a.insights_part)) ?? 0u64, 12.0, false, |n| .InsightsPart(INSIGHT_PARTS[n]))
-            })
+        v.scroll("s", ui.Box { h: .Fill, gap: 28.0, pad: ui.Insets { left, top: 16.0, right: PAD, bottom: 32.0, specified: true } }, |mut v| {
+            insights_top(a, mut v, w)
             // The answer for another part is not the one of this page.
             let state: gn.contract.InsightsState = if a.snap.insights is .Some(x) && x.part == a.insights_part { x.state.clone() } else { .Loading }
             match state {
-                .Loading => gn.uikit.notice(mut v, "loading", .Clock, false, a.t("Insights::Counting your sessions…"), a.t("Insights::This happens on this computer. Nothing is sent."), 420.0)
+                .Loading => gn.uikit.notice(mut v, "loading", .Clock, false, a.t("Insights::Counting your sessions…"), "", 420.0)
                 .Failed => gn.uikit.notice(mut v, "failed", .AlertTriangle, true, a.t("Insights::Your play history can't be read"), a.t("Insights::Start GameNode again. If this stays, look at the copies of your data in the settings."), 420.0)
-                .Stories(x) => {
-                    fingerprint_card(a, mut v, x, w)
-                    eras_card(a, mut v, x, w)
-                    relationships_card(a, mut v, x, w)
-                    comebacks_card(a, mut v, x, w)
-                    again_card(a, mut v, x, w)
-                    insight_notes(a, mut v, w)
-                }
-                .Achievements(x) => {
-                    pace_card(a, mut v, x, w)
-                    insight_notes(a, mut v, w)
-                }
-                .Backlog(x) => {
-                    forecast_card(a, mut v, x.forecast, w)
-                    drop_card(a, mut v, x.drop, w)
-                    rent_card(a, mut v, x.rent, w)
-                    clock_card(a, mut v, x.clock, w)
-                    insight_notes(a, mut v, w)
-                }
+                .Stories(x) => stories_part(a, mut v, x, w)
+                .Achievements(x) => achievements_part(a, mut v, x, w)
+                .Backlog(x) => backlog_part(a, mut v, x, w)
             }
         })
+    })
+}
+
+/// Back, the name of the page and its parts: one line, or two in a narrow window.
+fn insights_top(a: App, mut v: ui.View<Msg>, w: f32) {
+    let parts = [gn.uikit.Segment { label: part_name(a, p) } for p in INSIGHT_PARTS]
+    let now = (INSIGHT_PARTS.find_index(|p| p == a.insights_part)) ?? 0u64
+    let wide = w >= 560.0
+    v.col("top", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0 }, |mut v| {
+        v.row("line", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.icon_button(mut v, "back", .ChevronLeft, a.t("Diary::Back"), gn.uikit.IconBtn { size: 32.0, icon_size: 20.0 }, .Go(a.before_insights))
+            gn.uikit.txt_fill(mut v, "n", a.t("Insights::Insights"), gn.uikit.Ink { size: 24.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 32.0 })
+            if wide { gn.uikit.segments(mut v, "parts", parts, now, 12.0, false, |n| .InsightsPart(INSIGHT_PARTS[n])) }
+        })
+        if !wide { gn.uikit.segments(mut v, "parts", parts, now, 6.0, true, |n| .InsightsPart(INSIGHT_PARTS[n])) }
     })
 }
 
 fn part_name(a: App, p: gn.contract.InsightsPart) -> str { a.t(match p { .Stories => "Insights::Stories", .Achievements => "Insights::Achievements", .Backlog => "Insights::Backlog" }) }
 
-fn insight_notes(a: App, mut v: ui.View<Msg>, w: f32) {
-    v.row("notes", ui.Box { w: .Fixed { pt: w }, h: .Hug }, |mut v| { gn.uikit.para(mut v, "t", a.t("Insights::Sessions of one game with less than a minute between them are one play. Hidden games are in no card. Everything is counted on this computer, and nothing is sent."), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
+// --- pieces of the cards -----------------------------------------------------------------------
+
+/// The tile, the shelf and the pictures use the same width of a card.
+fn insight_pair(w: f32) -> (bool, f32) { if w >= INSIGHTS_PAIR { (true, (w - 16.0) / 2.0) } else { (false, w) } }
+
+/// Two cards next to each other, or one below the other.
+fn insight_two(mut v: ui.View<Msg>, key: str, w: f32, first: |mut ui.View<Msg>, f32| -> (), second: |mut ui.View<Msg>, f32| -> ()) {
+    let (side, one) = insight_pair(w)
+    let b = ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 16.0 }
+    if side { v.row(key, b, |mut v| { first(mut v, one); second(mut v, one) }) } else { v.col(key, b, |mut v| { first(mut v, one); second(mut v, one) }) }
 }
 
-/// "Sessions on this computer since March 2024."
-fn since_line(a: App, x: gn.contract.StoriesView) -> str {
-    match x.since { .Some(p) => a.t1("Insights::Sessions on this computer since {}.", if a.loc is .PtBr { "${period_name(a, p)} de ${p.year}" } else { period_title(a, p) }), .None => a.t("Insights::Sessions on this computer.") }
-}
+fn insight_card(mut v: ui.View<Msg>, w: f32) -> ui.Box { ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 16.0, style: card_style(mut v) } }
 
-fn insight_head(mut v: ui.View<Msg>, title: str, source: str, room: f32) {
-    v.col("h", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 3.0 }, |mut v| {
-        gn.uikit.txt_fill(mut v, "t", title, gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
-        gn.uikit.para(mut v, "s", source, room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+/// The large card at the top of a part, on one flat colour.
+fn insight_sky(mut v: ui.View<Msg>, w: f32, ground: u32) -> ui.Box {
+    let pad: f32 = sky_pad(w)
+    ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 20.0, style: v.style(ui.Style { pad: ui.Insets.all(pad), radius: gn.uikit.RADIUS_DIALOG, bg: .Some(gn.uikit.rgb(ground)) }) }
+}
+fn sky_pad(w: f32) -> f32 { if w >= 480.0 { 24.0 } else { 12.0 } }
+
+/// The result of a part in large letters, with its facts below it.
+fn sky_words(a: App, mut v: ui.View<Msg>, title: str, facts: str, room: f32) {
+    let large = room >= 420.0
+    v.col("label", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 8.0 }, |mut v| {
+        gn.uikit.para(mut v, "l", title, room, gn.uikit.Ink { size: if large { 36.0 } else { 24.0 }, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: if large { 42.0 } else { 29.0 } })
+        if !facts.is_empty() { gn.uikit.para(mut v, "w", facts, room, gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_ON_PRIMARY, lh: 20.0 }) }
     })
 }
 
-/// What a card needs, and what is there.
-fn too_little(mut v: ui.View<Msg>, text: str, room: f32) { gn.uikit.para(mut v, "less", text, room, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
-
-// --- the fingerprint ---------------------------------------------------------------------------
-
-fn weekday_name(a: App, n: u64) -> str { match a.loc { .En => DAYS_EN[n].clone(), .PtBr => DAYS_PT[n].clone() } }
-/// "10 PM" or "22h".
-fn hour_name(a: App, h: u64) -> str {
-    match a.loc { .PtBr => "${h}h", .En => "${if h % 12u64 == 0u64 { 12u64 } else { h % 12u64 }} ${if h % 24u64 < 12u64 { "AM" } else { "PM" }}" }
+/// The button that opens and closes what a card counts. The pointer shows the same text.
+fn about_button(a: App, mut v: ui.View<Msg>, card: str, text: str, color: u32 = gn.uikit.COLOR_TEXT_DIMMED) {
+    let open = a.value("insights-about") == card
+    gn.uikit.icon_button(mut v, "about", .InfoCircle, a.t("Insights::What this counts"), gn.uikit.IconBtn { pressed: open, color }, .Set { name: "insights-about", value: if open { "" } else { card.clone() } })
+    if !open { tip(mut v, text) }
+}
+fn about_text_of(a: App, mut v: ui.View<Msg>, card: str, text: str, room: f32) {
+    if a.value("insights-about") == card { gn.uikit.para(mut v, "source", text, room, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 19.0 }) }
 }
 
-/// "Weekend nights, mostly story games"
-fn fingerprint_label(a: App, f: gn.contract.Fingerprint) -> str {
-    let when = a.t(match f.part {
-        .Night => if f.weekend { "Insights::Weekend nights" } else { "Insights::Weekday nights" }
-        .Morning => if f.weekend { "Insights::Weekend mornings" } else { "Insights::Weekday mornings" }
-        .Afternoon => if f.weekend { "Insights::Weekend afternoons" } else { "Insights::Weekday afternoons" }
-        .Evening => if f.weekend { "Insights::Weekend evenings" } else { "Insights::Weekday evenings" }
+/// The title of a card, its explanation, and controls at the right end.
+fn insight_head(a: App, mut v: ui.View<Msg>, card: str, title: str, about: str, room: f32, side: |mut ui.View<Msg>| -> ()) {
+    v.col("h", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 8.0 }, |mut v| {
+        v.row("r", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: 28.0 }, gap: 4.0, align: .Center }, |mut v| {
+            gn.uikit.txt_max(mut v, "t", title, std.num.max<f32>(40.0, room - 100.0), gn.uikit.Ink { size: 18.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            about_button(a, mut v, card, about)
+            gn.uikit.flex(mut v, "f")
+            side(mut v)
+        })
+        about_text_of(a, mut v, card, about, room)
     })
-    match f.mood ?? gn.contract.Mood.Any {
-        .Any => when
-        .Relax => a.t1("Insights::{}, mostly relaxing games", when)
-        .Story => a.t1("Insights::{}, mostly story games", when)
-        .Challenge => a.t1("Insights::{}, mostly challenging games", when)
-        .Action => a.t1("Insights::{}, mostly action games", when)
-    }
 }
 
-/// "Sunday, 10 PM: 5 h 30 min"
-fn cell_text(a: App, grid: Vec<i64>, n: u64) -> str {
-    let time = if grid[n] >= 60 { long_time(a, .Some(grid[n])) } else { a.t("home.noPlay") }
-    "${weekday_name(a, n / 24u64)}, ${hour_name(a, n % 24u64)}: $time"
-}
-
-/// The chosen cell, or the one with the most play.
-fn chosen_cell(a: App, grid: Vec<i64>) -> u64 {
-    let best: u64 = 0
-    for n in 0..grid.len() { if grid[n] > grid[best] { best = n } }
-    std.num.min<u64>(std.num.parse_u64(a.value("insights-cell")) ?? best, grid.len() - 1u64)
-}
-
-fn fingerprint_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoriesView, w: f32) {
-    let room = w - 34.0
-    v.col("print", diary_card(mut v, w), |mut v| {
-        insight_head(mut v, a.t("Insights::Gaming fingerprint"), a.t("Insights::Sessions on this computer in the last 12 months, by the clock of this place."), room)
-        match x.fingerprint {
-            .TooLittle(t) => too_little(mut v, "${a.t1("Insights::This card needs ten hours of play on {} days.", "${gn.contract.FINGERPRINT_DAYS}")} ${a.t2("Insights::There are {} on {} so far.", long_time(a, .Some(t.seconds)), a.tn("Summary::1 day", "Summary::{} days", t.days))}", room)
-            .Ready(f) => {
-                v.col("label", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 4.0 }, |mut v| {
-                    gn.uikit.para(mut v, "l", fingerprint_label(a, f), room, gn.uikit.Ink { size: 20.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 26.0 })
-                    let from = match f.part { .Night => 0u64, .Morning => 6u64, .Afternoon => 12u64, .Evening => 18u64 }
-                    gn.uikit.para(mut v, "w", a.t2(if f.weekend { "Insights::On Saturday and Sunday from {} to {} you play more in each hour than at other times." } else { "Insights::From Monday to Friday, {} to {}, you play more in each hour than at other times." }, hour_name(a, from), hour_name(a, (from + 6u64) % 24u64)), room, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
-                })
-                fingerprint_grid(a, mut v, f.grid, room)
-            }
+/// What a card needs, what is there, and how near that is.
+fn too_little(mut v: ui.View<Msg>, need: str, have: str, ratio: f32, room: f32, sky: bool = false) {
+    v.col("less", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 10.0 }, |mut v| {
+        gn.uikit.para(mut v, "n", need, room, gn.uikit.Ink { size: if sky { 14.0 } else { 13.0 }, color: if sky { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_SECONDARY } })
+        if !have.is_empty() {
+            if sky { hue_bar(mut v, "p", ratio, std.num.min<f32>(room, 320.0), 6.0, gn.uikit.COLOR_TEXT_PRIMARY) } else { gn.uikit.progress_bar(mut v, "p", ratio, std.num.min<f32>(room, 320.0), 4.0) }
+            gn.uikit.para(mut v, "h", have, room, gn.uikit.Ink { size: if sky { 13.0 } else { 12.0 }, color: if sky { gn.uikit.COLOR_ON_PRIMARY } else { gn.uikit.COLOR_TEXT_DIMMED } })
         }
     })
 }
+fn share_of(have: i64, need: i64) -> f32 { std.num.clamp<f32>(have.to_f32() / std.num.max<i64>(1, need).to_f32(), 0.0, 1.0) }
 
-fn pick_cell(n: u64) -> Msg { .Set { name: "insights-cell", value: "$n" } }
+/// A bar that starts at the left, in the colour of its meaning.
+fn hue_bar(mut v: ui.View<Msg>, key: str, ratio: f32, w: f32, h: f32, hue: u32) {
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.radius_round(h) }) }, |mut v| {
+        v.rect("f", ui.Box { w: .Fixed { pt: std.num.max<f32>(h, w * std.num.clamp<f32>(ratio, 0.0, 1.0)) }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(hue)), radius: gn.uikit.radius_round(h) }) })
+    })
+}
 
-/// Seven days and 24 hours in one hue. It is one stop for Tab, and the arrow keys choose a cell.
-fn fingerprint_grid(a: App, mut v: ui.View<Msg>, grid: Vec<i64>, room: f32) {
-    let now = chosen_cell(a, grid)
-    let most: i64 = 1
-    for s in grid { most = std.num.max<i64>(most, s) }
-    let one = std.num.max<f32>(2.0, (room - 8.0 - CELL_NAMES) / 24.0 - CELL_GAP)
-    v.col("grid", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: CELL_GAP, pad: ui.Insets.all(4.0), style: v.style(ui.Style { radius: gn.uikit.RADIUS_CONTROL }) }, |mut v| {
-        v.on_click(.None)
-        v.describe(0u8, "${a.t("Insights::Play for each weekday and hour. Use the arrow keys.")} ${cell_text(a, grid, now)}")
-        let none = ui.Mods {}
-        v.on_key(.Left, none, pick_cell(if now % 24u64 > 0u64 { now - 1u64 } else { now }))
-        v.on_key(.Right, none, pick_cell(if now % 24u64 < 23u64 { now + 1u64 } else { now }))
-        v.on_key(.Up, none, pick_cell(if now >= 24u64 { now - 24u64 } else { now }))
-        v.on_key(.Down, none, pick_cell(if now + 24u64 < grid.len() { now + 24u64 } else { now }))
-        v.on_key(.Home, none, pick_cell(now - now % 24u64))
-        v.on_key(.End, none, pick_cell(now - now % 24u64 + 23u64))
-        v.row("hours", ui.Box { h: .Hug }, |mut v| {
-            gn.uikit.gap_h(mut v, "g", CELL_NAMES)
-            for n in 0u64..4u64 { v.row_ix(n, ui.Box { w: .Fixed { pt: (one + CELL_GAP) * 6.0 }, h: .Hug }, |mut v| { gn.uikit.txt(mut v, "t", hour_name(a, n * 6u64), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }) }
-        })
-        for day in 0u64..7u64 {
-            v.row_ix(day, ui.Box { h: .Fixed { pt: CELL_H }, gap: CELL_GAP, align: .Center }, |mut v| {
-                v.row("n", ui.Box { w: .Fixed { pt: CELL_NAMES - CELL_GAP }, h: .Hug }, |mut v| { gn.uikit.txt(mut v, "t", match a.loc { .En => DAYS_SHORT_EN[day].clone(), .PtBr => DAYS_SHORT_PT[day].clone() }, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
-                for hour in 0u64..24u64 {
-                    let n = day * 24u64 + hour
-                    let ground = if grid[n] >= 60 { gn.uikit.rgba(gn.uikit.COLOR_BRAND, 0.15 + 0.85 * grid[n].to_f32() / most.to_f32()) } else { gn.uikit.rgb(gn.uikit.COLOR_SURFACE) }
-                    v.col_ix(hour, ui.Box { w: .Fixed { pt: one }, h: .Fixed { pt: CELL_H }, style: v.style(ui.Style { bg: .Some(ground), radius: gn.uikit.RADIUS_XS, border_w: if n == now { 1.5 } else { 0.0 }, border: if n == now { .Some(gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY)) } else { .None } }) }, |mut v| { v.describe(0u8, cell_text(a, grid, n)) })
-                    tip(mut v, cell_text(a, grid, n))
+/// Small squares, one for each thing. Those after `lit` are dark.
+fn squares(mut v: ui.View<Msg>, key: str, label: str, count: u64, lit: u64, per_row: u64, size: f32, tall: f32, gap: f32, hue: u32) {
+    let rows = (count + per_row - 1u64) / per_row
+    v.col(key, ui.Box { w: .Hug, h: .Hug, gap }, |mut v| {
+        v.describe(0u8, label)
+        for r in 0..rows {
+            v.row_ix(r, ui.Box { w: .Hug, h: .Fixed { pt: tall }, gap }, |mut v| {
+                for n in r * per_row..std.num.min<u64>(count, (r + 1u64) * per_row) {
+                    let ground = if n < lit { gn.uikit.rgb(hue) } else { ui.Color.from_rgb(gn.uikit.COLOR_TEXT_PRIMARY, 0.07) }
+                    v.col_ix(n, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: tall }, style: v.style(ui.Style { bg: .Some(ground), radius: gn.uikit.RADIUS_XS }) }, |_| {})
                 }
             })
         }
     })
-    v.row("cell", ui.Box { w: .Fixed { pt: room }, h: .Hug }, |mut v| {
-        gn.uikit.txt_fill(mut v, "t", cell_text(a, grid, now), gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
-        v.describe_live_polite()
+}
+
+fn offset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0.0, bottom: 0.0, specified: true } }
+
+/// Up to three covers that lie over each other, the first one in front and the largest.
+fn cover_fan(a: App, mut v: ui.View<Msg>, games: Vec<gn.contract.InsightGame>) {
+    v.stack("fan", ui.Box { w: .Fixed { pt: FAN_W }, h: .Fixed { pt: FAN_H } }, |mut v| {
+        v.decorative()
+        for k in 0..games.len() {
+            let n = games.len() - 1u64 - k
+            let h = FAN_H - n.to_f32() * 22.0
+            let w = h * 0.75
+            v.col_ix(n, ui.Box { w: .Hug, h: .Hug, pad: offset(FAN_W - (FAN_H * 0.75) - n.to_f32() * 58.0, (FAN_H - h) / 2.0) }, |mut v| {
+                v.row("s", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(gn.uikit.shadow(ui.Style { radius: gn.uikit.RADIUS_MD, bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)) }, gn.uikit.SHADOW_NOTIFICATION)) }, |mut v| { cover(a, mut v, "c", games[n].cover_file, games[n].title, w, h, gn.uikit.RADIUS_MD, false, false) })
+            })
+        }
     })
+}
+const FAN_W: f32 = 230.0
+const FAN_H: f32 = 152.0
+
+/// The games of a fan: those in the library with a picture.
+fn fan_games(list: Vec<gn.contract.InsightGame>) -> Vec<gn.contract.InsightGame> {
+    let out: Vec<gn.contract.InsightGame> = []
+    for g in list { if out.len() < 3u64 && !g.gone && g.cover_file is .Some(_) && !out.any(|o| o.key == g.key) { out.push(g.clone()) } }
+    out
+}
+
+// --- a shelf: things side by side that move sideways ---------------------------------------------
+
+/// Where a shelf stands, how wide its things are together, and which of them the window shows, with one more on each side.
+fn shelf_at(a: App, list: str, widths: Vec<f32>, room: f32) -> (f32, f32, u64, u64) {
+    let total: f32 = 0.0
+    for x in widths { total += x + SHELF_GAP }
+    total = std.num.max<f32>(0.0, total - SHELF_GAP)
+    let at = std.num.clamp<f32>(a.scroll(list), 0.0, std.num.max<f32>(0.0, total - room))
+    let (first, end): (u64, u64) = (widths.len(), 0)
+    let x: f32 = 0.0
+    for n in 0..widths.len() {
+        if x + widths[n] >= at && x <= at + room { first = std.num.min<u64>(first, n); end = n + 1u64 }
+        x += widths[n] + SHELF_GAP
+    }
+    (at, total, if first > 0u64 { first - 1u64 } else { 0u64 }, std.num.min<u64>(widths.len(), end + 1u64))
+}
+
+/// The buttons that move a shelf by most of its width. They are there only when the shelf moves.
+fn shelf_buttons(a: App, mut v: ui.View<Msg>, list: str, widths: Vec<f32>, room: f32) {
+    let (at, total, _, _) = shelf_at(a, list, widths, room)
+    if total <= room + 0.5 { return }
+    gn.uikit.icon_button(mut v, "prev", .ChevronLeft, a.t("Insights::Move left"), gn.uikit.IconBtn { size: 32.0, icon_size: 18.0, disabled: at <= 0.5 }, .Wheel { list: list.clone(), dy: 0.0 - room * 0.8, view: room, total })
+    gn.uikit.icon_button(mut v, "next", .ChevronRight, a.t("Insights::Move right"), gn.uikit.IconBtn { size: 32.0, icon_size: 18.0, disabled: at >= total - room - 0.5 }, .Wheel { list: list.clone(), dy: room * 0.8, view: room, total })
+}
+
+/// Things of `widths` side by side. Each one is a stop for Tab, and the arrow keys go to the one before and after.
+fn shelf(a: App, mut v: ui.View<Msg>, list: str, widths: Vec<f32>, room: f32, h: f32, thing: |mut ui.View<Msg>, u64, f32| -> ()) {
+    let (at, total, first, end) = shelf_at(a, list, widths, room)
+    let before: f32 = 0.0
+    for n in 0..first { before += widths[n] + SHELF_GAP }
+    v.list("shelf", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, ui.ListAt { first: 0, end: 1, anchor: 0, top: 0.0, sticky: .None, count: 1, left: at }, |mut v| {
+        v.row("l", ui.Box { w: .Fixed { pt: std.num.max<f32>(room, total) }, h: .Fixed { pt: h }, pad: offset(before, 0.0), gap: SHELF_GAP }, |mut v| {
+            let x = before
+            for n in first..end {
+                let back = if n > 0u64 { x - SHELF_GAP - widths[n - 1u64] } else { 0.0 }
+                let next = x + widths[n] + SHELF_GAP
+                let place = v.scope_id()
+                let left: Option<Msg> = if n > 0u64 { .Some(to_thing(list, place.index(n - 1u64), back, widths[n - 1u64], at, room, total)) } else { .None }
+                let right: Option<Msg> = if n + 1u64 < widths.len() { .Some(to_thing(list, place.index(n + 1u64), next, widths[n + 1u64], at, room, total)) } else { .None }
+                let g = v.open_stack_ix(n, ui.Box { w: .Fixed { pt: widths[n] }, h: .Fixed { pt: h }, style: v.style(ui.Style { radius: gn.uikit.RADIUS_MD }) })
+                if left is .Some(m) { v.on_key(.Left, ui.Mods {}, m.clone()) }
+                if right is .Some(m) { v.on_key(.Right, ui.Mods {}, m.clone()) }
+                thing(mut v, n, widths[n])
+                v.end(move g)
+                x = next
+            }
+        })
+    })
+    // A wheel that turns down belongs to the page.
+    if total > room + 0.5 {
+        v.on_input(|move e| match e.kind {
+            .Wheel { dx, dy, .. } => if e.mods.shift { .Send(.Wheel { list: list.clone(), dy: if dx == 0.0 { dy } else { dx }, view: room, total }) } else if std.f32.abs(dx) > std.f32.abs(dy) { .Send(.Wheel { list: list.clone(), dy: dx, view: room, total }) } else { .Pass }
+            _ => .Pass
+        })
+    }
+}
+
+/// Brings a thing of a shelf into its view, and gives it the keyboard.
+fn to_thing(list: str, id: ui.Id, x: f32, w: f32, at: f32, room: f32, total: f32) -> Msg {
+    let dy = if x < at { x - at } else if x + w > at + room { x + w - at - room } else { 0.0 }
+    .All([.Wheel { list: list.clone(), dy, view: room, total }, .FocusNode(id)])
+}
+
+/// What the stack just opened says and does: a game that is there opens its diary.
+fn game_stop(a: App, mut v: ui.View<Msg>, game: Option<gn.contract.InsightGame>, words: Vec<str>) {
+    let gone = game is .Some(g) && g.gone
+    // Without a diary it is a stop too, so that the keyboard and a screen reader get to everything.
+    v.on_click(if game is .Some(g) && !g.gone { .Diary(g.key.clone()) } else { .None })
+    let parts = words.clone()
+    if gone { parts.push(a.t("Insights::No longer in the library")) }
+    parts.retain(|x| !x.is_empty())
+    v.describe(0u8, std.text.join(parts, ". "))
+}
+
+fn leave_button(a: App, mut v: ui.View<Msg>, g: gn.contract.InsightGame, kind: gn.uikit.IconButtonKind) {
+    gn.uikit.icon_button(mut v, "x", .EyeOff, a.t1("Insights::Leave {} out of statistics", played_title(a, g.title)), gn.uikit.IconBtn { size: 28.0, kind }, .LeaveOut(g.key.clone()))
 }
 
 // --- rows of games -----------------------------------------------------------------------------
 
 /// The rows of a list that the window shows, with one more on each side for the arrow keys.
-fn insight_shown(a: App, list: str, count: u64) -> (f32, u64, u64) {
-    let total = count.to_f32() * INSIGHT_ROW
-    let h = std.num.min<f32>(INSIGHT_ROWS.to_f32() * INSIGHT_ROW, total)
+fn insight_shown(a: App, list: str, count: u64, tall: f32) -> (f32, u64, u64) {
+    let total = count.to_f32() * tall
+    let h = std.num.min<f32>(INSIGHT_ROWS.to_f32() * tall, total)
     let at = std.num.clamp<f32>(a.scroll(list), 0.0, std.num.max<f32>(0.0, total - h))
-    let first = std.f32.floor(at / INSIGHT_ROW).to_u64()
+    let first = std.f32.floor(at / tall).to_u64()
     (at, if first > 0u64 { first - 1u64 } else { 0u64 }, std.num.min<u64>(count, first + INSIGHT_ROWS + 2u64))
 }
 
-/// What a row says. `game` is missing for months without a leading game.
-struct InsightRow { game: Option<gn.contract.InsightGame>, title: str, note: str, side: str, tag: str = "", hint: str = "" }
+/// What a row says. `bar` is a part of the largest value, and the colour of the bar.
+struct InsightRow { game: gn.contract.InsightGame, title: str, note: str, side: str, bar: Option<(f32, u32)> = .None }
 
 /// Brings a row of a list into its view, and gives it the keyboard.
-fn to_row(list: str, place: ui.Id, n: u64, at: f32, h: f32, total: f32) -> Msg {
-    let y = n.to_f32() * INSIGHT_ROW - at
-    let dy = if y < 0.0 { y } else if y + INSIGHT_ROW > h { y + INSIGHT_ROW - h } else { 0.0 }
+fn to_row(list: str, place: ui.Id, n: u64, tall: f32, at: f32, h: f32, total: f32) -> Msg {
+    let y = n.to_f32() * tall - at
+    let dy = if y < 0.0 { y } else if y + tall > h { y + tall - h } else { 0.0 }
     .All([.Wheel { list: list.clone(), dy, view: h, total }, .FocusNode(place.index(n))])
 }
 
-fn insight_rows(a: App, mut v: ui.View<Msg>, list: str, count: u64, room: f32, row: |u64| -> InsightRow) {
-    let (at, first, end) = insight_shown(a, list, count)
-    let total = count.to_f32() * INSIGHT_ROW
-    let h = std.num.min<f32>(INSIGHT_ROWS.to_f32() * INSIGHT_ROW, total)
+/// Rows of the height `tall`, six at a time. `row` gets its number, its width and what Up and Down do in it.
+fn row_list(a: App, mut v: ui.View<Msg>, list: str, count: u64, tall: f32, room: f32, row: |mut ui.View<Msg>, u64, f32, Option<Msg>, Option<Msg>| -> ()) {
+    let (at, first, end) = insight_shown(a, list, count, tall)
+    let total = count.to_f32() * tall
+    let h = std.num.min<f32>(INSIGHT_ROWS.to_f32() * tall, total)
     let long = total > h + 0.5
     let w = if long { room - 12.0 } else { room }
     v.stack("list", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
-        v.list("l", ui.Box { h: .Fixed { pt: h } }, ui.ListAt { first, end, anchor: first, top: first.to_f32() * INSIGHT_ROW - at, sticky: .None, count }, |mut v| {
+        v.list("l", ui.Box { h: .Fixed { pt: h } }, ui.ListAt { first, end, anchor: first, top: first.to_f32() * tall - at, sticky: .None, count }, |mut v| {
             for n in first..end {
-                let up: Option<Msg> = if n > 0u64 { .Some(to_row(list, v.scope_id(), n - 1u64, at, h, total)) } else { .None }
-                let down: Option<Msg> = if n + 1u64 < count { .Some(to_row(list, v.scope_id(), n + 1u64, at, h, total)) } else { .None }
-                insight_row(a, mut v, n, row(n), w, up, down)
+                let up: Option<Msg> = if n > 0u64 { .Some(to_row(list, v.scope_id(), n - 1u64, tall, at, h, total)) } else { .None }
+                let down: Option<Msg> = if n + 1u64 < count { .Some(to_row(list, v.scope_id(), n + 1u64, tall, at, h, total)) } else { .None }
+                row(mut v, n, w, up, down)
             }
         })
         scrollbar(mut v, list, at, h, total)
@@ -236,290 +315,40 @@ fn insight_rows(a: App, mut v: ui.View<Msg>, list: str, count: u64, room: f32, r
     if long { wheel(mut v, list, h, total) }
 }
 
+fn insight_rows(a: App, mut v: ui.View<Msg>, list: str, count: u64, room: f32, row: |u64| -> InsightRow) {
+    row_list(a, mut v, list, count, INSIGHT_ROW, room, |mut v, n, w, up, down| insight_row(a, mut v, n, row(n), w, up, down))
+}
+
 fn insight_row(a: App, mut v: ui.View<Msg>, n: u64, r: InsightRow, w: f32, up: Option<Msg>, down: Option<Msg>) {
-    let gone = r.game is .Some(g) && g.gone
-    let opens = r.game is .Some(_) && !gone
-    let look = v.style(ui.Style { hover_bg: if opens { .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)) } else { .None }, bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL })
+    let look = v.style(ui.Style { hover_bg: if r.game.gone { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)) }, bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL })
+    // In a wide card the bar gets the room between the title and the value.
+    let wide = r.bar is .Some(_) && !r.game.gone && w >= 680.0
     v.row_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: INSIGHT_ROW }, gap: 12.0, align: .Center, style: look }, |mut v| {
-        // A row without a diary is a stop too, so that the keyboard and a screen reader get to every row.
-        v.on_click(if r.game is .Some(g) && !g.gone { .Diary(g.key.clone()) } else { .None })
-        let parts: Vec<str> = [r.title.clone(), r.tag.clone(), r.note.clone(), r.side.clone(), r.hint.clone(), if gone { a.t("Insights::No longer in the library") } else { "" }]
-        parts.retain(|x| !x.is_empty())
-        v.describe(0u8, std.text.join(parts, ". "))
+        game_stop(a, mut v, .Some(r.game.clone()), [r.title.clone(), r.note.clone(), r.side.clone()])
         if up is .Some(m) { v.on_key(.Up, ui.Mods {}, m.clone()) }
         if down is .Some(m) { v.on_key(.Down, ui.Mods {}, m.clone()) }
-        if r.game is .Some(g) { cover(a, mut v, "c", g.cover_file, r.title, 30.0, 40.0, gn.uikit.RADIUS_THUMB, false, false) } else { v.row("c", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 40.0 }, align: .Center, justify: .Center }, |mut v| { gn.uikit.icon(mut v, "i", .Calendar, 18.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 1.8) }) }
-        v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
-            gn.uikit.txt_fill(mut v, "n", r.title, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
-            gn.uikit.txt_fill(mut v, "s", if gone { "${r.note} · ${a.t("Insights::No longer in the library")}" } else { r.note.clone() }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        cover(a, mut v, "c", r.game.cover_file, r.title, 36.0, 48.0, gn.uikit.RADIUS_THUMB, false, false)
+        v.col("t", ui.Box { w: if wide { .Fixed { pt: 240.0 } } else { .Fill }, h: .Hug, gap: 3.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", r.title, gn.uikit.Ink { size: 14.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.txt_fill(mut v, "s", if r.game.gone { a.t("Insights::No longer in the library") } else { r.note.clone() }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
         })
-        if !r.tag.is_empty() { gn.uikit.pill(mut v, "p", r.tag, .Neutral); tip(mut v, r.hint) }
-        if !r.side.is_empty() { gn.uikit.txt(mut v, "e", r.side, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
-        if r.game is .Some(g) && g.gone { gn.uikit.icon_button(mut v, "x", .EyeOff, a.t1("Insights::Leave {} out of statistics", r.title), gn.uikit.IconBtn { size: 28.0 }, .LeaveOut(g.key.clone())) }
+        if wide && r.bar is .Some(b) { hue_bar(mut v, "wide", b.0, w - 36.0 - 240.0 - 160.0 - 36.0, 8.0, b.1) }
+        v.col("e", ui.Box { w: if wide { .Fixed { pt: 160.0 } } else { .Hug }, h: .Hug, gap: 5.0, align: .End }, |mut v| {
+            gn.uikit.txt(mut v, "v", r.side, gn.uikit.Ink { size: 16.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            if !wide && r.bar is .Some(b) { hue_bar(mut v, "b", b.0, 96.0, 4.0, b.1) }
+        })
+        if r.game.gone { leave_button(a, mut v, r.game, .Toggle) }
     })
 }
 
-// --- the other cards ---------------------------------------------------------------------------
-
-/// "March 2026", or "March 2026 – April 2026".
-fn era_months(a: App, e: gn.contract.Era) -> str {
-    let text = if e.first == e.last { period_title(a, e.first) } else { "${period_title(a, e.first)} – ${period_title(a, e.last)}" }
-    if e.so_far { "$text, ${a.t("Summary::so far")}" } else { text }
-}
-
-fn era_row(a: App, e: gn.contract.Era) -> InsightRow {
-    let time = if e.seconds >= 60 { long_time(a, .Some(e.seconds)) } else { a.t("home.noPlay") }
-    match e.kind {
-        .Game(g) => InsightRow { game: .Some(g.clone()), title: played_title(a, g.title), note: era_months(a, e), side: a.t2("Insights::{}% of {}", "${e.share}", time) }
-        .Mixed => InsightRow { game: .None, title: a.t("Insights::Several games"), note: era_months(a, e), side: time }
-        .Quiet => InsightRow { game: .None, title: a.t("Insights::Quiet"), note: era_months(a, e), side: time }
-    }
-}
-
-fn eras_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoriesView, w: f32) {
-    let room = w - 34.0
-    v.col("eras", diary_card(mut v, w), |mut v| {
-        insight_head(mut v, a.t("Insights::Game eras"), "${since_line(a, x)} ${a.t1("Insights::A month belongs to the game with at least {}% of its play.", "${gn.contract.ERA_SHARE}")}", room)
-        match x.eras {
-            .TooLittle(t) => too_little(mut v, "${a.t("Insights::This card needs a month with three hours of play.")} ${a.t1("Insights::The most in one month is {}.", long_time(a, .Some(t.seconds)))}", room)
-            .Ready(list) => insight_rows(a, mut v, "insights-eras", list.len(), room, |n| era_row(a, list[n]))
-        }
-    })
-}
-
-/// The name of a relationship, and what it says about the play.
-fn relation_text(a: App, r: gn.contract.Relation) -> (str, str) {
-    match r {
-        .New => (a.t("Insights::New"), a.t("Insights::First played in the last 30 days"))
-        .Finished => (a.t("Library::Finished"), a.t("Insights::Finished on GameNode, and not played for more than 30 days"))
-        .Honeymoon => (a.t("Insights::Honeymoon"), a.t("Insights::At least half of the play was in the first 14 days"))
-        .LeftBehind => (a.t("Insights::Left behind"), a.t("Insights::Not played for more than 180 days"))
-        .OnAndOff => (a.t("Insights::On and off"), a.t("Insights::Two pauses or more of at least 60 days"))
-        .Steady => (a.t("Insights::Steady"), a.t("Insights::Played without two long pauses"))
-    }
-}
-
-fn relationship_row(a: App, r: gn.contract.Relationship) -> InsightRow {
-    let (tag, hint) = relation_text(a, r.relation)
-    InsightRow { game: .Some(r.game.clone()), title: played_title(a, r.game.title), note: "${a.tn("Insights::1 play", "Insights::{} plays", r.plays)} · ${long_time(a, .Some(r.seconds))}", side: "", tag, hint }
-}
-
-fn relationships_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoriesView, w: f32) {
-    let room = w - 34.0
-    v.col("games", diary_card(mut v, w), |mut v| {
-        insight_head(mut v, a.t("Insights::Relationships with games"), "${since_line(a, x)} ${a.t("Insights::Games with at least three plays and two hours, the most played first.")}", room)
-        match x.relationships {
-            .TooLittle(t) => too_little(mut v, "${a.t("Insights::This card needs a game with three plays and two hours.")} ${a.t2("Insights::The most played game has {} and {}.", a.tn("Insights::1 play", "Insights::{} plays", t.plays), long_time(a, .Some(t.seconds)))}", room)
-            .Ready(list) => insight_rows(a, mut v, "insights-games", list.len(), room, |n| relationship_row(a, list[n]))
-        }
-    })
-}
-
-fn comeback_row(a: App, c: gn.contract.Comeback) -> InsightRow {
-    InsightRow { game: .Some(c.game.clone()), title: played_title(a, c.game.title), note: a.t2("Insights::{}, after {} days", date_text(a, c.at), "${c.days}"), side: a.t1("Insights::{} in 30 days", long_time(a, .Some(c.seconds))) }
-}
-
-fn comebacks_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoriesView, w: f32) {
-    let room = w - 34.0
-    v.col("backs", diary_card(mut v, w), |mut v| {
-        insight_head(mut v, a.t("Insights::Comebacks"), "${since_line(a, x)} ${a.t("Insights::The newest returns after a pause of at least 180 days, with an hour of play in the 30 days after.")}", room)
-        match x.comebacks {
-            .TooLittle(t) => too_little(mut v, "${a.t("Insights::This card needs one such return.")} ${a.t1("Insights::Your history here has {}.", a.tn("Summary::1 day", "Summary::{} days", t.days))}", room)
-            .Ready(list) => insight_rows(a, mut v, "insights-backs", list.len(), room, |n| comeback_row(a, list[n]))
-        }
-    })
-}
-
-fn again_row(a: App, g: gn.contract.AgainGame) -> InsightRow {
-    InsightRow { game: .Some(g.game.clone()), title: played_title(a, g.game.title), note: a.t2("Insights::{} of {} plays", "${g.again}", "${g.plays}"), side: "${g.percent}%" }
-}
-
-fn again_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoriesView, w: f32) {
-    let room = w - 34.0
-    v.col("again", diary_card(mut v, w), |mut v| {
-        insight_head(mut v, a.t("Insights::One more run"), "${since_line(a, x)} ${a.t("Insights::Games that you start again within 15 minutes of the end of a play.")}", room)
-        match x.again {
-            .TooLittle(t) => too_little(mut v, "${a.t("Insights::This card needs a game with ten plays, two of them so soon after the one before.")} ${a.t1("Insights::The most for one game is {}.", a.tn("Insights::1 play", "Insights::{} plays", t.plays))}", room)
-            .Ready(list) => insight_rows(a, mut v, "insights-again", list.len(), room, |n| again_row(a, list[n]))
-        }
-    })
-}
-
-// --- achievements ------------------------------------------------------------------------------
-
-/// The result of a card in large letters, and what it means below it.
-fn insight_result(mut v: ui.View<Msg>, text: str, meaning: str, room: f32) {
-    v.col("label", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 4.0 }, |mut v| {
-        gn.uikit.para(mut v, "l", text, room, gn.uikit.Ink { size: 20.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 26.0 })
-        gn.uikit.para(mut v, "w", meaning, room, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
-    })
-}
-
-fn games_text(a: App, n: u64) -> str { a.tn("Insights::1 game", "Insights::{} games", n) }
-
-fn pace_rows(a: App, p: gn.contract.PaceView) -> Vec<InsightRow> {
-    let out: Vec<InsightRow> = []
-    if p.dry is .Some(d) { out.push(InsightRow { game: .Some(d.game.clone()), title: played_title(a, d.game.title), note: a.t("Insights::The most play between two achievements of one game"), side: long_time(a, .Some(d.seconds)) }) }
-    if p.rarest is .Some(r) { out.push(InsightRow { game: .Some(r.game.clone()), title: r.name.clone(), note: "${a.t("Insights::Your rarest achievement")} · ${played_title(a, r.game.title)} · ${a.t2("Insights::{}, in a play of {}", date_text(a, r.at), long_time(a, .Some(r.seconds)))}", side: percent_text(a, r.centi) }) }
-    out
-}
-
-fn pace_card(a: App, mut v: ui.View<Msg>, x: gn.contract.InsightCard<gn.contract.PaceView>, w: f32) {
-    let room = w - 34.0
-    v.col("pace", diary_card(mut v, w), |mut v| {
-        insight_head(mut v, a.t("Insights::Achievement pace"), a.t("Insights::Achievements of your connected accounts with a time inside a play on this computer."), room)
-        match x {
-            .TooLittle(t) => too_little(mut v, "${a.t("Insights::This card needs ten such achievements.")} ${a.t1("Insights::There are {} so far.", "${t.unlocks}")}", room)
-            .Ready(p) => {
-                insight_result(mut v, a.t1("Insights::One achievement for each {} of play", long_time(a, .Some(std.num.max<i64>(60, p.seconds / p.unlocks.to_i64())))), a.t3("Insights::{} achievements in {} of play, in {}.", "${p.unlocks}", long_time(a, .Some(p.seconds)), games_text(a, p.games)), room)
-                let rows = pace_rows(a, p)
-                if !rows.is_empty() { insight_rows(a, mut v, "insights-pace", rows.len(), room, |n| rows[n].clone()) }
-            }
-        }
-    })
-}
-
-// --- the backlog -------------------------------------------------------------------------------
-
-/// "It counts 84 games and leaves out 126." Empty when no game is left out.
-fn counted_text(a: App, g: gn.contract.GamesCounted) -> str { if g.left_out == 0u64 { "" } else { a.t2("Insights::It counts {} and leaves out {}.", games_text(a, g.counted), "${g.left_out}") } }
-fn counted_line(a: App, mut v: ui.View<Msg>, g: gn.contract.GamesCounted, room: f32) { let t = counted_text(a, g); if !t.is_empty() { gn.uikit.para(mut v, "out", t, room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) } }
-
-fn forecast_row(a: App, f: gn.contract.Forecast) -> InsightRow {
-    let side = match f.end { .Date(at) => a.t1("Insights::About {}", date_text(a, at)), .Far => a.t("Insights::In more than a year"), .Over => a.t("Insights::Past the usual length") }
-    InsightRow { game: .Some(f.game.clone()), title: played_title(a, f.game.title), note: a.t2("Insights::{} of about {}", long_time(a, .Some(f.seconds)), long_time(a, .Some(f.length))), side }
-}
-
-fn forecast_card(a: App, mut v: ui.View<Msg>, x: gn.contract.InsightCard<gn.contract.ForecastCard>, w: f32) {
-    let room = w - 34.0
-    v.col("forecast", diary_card(mut v, w), |mut v| {
-        insight_head(mut v, a.t("Insights::Finish forecast"), a.t("Insights::An estimate of the end of the main story, from your pace on this computer in the last 28 days. It leaves out games without a known length or play time."), room)
-        match x {
-            .TooLittle(t) => {
-                too_little(mut v, "${a.t("Insights::This card needs a game with a known length and two hours of play in the last 28 days.")} ${a.t1("Insights::The most for one game is {}.", long_time(a, .Some(t.seconds)))}", room)
-                counted_line(a, mut v, t.games, room)
-            }
-            .Ready(c) => {
-                insight_rows(a, mut v, "insights-forecast", c.list.len(), room, |n| forecast_row(a, c.list[n]))
-                counted_line(a, mut v, c.games, room)
-            }
-        }
-    })
-}
-
-/// "You usually stop story games near 6 h."
-fn drop_text(a: App, g: gn.contract.DropGroup) -> str {
-    let near = long_time(a, .Some(g.seconds))
-    match g.kind {
-        .Mood(m) => a.t1(match m { .Story => "Insights::You usually stop story games near {}.", .Action => "Insights::You usually stop action games near {}.", .Challenge => "Insights::You usually stop challenging games near {}.", _ => "Insights::You usually stop relaxing games near {}." }, near)
-        .Length(l) => a.t1(match l { .Short => "Insights::You usually stop games of up to 10 h near {}.", .Medium => "Insights::You usually stop games of 10 to 30 h near {}.", _ => "Insights::You usually stop games of more than 30 h near {}." }, near)
-    }
-}
-
-fn drop_card(a: App, mut v: ui.View<Msg>, x: gn.contract.InsightCard<gn.contract.DropCard>, w: f32) {
-    let room = w - 34.0
-    v.col("drop", diary_card(mut v, w), |mut v| {
-        insight_head(mut v, a.t("Insights::Drop-off point"), a.t("Insights::The middle play time of games with at least 30 minutes that you have not played for more than 90 days, or that you stopped on GameNode. It leaves out games without a known mood, length or last play."), room)
-        match x {
-            .TooLittle(t) => {
-                too_little(mut v, "${a.t("Insights::This card needs five such games of one mood or length.")} ${a.t1("Insights::There are {} so far.", games_text(a, t.games.counted))}", room)
-                counted_line(a, mut v, t.games, room)
-            }
-            .Ready(c) => {
-                v.col("groups", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 10.0 }, |mut v| {
-                    for n in 0..c.groups.len() {
-                        v.col_ix(n, ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 2.0 }, |mut v| {
-                            gn.uikit.para(mut v, "t", drop_text(a, c.groups[n]), room, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
-                            gn.uikit.txt_fill(mut v, "n", games_text(a, c.groups[n].count), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
-                        })
-                    }
-                })
-                counted_line(a, mut v, c.games, room)
-            }
-        }
-    })
-}
-
-fn rent_row(a: App, g: gn.contract.RentGame) -> InsightRow {
-    let size = bytes_text(a, g.bytes)
-    match g.hour {
-        .Some(h) => InsightRow { game: .Some(g.game.clone()), title: played_title(a, g.game.title), note: "$size · ${long_time(a, .Some(g.seconds))}", side: a.t1("Insights::{} for each hour", bytes_text(a, h)) }
-        .None => InsightRow { game: .Some(g.game.clone()), title: played_title(a, g.game.title), note: a.t("Insights::No play here in the last 90 days"), side: size }
-    }
-}
-
-fn rent_part(mut v: ui.View<Msg>, title: str, room: f32) { gn.uikit.para(mut v, "k", title, room, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
-
-fn rent_card(a: App, mut v: ui.View<Msg>, x: gn.contract.InsightCard<gn.contract.RentCard>, w: f32) {
-    let room = w - 34.0
-    v.col("rent", diary_card(mut v, w), |mut v| {
-        insight_head(mut v, a.t("Insights::Disk rent"), a.t("Insights::Installed games that the app has known for 14 days, and their play on this computer in the last 90 days. It leaves out games without a known size, and those played on another computer."), room)
-        match x {
-            .TooLittle(t) => too_little(mut v, "${a.t("Insights::This card needs 90 days since your first session here.")} ${a.t1("Insights::Your history here has {}.", a.tn("Summary::1 day", "Summary::{} days", t.days))}", room)
-            .Ready(c) => {
-                if c.games.counted == 0u64 { too_little(mut v, a.t("Insights::There is no such game."), room) }
-                if !c.idle.is_empty() {
-                    v.col("idle", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 6.0 }, |mut v| {
-                        rent_part(mut v, a.t2("Insights::{} without play use {}", games_text(a, c.idle.len()), bytes_text(a, c.idle_bytes)), room)
-                        insight_rows(a, mut v, "insights-idle", c.idle.len(), room, |n| rent_row(a, c.idle[n]))
-                    })
-                }
-                if !c.played.is_empty() {
-                    v.col("played", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 6.0 }, |mut v| {
-                        rent_part(mut v, a.t("Insights::Games with play, the most room for each hour first"), room)
-                        insight_rows(a, mut v, "insights-rent", c.played.len(), room, |n| rent_row(a, c.played[n]))
-                    })
-                }
-                counted_line(a, mut v, c.games, room)
-            }
-        }
-    })
-}
-
-/// "About 2 years"
-fn about_text(a: App, t: gn.contract.AboutTime) -> str {
-    match t {
-        .Weeks(n) => a.tn("Insights::About 1 week", "Insights::About {} weeks", n)
-        .Months(n) => a.tn("Insights::About 1 month", "Insights::About {} months", n)
-        .Years(n) => a.tn("Insights::About 1 year", "Insights::About {} years", n)
-    }
-}
-
-fn clock_card(a: App, mut v: ui.View<Msg>, x: gn.contract.InsightCard<gn.contract.ClockCard>, w: f32) {
-    let room = w - 34.0
-    v.col("clock", diary_card(mut v, w), |mut v| {
-        insight_head(mut v, a.t("Insights::Backlog clock"), a.t("Insights::An estimate: the main stories of the games in your library that you never played, at your pace on this computer in the last 12 weeks. It leaves out games without a known length or play time."), room)
-        match x {
-            .TooLittle(t) => too_little(mut v, "${a.t("Insights::There is too little play for an estimate. This card needs 28 days since your first session here, and one hour each week.")} ${a.t2("Insights::Your history here has {}, with {} each week.", a.tn("Summary::1 day", "Summary::{} days", t.days), if t.seconds < 60 { "0 min" } else { long_time(a, .Some(t.seconds)) })}", room)
-            .Ready(c) => {
-                if c.games.counted == 0u64 { too_little(mut v, a.t("Insights::There is no unplayed game with a known length."), room) } else {
-                    insight_result(mut v, about_text(a, c.about), a.t3("Insights::{} need {}, and you play {} each week.", games_text(a, c.games.counted), long_time(a, .Some(c.seconds)), long_time(a, .Some(c.weekly))), room)
-                }
-                counted_line(a, mut v, c.games, room)
-            }
-        }
-    })
-}
-
-/// The covers of the rows that are on the screen.
+/// The covers that are on the screen.
 fn insight_pictures(a: App, mut out: Vec<Want>) {
     let .Some(v) = a.snap.insights else { return }
+    let w = std.num.min<f32>(INSIGHTS_MAX, std.num.max<f32>(200.0, a.w - a.sidebar_width()) - PAD * 2.0)
     match v.state {
-        .Achievements(x) => if x is .Ready(p) { if p.dry is .Some(d) { small(mut out, d.game.cover_file) }; if p.rarest is .Some(r) { small(mut out, r.game.cover_file) } }
-        .Backlog(x) => {
-            if x.forecast is .Ready(c) { let (_, first, end) = insight_shown(a, "insights-forecast", c.list.len()); for n in first..end { small(mut out, c.list[n].game.cover_file) } }
-            if x.rent is .Ready(c) {
-                let (_, first, end) = insight_shown(a, "insights-idle", c.idle.len())
-                for n in first..end { small(mut out, c.idle[n].game.cover_file) }
-                let (_, from, to) = insight_shown(a, "insights-rent", c.played.len())
-                for n in from..to { small(mut out, c.played[n].game.cover_file) }
-            }
-        }
+        .Achievements(x) => if x is .Ready(p) { if p.rarest is .Some(r) { big(mut out, r.game.cover_file) }; if p.dry is .Some(d) { big(mut out, d.game.cover_file) } }
+        .Backlog(x) => backlog_pictures(a, mut out, x, w)
+        .Stories(x) => stories_pictures(a, mut out, x, w)
         _ => {}
     }
-    let .Stories(x) = v.state else { return }
-    if x.eras is .Ready(list) { let (_, first, end) = insight_shown(a, "insights-eras", list.len()); for n in first..end { if list[n].kind is .Game(g) { small(mut out, g.cover_file) } } }
-    if x.relationships is .Ready(list) { let (_, first, end) = insight_shown(a, "insights-games", list.len()); for n in first..end { small(mut out, list[n].game.cover_file) } }
-    if x.comebacks is .Ready(list) { for c in list { small(mut out, c.game.cover_file) } }
-    if x.again is .Ready(list) { for g in list { small(mut out, g.game.cover_file) } }
 }

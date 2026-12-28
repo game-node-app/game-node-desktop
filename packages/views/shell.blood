@@ -149,7 +149,6 @@ fn app_menu_items(a: App) -> Vec<gn.uikit.MenuItem<Msg>> {
         gn.uikit.item(a.t("AppMenu::Library"), .Books, .Go(.Library))
         gn.uikit.item(a.t("Summary::Your month"), .Calendar, .Summary(.None))
         gn.uikit.item(a.t("Summary::Your year"), .Calendar, .Summary(.Some(month_now(a).whole_year())))
-        gn.uikit.item(a.t("Insights::Insights"), .Sparkles, .Insights)
     ]
     if has_local(a) { items.push(gn.uikit.item(a.t("AppMenu::Add a game"), .Plus, .Do(.Local(.PickGame)))) }
     if cloud_linked(a) { items.push(gn.uikit.item(a.t("AppMenu::Cloud saves"), .Cloud, .Go(.CloudSaves))) }
@@ -337,6 +336,7 @@ fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
     let n = l.scope_counts
     v.col("space", col, |mut v| {
         nav(mut v, "home", a.t("Sidebar::Home"), Item { icon: .Home, active: a.page is .Home }, small, .Go(.Home))
+        nav(mut v, "insights", a.t("Insights::Insights"), Item { icon: .Sparkles, active: a.page is .Insights }, small, .Insights)
         if !small { gn.uikit.gap_v(mut v, "hg", 10.0) }
         section(a, mut v, "l", a.t("Sidebar::Your space"), small, false)
         nav(mut v, "all", a.t("Sidebar::All games"), Item { icon: .Books, count: .Some(n.all), active: here && scope is .All && stores.is_empty() }, small, .Scope(.All))
@@ -368,14 +368,14 @@ fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
             v.row("none", ui.Box { h: .Hug, pad: ui.Insets.xy(8.0, 4.0) }, |mut v| { gn.uikit.para(mut v, "t", a.t("Sidebar::No collections or views yet"), a.sidebar_width() - 33.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
         }
     })
-    v.col("browse", col, |mut v| {
-        section(a, mut v, "l", a.t("Sidebar::Browse"), small, false)
-        let found: u64 = 0
-        for c in a.snap.local.candidates { if !c.ignored { found += 1u64 } }
-        if a.signed_in() || a.guest() { nav(mut v, "expl", a.t("Sidebar::Explore GameNode"), Item { icon: .Compass, active: a.page is .Catalog }, small, .Go(.Catalog)) }
-        // The last one, because it comes and goes with the checks of the folders.
-        if found > 0u64 { nav(mut v, "disc", a.t("Sidebar::Discovered games"), Item { icon: .Radar, count: .Some(found), brand: true }, small, .Show(.Discovery)) }
-    })
+    // The last part, because it comes and goes with the checks of the folders.
+    let found = a.snap.local.candidates.filter(|c| !c.ignored).len()
+    if found > 0u64 {
+        v.col("browse", col, |mut v| {
+            section(a, mut v, "l", a.t("Sidebar::Browse"), small, false)
+            nav(mut v, "disc", a.t("Sidebar::Discovered games"), Item { icon: .Radar, count: .Some(found), brand: true }, small, .Show(.Discovery))
+        })
+    }
 }
 
 pub fn saved_view_menu(a: App, mut v: ui.View<Msg>, id: u64) {

@@ -69,10 +69,8 @@ pub enum LibraryInput {
     SetStatus { keys: Vec<str>, status: EntryStatus }
     AddToCollection { keys: Vec<str>, collection_id: str }
     UseSuggestion { key: str, game_id: u64 }
-    CatalogSearch(str)
-    CatalogClear
-    CatalogFocus(Option<u64>)
-    OpenAddForGame { game_id: u64, title: str, cover_url: Option<str> }
+    /// Opens the add dialog for a game of GameNode, not for the selected rows.
+    OpenAddForGame(u64)
     RemoveEntry { key: str, allow_rediscovery: bool }
     SetMood(Mood)
     SetGameLength(GameLength)

@@ -141,7 +141,7 @@ fn add_view(m: Machine) -> Option<gn.contract.AddDialogView> {
     if !a.open { return .None }
     let applied = applied_status(a)
     let v = gn.contract.AddDialogView {
-        mode: a.mode, editing_existing: a.editing_existing, status: a.status, applied_status: applied.0, applied_from: applied.1.clone()
+        editing_existing: a.editing_existing, status: a.status, applied_status: applied.0, applied_from: applied.1.clone()
         error: a.error, can_confirm: can_confirm(m), blocked: m.write_block(), later: m.network_block() is .Some(_)
     }
     for t in a.targets {
@@ -182,22 +182,6 @@ fn collection_size(m: Machine, id: str) -> u64 {
     n
 }
 
-fn catalog_view(m: Machine) -> gn.contract.CatalogView {
-    let v = gn.contract.CatalogView { query: m.catalog.query.clone(), status: if m.catalog.status is .Idle || m.access is .Verified | .Guest && !m.offline { m.catalog.status } else { .Offline }, incomplete: m.catalog.incomplete, focused: m.catalog.focused }
-    if m.catalog.games.is_empty() { return v }
-    let local: Map<u64, str> = Map.new()
-    for r in m.rows { if r.status.game_id() is .Some(id) { if !local.contains(id) { local.insert(id, r.key.clone()) } } }
-    for g in m.catalog.games {
-        v.results.push(gn.contract.CatalogResult {
-            game_id: g.id, title: g.name.clone(), year: g.release_year, cover_url: g.cover_url.clone()
-            cover_file: match m.games.get_view(g.id) { .Some(k) => k.cover_file.clone(), .None => .None }
-            has_artwork: m.artwork_known.lookup(g.id).unwrap_or(false)
-            in_library: m.account_ready && m.entry_of(g.id) is .Some(_), local_key: local.lookup(g.id)
-        })
-    }
-    v
-}
-
 pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
     if !m.active() { return .None }
     // The first scan follows the saved library at once: until both ended, nobody knows that there is no game.
@@ -215,7 +199,7 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
         filter_counts: m.q.counts.clone(), scope_counts: m.q.scopes, shown_size: m.q.size, selected_size, groups: m.q.groups.clone()
         view_error: m.view_error, last_saved_view: m.last_saved_view.clone(), last_hidden: m.last_hidden.clone(), can_save_view: m.can_save_view()
         excluded_count: m.excluded.len()
-        catalog: catalog_view(m), scanning: loading || !m.scan_waiting.is_empty(), actions, empty: empty_of(m)
+        scanning: loading || !m.scan_waiting.is_empty(), actions, empty: empty_of(m)
         match_dialog: match_view(m), add_dialog: add_view(m), undo: m.undo, bulk_run: m.bulk_run.clone()
         selected: move selected
     }

@@ -122,7 +122,6 @@ fn diary_head(a: App, mut v: ui.View<Msg>, x: gn.contract.DiaryView, w: f32) {
     v.row("head", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 20.0, align: .Center }, |mut v| {
         cover(a, mut v, "c", x.cover_file, x.title, 96.0, 128.0, gn.uikit.RADIUS_MD, false, false)
         v.col("t", ui.Box { w: .Fixed { pt: w - 116.0 }, h: .Hug, gap: 6.0 }, |mut v| {
-            gn.uikit.txt_fill(mut v, "k", a.t("Diary::Game diary"), gn.uikit.Ink { size: 12.0, weight: .SemiBold, color: gn.uikit.COLOR_BRAND })
             gn.uikit.para(mut v, "n", x.title, w - 116.0, gn.uikit.Ink { size: 24.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 30.0 }, 2u64)
             let facts: Vec<str> = []
             if x.total_seconds is .Some(s) && s >= 60 { facts.push(a.t1("Recap::{} in total", long_time(a, x.total_seconds))) }

@@ -408,3 +408,57 @@ test "insights: the pace needs ten unlocks, and each part has its own answer" {
         }
     }
 }
+
+test "the answer for the open page does not wait for a quiet moment" {
+    assert waited_for(.Insights { request: 1u64, answer: .Failed })
+    assert !waited_for(.LogLines(.None))
+}
+
+fn evenings(count: i64, seconds: i64, now: i64) -> Vec<gn.store.PlaySession> { [seen_session(n + 1, PORTAL, now - (count - n) * DAY_LONG, seconds) for n in 0i64..count] }
+
+test "insights: the first page offers the page once, when the fingerprint is ready" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-insights")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            c.now = moment(2026, 12, 20, 12)
+            // Ten hours, and 14 days.
+            c.play.sessions = evenings(13, 7200, c.now)
+            assert !insights_ready(c)
+            c.play.sessions = evenings(14, 2571, c.now)
+            assert !insights_ready(c)
+            c.play.sessions = evenings(14, 2572, c.now)
+            assert insights_ready(c)
+            // Sessions that lie over each other count one time, and old play does not count.
+            c.play.sessions = []
+            for s in evenings(14, 2000, c.now) { c.play.sessions.push(s.clone()); c.play.sessions.push(s.clone()) }
+            assert !insights_ready(c)
+            c.play.sessions = evenings(14, 7200, c.now - 366 * DAY_LONG)
+            assert !insights_ready(c)
+            c.play.sessions = evenings(14, 7200, c.now)
+            let _ = c.m.hidden.insert(PORTAL.clone())
+            assert !insights_ready(c)
+            let _ = c.m.hidden.remove(PORTAL)
+
+            c.dirty = true
+            settle_all(mut c, lab)
+            assert c.snap.library is .Some(l) && l.home.insights_ready && l.home.ready is .None
+            // The summary of the last month comes first.
+            c.now = moment(2027, 1, 2, 12)
+            c.dirty = true
+            settle_all(mut c, lab)
+            assert c.snap.library is .Some(l) && !l.home.insights_ready && l.home.ready is .Some(_)
+            c.now = moment(2026, 12, 20, 12)
+
+            c.handle(.Command(.Insights(.Open(.Stories))))
+            c.handle(.Command(.Insights(.Close)))
+            settle_all(mut c, lab)
+            assert c.snap.library is .Some(l) && !l.home.insights_ready && sql"SELECT insights_seen FROM app_state".scalar<bool>()?
+            c.handle(.Command(.Insights(.DismissReady)))
+            assert c.writes.is_empty()
+        }
+    }
+}

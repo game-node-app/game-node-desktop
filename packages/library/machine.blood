@@ -48,7 +48,6 @@ pub struct NewCollection {
 pub struct AddDialog {
     pub open: bool = false
     pub targets: Vec<gn.contract.AddTarget> = []
-    pub mode: gn.contract.AddMode = .Library
     pub editing_existing: bool = false
     pub status: gn.contract.EntryStatus = .Playing
     pub picked: Vec<str> = []
@@ -60,15 +59,6 @@ pub struct AddDialog {
     pub fresh: NewCollection = NewCollection {}
     /// The entry as the user saw it when the dialog opened. Only what differs from it is a wish.
     pub base: Option<AccountEntry> = .None
-}
-
-pub struct CatalogSession {
-    pub query: str = ""
-    pub status: gn.contract.CatalogStatus = .Idle
-    pub op: u64 = 0
-    pub games: Vec<Game> = []
-    pub incomplete: bool = false
-    pub focused: Option<u64> = .None
 }
 
 pub struct Machine {
@@ -184,7 +174,6 @@ pub struct Machine {
     pub reveal: str = ""
     pub dialog: MatchDialog = MatchDialog {}
     pub add: AddDialog = AddDialog {}
-    pub catalog: CatalogSession = CatalogSession {}
     pub runs: Vec<Run> = []
     pub last_add: Option<gn.contract.AddSummary> = .None
     pub last_created: Vec<(u64, str)> = []
@@ -935,7 +924,7 @@ fn cover_done(mut m: Machine, game_id: u64, file: Option<str>) {
 
 fn plan_artwork(mut m: Machine) {
     if !m.watched || !reachable(m) { return }
-    let want = match m.catalog.focused { .Some(id) => Option.Some(id), .None => if m.layout.detail_open { selected_game(mut m) } else { Option<u64>.None } }
+    let want = if m.layout.detail_open { selected_game(mut m) } else { Option<u64>.None }
     // The first page shows the picture of the last game.
     if want is .None || want is .Some(id) && m.artwork_known.contains(id) {
         m.refresh()
@@ -1289,13 +1278,7 @@ fn dispatch(mut m: Machine, input: gn.contract.LibraryInput) {
         .SetStatus { keys, status } => bulk(mut m, .Status, keys, status, "")
         .AddToCollection { keys, collection_id } => bulk(mut m, .Collection, keys, .Playing, collection_id)
         .UseSuggestion { key, game_id } => use_suggestion(mut m, key, game_id)
-        .CatalogSearch(q) => catalog_search(mut m, q)
-        .CatalogClear => { m.catalog = CatalogSession {} }
-        .CatalogFocus(id) => {
-            m.catalog.focused = .None
-            if id is .Some(g) { if m.catalog.games.any(|x| x.id == g) { m.catalog.focused = .Some(g) } }
-        }
-        .OpenAddForGame { game_id, title, cover_url } => add_catalog_game(mut m, game_id, title, cover_url)
+        .OpenAddForGame(id) => open_add_for(mut m, id)
         .SetMood(x) => { let l = m.length; draw_input(mut m, x, l) }
         .SetGameLength(x) => { let mood = m.mood; draw_input(mut m, mood, x) }
         .DrawGame => { m.draw_again = true }
@@ -1325,10 +1308,9 @@ pub fn Machine.event(mut m: Machine, move ev: Event) {
         .FavoritePushed { op, game_id, favorite, error } => favorite_pushed(mut m, op, game_id, favorite, error)
         .FavoritesPushed { op, done, error } => favorites_pushed(mut m, op, done, error)
         .LookedUp { op, category, found, error, wait } => looked_up(mut m, op, category, found, error, wait)
-        .Searched { op, purpose, games, complete, error } => match purpose {
+        .Searched { op, purpose, games, error } => match purpose {
             .Match => match_searched(mut m, op, games, error)
             .Suggest => suggestions_found(mut m, op, games, error)
-            .Catalog => catalog_searched(mut m, op, games, complete, error)
         }
         .FactsRead { op, ids, list, error } => facts_read(mut m, op, ids, list, error)
         .EntryRead { op, game_id, entry, error } => entry_read(mut m, op, game_id, entry, error)

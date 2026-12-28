@@ -40,7 +40,7 @@ pub struct Scenario {
     pub no_progress: bool = false
     /// The first page offers the summary of the last month.
     pub summary: bool = false
-    /// What Insights shows: few, loading or failed. Empty: every card has a result.
+    /// What Insights shows: few, loading or failed. Empty: every card has a result. With ready, Home offers the page.
     pub insights: str = ""
     /// What the cloud shows; see `cloud_fixture`. Empty: this build has no cloud client.
     pub cloud: str = ""

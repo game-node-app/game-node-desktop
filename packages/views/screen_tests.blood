@@ -526,7 +526,7 @@ test "a recap that cannot save says why" {
     r.a.show(move s)
     r.again()
     r.click("$RECAP/body/b/add/e/b")
-    assert r.a.out.any(|c| c is .Library(.OpenAddForGame { game_id, .. }) && game_id == 7u64)
+    assert r.a.out.any(|c| c is .Library(.OpenAddForGame(id)) && id == 7u64)
 }
 
 // ---- The first page and the account ----------------------------------------------------------------

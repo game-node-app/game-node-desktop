@@ -173,7 +173,7 @@ fn answer(mut w: World, f: gn.library.Effect) {
         .PushFavorite { op, game_id, favorite } => w.m.event(.FavoritePushed { op, game_id, favorite, error: .None })
         .PushFavorites { op, list } => w.m.event(.FavoritesPushed { op, done: list.clone(), error: .None })
         .Lookup { op, category, uids } => w.m.event(.LookedUp { op, category, found: [], error: if uids.is_empty() { .None } else { .Some(.Failed) }, wait: 0 })
-        .Search { op, query, purpose } => w.m.event(.Searched { op, purpose, games: search(w, query, purpose), complete: true, error: wall(w) })
+        .Search { op, query, purpose } => w.m.event(.Searched { op, purpose, games: search(w, query, purpose), error: wall(w) })
         // Every third game of a kind, and lengths from 4 to 60 hours.
         .ReadFacts { op, ids } => w.m.event(.FactsRead { op, ids: ids.clone(), list: [gn.library.GameFacts { id, relax: id % 3u64 == 0u64, story: id % 2u64 == 1u64, challenge: id % 5u64 < 2u64, action: id % 4u64 != 0u64, main_seconds: .Some((id.to_i64() * 7 % 57 + 4) * 3600) } for id in ids], error: wall(w) })
         .ReadEntry { op, game_id } => w.m.event(.EntryRead { op, game_id, entry: w.entries.lookup(game_id), error: wall(w) })
@@ -268,6 +268,7 @@ fn publish(mut w: World) {
         let next = v.clone()
         if next.home.last is .Some(_) { next.home.last_session = .Some(6120); home_sessions(w, mut next.home) }
         next.home.ready = w.ready
+        next.home.insights_ready = w.s.insights == "ready"
         for p in mut next.providers { p.can_install = w.m.provider(p.id) is .Some(x) && x.can_install; p.can_uninstall = w.m.provider(p.id) is .Some(y) && y.can_uninstall }
         if next.detail is .Some(d) {
             let steam = d.row.provider == "steam"

@@ -28,8 +28,7 @@ fn shell(a: App, mut v: ui.View<Msg>) {
         topbar(a, mut v)
         v.row("body", ui.Box { h: .Fill }, |mut v| {
             sidebar(a, mut v)
-            if a.page is .Catalog { catalog_page(a, mut v) }
-            else if a.page is .Home { home_page(a, mut v) }
+            if a.page is .Home { home_page(a, mut v) }
             else if a.page is .Diary { diary_page(a, mut v) }
             else if a.page is .Summary { summary_page(a, mut v) }
             else if a.page is .Insights { insights_page(a, mut v) }
@@ -48,7 +47,7 @@ fn shell_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'k' }, ctrl, .Show(.Palette))
     v.key(.Char { ch: ',' }, ctrl, .Settings(.Account))
     v.key(.Char { ch: 'q' }, ctrl, .Quit)
-    v.key(.Char { ch: 'f' }, ctrl, if a.page is .Catalog { .Focus("catalog") } else { .FocusSearch })
+    v.key(.Char { ch: 'f' }, ctrl, .FocusSearch)
     v.key(.Char { ch: '?' }, ui.Mods {}, .Show(.Shortcuts))
     v.key(.Char { ch: '?' }, ui.Mods { shift: true }, .Show(.Shortcuts))
     v.key(.Char { ch: 'h' }, ctrl, .Go(.Home))
@@ -69,7 +68,6 @@ fn overlays(a: App, mut v: ui.View<Msg>) {
         .Filters => filters(a, mut v)
         .SavedView(id) => saved_view_menu(a, mut v, id)
         .Game => game_menu(a, mut v)
-        .Catalog => catalog_menu(a, mut v)
         .More => more_menu(a, mut v)
         .Status => status_menu(a, mut v, a.at, false)
         .RowStatus => status_menu(a, mut v, a.at, true)

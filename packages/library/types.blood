@@ -136,7 +136,7 @@ pub struct Cache {
 }
 
 @derive(Copy, Eq)
-pub enum SearchUse { Match, Suggest, Catalog }
+pub enum SearchUse { Match, Suggest }
 
 pub enum Effect {
     LoadCache { op: u64, account_id: str }
@@ -220,7 +220,7 @@ pub enum Event {
     FavoritesPushed { op: u64, done: Vec<(u64, bool)>, error: Option<BatchError> }
     /// `wait`: the seconds that GameNode asked for before the next question; 0 when it named no time.
     LookedUp { op: u64, category: u64, found: Vec<(str, Game)>, error: Option<gn.contract.ApiError>, wait: i64 }
-    Searched { op: u64, purpose: SearchUse, games: Vec<Game>, complete: bool, error: Option<gn.contract.ApiError> }
+    Searched { op: u64, purpose: SearchUse, games: Vec<Game>, error: Option<gn.contract.ApiError> }
     FactsRead { op: u64, ids: Vec<u64>, list: Vec<GameFacts>, error: Option<gn.contract.ApiError> }
     EntryRead { op: u64, game_id: u64, entry: Option<AccountEntry>, error: Option<gn.contract.ApiError> }
     EntryWritten { op: u64, game_id: u64, error: Option<gn.contract.ApiError> }

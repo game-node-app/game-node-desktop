@@ -315,6 +315,7 @@ fn boot(mut c: Core, b: Boot) {
     c.scheme_before = b.data.scheme.clone()
     c.scheme_ours = true
     c.summary.seen = b.data.summary_seen
+    c.insights.seen = b.data.insights_seen
     start_at_login(mut c, .None)
     c.disabled = b.data.disabled.clone()
     boot_accounts(mut c, b)
@@ -889,6 +890,7 @@ pub fn Core.publish(mut c: Core) {
             if next.home.last is .Some(g) { next.home.last_session = last_session(c, g.key) }
             home_sessions(c, mut next.home)
             next.home.ready = summary_ready(c)
+            next.home.insights_ready = next.home.ready is .None && insights_ready(c)
             .Some(move next)
         }
         .None => .None

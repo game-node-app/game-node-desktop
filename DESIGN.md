@@ -26,7 +26,9 @@ When this document and the code disagree, fix whichever one is wrong in the same
 4. **Dense but readable.** The base size is 14 px. Panels sit edge to edge, separated by 1 px
    borders. Large padding is kept for modals and empty states.
 5. **One accent.** Brand orange `#F15025` marks the primary action, the current selection and focus.
-   Do not use it for decoration.
+   Do not use it for decoration. Only the charts of Insights have more colours: the `HUE_*` of section 2.
+   A ground is one flat colour. Do not add gradients as decoration: only a dark veil that keeps text readable
+   over a cover may fade.
 6. **Dark only.** There is no light theme, theme switcher or premium palette.
 7. **Never block the UI thread.** Loading, scanning and syncing appear as inline status, never as a
    frozen window.
@@ -71,6 +73,7 @@ All values are sRGB. The constants are in `packages/uikit/theme.blood`.
 | Danger | `#E5484D` | `COLOR_DANGER` | Destructive actions, errors |
 | Scroll bar | `#FFFFFF` | `COLOR_SCROLLBAR` | Thumb, with `SCROLLBAR_THUMB_ALPHA` (0.22) or, under the pointer, `SCROLLBAR_HOVER_ALPHA` (0.4) |
 | Shade | `#000000` | `COLOR_SHADE` | Veils over pictures, with `rgba` |
+| Chart hues | `#FFC857`, `#FF8A5C`, `#F2708A`, `#5B8DEF`, `#4CC9F0`, `#2DD4BF`, `#3DD68C`, `#8A9BB8` | `HUE_GOLD`, `HUE_CORAL`, `HUE_ROSE`, `HUE_BLUE`, `HUE_SKY`, `HUE_TEAL`, `HUE_GREEN`, `HUE_SLATE` | Charts of Insights only, one meaning for each hue in a card, always with a name or a value beside it |
 
 - `subtle(colour)` gives the quiet tint of a status colour (`SUBTLE_ALPHA`, `1F` alpha, about 12 %, the value in Figma).
 - The GPU mixes colours in linear light, and Figma mixes encoded values. Use `rgba`, `over`, `veil` and
@@ -152,7 +155,7 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
   At the right, one state tells if the app is syncing, checking or up to date. It has a fixed width, and it opens a
   popover with the check of each store and folder. Background work shows there and in the status bar, not in the page.
 - **Sidebar and detail pane.** The user can resize both; the engine keeps the widths in the layout.
-- **Pages.** Home, library, catalog and sign-in take the same place in the middle. The app opens with Home, unless
+- **Pages.** Home, library, Insights and sign-in take the same place in the middle. The app opens with Home, unless
   the user chose a part of the library in the settings. Home shows the last game first, then the draw ("What do I
   play now?"), then the last games. It has one Primary button: Play of the last game.
 - **Wide windows.** More room shows more parts side by side; it never makes a part larger. Home has one column, two
@@ -163,20 +166,23 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
   line that Enter saves; a deleted note can come back from the toast. A session that ended has a menu to change its
   length or to delete it, which the toast takes back too.
 - **Your month, your year** (`views/summary.blood`). One page for both, with the bars of the last 7 days: only the
-  longest bar has its number. It tells that it counts the sessions of this computer, and since when. "More than" and
+  longest bar has its number. The info button beside the title tells that it counts the sessions of this computer, and since when. "More than" and
   "less than" compare whole periods only. In the first week of a month Home offers the last one in one quiet card
   below the last game.
-- **Insights** (`views/insights.blood`). `segments` choose Stories, Achievements or Backlog; each part is one column of cards. Each card says which data it counts; with too little data
-  it says what it needs, and shows no result. The fingerprint has one hue, and the chosen cell has its value as text below
-  it. It is one stop for Tab, and the arrow keys move inside it. Long lists have virtual rows and six of them show. The words
-  describe the play, never the person. An estimate has that name, a card tells how many games it leaves out, and no card
-  removes a game.
+- **Insights** (`views/insights.blood`). It stands below Home in the sidebar. Home links to it from the last 7 days, and offers it once in the quiet card of the summary when there is enough play. `segments` choose Stories, Achievements or Backlog; each part starts with one large card on one flat colour, and two cards stand side by side when there is room.
+  The answer comes first, as a picture and a few words: covers on a shelf, one square for each achievement or week, a cover
+  on its way to the end of its story, a tile as wide as its game is large. What a card counts and leaves out opens
+  from its info button. With too little data a card says what it needs, with a bar for what is there, and shows no result.
+  The fingerprint has one colour for each part of the day (night, morning, afternoon, evening) and more light for more play; the chosen cell has its value as text
+  below it. It is one stop for Tab, and the arrow keys move inside it. Left and Right move on a shelf, Up and Down in a
+  list. Long lists have virtual rows and six of them show. The words describe the play, never the person. An estimate says
+  that it is one, and no card removes a game.
 - **Without an account.** The whole app works. A reason to sign in is one quiet card on Home and one entry in
   the sidebar, never a window that stops the user.
 - **Grid.** Tiles are 140, 172 or 216 px wide (small, medium, large), with a cover of 227, 270 or 329 px
   (about 10:16) and 16 px between them.
 - **List.** Rows are 52 px high. The table scrolls sideways when the window is narrower than its columns.
-- **Virtual rows.** The library, the catalog and long lists draw only the rows that the window shows.
+- **Virtual rows.** The library and long lists draw only the rows that the window shows.
 
 ---
 
@@ -257,6 +263,9 @@ Motion is minimal. Do not animate layout, covers or scrolling.
   `scripts/gnb texts` after a change. The system language decides, with English as the fallback, and the
   user can choose in settings.
 - Portuguese is 20–30 % longer than English. Labels wrap or end with an ellipsis; they never overflow.
+- Use few words. A title or a label that is clear stands alone: add a help line only for a consequence, a limit or a choice
+  that the label does not tell. Do not repeat the title of a page below it. A longer explanation opens from an info button.
+  Keep the words about lost data, privacy and permissions.
 - Show game titles, collection names and store data exactly as received.
 - Use sentence case for buttons and titles. Upper case is for group headers only.
 - Errors say what happened and what to do next. Do not show a raw error code as the main message.

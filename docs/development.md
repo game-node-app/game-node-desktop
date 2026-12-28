@@ -191,7 +191,7 @@ Insights (`packages/engine/insights.blood`) works in the same way: the storage w
 them (`packages/store/insights.blood`), and the core only names, chooses and rounds. An answer with an old number is
 dropped, and the results leave the memory with the page. The storage worker gets the saved store
 accounts, not only the confirmed ones, so that achievements count without a connection. `gn.demo --go insights[:achievements|:backlog]
---insights few|loading|failed` shows the states.
+--insights few|loading|failed` shows the states, and `--insights ready` its card on Home.
 
 ## Memory
 
@@ -243,6 +243,15 @@ three times each:
 | Stories | 12 ms | 90–100 ms |
 | Achievements | 12–13 ms | 97–107 ms |
 | Backlog | 3–4 ms | 22–26 ms |
+
+From the click to the first picture with the data, in a window of 1440×1000 with 1,388 games, 59,885 achievements and 10,000 sessions, three times
+each. Before 2026-12-28 every part needed 210–280 ms, because the answer waited for the next quiet moment of the core and of the window:
+
+| Part | Data on the screen |
+|---|---|
+| Stories | 15–23 ms, and 48 ms with all covers the first time |
+| Achievements | 46–58 ms |
+| Backlog | 8–20 ms |
 
 The worker of the database gives its memory back when it has had no job for five seconds. A value from before that is too high, so read the
 tray at least 20 seconds after the window was closed.

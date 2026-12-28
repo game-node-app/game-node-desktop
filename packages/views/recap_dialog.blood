@@ -138,7 +138,7 @@ fn recap_opinion(a: App, mut v: ui.View<Msg>, r: gn.contract.RecapView, w: f32) 
     if !in_library(r) {
         let label = a.t("Library::Add to GameNode…")
         inset(mut v, "add", w, Inset { icon: .Bookmark, title: a.t("Recap::Not in your GameNode library"), text: a.t("Recap::Add the game to set its status and your rating."), side: btn_w(mut v, label, false) }, |mut v| {
-            gn.uikit.button(mut v, "b", label, gn.uikit.Btn { h: 32.0, disabled: r.game_id is .None }, if r.game_id is .Some(id) { .Lib(.OpenAddForGame { game_id: id, title: "", cover_url: .None }) } else { .None })
+            gn.uikit.button(mut v, "b", label, gn.uikit.Btn { h: 32.0, disabled: r.game_id is .None }, if r.game_id is .Some(id) { .Lib(.OpenAddForGame(id)) } else { .None })
         })
         return
     }

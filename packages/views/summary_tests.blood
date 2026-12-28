@@ -77,7 +77,11 @@ test "the summary opens, moves through the months and closes with its page" {
     assert r.has("$SUM/head") && !r.has("$SUM/time")
     r.a.show(summary_snapshot(.Some(november())))
     r.again()
-    assert r.has("$SUM/time") && r.has("$SUM/games/list") && r.has("$SUM/best/long") && r.has("$SUM/best/rare") && r.has("$SUM/notes")
+    assert r.has("$SUM/time") && r.has("$SUM/games/list") && r.has("$SUM/best/long") && r.has("$SUM/best/rare")
+    // What the numbers count opens from the button beside the title.
+    assert !r.has("$SUM/source")
+    r.click("$SUM/head/t/about")
+    assert r.has("$SUM/source")
     r.a.out = []
     r.key(.Left)
     assert opened(r.a) == [NOV.previous()]

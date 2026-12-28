@@ -181,4 +181,9 @@ pub enum InsightsState { Loading, Failed, Stories(StoriesView), Achievements(Ins
 @derive(Eq)
 pub struct InsightsView { pub part: InsightsPart, pub state: InsightsState = .Loading }
 
-pub enum InsightsInput { Open(InsightsPart), Close }
+pub enum InsightsInput {
+    Open(InsightsPart)
+    Close
+    /// Takes the card of Home away for good.
+    DismissReady
+}

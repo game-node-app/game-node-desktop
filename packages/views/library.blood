@@ -745,7 +745,6 @@ fn nothing(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, e: gn.contra
             let body = if n == 0u64 { "" } else { a.tn("Library::1 active filter may be hiding results.", "Library::{} active filters may be hiding results.", n) }
             gn.uikit.empty_state(mut v, "nores", .Search, title, body, w, |mut v| {
                 gn.uikit.button(mut v, "r", a.t(if filtered { "Library::Clear filters" } else { "Library::Show all games" }), gn.uikit.Btn { h: 32.0, icon: .Some(.ArrowBackUp) }, .All([.Fill { name: "search", text: "" }, .Lib(.SetFilters(gn.contract.LibraryFilters {})), .Lib(.SetScope(.All))]))
-                if !l.search.trim().is_empty() && (a.signed_in() || a.guest()) { gn.uikit.button(mut v, "g", a.t("Library::Search GameNode"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Compass) }, .All([.Go(.Catalog), .Fill { name: "catalog", text: l.search.clone() }])) }
             })
         }
     }

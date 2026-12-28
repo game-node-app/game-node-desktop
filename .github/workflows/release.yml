@@ -89,6 +89,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.plan.outputs.source }}
+      skip-windows: ${{ needs.plan.outputs.pending == 'true' }}
 
   build:
     name: Build (${{ matrix.system }})
@@ -112,27 +113,38 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache: "false"
+          system-deps: ${{ matrix.system == 'windows' && 'minimal' || 'full' }}
+          native-deps: ${{ matrix.system == 'windows' && 'false' || 'true' }}
           windows: ${{ matrix.system == 'windows' }}
       - name: Use the date of the commit
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-      # mksquashfs makes the .AppImage; wixl and msibuild make the .msi.
+      # mksquashfs makes the .AppImage on Linux; wixl and msibuild make the .msi on Windows.
       - name: Install the packaging programs
-        run: sudo apt-get install -q -y --no-install-recommends squashfs-tools wixl msitools
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          apt_opts=(-o Acquire::Languages=none -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false -o Acquire::http::Timeout=15 -o Acquire::Retries=3)
+          if [[ $SYSTEM == linux ]]; then pkgs=(squashfs-tools); else pkgs=(wixl msitools); fi
+          sudo apt-get update -q "${apt_opts[@]}"
+          sudo apt-get install -q -y --no-install-recommends "${apt_opts[@]}" "${pkgs[@]}"
       - name: Build for Linux
         if: matrix.system == 'linux'
         env:
           GNB_GOOGLE_SECRET: ${{ secrets.GAMENODE_GOOGLE_SECRET }}
+          GNB_SHARED_BUILD: "1"
         run: scripts/gnb stage --release --archive
       - name: Build for Windows (unsigned archive)
         if: matrix.system == 'windows' && !(vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)))
         env:
           GNB_GOOGLE_SECRET: ${{ secrets.GAMENODE_GOOGLE_SECRET }}
           GNB_MSI: "1"
+          GNB_SHARED_BUILD: "1"
         run: scripts/gnb stage --windows --release --archive
       - name: Stage for Windows (to be signed separately)
         if: matrix.system == 'windows' && vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true))
         env:
           GNB_GOOGLE_SECRET: ${{ secrets.GAMENODE_GOOGLE_SECRET }}
+          GNB_SHARED_BUILD: "1"
         run: scripts/gnb stage --windows --release --with-setup
       # Forks have no secret, and their packages have no saves in Google Drive.
       - name: Look for the Google client in the package
@@ -190,7 +202,10 @@ jobs:
           name: stage-windows
           path: dist
       - name: Install the packaging programs
-        run: sudo apt-get install -q -y --no-install-recommends wixl msitools
+        run: |
+          apt_opts=(-o Acquire::Languages=none -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false -o Acquire::http::Timeout=15 -o Acquire::Retries=3)
+          sudo apt-get update -q "${apt_opts[@]}"
+          sudo apt-get install -q -y --no-install-recommends "${apt_opts[@]}" wixl msitools
       - name: Sign Windows binaries and installers
         env:
           GNB_MSI: "1"

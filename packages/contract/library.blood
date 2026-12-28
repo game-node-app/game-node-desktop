@@ -141,30 +141,6 @@ pub struct SuggestionView {
 }
 
 @derive(Copy, Eq, Show)
-pub enum CatalogStatus { Idle, Loading, Ready, Error, Offline }
-
-@derive(Eq)
-pub struct CatalogResult {
-    pub game_id: u64
-    pub title: str
-    pub year: Option<i64> = .None
-    pub cover_url: Option<str> = .None
-    pub cover_file: Option<str> = .None
-    pub has_artwork: bool = false
-    pub in_library: bool = false
-    pub local_key: Option<str> = .None
-}
-
-@derive(Eq)
-pub struct CatalogView {
-    pub query: str = ""
-    pub status: CatalogStatus = .Idle
-    pub results: Vec<CatalogResult> = []
-    pub incomplete: bool = false
-    pub focused: Option<u64> = .None
-}
-
-@derive(Copy, Eq, Show)
 pub enum ScanState { Waiting, Scanning, Done, Failed }
 
 @derive(Eq)
@@ -560,9 +536,6 @@ pub struct MatchDialogView {
     pub can_clear: bool = false
 }
 
-@derive(Copy, Eq, Show)
-pub enum AddMode { Library, Catalog }
-
 @derive(Eq)
 pub enum AddTarget { Row(str), Game(u64) }
 
@@ -633,7 +606,6 @@ pub struct AddSummary {
 @derive(Eq)
 pub struct AddDialogView {
     pub targets: Vec<AddTargetView> = []
-    pub mode: AddMode = .Library
     pub editing_existing: bool = false
     pub status: EntryStatus = .Planned
     pub applied_status: EntryStatus = .Planned
@@ -692,7 +664,6 @@ pub struct LibraryView {
     pub last_saved_view: Option<SavedViewNotice> = .None
     pub last_hidden: Option<HiddenNotice> = .None
     pub can_save_view: bool = false
-    pub catalog: CatalogView = CatalogView {}
     pub scan_progress: Vec<ScanProgress> = []
     /// Running games across all entries (including hidden, filtered out or collapsed), newest first.
     pub running: Vec<RunningGame> = []

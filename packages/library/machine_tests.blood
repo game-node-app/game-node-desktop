@@ -208,7 +208,7 @@ test "a match chosen by the user wins over the lookup" {
     m.apply(.Select { key: "steam:0", mode: .Replace })
     m.apply(.OpenMatch)
     let .Running(op) = m.dialog.search else { assert false; return }
-    m.event(.Searched { op, purpose: .Match, games: [Game { id: 5u64, name: "Game 10" }], complete: true, error: .None })
+    m.event(.Searched { op, purpose: .Match, games: [Game { id: 5u64, name: "Game 10" }], error: .None })
     m.apply(.SelectMatch(5u64))
     m.apply(.ConfirmMatch)
     assert t_view(mut m).rows[0].status == gn.contract.MatchStatus.Matched { game_id: 5u64, source: .Chosen }
@@ -220,7 +220,7 @@ test "editing the match query clears stale empty results and searches the new te
     m.apply(.Select { key: "steam:0", mode: .Replace })
     m.apply(.OpenMatch)
     let .Running(op) = m.dialog.search else { assert false; return }
-    m.event(.Searched { op, purpose: .Match, games: [], complete: true, error: .None })
+    m.event(.Searched { op, purpose: .Match, games: [], error: .None })
     assert t_view(mut m).match_dialog is .Some(d) && d.no_results
     m.apply(.SetMatchQuery("Witcher"))
     assert t_view(mut m).match_dialog is .Some(d) && !d.no_results && d.query == "Witcher"
@@ -689,7 +689,7 @@ test "a game of a console searches only among the games of that console, and a n
     open_match(mut m)
     assert m.dialog.platform is .Some(f) && f.platform == "ngp" && f.enabled
     let .Running(op) = m.dialog.search else { assert false; return }
-    m.event(.Searched { op, purpose: .Match, games: [Game { id: 1u64, name: "Same Game", platforms: ["PC"] }, Game { id: 2u64, name: "Same Game", platform_names: ["Neo Geo Pocket"] }], complete: true, error: .None })
+    m.event(.Searched { op, purpose: .Match, games: [Game { id: 1u64, name: "Same Game", platforms: ["PC"] }, Game { id: 2u64, name: "Same Game", platform_names: ["Neo Geo Pocket"] }], error: .None })
     assert m.dialog.selected == .Some(2u64)
     confirm_match(mut m)
 

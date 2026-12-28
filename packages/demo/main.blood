@@ -117,13 +117,11 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "delete-session" => .Do(.Diary(.DropSession(if value.is_empty() { "s0" } else { value.clone() })))
         "mood" => .Lib(.SetMood(match value { "relax" => .Relax, "story" => .Story, "challenge" => .Challenge, _ => .Action }))
         "length" => .Lib(.SetGameLength(match value { "short" => .Short, "medium" => .Medium, _ => .Long }))
-        "catalog" => if value.is_empty() { .Go(.Catalog) } else { .All([.Go(.Catalog), .Fill { name: "catalog", text: value.clone() }]) }
         "search" => .Fill { name: "search", text: value.clone() }
         "fill" => { let at = value.find("=") ?? 0u64; .Fill { name: value[0..at].clone(), text: value[at + 1u64..value.len()].clone() } }
         "set" => { let at = value.find("=") ?? 0u64; .Set { name: value[0..at].clone(), value: value[at + 1u64..value.len()].clone() } }
         "select" => .Lib(.Select { key: value.clone(), mode: .Replace })
         "toggle" => .Lib(.Select { key: value.clone(), mode: .Toggle })
-        "pick" => .CatalogPick(value.clone())
         "match" => .Lib(.OpenMatch)
         "add" => .Lib(.OpenAdd)
         "list" => .Lib(.SetView(.List))

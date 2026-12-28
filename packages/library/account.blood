@@ -31,7 +31,6 @@ pub struct Run {
     pub collection_ids: Vec<str> = []
     pub collection_name: str = ""
     pub editing_existing: bool = false
-    pub mode: gn.contract.AddMode = .Library
     pub batch: bool = false
     pub items: Vec<RunItem> = []
     pub at: u64 = 0
@@ -125,21 +124,29 @@ fn open_add(mut m: Machine) {
     if !m.actions().add_to_gamenode.ok() { return }
     let targets: Vec<gn.contract.AddTarget> = []
     for key in m.selected_keys() { targets.push(.Row(key.clone())) }
-    start_add(mut m, move targets, .Library)
+    start_add(mut m, move targets, true)
 }
 
 fn reopen_add(mut m: Machine) {
     for r in m.runs {
         if !(r.kind is .Add) { continue }
-        m.add = AddDialog { open: true, targets: [i.target.clone() for i in r.items], mode: r.mode, editing_existing: r.editing_existing, status: r.status, picked: r.collection_ids.clone(), state: .Loaded, stage: .Running }
+        m.add = AddDialog { open: true, targets: [i.target.clone() for i in r.items], editing_existing: r.editing_existing, status: r.status, picked: r.collection_ids.clone(), state: .Loaded, stage: .Running }
         return
     }
 }
 
-fn start_add(mut m: Machine, move targets: Vec<gn.contract.AddTarget>, mode: gn.contract.AddMode) {
+/// Adds a game of GameNode that is not a row of the library here.
+fn open_add_for(mut m: Machine, game_id: u64) {
+    if m.dialog.open || m.add.open { return }
+    if m.runs.any(|r| r.kind is .Add) { reopen_add(mut m); return }
+    start_add(mut m, [gn.contract.AddTarget.Game(game_id)], false)
+}
+
+/// `selected`: the targets are the selection, so one game that has an entry already is edited.
+fn start_add(mut m: Machine, move targets: Vec<gn.contract.AddTarget>, selected: bool) {
     let op = m.next_op()
-    let add = AddDialog { open: true, targets: move targets, mode, list_op: op }
-    if mode == gn.contract.AddMode.Library {
+    let add = AddDialog { open: true, targets: move targets, list_op: op }
+    if selected {
         if selected_game(mut m) is .Some(id) {
             if m.entry_of(id) is .Some(e) {
                 add.editing_existing = true
@@ -260,7 +267,7 @@ fn confirm_add(mut m: Machine) {
     m.last_created = []
     m.add_notice = .None
     m.undo = .None
-    queue(mut m, Run { id, kind: .Add, status, collection_ids: move picked, editing_existing: m.add.editing_existing, mode: m.add.mode, batch: items.len() > 1u64, items: move items })
+    queue(mut m, Run { id, kind: .Add, status, collection_ids: move picked, editing_existing: m.add.editing_existing, batch: items.len() > 1u64, items: move items })
 }
 
 /// What the dialog says about one game. For an entry that is there, only the difference counts, so that a

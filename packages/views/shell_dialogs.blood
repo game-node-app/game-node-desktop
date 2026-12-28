@@ -31,15 +31,12 @@ const TOPICS: [(str, str, Topic, Need); 15] = [
 ]
 
 fn hits(a: App) -> Vec<Hit> {
-    let text: str = a.text("palette").trim().clone()
-    let needle = gn.text.lower(text)
+    let needle = gn.text.lower(a.text("palette").trim())
     let out: Vec<Hit> = []
     let .Some(l) = a.snap.library else { return out }
     let games = a.t("Palette::Games")
-    let any = false
     for e in l.palette {
         if !needle.is_empty() && !gn.text.lower(e.title).contains(needle) { continue }
-        any = true
         if out.len() >= 5u64 { break }
         let action = match e.action { .Some(.Play) => "Palette::Play", .Some(.Install) => "Palette::Install", _ => "Palette::Open" }
         let time = if e.seconds is .Some(_) { short_time(a, e.seconds) } else { "" }
@@ -50,7 +47,6 @@ fn hits(a: App) -> Vec<Hit> {
     let list = l.layout.view is .List
     let acts: Vec<Hit> = []
     let group = a.t("Palette::Actions")
-    if !text.is_empty() && !any { acts.push(Hit { group: group.clone(), label: a.t1("Palette::Search “{}” on GameNode", text), found: .Act { icon: .Compass, msg: .All([.Go(.Catalog), .Fill { name: "catalog", text: text.clone() }]) } }) }
     let plain: [(str, gn.uikit.IconName, Msg); 8] = [
         ("Palette::Add DRM-free game…", .Folder, .Do(.Local(.PickGame))), ("Palette::Rescan library", .Refresh, .Lib(.Scan))
         ("Palette::Cloud saves", .Cloud, .Go(.CloudSaves)), ("Palette::Open keyboard shortcuts", .Keyboard, .Show(.Shortcuts))
@@ -73,6 +69,24 @@ fn hits(a: App) -> Vec<Hit> {
         if used < 5u64 && (needle.is_empty() || gn.text.lower(label).contains(needle)) { used += 1u64; out.push(Hit { group: settings.clone(), label, found: .Act { icon: .Settings, msg: .Settings(go) } }) }
     }
     out
+}
+
+/// Goes to the library and selects `key`, after it removes whatever hides that game there.
+fn show_in_library(mut a: App, key: str) {
+    let steps: Vec<gn.contract.LibraryInput> = []
+    if a.snap.library is .Some(l) {
+        if !l.rows.any(|r| r.key == key) {
+            if !l.search.is_empty() { steps.push(.SetSearch("")) }
+            if !(l.layout.scope is .All) { steps.push(.SetScope(.All)) }
+            steps.push(.SetAllGroupsCollapsed(false))
+            let hidden = !l.palette.any(|p| p.key == key)
+            steps.push(.SetFilters(gn.contract.LibraryFilters { show_hidden: hidden }))
+        }
+    }
+    steps.push(.Select { key: key.clone(), mode: .Replace })
+    steps.push(.SetDetailOpen(true))
+    for s in move steps { send(mut a, .Library(move s)) }
+    a.page = .Library
 }
 
 /// Shows game `key` even when a search, a filter or a group hides it, and selects it.

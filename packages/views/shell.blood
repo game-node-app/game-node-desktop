@@ -372,7 +372,6 @@ fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
         section(a, mut v, "l", a.t("Sidebar::Browse"), small, false)
         let found: u64 = 0
         for c in a.snap.local.candidates { if !c.ignored { found += 1u64 } }
-        if a.signed_in() || a.guest() { nav(mut v, "expl", a.t("Sidebar::Explore GameNode"), Item { icon: .Compass, active: a.page is .Catalog }, small, .Go(.Catalog)) }
         // The last one, because it comes and goes with the checks of the folders.
         if found > 0u64 { nav(mut v, "disc", a.t("Sidebar::Discovered games"), Item { icon: .Radar, count: .Some(found), brand: true }, small, .Show(.Discovery)) }
     })

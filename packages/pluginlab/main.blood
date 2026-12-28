@@ -137,7 +137,7 @@ fn lose(desk: std.sync.Shared<std.sync.Mutex<Desk>>, msgs: std.sync.Channel<gn.e
     sign_in(desk, msgs, mut now, mut n)
     let _ = wait(mut now, |x| ready(x))
     std.sync.Shared.with_mutex(desk, |mut d| { d.down = true })
-    order(.Library(.OpenAddForGame { game_id: 7u64, title: "Portal", cover_url: .None }))
+    order(.Library(.OpenAddForGame(7u64)))
     order(.Library(.SetAddStatus(.Planned)))
     order(.Library(.ConfirmAdd))
     say(mut n, "a game that is added without a connection is saved here", wait(mut now, |x| x.connection.waiting == 1u64 && x.add_notice is .Some(a) && a.summary.queued == 1u64), link_name(now))

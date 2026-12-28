@@ -58,8 +58,6 @@ pub fn App.wanted(a: App) -> Vec<Want> {
             if line.header { continue }
             for k in line.first..std.num.min<u64>(line.first + line.n, l.rows.len()) { if grid { big(mut out, l.rows[k].cover_file) } else { small(mut out, l.rows[k].cover_file) } }
         }
-    } else {
-        for c in l.catalog.results { big(mut out, c.cover_file); small(mut out, c.cover_file); if l.catalog.focused is .Some(id) && id == c.game_id && c.has_artwork { art(mut out, id) } }
     }
     if l.match_dialog is .Some(m) { if m.selected is .Some(o) { big(mut out, o.cover_file) }; for o in m.candidates { small(mut out, o.cover_file) }; for o in m.results { small(mut out, o.cover_file) } }
     if l.add_dialog is .Some(d) { for t in d.targets { small(mut out, t.cover_file) } }

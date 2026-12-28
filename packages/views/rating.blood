@@ -34,7 +34,7 @@ fn rating_trouble(a: App, mut v: ui.View<Msg>, id: u64, text: str, again: bool, 
     v.col("bad", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
         warn(mut v, "t", text, room)
         v.row("b", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-            gn.uikit.button(mut v, "again", a.t("Catalog::Try again"), gn.uikit.Btn { h: 28.0, disabled: !again }, .Do(.Rating(.Retry(id))))
+            gn.uikit.button(mut v, "again", a.t("Detail::Try again"), gn.uikit.Btn { h: 28.0, disabled: !again }, .Do(.Rating(.Retry(id))))
             if drop { gn.uikit.button(mut v, "drop", a.t("Dismiss"), gn.uikit.Btn { kind: .Ghost, h: 28.0 }, .Do(.Rating(.Drop(id)))) }
         })
     })

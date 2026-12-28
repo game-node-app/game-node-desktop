@@ -5,14 +5,14 @@
 namespace gn.views
 
 @derive(Copy, Eq, Show)
-pub enum Page { Home, Library, Catalog, Diary, Summary, Insights, CloudSaves, SignIn }
+pub enum Page { Home, Library, Diary, Summary, Insights, CloudSaves, SignIn }
 
 @derive(Copy, Eq, Show)
 pub enum Topic { Account, Stores, DrmFree, Proton, Emulators, Backups, General, Tools, Plugins, About }
 
 /// The open menu or popover; there is one at a time.
 @derive(Eq)
-pub enum Menu { None, App, Sort, Group, Filters, SavedView(u64), Game, More, Status, Collections, Select(str), RowStatus, RowCollections, Catalog, Sync }
+pub enum Menu { None, App, Sort, Group, Filters, SavedView(u64), Game, More, Status, Collections, Select(str), RowStatus, RowCollections, Sync }
 
 /// Windows over the page that the interface opens by itself, the newest last.
 @derive(Eq)
@@ -109,10 +109,6 @@ pub enum Msg {
     /// A short success message with the text of this key.
     Say(str)
     StoreSignOut(str)
-    CatalogPress { id: str, button: ui.Button, x: f32, y: f32 }
-    CatalogKey(CatalogKey)
-    /// Opens the details of a catalog game; empty closes them.
-    CatalogPick(str)
     ShowInLibrary(str)
     /// Opens the diary of a game.
     Diary(str)
@@ -304,7 +300,6 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     if s.library is .Some(l) {
         let current = s.edits >= a.edits
         if current && a.text("search") != l.search { a.set_text("search", l.search) }
-        if l.catalog.query != a.text("catalog") && l.catalog.query.is_empty() && !(a.page is .Catalog) { a.set_text("catalog", "") }
         if l.match_dialog is .Some(m) {
             if a.value("match-for") != m.entry_key { a.values.insert("match-for", m.entry_key.clone()); a.set_text("match", m.query); a.match_search_gen += 1u64 }
         } else { let _ = a.values.remove("match-for") }
@@ -401,7 +396,6 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             close_menu(mut a)
             if p is .Summary { let at = a.summary_at; open_summary(mut a, at); return }
             if p is .Insights { open_insights(mut a); return }
-            if p is .Catalog && !(a.page is .Catalog) { want(mut a, "catalog") }
             if p is .CloudSaves { open_cloud(mut a) } else { a.page = p }
         }
         .Scope(s) => {
@@ -538,9 +532,6 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if a.after is .Some(t) { update(mut a, .Settings(t), mut cmds) } else { a.dialogs.retain(|d| !(d is .Settings)) }
         }
         .Say(key) => say(mut a, key)
-        .CatalogPress { id, button, x, y } => catalog_press(mut a, id, button, x, y)
-        .CatalogKey(k) => catalog_key(mut a, k)
-        .CatalogPick(id) => { close_menu(mut a); catalog_pick(mut a, id) }
         .ShowInLibrary(key) => { close_menu(mut a); show_in_library(mut a, key) }
         .Diary(key) => { close_menu(mut a); open_diary(mut a, key) }
         .Summary(p) => { close_menu(mut a); open_summary(mut a, p) }
@@ -703,7 +694,6 @@ fn typed(mut a: App, name: str) {
         if first_topic(a) is .Some(t) && t != a.topic && text != a.seen_topic && a.unsaved().is_empty() { a.topic = t; a.visit += 1u64; if t is .Backups { open_backups(mut a) }; if t is .Proton && a.snap.proton.offered { send(mut a, .Proton(.Browse)) } }
         a.seen_topic = move text
     }
-    else if name == "catalog" { a.scrolls.insert("catalog", 0.0); let _ = a.values.remove("catalog-pick"); send(mut a, .Library(if text.trim().is_empty() { .CatalogClear } else { .CatalogSearch(move text) })) }
 }
 
 fn press(mut a: App, key: str, button: ui.Button, clicks: u32, mods: ui.Mods, x: f32, y: f32) {

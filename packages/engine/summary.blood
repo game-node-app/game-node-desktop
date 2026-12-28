@@ -113,17 +113,26 @@ fn tally(p: gn.contract.Period, d: SummaryDays, spans: Vec<Span>) -> Tally {
     out
 }
 
-/// The sessions of games that are in the library and not hidden.
+/// The sessions of all games that are not hidden, also of those that left the library.
 fn summary_spans(c: Core) -> Vec<Span> {
     let out: Vec<Span> = []
-    let shown: Map<str, bool> = Map.new()
+    // Without its library, nothing tells which games are hidden.
+    if c.m.phase is .Loading { return out }
     for s in c.play.sessions {
         let to = s.ended_at ?? c.now
         if to - s.started_at < DIARY_FROM && s.ended_at is .Some(_) { continue }
-        if !shown.contains(s.key) { shown.insert(s.key.clone(), c.m.row(s.key) is .Some(r) && !r.hidden) }
-        if shown.lookup(s.key) == .Some(true) { out.push(Span { key: s.key.clone(), from: s.started_at, to }) }
+        if !c.m.hidden.contains(s.key) { out.push(Span { key: s.key.clone(), from: s.started_at, to }) }
     }
     out
+}
+
+/// The title and the cover of a played game, and whether it left the library. The title is empty when nobody knows it.
+struct Played { title: str, cover_file: Option<str> = .None, gone: bool = false }
+
+fn played_game(c: Core, key: str) -> Played {
+    if c.m.row(key) is .Some(r) { return Played { title: r.title.clone(), cover_file: r.cover_file.clone() } }
+    let name = match c.m.entries.get_view(key) { .Some(e) => e.name.clone() ?? "", .None => "" }
+    Played { title: if name.is_empty() { c.play.titles.lookup(key) ?? "" } else { name }, gone: true }
 }
 
 // --- the page ----------------------------------------------------------------------------------
@@ -243,13 +252,12 @@ fn summary_publish(mut c: Core) {
     }
     for n in 0..std.num.min<u64>(t.games.len(), gn.contract.SUMMARY_TOP) {
         let (key, seconds) = t.games[n]
-        if c.m.row(key) is .Some(row) { v.top.push(gn.contract.SummaryGame { key: key.clone(), title: row.title.clone(), cover_file: row.cover_file.clone(), seconds }) }
+        let g = played_game(c, key)
+        v.top.push(gn.contract.SummaryGame { key: key.clone(), title: g.title.clone(), cover_file: g.cover_file.clone(), seconds, gone: g.gone })
     }
     if t.longest is .Some(s) {
-        if c.m.row(s.key) is .Some(row) {
-            let day = p.first_day() + day_at(d.starts, s.from).to_i64()
-            v.longest = .Some(gn.contract.SummarySession { key: s.key.clone(), title: row.title.clone(), started_at: s.from, seconds: s.to - s.from, day: .Some(day) })
-        }
+        let day = p.first_day() + day_at(d.starts, s.from).to_i64()
+        v.longest = .Some(gn.contract.SummarySession { key: s.key.clone(), title: played_game(c, s.key).title, started_at: s.from, seconds: s.to - s.from, day: .Some(day) })
     }
     for x in c.summary.unlocked { if visible(c, x.key) { v.unlocks += x.count } }
     if rarest(c) is .Some(x) { if c.m.row(x.key) is .Some(row) { v.rarest = .Some(gn.contract.SummaryUnlock { game: row.title.clone(), name: x.name.clone(), centi: x.rarity ?? 0u64, icon_file: icon_file(c, x.icon) }) } }

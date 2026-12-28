@@ -75,6 +75,8 @@ pub struct Play {
     /// Files of the captures that are on GameNode.
     pub shared: Vec<str> = []
     pub totals: Map<str, gn.store.Total> = Map.new()
+    /// The titles of played games that had no entry when the account was opened.
+    titles: Map<str, str> = Map.new()
     pub sent: Map<str, gn.store.Sent> = Map.new()
     owners: Map<u32, str> = Map.new()
     began: Vec<Began> = []
@@ -108,6 +110,8 @@ fn play_loaded(mut c: Core, d: gn.store.PlayDocs) {
     c.play.shared = d.shared.clone()
     c.play.totals = Map.new()
     for t in d.totals { c.play.totals.insert(t.key.clone(), t.clone()) }
+    c.play.titles = Map.new()
+    for t in d.titles { c.play.titles.insert(t.0.clone(), t.1.clone()) }
     c.play.sent = Map.new()
     for s in d.sent { c.play.sent.insert(sent_key(s.provider, s.game_id), s.clone()) }
     c.play.summary = d.summary.clone()
@@ -125,6 +129,7 @@ fn play_loaded(mut c: Core, d: gn.store.PlayDocs) {
         if c.play.sessions[n].ended_at is .Some(at) { c.play.floor = std.num.max(c.play.floor, at) }
     }
     summary_ask(mut c)
+    insights_ask(mut c)
 }
 
 fn play_reset(mut c: Core) {
@@ -137,6 +142,7 @@ fn play_reset(mut c: Core) {
     c.ratings = Ratings { count: c.ratings.count }
     diary_input(mut c, .Close)
     summary_reset(mut c)
+    insights_reset(mut c)
     c.share = Shares { count: c.share.count }
 }
 
@@ -299,7 +305,9 @@ fn attribute(list: Vec<gn.os.Process>, all: Vec<Watched>, before: Map<u32, str>,
 fn open_session(mut c: Core, w: Watched, at: i64) -> str {
     c.play.serial += 1u64
     let s = gn.store.PlaySession { id: "${c.now}-${c.play.serial}-${std.text.replace(w.key, ":", "-")}", key: w.key.clone(), started_at: at, checkpoint_at: at, game_id: w.game_id }
-    put_session(mut c, s)
+    let account = c.m.account.clone()
+    let title = match c.m.entries.get_view(w.key) { .Some(e) => e.name.clone() ?? "", .None => "" }
+    c.writes.push(.Write([.Session { account: account.clone(), session: s.clone() }, .PlayedTitle { account, key: w.key.clone(), title }]))
     let id = s.id.clone()
     c.play.sessions.push(move s)
     id
@@ -310,6 +318,7 @@ fn end_session(mut c: Core, id: str, at: i64) {
         if c.play.sessions[n].id != id { continue }
         c.play.sessions[n].ended_at = .Some(std.num.max(at, c.play.sessions[n].started_at))
         put_session(mut c, c.play.sessions[n].clone())
+        insights_ask(mut c)
     }
 }
 
@@ -570,10 +579,16 @@ fn read_counters(mut c: Core) {
     let list: Vec<CounterAsk> = []
     for s in c.stores {
         if !s.info.has_counter || !s.enabled || (s.info.counter_account && s.session is .None) { continue }
-        if start_of(c, s.info.plugin_id) is .Some(start) { list.push(CounterAsk { store: s.info.id.clone(), start, session: if s.info.counter_account { s.session.clone() } else { Option<StoreSession>.None } }) }
+        if start_of(c, s.info.plugin_id) is .Some(start) { list.push(CounterAsk { store: s.info.id.clone(), account: counted_account(s), start, session: if s.info.counter_account { s.session.clone() } else { Option<StoreSession>.None } }) }
     }
     c.play.reading = true
     c.jobs.push(.Counters { gen: c.play.gen, stores: list })
+}
+
+/// The account that a counter belongs to. A sign-in that was not checked, or that ended, tells nothing.
+fn counted_account(s: StoreAccount) -> Option<str> {
+    if s.session is .Some(x) { return .Some(x.id.clone()) }
+    .None
 }
 
 fn counters_read(mut c: Core, gen: u64, list: Vec<(str, StoreCounters)>) {
@@ -587,10 +602,12 @@ fn counters_read(mut c: Core, gen: u64, list: Vec<(str, StoreCounters)>) {
             let key = gn.library.entry_key(one.0, x.0)
             let .Some(e) = c.m.entries.get_view(key) else { continue }
             let game_id = c.m.match_status(e).game_id()
-            let t = gn.store.Total { key: key.clone(), provider: one.0.clone(), seconds: x.1.seconds, last_played: x.1.last_played, game_id }
-            let same = match c.play.totals.get_view(key) { .Some(o) => o.seconds == t.seconds && o.last_played == t.last_played && o.game_id == t.game_id, .None => false }
+            let t = gn.store.Total { key: key.clone(), provider: one.0.clone(), seconds: x.1.seconds, last_played: x.1.last_played, game_id, account: one.1.account.clone(), read_at: c.now }
+            let known: Option<str> = match c.play.totals.get_view(key) { .Some(o) => o.account.clone(), .None => .None }
+            let same = match c.play.totals.get_view(key) { .Some(o) => (t.account is .None || t.account == known) && o.seconds == t.seconds && o.last_played == t.last_played && o.game_id == t.game_id, .None => false }
             if same { continue }
             next.push(t.clone())
+            if t.account is .None { t.account = known }
             c.play.totals.insert(key, move t)
         }
     }

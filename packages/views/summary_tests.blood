@@ -183,3 +183,30 @@ test "the command palette uses engine actions without depending on visible rows"
     assert all.any(|h| h.found is .Game { key, action, note } && key == "steam:4" && action == "Palette::Open" && note.contains("Running"))
     assert all.any(|h| h.found is .Game { key, action, .. } && key == "steam:5" && action == "Palette::Play")
 }
+
+fn summary_row(n: u64) -> ui.Id { place("$SUM/games/list").index(n) }
+fn press_row(mut r: Rig, n: u64) {
+    let .Some(b) = r.w.rect_of(summary_row(n)) else { return }
+    r.send(.Down { x: b.x + 20.0, y: b.y + 20.0 })
+    r.send(.Up { x: b.x + 20.0, y: b.y + 20.0 })
+}
+
+test "a game that left the library has its title and opens no diary" {
+    let x = november()
+    x.top = [gn.contract.SummaryGame { key: "shop:8", title: "Old Tale", seconds: 7200, gone: true }, gn.contract.SummaryGame { key: "shop:9", title: "", seconds: 3600, gone: true }, gn.contract.SummaryGame { key: "shop:1", title: "One", seconds: 60 }]
+    x.longest = .Some(gn.contract.SummarySession { key: "shop:9", title: "", started_at: 1_794_000_000, seconds: 3600 })
+    let a = App {}
+    a.show(summary_snapshot(.Some(x.clone())))
+    let card = summary_card(a, x)
+    assert [g.title.clone() for g in card.games] == ["Old Tale", "Removed game", "One"]
+    a.loc = .PtBr
+    assert summary_card(a, x).games[1].title == "Jogo removido"
+    a.loc = .En
+    let r = rig(move a)
+    r.send_msg(.Summary(.Some(NOV)))
+    assert r.w.rect_of(summary_row(2u64)) is .Some(_)
+    for n in 0..2u64 { press_row(mut r, n) }
+    assert r.a.page is .Summary && !r.a.out.any(|c| c is .Diary(_))
+    press_row(mut r, 2u64)
+    assert r.a.page is .Diary
+}

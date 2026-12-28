@@ -256,3 +256,22 @@ Not verified:
 
 - The menu of OptiScaler and its upscaling in a real game, a Steam game with the launch options, and an installation from the window of the app.
 - Other versions of Proton, Heroic, Lutris and the Epic launcher.
+
+## Insights and the update of the database to version 20 — 2026-12-28
+
+The branch `feat/review-stats-storage`, release build, on CachyOS with an AMD GPU, in a virtual KWin with Xwayland and a simulated mouse. The data was a copy of
+a real data folder: 1,388 games, 100 counters of a store, 3 sessions and 59,885 achievements. The app had no network and no access to the real
+data folder; the Steam folder was there to read only. The account was signed in through a made-up Secret Service with an invented token, so the
+app showed the saved account as offline. For the guest, the rows of the account were given to the guest in the copy.
+
+Verified:
+
+- The published 0.8.0 opened the copy, and then this build updated it from version 19 to 20, for the account and for the guest. Sessions, counters and sent
+  totals were equal before and after. Each counter had its first reading, and the one game with sessions had its title.
+- The app made a copy before the update. "Restore a copy…" with that copy started the app again: the same data was complete, and a copy
+  from before the restore was there.
+- Insights opened offline with its three parts, for the account and the guest. Drop-off point had results from the store counters. The other cards had
+  too little play and said what is missing; the 0 achievements during a session were equal to a count in the database.
+
+Not verified: the page with real data that is enough for every card, the keyboard in a live window (simulated keys did not reach the app), a real
+sign-in, the update by the app itself, and going back to 0.8.0 after the update.

@@ -39,6 +39,7 @@ pub fn App.wanted(a: App) -> Vec<Want> {
     if a.page is .Home { home_pictures(a, l, mut out) }
     else if a.page is .Diary { diary_pictures(a, mut out) }
     else if a.page is .Summary { summary_pictures(a, mut out) }
+    else if a.page is .Insights { insight_pictures(a, mut out) }
     else if a.page is .CloudSaves { for g in a.snap.cloud.games { if !(g.state is .InSync | .Off | .Unsent) { small(mut out, g.cover_file) } } }
     else if a.page is .Library {
         let (all, total) = lines(a, l)

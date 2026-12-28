@@ -51,11 +51,11 @@ fn hits(a: App) -> Vec<Hit> {
     let acts: Vec<Hit> = []
     let group = a.t("Palette::Actions")
     if !text.is_empty() && !any { acts.push(Hit { group: group.clone(), label: a.t1("Palette::Search “{}” on GameNode", text), found: .Act { icon: .Compass, msg: .All([.Go(.Catalog), .Fill { name: "catalog", text: text.clone() }]) } }) }
-    let plain: [(str, gn.uikit.IconName, Msg); 7] = [
+    let plain: [(str, gn.uikit.IconName, Msg); 8] = [
         ("Palette::Add DRM-free game…", .Folder, .Do(.Local(.PickGame))), ("Palette::Rescan library", .Refresh, .Lib(.Scan))
         ("Palette::Cloud saves", .Cloud, .Go(.CloudSaves)), ("Palette::Open keyboard shortcuts", .Keyboard, .Show(.Shortcuts))
         ("Palette::Toggle grid / list", if list { .LayoutGrid } else { .LayoutList }, .All([.Go(.Library), .Lib(.SetView(if list { .Grid } else { .List }))]))
-        ("Summary::Your month", .Calendar, .Summary(.None)), ("Summary::Your year", .Calendar, .Summary(.Some(month_now(a).whole_year())))
+        ("Summary::Your month", .Calendar, .Summary(.None)), ("Summary::Your year", .Calendar, .Summary(.Some(month_now(a).whole_year()))), ("Insights::Insights", .Sparkles, .Insights)
     ]
     for n in 0..plain.len() {
         if n == 0u64 && !has_local(a) { continue }
@@ -63,7 +63,7 @@ fn hits(a: App) -> Vec<Hit> {
         let label = a.t(plain[n].0)
         if needle.is_empty() || gn.text.lower(label).contains(needle) { acts.push(Hit { group: group.clone(), label, found: .Act { icon: plain[n].1, msg: plain[n].2.clone() } }) }
     }
-    for n in 0..std.num.min<u64>(7u64, acts.len()) { out.push(acts[n].clone()) }
+    for n in 0..std.num.min<u64>(8u64, acts.len()) { out.push(acts[n].clone()) }
     let settings = a.t("Palette::Settings")
     let used: u64 = 0
     for n in 0..TOPICS.len() {

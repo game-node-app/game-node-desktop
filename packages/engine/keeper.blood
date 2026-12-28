@@ -129,6 +129,19 @@ pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, std.s
             }
             Inbox.put(.Summary { period, days, unlocked })
         }
+        .ReadInsights { part, request, account, now, utc_offset, owners, pairs } => {
+            let answer: InsightsAnswer = .Failed
+            if saving is .Works {
+                try {
+                    answer = match part {
+                        .Stories => .Stories(gn.store.count_stories(gn.store.load_plays(account)?, now, |at| zone_at(at, utc_offset)))
+                        .Achievements => .Achievements(gn.store.count_pace(gn.store.load_plays(account)?, gn.store.load_play_unlocks(owners, EMULATED, pairs)?, now))
+                        .Backlog => { let (rows, first) = gn.store.load_recent(account, now)?; .Backlog(gn.store.count_backlog(rows, first, now)) }
+                    }
+                } catch { e => unread(e, mut saving) }
+            }
+            Inbox.put(.Insights { request, answer })
+        }
         .Log { dir, name, lines } => write_log(dir, name, lines)
         // `closed_job` and `run_secret` do the others, and `keep_task` the check of a copy.
         _ => {}

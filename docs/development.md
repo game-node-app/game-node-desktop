@@ -187,6 +187,12 @@ nothing of it stays after. The storage worker tells when the days of the period 
 changes that, and reads the achievements of that time. The hour on the page and the days of Home still use the
 present difference to UTC.
 
+Insights (`packages/engine/insights.blood`) works in the same way: the storage worker reads the sessions once and counts
+them (`packages/store/insights.blood`), and the core only names, chooses and rounds. An answer with an old number is
+dropped, and the results leave the memory with the page. The storage worker gets the saved store
+accounts, not only the confirmed ones, so that achievements count without a connection. `gn.demo --go insights[:achievements|:backlog]
+--insights few|loading|failed` shows the states.
+
 ## Memory
 
 Private working set (the "Memory" column of Task Manager), release build, Windows 11, AMD RX 9060 XT, window of
@@ -227,6 +233,35 @@ emulated games:
 | Window open, list of the emulated games and details | not measured | 91 MB |
 
 The memory while the files are read was not measured on Windows.
+
+Insights, on Linux (CachyOS, kernel 7.4, 16 threads, AMD GPU), release build of 2026-12-28 in a virtual screen of 1280×800, as a
+guest without a network, with 500 made-up games over ten years, and 3,347 or 14,974 achievements. The jobs of the storage worker,
+three times each:
+
+| Part | 10,000 sessions | 100,000 sessions |
+|---|---|---|
+| Stories | 12 ms | 90–100 ms |
+| Achievements | 12–13 ms | 97–107 ms |
+| Backlog | 3–4 ms | 22–26 ms |
+
+The worker of the database gives its memory back when it has had no job for five seconds. A value from before that is too high, so read the
+tray at least 20 seconds after the window was closed.
+
+Private working set on Windows 11 in a virtual machine without a GPU (Direct3D draws in software, so the window needs more than in the
+table above), release build of 2026-12-28, the same data, without a network. All parts were opened three times. Two runs with the page and
+two without it for 10,000 sessions; two and one for 100,000:
+
+| State | 10,000 sessions | 100,000 sessions |
+|---|---|---|
+| Started with `--background` (tray only) | 12–13 MB | 21–22 MB |
+| Window before the page | 84–85 MB | 95–97 MB |
+| Page | 93 MB | 142–144 MB |
+| Tray, 6 s after the window, with the page | 12 MB | 70–103 MB |
+| Tray, 20 to 35 s after the window, with the page | not measured | 22–23 MB |
+| Tray, 6 s after the window, without the page | 12 MB | 21 MB |
+
+On the Linux computer above, `/proc/PID/smaps_rollup` gave 53–57 MB in the tray 37 s after the window with 100,000 sessions, with and
+without the page. Two runs at the same time share pages, so these values are only for a comparison with each other.
 
 What keeps it low: workers, picture readers and the database exist only while there is work; the library view
 is dropped while no window shows it (`Command.Watch`); achievement lists are read on demand; at most 96

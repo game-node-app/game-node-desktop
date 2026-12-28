@@ -1,0 +1,184 @@
+namespace gn.contract
+
+// What the history of play on this computer tells: habits, eras and relationships.
+
+/// The parts of the page. Each one is counted when it opens.
+@derive(Copy, Eq, Show)
+pub enum InsightsPart { Stories, Achievements, Backlog }
+
+/// How much of what a card needs is there. The card knows which of these it uses.
+@derive(Copy, Eq, Show)
+pub struct TooLittle { pub seconds: i64 = 0, pub days: u64 = 0, pub plays: u64 = 0, pub unlocks: u64 = 0, pub games: GamesCounted = GamesCounted {} }
+
+/// How many games a card counts, and how many it leaves out because a fact about them is missing.
+@derive(Copy, Eq, Show)
+pub struct GamesCounted { pub counted: u64 = 0, pub left_out: u64 = 0 }
+
+/// A card with its result, or with too little data for one.
+@derive(Eq)
+pub enum InsightCard<T> { Ready(T), TooLittle(TooLittle) }
+
+pub const FINGERPRINT_SECONDS: i64 = 36000
+pub const FINGERPRINT_DAYS: u64 = 14
+/// A month with less play is quiet.
+pub const ERA_SECONDS: i64 = 10800
+/// The part of a month, in percent, that makes it the month of one game.
+pub const ERA_SHARE: i64 = 40
+pub const RELATION_PLAYS: u64 = 3
+pub const RELATION_SECONDS: i64 = 7200
+pub const COMEBACK_DAYS: i64 = 180
+pub const COMEBACK_SECONDS: i64 = 3600
+pub const COMEBACKS: u64 = 5
+pub const AGAIN_PLAYS: u64 = 10
+pub const AGAIN_STARTS: u64 = 2
+pub const AGAIN_GAMES: u64 = 3
+pub const PACE_UNLOCKS: u64 = 10
+/// The play in the last 28 days that a forecast needs.
+pub const FORECAST_SECONDS: i64 = 7200
+/// The games that a group of stopped games needs.
+pub const DROP_GAMES: u64 = 5
+/// The history on this computer that Disk rent and Backlog clock need.
+pub const RENT_DAYS: u64 = 90
+pub const CLOCK_DAYS: u64 = 28
+/// The play in a week that Backlog clock needs.
+pub const CLOCK_SECONDS: i64 = 3600
+
+/// With `gone`, the game left the library and has no diary. A title that nobody knows is empty.
+@derive(Eq)
+pub struct InsightGame { pub key: str, pub title: str = "", pub cover_file: Option<str> = .None, pub gone: bool = false }
+
+/// Six hours each, from midnight: night, morning, afternoon and evening.
+@derive(Copy, Eq, Show)
+pub enum DayPart { Night, Morning, Afternoon, Evening }
+
+@derive(Eq)
+pub struct Fingerprint {
+    /// The weekend, or the days from Monday to Friday.
+    pub weekend: bool
+    pub part: DayPart
+    /// Never `Any`.
+    pub mood: Option<Mood> = .None
+    /// The seconds of 24 hours for each weekday, Sunday first.
+    pub grid: Vec<i64>
+    pub seconds: i64
+    pub days: u64
+}
+
+@derive(Eq)
+pub enum EraKind { Game(InsightGame), Mixed, Quiet }
+
+/// Months of one kind that follow each other.
+@derive(Eq)
+pub struct Era {
+    pub kind: EraKind
+    pub first: Period
+    pub last: Period
+    pub seconds: i64
+    /// The part of the game in this play, in percent.
+    pub share: u64 = 0
+    /// It has the present month.
+    pub so_far: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Relation { New, Finished, Honeymoon, LeftBehind, OnAndOff, Steady }
+
+@derive(Eq)
+pub struct Relationship { pub game: InsightGame, pub relation: Relation, pub plays: u64, pub seconds: i64 }
+
+/// `seconds` are those of the 30 days from the return.
+@derive(Eq)
+pub struct Comeback { pub game: InsightGame, pub at: i64, pub days: u64, pub seconds: i64 }
+
+@derive(Eq)
+pub struct AgainGame { pub game: InsightGame, pub percent: u64, pub again: u64, pub plays: u64 }
+
+@derive(Eq)
+pub struct StoriesView {
+    /// The first month with play here.
+    pub since: Option<Period> = .None
+    pub fingerprint: InsightCard<Fingerprint>
+    /// The newest first.
+    pub eras: InsightCard<Vec<Era>>
+    /// The most played first.
+    pub relationships: InsightCard<Vec<Relationship>>
+    /// The newest first.
+    pub comebacks: InsightCard<Vec<Comeback>>
+    pub again: InsightCard<Vec<AgainGame>>
+}
+
+/// `seconds` is the play between two unlocks of the game.
+@derive(Eq)
+pub struct DrySpell { pub game: InsightGame, pub seconds: i64 }
+
+/// The play that gave the rarest achievement. `centi` is the part of the players in hundredths of a percent.
+@derive(Eq)
+pub struct RareUnlock { pub game: InsightGame, pub name: str, pub centi: u64, pub at: i64, pub seconds: i64 }
+
+@derive(Eq)
+pub struct PaceView {
+    pub unlocks: u64
+    pub games: u64
+    /// All play here of the games with an unlock.
+    pub seconds: i64
+    pub dry: Option<DrySpell> = .None
+    pub rarest: Option<RareUnlock> = .None
+}
+
+/// `Over`: the play time is the usual length already. `Far`: more than a year.
+@derive(Copy, Eq, Show)
+pub enum ForecastEnd { Date(i64), Far, Over }
+
+/// `seconds` is the shown play time, and `length` the main story.
+@derive(Eq)
+pub struct Forecast { pub game: InsightGame, pub end: ForecastEnd, pub seconds: i64, pub length: i64 }
+
+@derive(Eq)
+pub struct ForecastCard { pub list: Vec<Forecast>, pub games: GamesCounted }
+
+@derive(Copy, Eq, Show)
+pub enum DropKind { Mood(Mood), Length(GameLength) }
+
+/// The middle value of the play time of the games that the user stopped.
+@derive(Copy, Eq, Show)
+pub struct DropGroup { pub kind: DropKind, pub seconds: i64, pub count: u64 }
+
+@derive(Eq)
+pub struct DropCard { pub groups: Vec<DropGroup>, pub games: GamesCounted }
+
+/// `hour` is the room for each hour of play, and `.None` for a game without play.
+@derive(Eq)
+pub struct RentGame { pub game: InsightGame, pub bytes: u64, pub hour: Option<u64> = .None, pub seconds: i64 = 0 }
+
+@derive(Eq)
+pub struct RentCard {
+    /// The most room for each hour first.
+    pub played: Vec<RentGame>
+    /// The largest first.
+    pub idle: Vec<RentGame>
+    pub idle_bytes: u64
+    pub games: GamesCounted
+}
+
+@derive(Copy, Eq, Show)
+pub enum AboutTime { Weeks(u64), Months(u64), Years(u64) }
+
+/// `seconds` are the lengths of all counted games, and `weekly` is the play of a week.
+@derive(Copy, Eq, Show)
+pub struct ClockCard { pub seconds: i64, pub weekly: i64, pub about: AboutTime, pub games: GamesCounted }
+
+@derive(Eq)
+pub struct BacklogView {
+    pub forecast: InsightCard<ForecastCard>
+    pub drop: InsightCard<DropCard>
+    pub rent: InsightCard<RentCard>
+    pub clock: InsightCard<ClockCard>
+}
+
+@derive(Eq)
+pub enum InsightsState { Loading, Failed, Stories(StoriesView), Achievements(InsightCard<PaceView>), Backlog(BacklogView) }
+
+@derive(Eq)
+pub struct InsightsView { pub part: InsightsPart, pub state: InsightsState = .Loading }
+
+pub enum InsightsInput { Open(InsightsPart), Close }

@@ -203,6 +203,7 @@ pub enum Command {
     Rating(RatingInput)
     Diary(DiaryInput)
     Summary(SummaryInput)
+    Insights(InsightsInput)
     Share(ShareInput)
     SetPlaytimeSource(PlaytimeSource)
     SetSyncEnabled(bool)

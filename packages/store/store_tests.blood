@@ -801,7 +801,7 @@ fn older_cloud() needs { sql.Db } fails { sql.Error } {
     sql"INSERT INTO backup_versions (owner, profile, backup_id, reason, play_seconds, created_at) VALUES ('g', 'p', '2', 'Manual', NULL, 20)".exec()?
     sql"INSERT INTO backup_versions (owner, profile, backup_id, reason, play_seconds, created_at) VALUES ('shop:1', 'p2', '3', 'Recovery', 30, 30)".exec()?
     prepare()?
-    assert shape() == 19i64
+    assert shape() == NEWEST
     let l = load_start()?.local
     assert l.metas.len() == 3u64
     assert l.metas[0].installation == "g" && l.metas[0].backup == "1" && l.metas[0].reason == .AfterSession && l.metas[0].seconds == .Some(60) && l.metas[0].created == 10
@@ -816,3 +816,112 @@ fn older_cloud() needs { sql.Db } fails { sql.Error } {
     assert c.account is .None && c.games.is_empty() && c.versions.is_empty() && c.uploads.is_empty()
 }
 test "a database from before the cloud keeps its copies" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_cloud()? } }
+
+@derive(Eq, sql.Row)
+struct TestReading { entry_key: str, store_account_id: Option<str>, seconds: i64, read_at: i64 }
+fn readings(account: str) -> Vec<TestReading> needs { sql.Db } fails { sql.Error } { sql"SELECT entry_key, store_account_id, seconds, read_at FROM play_counter_readings WHERE account_id = ${account} ORDER BY id".query_as<TestReading>()? }
+fn title_of(account: str, key: str) -> Option<str> needs { sql.Db } fails { sql.Error } { sql"SELECT title FROM played_games WHERE account_id = ${account} AND entry_key = ${key}".scalar_opt<str>()? }
+
+fn older_play() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let first: Vec<sql.Migration> = []
+    for m in migrations() { if m.version < 20 { first.push(m.clone()) } }
+    let _ = sql.migrate(first)?
+    sql"INSERT INTO accounts (id) VALUES ('u')".exec()?
+    sql"INSERT INTO games (id, name) VALUES (7, 'First match'), (8, 'Last match')".exec()?
+    sql"INSERT INTO library_entries (account_id, entry_key, store, store_game_id, name, install_dir, installed, owned, shared, first_seen_at) VALUES ('u', 'shop:1', 'shop', '1', 'One', '/g', 1, 0, 0, 7), ('u', 'shop:2', 'shop', '2', 'Not played', '/g', 1, 0, 0, 7), ('u', 'shop:5', 'shop', '5', NULL, '/g', 1, 0, 0, 7)".exec()?
+    sql"INSERT INTO play_sessions (id, account_id, entry_key, game_id, started_at, checkpoint_at, ended_at) VALUES ('a', 'u', 'shop:1', 7, 10, 90, 90), ('b', 'u', 'shop:3', 7, 10, 90, 90), ('c', 'u', 'shop:3', 8, 100, 190, 190), ('d', 'u', 'shop:3', NULL, 200, 290, 290), ('e', 'u', 'shop:4', NULL, 300, 390, 390), ('f', 'u', 'shop:5', 7, 400, 490, 490)".exec()?
+    sql"INSERT INTO play_totals (account_id, entry_key, seconds, last_played_at) VALUES ('u', 'shop:1', 3600, 90)".exec()?
+    let before = (std.sys.Clock.wall().ns / 1_000_000_000)
+    prepare()?
+    let r = readings("u")?
+    assert r.len() == 1u64 && r[0].entry_key == "shop:1" && r[0].seconds == 3600 && r[0].store_account_id is .None && r[0].read_at >= before - 1 && r[0].read_at <= before + 60
+    assert title_of("u", "shop:1")? == .Some("One") && title_of("u", "shop:2")? is .None
+    assert title_of("u", "shop:3")? == .Some("Last match") && title_of("u", "shop:4")? is .None && title_of("u", "shop:5")? == .Some("First match")
+    let p = load_library("u")?.play
+    assert p.sessions.len() == 6u64 && p.titles == [("shop:3", "Last match")]
+}
+test "a database from before the facts about play gets them from its data" { provide { std.sys.Host, sql.sqlite.Memory } { older_play()? } }
+
+fn total(seconds: i64, account: Option<str>, at: i64) -> Change { .Totals { account: "u", list: [Total { key: "shop:1", provider: "shop", seconds, account: account.clone(), read_at: at }] } }
+
+fn counter_history() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    write([total(100, .Some("a"), 10)])?
+    // Equal values add nothing, also in another start and without a known account.
+    for n in 0..10i64 { write([total(100, .Some("a"), 11 + n)])? }
+    prepare()?
+    write([total(100, .None, 30), total(100, .Some("a"), 31)])?
+    assert readings("u")? == [TestReading { entry_key: "shop:1", store_account_id: .Some("a"), seconds: 100, read_at: 10 }]
+    // A higher and a lower value, and a clock that went back.
+    write([total(200, .Some("a"), 40), total(150, .Some("a"), 35), total(150, .Some("a"), 36)])?
+    assert [r.seconds for r in readings("u")?] == [100, 200, 150]
+    // The first read of a start can come before the account is known. The account that follows is no other one.
+    write([total(160, .None, 50), total(160, .Some("a"), 51)])?
+    assert readings("u")?.len() == 4u64 && load_library("u")?.play.totals[0].account == .Some("a")
+    write([total(160, .Some("b"), 60)])?
+    let all = readings("u")?
+    assert all.len() == 5u64 && all[3].store_account_id is .None && all[4].store_account_id == .Some("b") && all[4].seconds == 160
+    let t = load_library("u")?.play.totals
+    assert t.len() == 1u64 && t[0].seconds == 160 && t[0].account == .Some("b")
+}
+test "each change of a counter is kept once" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { counter_history()? } }
+
+fn played(n: i64, key: str, game_id: Option<u64>) -> Change { .Session { account: "u", session: PlaySession { id: "s$n", key: key.clone(), started_at: n, ended_at: .Some(n + 100), checkpoint_at: n + 100, game_id } } }
+fn store_of(store: str, list: Vec<gn.library.Entry>) -> Change { .StoreEntries { account: "u", store: store.clone(), entries: list.clone(), scan: .None } }
+fn named(store: str, id: str, name: Option<str>) -> gn.library.Entry { gn.library.Entry { key: "$store:$id", provider: store.clone(), store_id: id.clone(), name: name.clone(), ..entry(id) } }
+
+fn kept_titles() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    // The entry gives the title of the first session, and only of a game that was played.
+    write([store_of("shop", [named("shop", "1", .Some("One")), named("shop", "2", .Some("Two"))]), played(1, "shop:1", .None)])?
+    assert title_of("u", "shop:1")? == .Some("One") && title_of("u", "shop:2")? is .None
+    // The game is newer than its entry.
+    write([played(2, "shop:3", .None), .PlayedTitle { account: "u", key: "shop:3", title: "Three" }, .PlayedTitle { account: "u", key: "shop:4", title: "" }])?
+    assert title_of("u", "shop:3")? == .Some("Three") && title_of("u", "shop:4")? is .None
+    // Another title replaces the old one, and no title does not.
+    write([store_of("shop", [named("shop", "1", .Some("One: Remake")), named("shop", "2", .Some("Two")), named("shop", "3", .None)])])?
+    assert title_of("u", "shop:1")? == .Some("One: Remake") && title_of("u", "shop:3")? == .Some("Three")
+    assert load_library("u")?.play.titles.is_empty()
+    // A scan without the entries. The title comes back with them.
+    write([store_of("shop", [])])?
+    assert load_library("u")?.play.titles == [("shop:1", "One: Remake"), ("shop:3", "Three")]
+    write([store_of("shop", [named("shop", "1", .Some("One again"))])])?
+    assert title_of("u", "shop:1")? == .Some("One again") && load_library("u")?.play.titles == [("shop:3", "Three")]
+
+    // A DRM-free and an emulated game that the user removes.
+    for store in ["manual", "emulated"] {
+        write([store_of(store, [named(store, "x", .Some("Mine"))]), played(if store == "manual" { 5 } else { 6 }, "$store:x", .None)])?
+        write([store_of(store, []), .Removed { account: "u", keys: ["$store:x"] }])?
+        assert title_of("u", "$store:x")? == .Some("Mine")
+    }
+    let p = load_library("u")?.play
+    assert p.sessions.len() == 4u64 && [t.0.clone() for t in p.titles] == ["emulated:x", "manual:x", "shop:3"]
+
+    // Without a name in the library, the matched game gives the title until the store has one.
+    write([.Games { account: "u", games: [gn.library.Game { id: 7u64, name: "Matched" }] }, store_of("other", [named("other", "9", .None)]), played(9, "other:9", .Some(7u64))])?
+    assert title_of("u", "other:9")? == .Some("Matched")
+    // Sessions of a title that came only now.
+    sql"DELETE FROM played_games WHERE entry_key = 'other:9'".exec()?
+    write([store_of("other", [])])?
+    assert title_of("u", "other:9")? is .None && load_library("u")?.play.sessions.any(|s| s.key == "other:9")
+    write([store_of("other", [named("other", "9", .Some("Nine"))])])?
+    assert title_of("u", "other:9")? == .Some("Nine")
+}
+test "the titles of played games outlive their entries" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { kept_titles()? } }
+
+fn total_of(account: str, seconds: i64, at: i64) -> Change { .Totals { account: account.clone(), list: [Total { key: "shop:1", provider: "shop", seconds, read_at: at }] } }
+fn played_by(account: str, id: str, key: str) -> Change { .Session { account: account.clone(), session: PlaySession { id: id.clone(), key: key.clone(), started_at: 1, ended_at: .Some(100), checkpoint_at: 100 } } }
+
+fn adopted_facts() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    write([
+        total_of("u", 50, 1), played_by("u", "mine", "shop:1"), .PlayedTitle { account: "u", key: "shop:1", title: "Of the account" }
+        total_of(GUEST, 60, 2), total_of(GUEST, 70, 3), played_by(GUEST, "guest", "shop:1"), .PlayedTitle { account: GUEST, key: "shop:1", title: "Of the guest" }
+        played_by(GUEST, "other", "shop:2"), .PlayedTitle { account: GUEST, key: "shop:2", title: "Only the guest" }
+    ])?
+    for _ in 0..2 { write([.Adopt("u")])? }
+    assert [r.seconds for r in readings("u")?] == [50, 60, 70] && count(sql"SELECT count(*) FROM play_counter_readings")? == 3
+    assert title_of("u", "shop:1")? == .Some("Of the account") && title_of("u", "shop:2")? == .Some("Only the guest") && count(sql"SELECT count(*) FROM played_games")? == 2
+    assert load_library("u")?.play.sessions.len() == 3u64
+}
+test "the account that signs in gets the counter history and the titles" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { adopted_facts()? } }

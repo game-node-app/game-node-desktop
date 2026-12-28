@@ -135,6 +135,8 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "diary" => .Diary(value.clone())
         // "2026-11", "2026", or nothing for the present month.
         "summary" => .Summary(if value.len() < 4u64 { .None } else { .Some(gn.contract.Period { year: std.num.parse_i64(value[0..4u64]) ?? 2026, month: if value.len() > 5u64 { std.num.parse_u64(value[5u64..value.len()]) ?? 0u64 } else { 0u64 } }) })
+        // "achievements", "backlog", or nothing for Stories.
+        "insights" => if value == "achievements" { .All([.Insights, .InsightsPart(.Achievements)]) } else if value == "backlog" { .All([.Insights, .InsightsPart(.Backlog)]) } else { .Insights }
         "share" => .Share { key: value.clone(), picks: [] }
         "share-pick" => .SharePick(value.clone())
         "send" => .Do(.Share(.Send { key: value.clone(), files: ["1", "2", "3"], caption: "", audience: .Everyone, spoiler: false }))
@@ -195,6 +197,7 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--card-summary" => { f.month = true }
             "--summary" => { f.scenario.summary = true }
             "--cloud" => { f.scenario.cloud = move next }
+            "--insights" => { f.scenario.insights = move next }
             "--card-plain" => { f.plain = true }
             "--go" => {
                 let at = next.find(":") ?? next.len()

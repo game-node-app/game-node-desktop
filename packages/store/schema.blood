@@ -1209,6 +1209,34 @@ const CLOUD: str = """
     ) STRICT;
     """
 
+const PLAY_FACTS: str = """
+    -- Each change of the counter of a store. `play_totals` has the present value.
+    CREATE TABLE play_counter_readings (
+        id INTEGER PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        entry_key TEXT NOT NULL,
+        store_account_id TEXT CHECK (store_account_id <> ''),
+        seconds INTEGER NOT NULL CHECK (seconds >= 0),
+        read_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX play_counter_readings_by_entry ON play_counter_readings (account_id, entry_key, read_at);
+
+    -- The last known title of each entry with a session. It outlives the entry.
+    CREATE TABLE played_games (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        entry_key TEXT NOT NULL,
+        title TEXT NOT NULL CHECK (title <> ''),
+        PRIMARY KEY (account_id, entry_key)
+    ) STRICT;
+
+    -- The last value that an older version kept is the first one of the history.
+    INSERT INTO play_counter_readings (account_id, entry_key, seconds, read_at) SELECT account_id, entry_key, seconds, unixepoch() FROM play_totals ORDER BY account_id, entry_key;
+
+    INSERT OR IGNORE INTO played_games (account_id, entry_key, title) SELECT s.account_id, s.entry_key, e.name FROM play_sessions s JOIN library_entries e ON e.account_id = s.account_id AND e.entry_key = s.entry_key WHERE e.name <> '';
+    -- The newest session with a match gives the title of a game that the library does not name.
+    INSERT OR IGNORE INTO played_games (account_id, entry_key, title) SELECT s.account_id, s.entry_key, g.name FROM play_sessions s JOIN games g ON g.id = s.game_id WHERE g.name <> '' ORDER BY s.started_at DESC, s.id DESC;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
@@ -1223,9 +1251,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 17, name: "update channel", up: UPDATE_CHANNEL.clone() }
         sql.Migration { version: 18, name: "proton", up: PROTON.clone() }
         sql.Migration { version: 19, name: "saves in the cloud", up: CLOUD.clone() }
+        sql.Migration { version: 20, name: "facts about play", up: PLAY_FACTS.clone() }
     ]
 }
-const NEWEST: i64 = 19
+const NEWEST: i64 = 20
 
 /// Consolidated schema at version `NEWEST` for brand-new empty databases.
 /// Avoids replaying all 16 historical migrations (including table drop/rebuild cycles) on fresh databases
@@ -2126,6 +2155,23 @@ const FRESH_SCHEMA: str = """
         position INTEGER NOT NULL,
         parent TEXT NOT NULL,
         PRIMARY KEY (version, position)
+    ) STRICT;
+
+    CREATE TABLE play_counter_readings (
+        id INTEGER PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        entry_key TEXT NOT NULL,
+        store_account_id TEXT CHECK (store_account_id <> ''),
+        seconds INTEGER NOT NULL CHECK (seconds >= 0),
+        read_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX play_counter_readings_by_entry ON play_counter_readings (account_id, entry_key, read_at);
+
+    CREATE TABLE played_games (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        entry_key TEXT NOT NULL,
+        title TEXT NOT NULL CHECK (title <> ''),
+        PRIMARY KEY (account_id, entry_key)
     ) STRICT;
     """
 

@@ -117,6 +117,7 @@ fn diary_session(c: Core, s: gn.store.PlaySession) -> gn.contract.DiarySession {
 fn sessions_changed(mut c: Core, key: str) {
     show_play(mut c)
     diary_look(mut c, key)
+    insights_ask(mut c)
     c.dirty = true
 }
 

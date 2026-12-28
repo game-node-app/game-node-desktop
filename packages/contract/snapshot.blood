@@ -151,6 +151,8 @@ pub struct Snapshot {
     pub diary: Option<DiaryView> = .None
     /// The summary that is open.
     pub summary: Option<SummaryView> = .None
+    /// The part of Insights that is open.
+    pub insights: Option<InsightsView> = .None
     /// The captures that go to GameNode, until the user has seen the result.
     pub share: Option<ShareView> = .None
     /// Grows when a request to send captures is refused, without replacing `share`.

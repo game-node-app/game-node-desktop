@@ -1,0 +1,103 @@
+/// Made-up habits.
+namespace gn.mock
+
+fn insights_input(mut w: World, x: gn.contract.InsightsInput) {
+    match x {
+        .Open(part) => {
+            let few = w.s.insights == "few"
+            let state: gn.contract.InsightsState = if w.s.insights == "loading" { .Loading } else if w.s.insights == "failed" { .Failed } else {
+                match part {
+                    .Stories => .Stories(if few { few_stories() } else { full_stories(w) })
+                    .Achievements => .Achievements(if few { .TooLittle(gn.contract.TooLittle { unlocks: 4 }) } else { .Ready(full_pace(w)) })
+                    .Backlog => .Backlog(if few { few_backlog() } else { full_backlog(w) })
+                }
+            }
+            w.snap.insights = .Some(gn.contract.InsightsView { part, state })
+        }
+        .Close => { w.snap.insights = .None }
+    }
+}
+
+fn few_stories() -> gn.contract.StoriesView {
+    gn.contract.StoriesView {
+        since: .Some(gn.contract.Period { year: 2026, month: 11 })
+        fingerprint: .TooLittle(gn.contract.TooLittle { seconds: 7200, days: 3 }), eras: .TooLittle(gn.contract.TooLittle { seconds: 7200 }), relationships: .TooLittle(gn.contract.TooLittle { seconds: 5400, plays: 2 })
+        comebacks: .TooLittle(gn.contract.TooLittle { days: 12 }), again: .TooLittle(gn.contract.TooLittle { plays: 2 })
+    }
+}
+
+fn full_stories(w: World) -> gn.contract.StoriesView {
+    let games = some_games(w)
+    let grid: Vec<i64> = []
+    let sum: i64 = 0
+    for day in 0i64..7 {
+        for hour in 0i64..24 {
+            let weekend = day == 0 || day == 6
+            let peak = if hour >= 19 { 9 - (22 - hour) * (22 - hour) / 2 } else if hour < 3 { 8 - hour * 2 } else if weekend && hour >= 13 { 3 } else { 0 }
+            let s = std.num.max<i64>(0, peak) * (if weekend { 2600 } else { 1300 }) + (if peak > 0 { (day * 31 + hour * 17) % 11 * 240 } else { 0 })
+            grid.push(s)
+            sum += s
+        }
+    }
+    let now = gn.contract.Period.month_at(w.snap.now, w.snap.info.utc_offset)
+    let eras: Vec<gn.contract.Era> = []
+    let last = now
+    for n in 0u64..15u64 {
+        let first = if n % 3u64 == 1u64 { last.previous() } else { last }
+        let kind: gn.contract.EraKind = if n % 5u64 == 3u64 { .Quiet } else if n % 7u64 == 2u64 { .Mixed } else { .Game(games[n % games.len()].clone()) }
+        eras.push(gn.contract.Era { kind, first, last, seconds: if n % 5u64 == 3u64 { 5400 } else { 40000 + n.to_i64() * 3700 }, share: 45u64 + n * 3u64, so_far: n == 0u64 })
+        last = first.previous()
+    }
+    let kinds: [gn.contract.Relation; 6] = [.New, .Steady, .Finished, .OnAndOff, .LeftBehind, .Honeymoon]
+    let related = [gn.contract.Relationship { game: games[n].clone(), relation: kinds[n % 6u64], plays: 60u64 - n * 4u64, seconds: 400000 - n.to_i64() * 31000 } for n in 0..games.len()]
+    let backs = [gn.contract.Comeback { game: games[n].clone(), at: w.snap.now - (n.to_i64() + 1) * 5_000_000, days: 412u64 - n * 70u64, seconds: 21600 - n.to_i64() * 4000 } for n in 0..std.num.min<u64>(3u64, games.len())]
+    let again = [gn.contract.AgainGame { game: games[n].clone(), percent: 40u64 - n * 10u64, again: 20u64 - n * 5u64, plays: 50u64 } for n in 0..std.num.min<u64>(3u64, games.len())]
+    gn.contract.StoriesView {
+        since: .Some(last.next()), fingerprint: .Ready(gn.contract.Fingerprint { weekend: true, part: .Evening, mood: .Some(.Story), grid, seconds: sum, days: 143 })
+        eras: .Ready(eras), relationships: .Ready(related), comebacks: .Ready(backs), again: .Ready(again)
+    }
+}
+
+/// Games of the library with their covers, and two that left it.
+fn some_games(w: World) -> Vec<gn.contract.InsightGame> {
+    let games: Vec<gn.contract.InsightGame> = []
+    if w.snap.library is .Some(l) { for r in l.rows { if games.len() == 2u64 { games.push(gn.contract.InsightGame { key: "gone:1", title: "The Lighthouse at the End", gone: true }) }; if games.len() < 12u64 { games.push(gn.contract.InsightGame { key: r.key.clone(), title: r.title.clone(), cover_file: r.cover_file.clone() }) } } }
+    games.push(gn.contract.InsightGame { key: "gone:2", gone: true })
+    games.retain(|g| !w.m.hidden.contains(g.key))
+    games
+}
+
+fn full_pace(w: World) -> gn.contract.PaceView {
+    let games = some_games(w)
+    gn.contract.PaceView {
+        unlocks: 96, games: 9, seconds: 691200, dry: .Some(gn.contract.DrySpell { game: games[0].clone(), seconds: 32400 })
+        rarest: .Some(gn.contract.RareUnlock { game: games[games.len() - 2u64].clone(), name: "The last lamp", centi: 140, at: w.snap.now - 6_000_000, seconds: 9000 })
+    }
+}
+
+fn few_backlog() -> gn.contract.BacklogView {
+    let games = gn.contract.GamesCounted { counted: 2, left_out: 3 }
+    gn.contract.BacklogView {
+        forecast: .TooLittle(gn.contract.TooLittle { seconds: 5400, games: gn.contract.GamesCounted { left_out: 1 } }), drop: .TooLittle(gn.contract.TooLittle { games })
+        rent: .TooLittle(gn.contract.TooLittle { days: 12 }), clock: .TooLittle(gn.contract.TooLittle { seconds: 2700, days: 12 })
+    }
+}
+
+fn full_backlog(w: World) -> gn.contract.BacklogView {
+    let games = some_games(w)
+    games.retain(|g| !g.gone)
+    let last = games.len() - 1u64
+    let day: i64 = 86400
+    let forecasts = [gn.contract.Forecast { game: games[n].clone(), end: if n == 3u64 { .Far } else if n == 4u64 { .Over } else { .Date(w.snap.now + (n.to_i64() * 9 + 6) * day) }, seconds: 72000 + n.to_i64() * 9000, length: if n == 4u64 { 90000 } else { 126000 + n.to_i64() * 70000 } } for n in 0..std.num.min<u64>(5u64, games.len())]
+    let giga: u64 = 1073741824
+    let idle = [gn.contract.RentGame { game: games[last - n].clone(), bytes: (120u64 - n * 31u64) * giga } for n in 0..std.num.min<u64>(3u64, games.len())]
+    let bytes: u64 = 0
+    for g in idle { bytes += g.bytes }
+    let played = [gn.contract.RentGame { game: games[n].clone(), bytes: 60u64 * giga, hour: .Some(60u64 * giga / (n * n * 5u64 + 2u64)), seconds: (n * n * 5u64 + 2u64).to_i64() * 3600 } for n in 0..std.num.min<u64>(4u64, games.len())]
+    gn.contract.BacklogView {
+        forecast: .Ready(gn.contract.ForecastCard { list: forecasts, games: gn.contract.GamesCounted { counted: forecasts.len(), left_out: 2 } })
+        drop: .Ready(gn.contract.DropCard { groups: [gn.contract.DropGroup { kind: .Mood(.Story), seconds: 21600, count: 7 }, gn.contract.DropGroup { kind: .Mood(.Challenge), seconds: 11700, count: 9 }, gn.contract.DropGroup { kind: .Length(.Long), seconds: 41400, count: 5 }], games: gn.contract.GamesCounted { counted: 18, left_out: 4 } })
+        rent: .Ready(gn.contract.RentCard { played, idle, idle_bytes: bytes, games: gn.contract.GamesCounted { counted: idle.len() + played.len(), left_out: 1 } })
+        clock: .Ready(gn.contract.ClockCard { seconds: 1872000, weekly: 18000, about: .Years(2), games: gn.contract.GamesCounted { counted: 84, left_out: 126 } })
+    }
+}

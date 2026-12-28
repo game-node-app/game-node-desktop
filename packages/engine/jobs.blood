@@ -65,6 +65,7 @@ pub enum Msg {
     ImageSaved(Option<bool>)
     /// The days of a period, and what the stores gave in it.
     Summary { period: gn.contract.Period, days: SummaryDays, unlocked: Vec<gn.store.Unlocked> }
+    Insights { request: u64, answer: InsightsAnswer }
     SchemeClaimed { before: str, trouble: Option<gn.os.HandlerTrouble> }
     /// A preference change failed.
     SettingFailed(SettingChange)
@@ -97,7 +98,8 @@ pub enum Msg {
 }
 
 /// A counter to read, with the session of the account when the store wants one.
-pub struct CounterAsk { pub store: str, pub start: gn.plugin_host.Start, pub session: Option<StoreSession> = .None }
+/// `account` is the store account that the counters belong to, when it is known.
+pub struct CounterAsk { pub store: str, pub account: Option<str> = .None, pub start: gn.plugin_host.Start, pub session: Option<StoreSession> = .None }
 
 pub enum Job {
     Auth { api: gn.account.Api, effect: gn.account.AuthEffect }
@@ -195,6 +197,10 @@ pub enum StoreJob {
     ReadAchievements { store: str, account: str, id: str }
     /// `owners` are the accounts at the stores; `utc_offset` is for a system that does not know its time zone.
     ReadSummary { period: gn.contract.Period, utc_offset: i64, since: Option<i64>, owners: Vec<(str, str)> }
+    /// Counts one part of Insights. `request` comes back with the answer; `utc_offset` is as for the summary.
+    /// Only the core knows the connected store accounts (`owners`), and the entries (second) of an achievement id
+    /// (first) of the emulated games (`pairs`).
+    ReadInsights { part: gn.contract.InsightsPart, request: u64, account: str, now: i64, utc_offset: i64, owners: Vec<(str, str)> = [], pairs: Vec<(str, str)> = [] }
     Log { dir: str, name: str, lines: Vec<str> }
     /// Copies of the database. These run while it is closed.
     ListCopies

@@ -149,6 +149,7 @@ fn app_menu_items(a: App) -> Vec<gn.uikit.MenuItem<Msg>> {
         gn.uikit.item(a.t("AppMenu::Library"), .Books, .Go(.Library))
         gn.uikit.item(a.t("Summary::Your month"), .Calendar, .Summary(.None))
         gn.uikit.item(a.t("Summary::Your year"), .Calendar, .Summary(.Some(month_now(a).whole_year())))
+        gn.uikit.item(a.t("Insights::Insights"), .Sparkles, .Insights)
     ]
     if has_local(a) { items.push(gn.uikit.item(a.t("AppMenu::Add a game"), .Plus, .Do(.Local(.PickGame)))) }
     if cloud_linked(a) { items.push(gn.uikit.item(a.t("AppMenu::Cloud saves"), .Cloud, .Go(.CloudSaves))) }

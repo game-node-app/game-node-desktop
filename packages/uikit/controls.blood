@@ -227,7 +227,8 @@ pub fn segments<Msg>(mut v: ui.View<Msg>, key: str, items: [Segment], active: u6
     v.row(key, ui.Box { w: if fill { .Fill } else { .Hug }, h: .Fixed { pt: 34.0 }, gap: 2.0, align: .Center, style }, |mut v| {
         for n in 0..items.len() {
             let on = n == active
-            let seg = v.style(ui.Style { bg: .Some(if on { rgb(COLOR_RAISED) } else { ui.Color.clear() }), radius: RADIUS_SEGMENT, pad: ui.Insets.xy(pad, 0.0) })
+            // The focus takes the pressed colours. Without them nobody sees where Tab is.
+            let seg = v.style(ui.Style { bg: .Some(if on { rgb(COLOR_RAISED) } else { ui.Color.clear() }), radius: RADIUS_SEGMENT, border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(rgb(COLOR_BRAND)), pad: ui.Insets.xy(pad, 0.0) })
             v.row_ix(n, ui.Box { w: if fill { .Fill } else { .Hug }, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, justify: .Center, style: seg }, |mut v| {
                 v.on_click(pick(n))
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, items[n].label)

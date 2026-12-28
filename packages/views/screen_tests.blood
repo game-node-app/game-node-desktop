@@ -1292,9 +1292,9 @@ fn menu_rows(r: Rig, menu: str) -> u64 {
 }
 
 /// The rows of the menu of a game and of the menu of its details, and whether the details show its tools.
-fn tool_places(windows: bool, installed: bool) -> (u64, u64, bool) {
+fn tool_places(windows: bool, installed: bool, native: bool = false) -> (u64, u64, bool) {
     let s = system_snapshot(windows)
-    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", installed: true }
+    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", installed: true, execution: if native { .Some(gn.contract.ExecutionView { mode: .Native }) } else { .None } }
     if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { rows: [row.clone()], selected: ["shop:1"], detail: .Some(gn.contract.DetailView { row: row.clone(), install_dir: "/games/first" }), ..l.clone() }) }
     if installed { s.tools.installed = [("shop:1", gn.contract.GameToolView { tool_id: "any", name: "Any", version: "1.0" })] }
     let a = system_app(move s)
@@ -1310,35 +1310,34 @@ fn tool_places(windows: bool, installed: bool) -> (u64, u64, bool) {
     (game, menu_rows(r, "more-menu"), pane)
 }
 
-test "game tools are offered only where they are supported, or when a tool is there" {
+test "game tools are offered for Windows programs, or when a tool is there" {
     let (_, _, pane) = tool_places(true, false)
-    assert pane
-    // The menus of Linux also have no save protection, so they are compared with a tool and without one.
-    let (game, more, none) = tool_places(false, false)
-    let (game_tool, more_tool, there) = tool_places(false, true)
+    let (_, _, linux) = tool_places(false, false)
+    assert pane && linux
+    // A native game on Linux has none, so its menus are compared with a tool and without one.
+    let (game, more, none) = tool_places(false, false, true)
+    let (game_tool, more_tool, there) = tool_places(false, true, true)
     assert !none && there
     assert game > 0u64 && game + 1u64 == game_tool
     assert more > 0u64 && more + 1u64 == more_tool
 }
 
-fn linux_tool_rig(state: gn.contract.ToolInstallState = .Installed) -> Rig {
+fn linux_tool_rig(state: gn.contract.ToolInstallState = .Installed, options: str = "") -> Rig {
     let s = signed_snapshot()
     s.info.windows = false
     let have = gn.contract.GameToolView { tool_id: "any", name: "Any Tool", version: "1.0", state }
-    s.tools = gn.contract.ToolsView { installed: [("shop:1", have.clone())], catalog: [gn.contract.ToolCatalogItem { id: "any", name: "Any Tool", config_file: "any.ini" }], modal: .Some(gn.contract.ToolModalView { entry_key: "shop:1", title: "A", active_tool_id: "any", tools: [have] }) }
+    s.tools = gn.contract.ToolsView { installed: [("shop:1", have.clone())], catalog: [gn.contract.ToolCatalogItem { id: "any", name: "Any Tool", config_file: "any.ini" }], modal: .Some(gn.contract.ToolModalView { entry_key: "shop:1", title: "A", active_tool_id: "any", tools: [have], launch_options: options.clone() }) }
     rig(system_app(move s))
 }
 
-test "the tools of a game offer only to remove them where tools are not supported" {
+test "the window of the tools shows the launch options that the store needs, and copies them" {
+    let body = "tools/at/win/c/body/b"
     let r = linux_tool_rig()
-    let foot = "tools/at/win/c/foot"
-    assert r.has("tools/at/win/c/body/b/tool") && r.has("tools/at/win/c/body/b/only")
-    assert !r.has("tools/at/win/c/body/b/pick") && !r.has("tools/at/win/c/body/b/exe") && !r.has("tools/at/win/c/body/b/reset")
-    let w = tool_rig("any.ini")
-    assert w.has("tools/at/win/c/body/b/pick") && !w.has("tools/at/win/c/body/b/only")
-    r.click("$foot/un")
-    assert r.a.out.any(|c| c is .Tool(x) && x is .Uninstall)
-    assert !r.a.out.any(|c| c is .Tool(x) && x is .Install | .Update)
+    assert r.has("$body/pick") && r.has("$body/exe") && !r.has("$body/opts")
+    let w = linux_tool_rig(.Installed, "NAME=1 %run%")
+    assert w.has("$body/opts")
+    w.click("$body/opts/r/b")
+    assert w.a.out.any(|c| c is .CopyText(t) && t == "NAME=1 %run%")
 }
 
 test "a removal of a tool that failed can be tried again" {
@@ -1368,12 +1367,10 @@ fn tools_page_rig(cached: u64) -> Rig {
     rig(move a)
 }
 
-test "the Tools page says that tools are not available, and shows a cache that is not empty" {
+test "the Tools page shows the tools and the cache on Linux too" {
     let pane = "$WIN/body/b/pane/p0"
     let r = tools_page_rig(0u64)
-    assert r.has("$pane/p") && r.has("$pane/t") && !r.has("$pane/all") && !r.has("$pane/cache")
-    let kept = tools_page_rig(2u64)
-    assert kept.has("$pane/p") && !kept.has("$pane/all") && kept.has("$pane/cache")
+    assert r.has("$pane/all") && r.has("$pane/cache")
 }
 
 fn found_topics(mut a: App, text: str) -> Vec<Topic> {
@@ -1406,13 +1403,13 @@ test "the search in the settings finds only what the page shows" {
     no_tray_linux.info.background_supported = false
     let quiet_linux = system_app(move no_tray_linux)
     assert !found_rows(mut quiet_linux, "settings.general.startAtLogin") && !found_rows(mut quiet_linux, "settings.general.closeToTray")
-    // The palette offers backup destination on both platforms, and game tools only on Windows.
+    // The palette offers backup destination on both platforms, and game tools too.
     linux.set_text("palette", "backup")
     windows.set_text("palette", "backup")
     assert hits(linux).any(|h| h.label.contains(linux.t("Backup destination"))) && hits(windows).any(|h| h.label.contains(windows.t("Backup destination")))
     linux.set_text("palette", "tools")
     windows.set_text("palette", "tools")
-    assert !hits(linux).any(|h| h.label.contains(linux.t("Supported tools"))) && hits(windows).any(|h| h.label.contains(windows.t("Supported tools")))
+    assert hits(linux).any(|h| h.label.contains(linux.t("Supported tools"))) && hits(windows).any(|h| h.label.contains(windows.t("Supported tools")))
 }
 
 test "the achievements say why there are no rows" {

@@ -208,6 +208,22 @@ fn wrapper_of(entries: Vec<gn.os.Packed>) -> str {
     if first.is_empty() { "" } else { "$first/" }
 }
 
+/// Whether the text of `/proc/<pid>/maps` has a file below this folder. A Windows program is there with its real path.
+pub fn maps_hold(text: str, root: str) -> bool {
+    for line in text.split("\n") {
+        // The path is the last field, and the first `/` of the line is its start.
+        let at = line.find("/") ?? line.len()
+        if at < line.len() && holds(root, line[at..line.len()].clone()) { return true }
+    }
+    false
+}
+
+/// What a store wants in its launch options for this name of the main library.
+pub fn launch_options(form: str, proxy: str) -> str {
+    let variable = "WINEDLLOVERRIDES=\"$proxy=n,b\""
+    if form.is_empty() { variable } else { form.replace("{variables}", variable) }
+}
+
 fn is_proxy(name: str) -> bool { for p in gn.contract.PROXY_DLLS { if p == name { return true } }; false }
 
 /// `target` is the game program below the game folder. Fails when the package has no main library.

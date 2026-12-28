@@ -39,6 +39,10 @@ The app has no analytics and no telemetry. This is what leaves your computer:
 *Settings > About > Report a problem* makes a text that you read first and copy yourself. The app does not send it.
 
 Your data is on your computer, in `%LOCALAPPDATA%\GameNode Desktop` or `~/.local/share/gamenode`.
+This includes your play sessions, each change of the play time that a store counts, with its time and the id of the store account,
+and the titles of the games that you played. A title stays also after its game leaves the library, so that a summary can name
+the game. The history of the counters and these titles are never sent. *Insights* is counted from this data on your computer, without a
+request; its results are not kept and not written to the log. *Leave out of statistics* hides the game and keeps its sessions.
 Sign-ins, also the one of your Google Drive, are in the Windows Credential Manager or in the keyring of Linux. Without a keyring, they are in a file that only your
 user can read. A keyring without a default collection asks for a new password at the first sign-in: that window is of the
 keyring, not of GameNode.

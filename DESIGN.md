@@ -166,6 +166,11 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
   longest bar has its number. It tells that it counts the sessions of this computer, and since when. "More than" and
   "less than" compare whole periods only. In the first week of a month Home offers the last one in one quiet card
   below the last game.
+- **Insights** (`views/insights.blood`). `segments` choose Stories, Achievements or Backlog; each part is one column of cards. Each card says which data it counts; with too little data
+  it says what it needs, and shows no result. The fingerprint has one hue, and the chosen cell has its value as text below
+  it. It is one stop for Tab, and the arrow keys move inside it. Long lists have virtual rows and six of them show. The words
+  describe the play, never the person. An estimate has that name, a card tells how many games it leaves out, and no card
+  removes a game.
 - **Without an account.** The whole app works. A reason to sign in is one quiet card on Home and one entry in
   the sidebar, never a window that stops the user.
 - **Grid.** Tiles are 140, 172 or 216 px wide (small, medium, large), with a cover of 227, 270 or 329 px
@@ -237,6 +242,7 @@ Motion is minimal. Do not animate layout, covers or scrolling.
 ## 9. Accessibility
 
 - Every action can be reached and used from the keyboard, with a visible focus ring. `Ctrl+,` opens settings.
+  Page Up and Page Down move a long page, and a control that gets the focus comes into view.
 - Modals keep the focus inside, and give it back to the control that opened them.
 - Default text on the background has a contrast of about 12.8:1. Dimmed text has 4.6:1, but only 3.9:1 on
   `COLOR_SURFACE`: use default text there.

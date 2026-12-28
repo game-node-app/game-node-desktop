@@ -377,3 +377,26 @@ eight made-up files of 160 MB together and zip copies with zstd.
   free again, and the next small copy worked.
 
 So the app writes copies directly into the history on Windows too. Not tried: a power cut, and a network folder.
+
+## Insights and the update of the database to version 20 — 2026-12-28
+
+The setup from the branch `feat/review-stats-storage` on Windows 11 Pro 25H2 (build 26200) in a virtual machine (WinBoat, QEMU/KVM) without a GPU, driven with an
+emulated mouse and keyboard. The data was the same copy of a real data folder as in [linux-verification.md](linux-verification.md), and later
+made-up data with 10,000 and 100,000 sessions. The firewall blocked every program of the app. The saved account was signed in with an invented
+token in Credential Manager, so the app showed it as offline.
+
+Verified:
+
+- The published 0.8.0 was installed and opened the copy. The quiet setup of this build replaced it, and the first start updated the database from version 19 to
+  20. Sessions, counters and sent totals were equal before and after, and the one game with sessions had its title.
+- "Restore a copy…" with the copy from before the update started the app again. The same data was complete, and a copy from before the restore was there.
+- Insights offline: the three parts with the real data for the account, and with the made-up data for a guest, where the fingerprint, eras,
+  achievement pace, forecast and drop-off had results.
+- Tab, Shift+Tab, Enter and Space choose the parts; Page Up and Page Down move the page.
+- The memory with and without the page; see [development.md](development.md).
+
+Found and corrected: the part with the focus had no sign of it. Every row of choices (`gn.uikit.segments`) now has a border in the brand
+colour on the choice with the focus.
+
+Not verified: a real GPU, the guest with the real data, the arrow keys in the fingerprint in a live window, a real sign-in, the update by the app itself, and the
+`.msi`.

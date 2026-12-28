@@ -37,11 +37,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       check: ${{ steps.detect.outputs.check }}
-      test_engine: ${{ steps.detect.outputs.test_engine }}
-      test_views: ${{ steps.detect.outputs.test_views }}
-      test_store: ${{ steps.detect.outputs.test_store }}
-      test_core: ${{ steps.detect.outputs.test_core }}
-      test_net_plugins: ${{ steps.detect.outputs.test_net_plugins }}
+      test_any: ${{ steps.detect.outputs.test_any }}
+      test_matrix: ${{ steps.detect.outputs.test_matrix }}
       plugins: ${{ steps.detect.outputs.plugins }}
       windows: ${{ steps.detect.outputs.windows }}
     steps:
@@ -124,38 +121,13 @@ jobs:
   test:
     name: Test (${{ matrix.group }})
     needs: changes
-    if: >-
-      !cancelled() && (
-        (startsWith(matrix.group, 'engine-') && needs.changes.outputs.test_engine != 'false') ||
-        (matrix.group == 'views' && needs.changes.outputs.test_views != 'false') ||
-        (matrix.group == 'store' && needs.changes.outputs.test_store != 'false') ||
-        (matrix.group == 'core' && needs.changes.outputs.test_core != 'false') ||
-        (matrix.group == 'net-plugins' && needs.changes.outputs.test_net_plugins != 'false')
-      )
+    if: ${{ !cancelled() && needs.changes.outputs.test_any != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - group: engine-1
-            system-deps: net
-            native-deps: "false"
-          - group: engine-2
-            system-deps: net
-            native-deps: "false"
-          - group: views
-            system-deps: full
-            native-deps: "true"
-          - group: store
-            system-deps: minimal
-            native-deps: "false"
-          - group: core
-            system-deps: minimal
-            native-deps: "false"
-          - group: net-plugins
-            system-deps: net
-            native-deps: "false"
+        include: ${{ fromJSON(needs.changes.outputs.test_matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,8 +136,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           name: test-${{ matrix.group }}
-          system-deps: ${{ matrix.system-deps }}
-          native-deps: ${{ matrix.native-deps }}
+          system-deps: ${{ matrix.system_deps }}
+          native-deps: ${{ matrix.native_deps }}
       - name: Run the tests
         env:
           GROUP: ${{ matrix.group }}
@@ -246,7 +218,7 @@ jobs:
   windows:
     name: Windows cross-build
     needs: changes
-    if: ${{ !cancelled() && !inputs.skip-windows && needs.changes.outputs.windows != 'false' }}
+    if: ${{ !cancelled() && inputs.skip-windows != true && needs.changes.outputs.windows != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:

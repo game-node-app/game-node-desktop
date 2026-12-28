@@ -1,0 +1,719 @@
+/// A small server that behaves like Google Drive for the tests of this repository. It is on 127.0.0.1 and keeps
+/// files, folders, properties, upload sessions and request counts in memory.
+namespace gn.drive
+
+pub struct FakeFault {
+    pub kind: str
+    pub nth: u64
+    pub status: u32 = 0u32
+    pub reason: str = ""
+    pub body: str = ""
+    pub cut: bool = false
+    pub slow_ms: u64 = 0u64
+}
+
+pub struct FakeFile {
+    pub id: str
+    pub name: str
+    pub parent: str = ""
+    pub folder: bool = false
+    pub props: Map<str, str> = Map.new()
+    pub content: Vec<u8> = []
+    pub size: u64 = 0u64
+    pub created: i64 = 0i64
+}
+
+pub struct FakeSession {
+    pub id: str
+    pub name: str
+    pub parent: str = ""
+    pub props: Map<str, str> = Map.new()
+    pub expected: u64 = 0u64
+    pub received: u64 = 0u64
+    pub content: Vec<u8> = []
+    pub done: bool = false
+    pub file_id: str = ""
+    pub created: i64 = 0i64
+}
+
+pub struct FakeWorld {
+    pub files: Vec<FakeFile> = []
+    pub sessions: Vec<FakeSession> = []
+    pub counts: Map<str, u64> = Map.new()
+    pub faults: Vec<FakeFault> = []
+    pub seen: Vec<str> = []
+    pub forms: Vec<str> = []
+    pub part_sizes: Vec<u64> = []
+    pub full: bool = false
+    pub store_bytes: bool = true
+    pub page_size: u64 = 0u64
+    pub media_redirect: str = ""
+    pub session_host: str = ""
+    pub quota: Option<u64> = .Some(15_000_000_000u64)
+    pub next_id: u64 = 1u64
+    pub next_session: u64 = 1u64
+    pub token_count: u64 = 0u64
+}
+
+pub fn Fake.listen() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})?
+}
+
+pub fn Fake.stop(l: std.os.Fd) needs { std.sys.Net } {
+    try { std.sys.Net.close_quiet(std.sys.Net.connect(std.sys.SocketAddr.localhost(std.sys.Net.local_port(l)?), .None)?) } catch { _ => {} }
+}
+
+pub fn Fake.client(base: str) -> Client {
+    Client {
+        id: "test.apps.googleusercontent.com",
+        secret: "fake-secret",
+        sign_in: "$base/o/oauth2/v2/auth",
+        tokens: "$base/token",
+        api: "$base/drive/v3",
+        upload: "$base/upload/drive/v3",
+    }
+}
+
+pub fn Fake.fail_at(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, kind: str, nth: u64, status: u32, reason: str) {
+    std.sync.Shared.with_mutex(world, |mut w| { w.faults.push(FakeFault { kind: kind.clone(), nth, status, reason: reason.clone() }) })
+}
+
+pub fn Fake.fail_body(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, kind: str, nth: u64, status: u32, body: str) {
+    std.sync.Shared.with_mutex(world, |mut w| { w.faults.push(FakeFault { kind: kind.clone(), nth, status, body: body.clone() }) })
+}
+
+pub fn Fake.cut_at(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, kind: str, nth: u64) {
+    std.sync.Shared.with_mutex(world, |mut w| { w.faults.push(FakeFault { kind: kind.clone(), nth, cut: true }) })
+}
+
+pub fn Fake.slow_at(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, kind: str, nth: u64, ms: u64) {
+    std.sync.Shared.with_mutex(world, |mut w| { w.faults.push(FakeFault { kind: kind.clone(), nth, slow_ms: ms }) })
+}
+
+pub fn Fake.set_full(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, on: bool) {
+    std.sync.Shared.with_mutex(world, |mut w| { w.full = on })
+}
+
+pub fn Fake.set_store_bytes(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, on: bool) {
+    std.sync.Shared.with_mutex(world, |mut w| { w.store_bytes = on })
+}
+
+pub fn Fake.set_page_size(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, n: u64) {
+    std.sync.Shared.with_mutex(world, |mut w| { w.page_size = n })
+}
+
+pub fn Fake.set_media_redirect(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, to: str) {
+    std.sync.Shared.with_mutex(world, |mut w| { w.media_redirect = to.clone() })
+}
+
+pub fn Fake.set_session_host(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, host: str) {
+    std.sync.Shared.with_mutex(world, |mut w| { w.session_host = host.clone() })
+}
+
+pub fn Fake.set_quota(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, quota: Option<u64>) {
+    std.sync.Shared.with_mutex(world, |mut w| { w.quota = quota })
+}
+
+pub fn Fake.clear_faults(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>) {
+    std.sync.Shared.with_mutex(world, |mut w| { w.faults = [] })
+}
+
+pub fn Fake.reset_counts(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>) {
+    std.sync.Shared.with_mutex(world, |mut w| { w.counts = Map.new() })
+}
+
+pub fn Fake.count(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, kind: str) -> u64 {
+    std.sync.Shared.with_mutex(world, |mut w| w.counts.lookup(kind) ?? 0u64)
+}
+
+struct FakeHead {
+    method: str
+    target: str
+    headers: Map<str, str>
+}
+
+priv fn status_text(status: u32) -> str {
+    match status {
+        200u32 => "OK"
+        201u32 => "Created"
+        204u32 => "No Content"
+        302u32 => "Found"
+        308u32 => "Resume Incomplete"
+        400u32 => "Bad Request"
+        401u32 => "Unauthorized"
+        403u32 => "Forbidden"
+        404u32 => "Not Found"
+        410u32 => "Gone"
+        429u32 => "Too Many Requests"
+        500u32 => "Internal Server Error"
+        503u32 => "Service Unavailable"
+        _ => "Error"
+    }
+}
+
+priv fn oauth_error(code: str) -> str { "{\"error\":${json_str(code)}}" }
+
+priv fn error_json(status: u32, reason: str) -> str {
+    if reason.is_empty() { return "{\"error\":{\"code\":$status,\"message\":\"fake\"}}" }
+    "{\"error\":{\"code\":$status,\"message\":\"fake\",\"errors\":[{\"reason\":${json_str(reason)}}]}}"
+}
+
+priv fn send_reply(c: std.os.Fd, status: u32, more: Vec<(str, str)>, body: [u8]) needs { std.sys.Net } {
+    let head = "HTTP/1.1 $status ${status_text(status)}\r\n"
+    for h in more { head.push("${h.0}: ${h.1}\r\n") }
+    head.push("Content-Length: ${body.len()}\r\nConnection: close\r\n\r\n")
+    let _ = try { std.sys.Net.send(c, std.bytes.of_str(head))?; true } catch { _ => false }
+    if body.len() > 0u64 { let _ = try { std.sys.Net.send(c, body)?; true } catch { _ => false } }
+}
+
+priv fn send_json(c: std.os.Fd, status: u32, body: str) needs { std.sys.Net } {
+    send_reply(c, status, [("Content-Type", "application/json")], std.bytes.of_str(body))
+}
+
+priv fn now_secs() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000i64 }
+
+priv fn read_head(c: std.os.Fd) -> Option<(FakeHead, Vec<u8>)> needs { std.sys.Net } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    let sep = std.bytes.of_str("\r\n\r\n")
+    loop {
+        let found = find_bytes(got.view_of(), sep)
+        if found is .Some(at) {
+            let text = std.text.from_utf8_lossy(got.view_range(0u64, at))
+            let leftover = got.view_range(at + 4u64, got.len()).to_vec()
+            let lines = text.split("\r\n")
+            let first = if lines.len() > 0u64 { lines[0].clone() } else { "" }
+            let words = first.split(" ")
+            let method = if words.len() > 0u64 { words[0].clone() } else { "" }
+            let target = if words.len() > 1u64 { words[1].clone() } else { "" }
+            let headers: Map<str, str> = Map.new()
+            for i in 1..lines.len() {
+                let line = lines[i]
+                let colon = line.find(":") ?? continue
+                let name = gn.net.ascii_lower(line[0u64..colon].trim().clone())
+                let value = line[colon + 1u64..line.len()].trim().clone()
+                headers.insert(name, value)
+            }
+            return .Some((FakeHead { method, target, headers }, leftover))
+        }
+        if got.len() > 16_384u64 { return .None }
+        let n = std.sys.Net.recv_upto(c, mut got, 4096u64)?
+        if n == 0u64 { return .None }
+    }
+}
+
+priv fn read_body(c: std.os.Fd, leftover: Vec<u8>, length: u64, keep: bool) -> Vec<u8> needs { std.sys.Net } fails { std.sys.IoError } {
+    if length == 0u64 { return [] }
+    if !keep {
+        let have = if leftover.len() > length { length } else { leftover.len() }
+        let left = length - have
+        let junk = std.bytes.Bytes.with_capacity(65_536u64)
+        while left > 0u64 {
+            junk.clear()
+            let want = if left > 65_536u64 { 65_536u64 } else { left }
+            let n = std.sys.Net.recv_upto(c, mut junk, want)?
+            if n == 0u64 { break }
+            left -= n
+        }
+        return []
+    }
+    let buf = std.bytes.Bytes.new()
+    if leftover.len() > 0u64 {
+        let take = if leftover.len() > length { length } else { leftover.len() }
+        buf.push_bytes(leftover[0u64..take])
+    }
+    while buf.len() < length {
+        let n = std.sys.Net.recv_upto(c, mut buf, length - buf.len())?
+        if n == 0u64 { break }
+    }
+    buf.into_vec()
+}
+
+priv fn split_target(target: str) -> (str, str) {
+    let at = target.find("?") ?? target.len()
+    let path = target[0u64..at].clone()
+    let query = if at < target.len() { target[at + 1u64..target.len()].clone() } else { "" }
+    (path, query)
+}
+
+priv fn kind_of(method: str, path: str, query: Map<str, str>, headers: Map<str, str>) -> str {
+    if method == "POST" && path == "/token" { return "token" }
+    if method == "POST" && path == "/revoke" { return "revoke" }
+    if method == "GET" && path == "/drive/v3/about" { return "about" }
+    if method == "GET" && path == "/drive/v3/files" { return "list" }
+    if method == "POST" && path == "/drive/v3/files" { return "folder" }
+    if path.starts_with("/drive/v3/files/") {
+        if method == "GET" {
+            if (query.lookup("alt") ?? "") == "media" { return "media" }
+            return "meta"
+        }
+        if method == "DELETE" { return "delete" }
+    }
+    if method == "POST" && path == "/upload/drive/v3/files" {
+        match query.lookup("uploadType") ?? "" {
+            "resumable" => return "begin"
+            "multipart" => return "put"
+            _ => return "other"
+        }
+    }
+    if method == "PUT" && path.starts_with("/upload/session/") {
+        let range = headers.lookup("content-range") ?? ""
+        if range.starts_with("bytes */") { return "reached" }
+        return "part"
+    }
+    "other"
+}
+
+priv fn file_json(f: FakeFile) -> str {
+    let out = "{\"id\":${json_str(f.id)}"
+    out.push(",\"name\":${json_str(f.name)}")
+    out.push(",\"size\":\"${f.size}\"")
+    out.push(",\"createdTime\":\"${std.time.format_rfc3339(std.time.Timestamp { ns: f.created * 1_000_000_000i64 })}\"")
+    if f.parent.is_empty() { out.push(",\"parents\":[]") } else { out.push(",\"parents\":[${json_str(f.parent)}]") }
+    if f.folder { out.push(",\"mimeType\":\"application/vnd.google-apps.folder\"") } else { out.push(",\"sha256Checksum\":\"${std.enc.hex_str(std.crypto.sha256(f.content))}\"") }
+    if !f.props.is_empty() { out.push(",\"appProperties\":${props_json(f.props)}") }
+    out.push("}")
+    out
+}
+
+priv fn metadata_from(body: [u8]) -> Option<(str, bool, str, Map<str, str>)> {
+    try {
+        let c = std.json.Cursor.new(body)
+        let name = c.opt_str("name")? ?? ""
+        let mime = c.opt_str("mimeType")? ?? ""
+        let folder = mime == "application/vnd.google-apps.folder"
+        let parent = match c.opt_field("parents")? {
+            .Some(list) => {
+                let at = list
+                match at.next_elem()? { .Some(p) => p.as_str()?.clone(), .None => "" }
+            }
+            .None => ""
+        }
+        let props: Map<str, str> = Map.new()
+        if c.opt_field("appProperties")? is .Some(obj) {
+            let at = obj
+            while at.next_field()? is .Some(f) { props.insert(f.key_str()?, f.value.as_str()?) }
+        }
+        .Some((name, folder, parent, props))
+    } catch { _ => .None }
+}
+
+priv fn new_file(mut w: FakeWorld, name: str, parent: str, folder: bool, props: Map<str, str>, content: Vec<u8>, size: u64) -> FakeFile needs { std.sys.Clock } {
+    let id = "f${w.next_id}"
+    w.next_id += 1u64
+    FakeFile { id, name: name.clone(), parent: parent.clone(), folder, props: props.clone(), content: content.clone(), size, created: now_secs() }
+}
+
+priv fn find_file(w: FakeWorld, id: str) -> Option<FakeFile> {
+    for f in w.files { if f.id == id { return .Some(f.clone()) } }
+    .None
+}
+
+priv fn find_file_index(w: FakeWorld, id: str) -> Option<u64> {
+    for i in 0..w.files.len() { if w.files[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn find_session_index(w: FakeWorld, id: str) -> Option<u64> {
+    for i in 0..w.sessions.len() { if w.sessions[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn complete_session(mut w: FakeWorld, idx: u64) -> FakeFile needs { std.sys.Clock } {
+    let s = w.sessions[idx].clone()
+    let content = std.mem.take(mut w.sessions[idx].content)
+    let f = new_file(mut w, s.name.clone(), s.parent.clone(), false, s.props.clone(), content, s.expected)
+    let fid = f.id.clone()
+    w.files.push(f.clone())
+    w.sessions[idx].done = true
+    w.sessions[idx].file_id = fid
+    f
+}
+
+priv fn list_query_pairs(q: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let qbytes = std.bytes.of_str(q.clone())
+    let needle = std.bytes.of_str("key='")
+    let vneedle = std.bytes.of_str("value='")
+    let from = 0u64
+    loop {
+        let .Some(at) = find_bytes_from(qbytes, needle, from) else { break }
+        let key_start = at + 5u64
+        let .Some((k, after)) = read_q_value(q.clone(), key_start) else { break }
+        let .Some(vat) = find_bytes_from(qbytes, vneedle, after) else { break }
+        let .Some((v, vend)) = read_q_value(q.clone(), vat + 7u64) else { break }
+        out.push((k, v))
+        from = vend
+    }
+    out
+}
+
+priv fn read_q_value(q: str, start: u64) -> Option<(str, u64)> {
+    let out = ""
+    let i = start
+    while i < q.len() {
+        let c = q.byte(i)
+        if c == '\\' && i + 1u64 < q.len() {
+            out.push(q[i + 1u64..i + 2u64].clone())
+            i += 2u64
+            continue
+        }
+        if c == '\'' { return .Some((out, i + 1u64)) }
+        out.push(q[i..i + 1u64].clone())
+        i += 1u64
+    }
+    .None
+}
+
+priv fn parse_q(q: str) -> Vec<(str, str)> { list_query_pairs(q) }
+
+priv fn multipart_parts(body: [u8], boundary: str) -> Option<(Vec<u8>, Vec<u8>)> {
+    let marker = "--$boundary"
+    let marker_bytes = std.bytes.of_str(marker)
+    let sep = std.bytes.of_str("\r\n\r\n")
+    let first = find_bytes(body, marker_bytes) ?? return .None
+    let meta_head = find_bytes_from(body, sep, first + marker_bytes.len()) ?? return .None
+    let meta_start = meta_head + 4u64
+    let next_marker = find_bytes_from(body, std.bytes.of_str("\r\n--$boundary"), meta_start) ?? return .None
+    let meta = body[meta_start..next_marker].to_vec()
+    let text_head = find_bytes_from(body, sep, next_marker + 3u64 + marker_bytes.len()) ?? return .None
+    let text_start = text_head + 4u64
+    let end_marker = find_bytes_from(body, std.bytes.of_str("\r\n--$boundary--"), text_start) ?? return .None
+    let text = body[text_start..end_marker].to_vec()
+    .Some((meta, text))
+}
+
+priv fn boundary_of(content_type: str) -> str {
+    let at = content_type.find("boundary=") ?? return ""
+    let rest = content_type[at + 9u64..content_type.len()].clone()
+    let end = rest.find(";") ?? rest.len()
+    let b = rest[0..end].trim().clone()
+    if b.starts_with("\"") && b.ends_with("\"") && b.len() >= 2u64 { return b[1u64..b.len() - 1u64].clone() }
+    b
+}
+
+priv fn media_id(path: str) -> str {
+    let part = path["/drive/v3/files/".len()..path.len()].clone()
+    gn.net.percent_decode(part) ?? ""
+}
+
+priv fn handle_token(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, body: Vec<u8>) needs { std.sys.Net } {
+    let text = std.text.from_utf8_lossy(body)
+    let form = parse_form(text)
+    let fields = form ?? Map.new<str, str>()
+    let grant = fields.lookup("grant_type") ?? ""
+    if grant == "authorization_code" {
+        if (fields.lookup("code") ?? "").is_empty() || (fields.lookup("code_verifier") ?? "").is_empty() || (fields.lookup("redirect_uri") ?? "").is_empty() || (fields.lookup("client_id") ?? "").is_empty() {
+            send_json(c, 400u32, oauth_error("invalid_request"))
+            return
+        }
+        let n = std.sync.Shared.with_mutex(world, |mut w| { w.token_count += 1u64; w.token_count })
+        let code = fields.lookup("code") ?? ""
+        if code == "no-refresh" {
+            send_json(c, 200u32, "{\"access_token\":\"access-$n\",\"expires_in\":3600,\"scope\":\"https://www.googleapis.com/auth/drive.file\",\"token_type\":\"Bearer\"}")
+            return
+        }
+        if code == "no-scope" {
+            send_json(c, 200u32, "{\"access_token\":\"access-$n\",\"expires_in\":3600,\"refresh_token\":\"refresh-1\",\"scope\":\"https://www.googleapis.com/auth/drive.metadata.readonly\",\"token_type\":\"Bearer\"}")
+            return
+        }
+        send_json(c, 200u32, "{\"access_token\":\"access-$n\",\"expires_in\":3600,\"refresh_token\":\"refresh-1\",\"scope\":\"https://www.googleapis.com/auth/drive.file\",\"token_type\":\"Bearer\"}")
+        return
+    }
+    if grant == "refresh_token" {
+        let refresh = fields.lookup("refresh_token") ?? ""
+        if refresh.is_empty() { send_json(c, 400u32, oauth_error("invalid_request")); return }
+        if refresh == "bad-refresh" { send_json(c, 400u32, oauth_error("invalid_grant")); return }
+        let n = std.sync.Shared.with_mutex(world, |mut w| { w.token_count += 1u64; w.token_count })
+        send_json(c, 200u32, "{\"access_token\":\"access-$n\",\"expires_in\":3600,\"scope\":\"https://www.googleapis.com/auth/drive.file\",\"token_type\":\"Bearer\"}")
+        return
+    }
+    send_json(c, 400u32, oauth_error("unsupported_grant_type"))
+}
+
+priv fn handle_revoke(c: std.os.Fd, body: Vec<u8>) needs { std.sys.Net } {
+    let text = std.text.from_utf8_lossy(body)
+    let fields = parse_form(text) ?? Map.new<str, str>()
+    if (fields.lookup("token") ?? "").is_empty() { send_json(c, 400u32, oauth_error("invalid_token")); return }
+    send_reply(c, 200u32, [], [])
+}
+
+priv fn handle_about(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>) needs { std.sys.Net } {
+    let (usage, quota) = std.sync.Shared.with_mutex(world, |mut w| {
+        let total = 0u64
+        for f in w.files { total += f.size }
+        (total, w.quota)
+    })
+    let lim = match quota { .Some(q) => ",\"limit\":\"$q\"", .None => "" }
+    send_json(c, 200u32, "{\"user\":{\"emailAddress\":\"fake@example.com\"},\"storageQuota\":{\"usage\":\"$usage\"$lim}}")
+}
+
+priv fn handle_list(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, query: Map<str, str>) needs { std.sys.Net } {
+    let q = query.lookup("q") ?? ""
+    let pairs = parse_q(q)
+    let token = query.lookup("pageToken") ?? ""
+    let offset = std.num.parse_u64(token) ?? 0u64
+    let asked = std.num.parse_u64(query.lookup("pageSize") ?? "") ?? 1000u64
+    let (body, _) = std.sync.Shared.with_mutex(world, |mut w| {
+        let size = if w.page_size > 0u64 { w.page_size } else { asked }
+        let matched: Vec<FakeFile> = []
+        for f in w.files {
+            let ok = true
+            for (k, v) in pairs {
+                let got = f.props.lookup(k) ?? "\u{0}"
+                if got != v { ok = false; break }
+            }
+            if ok { matched.push(f.clone()) }
+        }
+        let out = "{\"files\":["
+        let count = 0u64
+        let i = offset
+        while i < matched.len() && count < size {
+            if count > 0u64 { out.push(",") }
+            out.push(file_json(matched[i].clone()))
+            count += 1u64
+            i += 1u64
+        }
+        out.push("]")
+        if i < matched.len() { out.push(",\"nextPageToken\":\"$i\"") }
+        out.push("}")
+        (out, i)
+    })
+    send_json(c, 200u32, body)
+}
+
+priv fn handle_folder(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, body: Vec<u8>) needs { std.sys.Net, std.sys.Clock } {
+    let .Some((name, _, parent, props)) = metadata_from(body) else { send_json(c, 400u32, error_json(400u32, "invalid")); return }
+    let made = std.sync.Shared.with_mutex(world, |mut w| {
+        let f = new_file(mut w, name.clone(), parent.clone(), true, props.clone(), [], 0u64)
+        w.files.push(f.clone())
+        f
+    })
+    send_json(c, 200u32, file_json(made))
+}
+
+priv fn handle_begin(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, headers: Map<str, str>, body: Vec<u8>) needs { std.sys.Net } {
+    let .Some((name, _, parent, props)) = metadata_from(body) else { send_json(c, 400u32, error_json(400u32, "invalid")); return }
+    let expected = std.num.parse_u64(headers.lookup("x-upload-content-length") ?? "") ?? 0u64
+    let (sid, host) = std.sync.Shared.with_mutex(world, |mut w| {
+        let id = "u${w.next_session}"
+        w.next_session += 1u64
+        let host = if !w.session_host.is_empty() { w.session_host.clone() } else { headers.lookup("host") ?? "127.0.0.1" }
+        w.sessions.push(FakeSession { id: id.clone(), name: name.clone(), parent: parent.clone(), props: props.clone(), expected, received: 0u64, content: [], done: false, file_id: "", created: 0i64 })
+        (id, host)
+    })
+    let location = "http://$host/upload/session/$sid"
+    send_reply(c, 200u32, [("Location", location)], [])
+}
+
+priv fn reached_reply(mut w: FakeWorld, sid: str) -> (u32, str, str) needs { std.sys.Clock } {
+    let .Some(idx) = find_session_index(w, sid.clone()) else { return (404u32, "", "notFound") }
+    if w.sessions[idx].done {
+        let fid = w.sessions[idx].file_id.clone()
+        let .Some(f) = find_file(w, fid) else { return (404u32, "", "notFound") }
+        return (200u32, file_json(f), "")
+    }
+    if w.sessions[idx].expected == 0u64 && w.sessions[idx].received == 0u64 {
+        let f = complete_session(mut w, idx)
+        return (200u32, file_json(f), "")
+    }
+    (308u32, "", "")
+}
+
+priv fn handle_reached(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, path: str) needs { std.sys.Net, std.sys.Clock } {
+    let sid = path["/upload/session/".len()..path.len()].clone()
+    let reply = std.sync.Shared.with_mutex(world, |mut w| reached_reply(mut w, sid.clone()))
+    let (status, body, reason) = reply
+    if status == 404u32 { send_json(c, 404u32, error_json(404u32, reason)); return }
+    if status == 200u32 { send_json(c, 200u32, body); return }
+    let received = std.sync.Shared.with_mutex(world, |mut w| {
+        match find_session_index(w, sid.clone()) { .Some(idx) => w.sessions[idx].received, .None => 0u64 }
+    })
+    if received > 0u64 { send_reply(c, 308u32, [("Range", "bytes=0-${received - 1u64}")], []) } else { send_reply(c, 308u32, [], []) }
+}
+
+priv fn parse_part_range(value: str) -> Option<(u64, u64, u64)> {
+    if !value.starts_with("bytes ") { return .None }
+    let rest = value[6u64..value.len()].clone()
+    let slash = rest.find("/") ?? return .None
+    let span = rest[0u64..slash].clone()
+    let total = std.num.parse_u64(rest[slash + 1u64..rest.len()].trim()) ?? return .None
+    let dash = span.find("-") ?? return .None
+    let from = std.num.parse_u64(span[0u64..dash].trim()) ?? return .None
+    let end = std.num.parse_u64(span[dash + 1u64..span.len()].trim()) ?? return .None
+    .Some((from, end, total))
+}
+
+priv fn part_reply(mut w: FakeWorld, sid: str, from: u64, body: Vec<u8>, body_len: u64) -> (u32, str, str, u64) needs { std.sys.Clock } {
+    let .Some(idx) = find_session_index(w, sid.clone()) else { return (404u32, "", "notFound", 0u64) }
+    if w.sessions[idx].done {
+        let fid = w.sessions[idx].file_id.clone()
+        let .Some(f) = find_file(w, fid) else { return (404u32, "", "notFound", 0u64) }
+        return (200u32, file_json(f), "", 0u64)
+    }
+    if from != w.sessions[idx].received {
+        return (308u32, "", "", w.sessions[idx].received)
+    }
+    if w.store_bytes { w.sessions[idx].content.push_bytes(body) }
+    w.sessions[idx].received += body_len
+    w.part_sizes.push(body_len)
+    if w.sessions[idx].received >= w.sessions[idx].expected {
+        let f = complete_session(mut w, idx)
+        return (200u32, file_json(f), "", 0u64)
+    }
+    (308u32, "", "", w.sessions[idx].received)
+}
+
+priv fn handle_part(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, path: str, headers: Map<str, str>, body: Vec<u8>, body_len: u64, cut: bool) needs { std.sys.Net, std.sys.Clock } {
+    let sid = path["/upload/session/".len()..path.len()].clone()
+    let range = headers.lookup("content-range") ?? ""
+    let parsed = parse_part_range(range)
+    let .Some((from, _, _)) = parsed else { send_json(c, 400u32, error_json(400u32, "invalid")); return }
+    let reply = std.sync.Shared.with_mutex(world, |mut w| part_reply(mut w, sid.clone(), from, body.clone(), body_len))
+    let (status, json, reason, received) = reply
+    if cut { return }
+    if status == 404u32 { send_json(c, 404u32, error_json(404u32, reason)); return }
+    if status == 200u32 { send_json(c, 200u32, json); return }
+    if received > 0u64 { send_reply(c, 308u32, [("Range", "bytes=0-${received - 1u64}")], []) } else { send_reply(c, 308u32, [], []) }
+}
+
+priv fn handle_put(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, headers: Map<str, str>, body: Vec<u8>) needs { std.sys.Net, std.sys.Clock } {
+    let ctype = headers.lookup("content-type") ?? ""
+    let boundary = boundary_of(ctype)
+    if boundary.is_empty() { send_json(c, 400u32, error_json(400u32, "invalid")); return }
+    let .Some((meta, text)) = multipart_parts(body, boundary) else { send_json(c, 400u32, error_json(400u32, "invalid")); return }
+    let .Some((name, _, parent, props)) = metadata_from(meta) else { send_json(c, 400u32, error_json(400u32, "invalid")); return }
+    let made = std.sync.Shared.with_mutex(world, |mut w| {
+        let size = text.len()
+        let f = new_file(mut w, name.clone(), parent.clone(), false, props.clone(), text.clone(), size)
+        w.files.push(f.clone())
+        f
+    })
+    send_json(c, 200u32, file_json(made))
+}
+
+priv fn media_reply(mut w: FakeWorld, id: str) -> (u32, str, FakeFile) {
+    let redirect = w.media_redirect.clone()
+    let .Some(f) = find_file(w, id.clone()) else { return (404u32, redirect, FakeFile { id: "", name: "" }) }
+    if f.folder { return (400u32, redirect, f) }
+    (200u32, redirect, f)
+}
+
+priv fn handle_media(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, path: str) needs { std.sys.Net } {
+    let id = media_id(path)
+    let got = std.sync.Shared.with_mutex(world, |mut w| media_reply(mut w, id.clone()))
+    let (status, redirect, f) = got
+    if status == 404u32 { send_json(c, 404u32, error_json(404u32, "notFound")); return }
+    if status == 400u32 { send_json(c, 400u32, error_json(400u32, "folder")); return }
+    if !redirect.is_empty() { send_reply(c, 302u32, [("Location", redirect)], []); return }
+    send_reply(c, 200u32, [("Content-Type", "application/octet-stream")], f.content)
+}
+
+priv fn media_cut(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, path: str) needs { std.sys.Net } {
+    let id = media_id(path)
+    let f = std.sync.Shared.with_mutex(world, |mut w| find_file(w, id.clone()) ?? FakeFile { id: "", name: "" })
+    if f.id.is_empty() { return }
+    // Close without an answer.
+    let _ = c
+}
+
+priv fn handle_meta(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, path: str) needs { std.sys.Net } {
+    let id = media_id(path)
+    let got = std.sync.Shared.with_mutex(world, |mut w| find_file(w, id.clone()))
+    match got {
+        .Some(f) => send_json(c, 200u32, file_json(f))
+        .None => send_json(c, 404u32, error_json(404u32, "notFound"))
+    }
+}
+
+priv fn delete_file(mut w: FakeWorld, id: str) -> bool {
+    let .Some(idx) = find_file_index(w, id.clone()) else { return false }
+    let _ = try { w.files.remove(idx)?; true } catch { _ => false }
+    true
+}
+
+priv fn handle_delete(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, path: str) needs { std.sys.Net } {
+    let id = media_id(path)
+    let found = std.sync.Shared.with_mutex(world, |mut w| delete_file(mut w, id.clone()))
+    if found { send_reply(c, 204u32, [], []) } else { send_json(c, 404u32, error_json(404u32, "notFound")) }
+}
+
+priv fn handle(c: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>) -> bool needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some((head, leftover)) = read_head(c)? else { return false }
+    let (path, raw_query) = split_target(head.target.clone())
+    let query = parse_form(raw_query) ?? Map.new<str, str>()
+    let kind = kind_of(head.method.clone(), path.clone(), query.clone(), head.headers.clone())
+    let length = std.num.parse_u64(head.headers.lookup("content-length") ?? "") ?? 0u64
+    let (fault, keep) = std.sync.Shared.with_mutex(world, |mut w| {
+        let n = (w.counts.lookup(kind.clone()) ?? 0u64) + 1u64
+        w.counts.insert(kind.clone(), n)
+        w.seen.push("${head.method.clone()} ${head.target.clone()}")
+        let found: Option<FakeFault> = .None
+        for f in w.faults { if f.kind == kind && f.nth == n { found = .Some(f.clone()); break } }
+        (found, if kind == "part" { w.store_bytes } else { true })
+    })
+    if head.headers.lookup("expect") is .Some(e) {
+        if gn.net.ascii_lower(e.clone()) == "100-continue" { let _ = try { std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 100 Continue\r\n\r\n"))?; true } catch { _ => false } }
+    }
+    let body = read_body(c, leftover, length, keep)?
+    if kind == "token" || kind == "revoke" {
+        let form = std.text.from_utf8_lossy(body.clone())
+        std.sync.Shared.with_mutex(world, |mut w| w.forms.push(form.clone()))
+    }
+    let cut_after = false
+    if fault is .Some(f) {
+        if f.slow_ms > 0u64 { std.sys.Clock.sleep(std.time.millis(f.slow_ms.to_i64())) }
+        if f.cut {
+            if kind == "media" { media_cut(c, world, path.clone()); return true }
+            if kind == "part" { cut_after = true }
+            else { return true }
+        } else if f.status != 0u32 || !f.body.is_empty() || !f.reason.is_empty() {
+            let status = if f.status != 0u32 { f.status } else { 200u32 }
+            if !f.body.is_empty() {
+                send_reply(c, status, [("Content-Type", "application/json")], std.bytes.of_str(f.body))
+                return true
+            }
+            if status == 308u32 && f.reason.is_empty() { send_reply(c, status, [], []); return true }
+            if f.reason.is_empty() && status >= 200u32 && status < 300u32 { send_reply(c, status, [], []); return true }
+            send_json(c, status, error_json(status, f.reason))
+            return true
+        }
+    }
+    if !cut_after {
+        let full = std.sync.Shared.with_mutex(world, |mut w| w.full)
+        if full && (kind == "begin" || kind == "part" || kind == "put" || kind == "folder") {
+            send_json(c, 403u32, error_json(403u32, "storageQuotaExceeded"))
+            return true
+        }
+    }
+    // As Drive does: the fields of a list are wrong for one file, and the other way.
+    let wanted = query.lookup("fields") ?? ""
+    let listed = wanted.contains("files(")
+    if kind == "list" && !listed || (kind == "folder" || kind == "put" || kind == "begin") && (listed || !wanted.contains("appProperties")) {
+        send_json(c, 400u32, error_json(400u32, "invalidParameter"))
+        return true
+    }
+    if kind == "token" { handle_token(c, world, body); return true }
+    if kind == "revoke" { handle_revoke(c, body); return true }
+    if kind == "about" { handle_about(c, world); return true }
+    if kind == "list" { handle_list(c, world, query); return true }
+    if kind == "folder" { handle_folder(c, world, body); return true }
+    if kind == "begin" { handle_begin(c, world, head.headers.clone(), body); return true }
+    if kind == "reached" { handle_reached(c, world, path); return true }
+    if kind == "part" { handle_part(c, world, path, head.headers.clone(), body, length, cut_after); return true }
+    if kind == "put" { handle_put(c, world, head.headers.clone(), body); return true }
+    if kind == "media" { handle_media(c, world, path); return true }
+    if kind == "meta" { handle_meta(c, world, path); return true }
+    if kind == "delete" { handle_delete(c, world, path); return true }
+    send_json(c, 404u32, error_json(404u32, "notFound"))
+    true
+}
+
+/// Answers requests on `l` until `Fake.stop` connects. Two clients may use the same server and world.
+pub fn Fake.serve(l: std.os.Fd, world: std.sync.Shared<std.sync.Mutex<FakeWorld>>) needs { std.sys.Net, std.sys.Clock } {
+    loop {
+        let c = try { std.sys.Net.accept(l)? } catch { _ => return }
+        let more = try { handle(c, world)? } catch { _ => true }
+        std.sys.Net.close_quiet(move c)
+        if !more { return }
+    }
+}

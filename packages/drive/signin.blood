@@ -1,0 +1,283 @@
+/// The sign-in at Google: PKCE with S256, a random state and a small server on 127.0.0.1 that takes one answer.
+namespace gn.drive
+
+struct Pending {
+    fd: i32
+    started: u64
+    buf: std.bytes.Bytes
+}
+
+pub struct SignIn {
+    pub url: str
+    redirect: str
+    verifier: str
+    state: str
+    title: str
+    line: str
+    listener: i32
+    pending: Vec<Pending>
+    done: bool
+}
+
+/// What the browser sent: a code, a refusal by the user, or something else.
+@derive(Eq)
+pub enum Answer { Code(str), Refused, Failed }
+
+/// The two texts of the Google answer. The refresh token goes to the credential store; the access token stays in
+/// memory for about an hour.
+@derive(Eq)
+pub struct Tokens { pub refresh: str, pub access: str }
+
+const SCOPE: str = "https://www.googleapis.com/auth/drive.file"
+const CONNECTION_NS: u64 = 5_000_000_000u64
+const HEAD_MOST: u64 = 8192u64
+
+priv fn close_raw(raw: i32) needs { std.sys.Net } {
+    if raw >= 0i32 { std.sys.Net.close_quiet(std.os.from_raw(raw)) }
+}
+
+priv fn close_pending(move items: Vec<Pending>) needs { std.sys.Net } {
+    for p in move items { close_raw(p.fd) }
+}
+
+/// Starts a sign-in: a server on a free port of 127.0.0.1 and the address of the Google page.
+pub fn begin_sign_in(client: Client, title: str, line: str) -> SignIn needs { std.sys.Net, std.sys.Random } fails { Failed } {
+    if !client.present() { fail Failed { why: .Refused } }
+    let raw_verifier = try { std.sys.Random.bytes(32u64)? } catch { _ => fail Failed { why: .Refused } }
+    let raw_state = try { std.sys.Random.bytes(32u64)? } catch { _ => fail Failed { why: .Refused } }
+    let verifier = std.enc.base64_str(raw_verifier, .UrlNoPad)
+    let state = std.enc.base64_str(raw_state, .UrlNoPad)
+    let hash = std.crypto.sha256(std.bytes.of_str(verifier))
+    let challenge = std.enc.base64_str(hash, .UrlNoPad)
+    let l = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})? } catch { _ => fail Failed { why: .Refused } }
+    let port = try { std.sys.Net.local_port(l)? } catch { _ => { std.sys.Net.close_quiet(move l); fail Failed { why: .Refused } } }
+    try { std.sys.Net.set_nonblocking(l, true)? } catch { _ => { std.sys.Net.close_quiet(move l); fail Failed { why: .Refused } } }
+    let redirect = "http://127.0.0.1:${port.to_u64()}/"
+    let pairs: Vec<(str, str)> = [
+        ("client_id", client.id.clone()),
+        ("redirect_uri", redirect.clone()),
+        ("response_type", "code"),
+        ("scope", SCOPE.clone()),
+        ("access_type", "offline"),
+        ("prompt", "consent"),
+        ("code_challenge", challenge),
+        ("code_challenge_method", "S256"),
+        ("state", state.clone()),
+    ]
+    let sep = if client.sign_in.contains("?") { "&" } else { "?" }
+    let url = "${client.sign_in}${sep}${gn.net.encode_query_pairs(pairs)}"
+    SignIn {
+        url,
+        redirect,
+        verifier,
+        state,
+        title: title.clone(),
+        line: line.clone(),
+        listener: std.os.into_raw(move l),
+        pending: [],
+        done: false,
+    }
+}
+
+/// Closes the server and every open browser connection. Safe to call more than once.
+pub fn SignIn.close(mut s: SignIn) needs { std.sys.Net } {
+    close_raw(s.listener)
+    s.listener = -1i32
+    let items = std.mem.take(mut s.pending)
+    close_pending(move items)
+    s.done = true
+}
+
+priv fn escape_html(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '&' { out.push_str("&amp;") }
+        else if c == '<' { out.push_str("&lt;") }
+        else if c == '>' { out.push_str("&gt;") }
+        else if c == '"' { out.push_str("&quot;") }
+        else if c == '\'' { out.push_str("&#39;") }
+        else { out.push_byte(c) }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn page_html(title: str, line: str) -> str {
+    let t = escape_html(title)
+    let l = escape_html(line)
+    "<!doctype html><html><head><meta charset=\"utf-8\"><title>$t</title></head><body><h1>$t</h1><p>$l</p></body></html>"
+}
+
+priv fn browser_reason(status: u32) -> str {
+    match status {
+        200u32 => "OK"
+        400u32 => "Bad Request"
+        404u32 => "Not Found"
+        _ => "Error"
+    }
+}
+
+priv fn browser_reply(c: std.os.Fd, status: u32, content_type: str, body: str) needs { std.sys.Net } {
+    let bytes = std.bytes.of_str(body)
+    let head = "HTTP/1.1 $status ${browser_reason(status)}\r\nContent-Type: $content_type\r\nContent-Length: ${bytes.len()}\r\nConnection: close\r\n\r\n"
+    let _ = try { std.sys.Net.send(c, std.bytes.of_str(head))?; true } catch { _ => false }
+    let _ = try { std.sys.Net.send(c, bytes)?; true } catch { _ => false }
+}
+
+priv fn reply_plain(c: std.os.Fd, status: u32, body: str) needs { std.sys.Net } {
+    browser_reply(c, status, "text/plain; charset=utf-8", body)
+}
+
+/// Takes one ready connection on the non-blocking listener, if any.
+priv fn accept_one(raw_l: i32) -> Option<i32> needs { std.sys.Net } {
+    let l = std.os.from_raw(raw_l)
+    let got: Option<std.os.Fd> = try { .Some(std.sys.Net.accept_nonblocking(l)?) } catch { std.sys.IoError { kind, .. } => { if kind == .WouldBlock { Option.None } else { Option.None } } }
+    let _ = std.os.into_raw(move l)
+    match got {
+        .Some(c) => .Some(std.os.into_raw(move c))
+        .None => .None
+    }
+}
+
+/// Waits at most `wait_ms` for one answer from the browser. A request with a wrong state, a missing state or another
+/// path gets its own plain answer and is ignored.
+pub fn SignIn.poll(mut s: SignIn, wait_ms: u64) -> Option<Answer> needs { std.sys.Net, std.sys.Clock } {
+    if s.done || s.listener < 0i32 { return .None }
+    let start = std.sys.Clock.now()
+    let deadline = start + wait_ms * 1_000_000u64
+    let sep = std.bytes.of_str("\r\n\r\n")
+    loop {
+        let now = std.sys.Clock.now()
+        // Take every connection that is waiting now.
+        loop {
+            match accept_one(s.listener) {
+                .Some(raw) => {
+                    let c = std.os.from_raw(raw)
+                    let ready = try { std.sys.Net.set_nonblocking(c, true)?; true } catch { _ => false }
+                    if !ready {
+                        std.sys.Net.close_quiet(move c)
+                        continue
+                    }
+                    s.pending.push(Pending { fd: std.os.into_raw(move c), started: now, buf: std.bytes.Bytes.new() })
+                }
+                .None => break
+            }
+        }
+        let work = std.mem.take(mut s.pending)
+        while work.len() > 0u64 {
+            let p = try { work.pop()? } catch { _ => break }
+            let c = std.os.from_raw(p.fd)
+            if now >= p.started + CONNECTION_NS {
+                std.sys.Net.close_quiet(move c)
+                continue
+            }
+            let blocked = false
+            let got = try { std.sys.Net.recv_upto(c, mut p.buf, 4096u64)? } catch { std.sys.IoError { kind, .. } => { blocked = kind == .WouldBlock; 0u64 } }
+            if blocked {
+                p.fd = std.os.into_raw(move c)
+                s.pending.push(p)
+                continue
+            }
+            if got == 0u64 {
+                std.sys.Net.close_quiet(move c)
+                continue
+            }
+            if p.buf.len() > HEAD_MOST {
+                reply_plain(c, 400u32, "Bad request")
+                std.sys.Net.close_quiet(move c)
+                continue
+            }
+            let found = find_bytes(p.buf.view_of(), sep)
+            let .Some(head_end) = found else {
+                p.fd = std.os.into_raw(move c)
+                s.pending.push(p)
+                continue
+            }
+            let head_text = std.text.from_utf8_lossy(p.buf.view_range(0u64, head_end))
+            let lines = head_text.lines()
+            let words = if lines.is_empty() { [] } else { lines[0].split(" ") }
+            let method = if words.len() > 0u64 { words[0].clone() } else { "" }
+            let target = if words.len() > 1u64 { words[1].clone() } else { "" }
+            if method != "GET" || !target.starts_with("/") {
+                reply_plain(c, 400u32, "Bad request")
+                std.sys.Net.close_quiet(move c)
+                continue
+            }
+            let q_at = target.find("?") ?? target.len()
+            let path = target[0u64..q_at].clone()
+            let query = if q_at < target.len() { target[q_at + 1u64..target.len()].clone() } else { "" }
+            if path != "/" {
+                reply_plain(c, 404u32, "Not found")
+                std.sys.Net.close_quiet(move c)
+                continue
+            }
+            let parsed = parse_form(query)
+            let .Some(fields) = parsed else {
+                reply_plain(c, 400u32, "Bad request")
+                std.sys.Net.close_quiet(move c)
+                continue
+            }
+            let given = fields.lookup("state") ?? ""
+            if given.is_empty() || given != s.state {
+                reply_plain(c, 400u32, "Bad request")
+                std.sys.Net.close_quiet(move c)
+                continue
+            }
+            let error = fields.lookup("error")
+            let code = fields.lookup("code")
+            let answer: Answer = match (error, code) {
+                (.Some(e), _) => if e == "access_denied" { Answer.Refused } else { Answer.Failed }
+                (.None, .Some(v)) => if v.is_empty() { Answer.Failed } else { Answer.Code(v) }
+                (.None, .None) => Answer.Failed
+            }
+            let html = page_html(s.title, s.line)
+            browser_reply(c, 200u32, "text/html; charset=utf-8", html)
+            std.sys.Net.close_quiet(move c)
+            // The one answer ends the server; everything else goes away.
+            close_pending(move work)
+            s.close()
+            return .Some(answer)
+        }
+        let after = std.sys.Clock.now()
+        if after >= deadline { break }
+        let left = deadline - after
+        let slice = if left > 20_000_000u64 { 20_000_000u64 } else { left }
+        std.time.sleep(std.time.nanos(slice))
+    }
+    .None
+}
+
+/// Exchanges the code for a refresh token and an access token.
+pub fn finish(client: Client, s: SignIn, code: str) -> Tokens needs { gn.net.Http } fails { Failed } {
+    finish_with(client, code, s.verifier, s.redirect)?
+}
+
+/// The same, with the verifier and the redirect address that `SignIn` keeps.
+pub fn finish_with(client: Client, code: str, verifier: str, redirect: str) -> Tokens needs { gn.net.Http } fails { Failed } {
+    if code.is_empty() { fail Failed { why: .Refused } }
+    let pairs: Vec<(str, str)> = [
+        ("code", code.clone()),
+        ("client_id", client.id.clone()),
+        ("redirect_uri", redirect.clone()),
+        ("grant_type", "authorization_code"),
+        ("code_verifier", verifier.clone()),
+    ]
+    if !client.secret.is_empty() { pairs.push(("client_secret", client.secret.clone())) }
+    let form = gn.net.encode_query_pairs(pairs)
+    let headers: Vec<(str, str)> = [("Content-Type", "application/x-www-form-urlencoded")]
+    let r = try { gn.net.Http.send(gn.net.Request { url: client.tokens.clone(), method: "POST", headers, body: std.bytes.of_str(form), max_bytes: 1_048_576u64 })? } catch { gn.net.NetError { why } => fail net_failed(why) }
+    if !r.ok() { fail token_failed(r.status, r.body.clone()) }
+    let body = r.body.clone()
+    if !token_error(body).is_empty() { fail token_failed(r.status, body) }
+    let access = try { std.json.Cursor.new(body).opt_str("access_token")? ?? "" } catch { _ => "" }
+    let refresh = try { std.json.Cursor.new(body).opt_str("refresh_token")? ?? "" } catch { _ => "" }
+    let scope = try { std.json.Cursor.new(body).opt_str("scope")? ?? "" } catch { _ => "" }
+    if access.is_empty() || refresh.is_empty() { fail Failed { why: .Refused, status: r.status } }
+    if !has_scope(scope) { fail Failed { why: .Refused, status: r.status } }
+    Tokens { refresh, access }
+}
+
+priv fn has_scope(scope: str) -> bool {
+    for part in scope.split(" ") { if part.trim() == SCOPE { return true } }
+    false
+}

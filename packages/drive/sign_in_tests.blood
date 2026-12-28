@@ -1,0 +1,250 @@
+namespace gn.drive
+
+fn pairs_in(query: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for part in query.split("&") {
+        if part.is_empty() { continue }
+        let at = part.find("=") ?? part.len()
+        let key = gn.net.form_decode(part[0u64..at].clone()) ?? ""
+        let value = if at < part.len() { gn.net.form_decode(part[at + 1u64..part.len()].clone()) ?? "" } else { "" }
+        out.insert(key, value)
+    }
+    out
+}
+
+fn query_of(url: str) -> Map<str, str> {
+    let u = try { gn.net.Url.parse(url)? } catch { _ => return Map.new<str, str>() }
+    match u.query {
+        .Some(q) => pairs_in(q)
+        .None => Map.new<str, str>()
+    }
+}
+
+fn port_of(url: str) -> u16 {
+    let u = try { gn.net.Url.parse(url)? } catch { _ => return 0u16 }
+    match u.port { .Some(p) => p, .None => 0u16 }
+}
+
+fn open_raw(redirect: str, request: str) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let c = std.sys.Net.connect(std.sys.SocketAddr.localhost(port_of(redirect)), .None)?
+    try { std.sys.Net.send(c, std.bytes.of_str(request))? } catch { e => { std.sys.Net.close_quiet(move c); fail e } }
+    c
+}
+
+fn open_get(redirect: str, target: str) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    open_raw(redirect, "GET $target HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")?
+}
+
+fn read_all(c: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Net.recv_upto(c, mut got, 65536u64)? == 0u64 { break }
+    }
+    std.text.from_utf8_lossy(got.view_of())
+}
+
+fn read_and_close(move c: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let got = try { read_all(c)? } catch { e => { std.sys.Net.close_quiet(move c); fail e } }
+    std.sys.Net.close_quiet(move c)
+    got
+}
+
+fn status_and_body(text: str) -> (u32, str) {
+    let head_end = text.find("\r\n\r\n") ?? text.len()
+    let first = text.lines()[0]
+    let words = first.split(" ")
+    let status = if words.len() > 1u64 { std.num.parse_u64(words[1]) ?? 0u64 } else { 0u64 }
+    let body = if head_end < text.len() { text[head_end + 4u64..text.len()].clone() } else { "" }
+    (status.to_u32(), body)
+}
+
+test "the sign-in takes one answer from the browser and checks PKCE" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            let s = begin_sign_in(client, "GameNode <&>", "Line \"quoted\" <ok>")?
+            defer s.close()
+            let q = query_of(s.url)
+            assert q.lookup("client_id") == .Some(client.id.clone())
+            assert q.lookup("response_type") == .Some("code")
+            assert q.lookup("scope") == .Some("https://www.googleapis.com/auth/drive.file")
+            assert q.lookup("access_type") == .Some("offline")
+            assert q.lookup("prompt") == .Some("consent")
+            assert q.lookup("include_granted_scopes").is_none()
+            assert q.lookup("code_challenge_method") == .Some("S256")
+            let state = q.lookup("state") ?? ""
+            let challenge = q.lookup("code_challenge") ?? ""
+            let redirect = q.lookup("redirect_uri") ?? ""
+            assert redirect.starts_with("http://127.0.0.1:") && !redirect.contains("0.0.0.0")
+            let state_raw: Vec<u8> = try { std.enc.base64_decode_vec_with(std.bytes.of_str(state), .Url, .Lenient)? } catch { _ => [] }
+            assert state_raw.len() == 32u64
+            let c = open_get(redirect, "/?code=the-code&state=$state")?
+            let answer = s.poll(5000u64)
+            assert answer == .Some(Answer.Code("the-code"))
+            let response = read_and_close(move c)?
+            let (status, page) = status_and_body(response)
+            assert status == 200u32
+            assert page.contains("GameNode &lt;&amp;&gt;") && page.contains("Line &quot;quoted&quot; &lt;ok&gt;")
+            assert !page.contains("http://") && !page.contains("https://") && !page.contains("<script")
+            let tokens = finish(client, s, "the-code")?
+            assert tokens.refresh == "refresh-1" && !tokens.access.is_empty()
+            let form = std.sync.Shared.with_mutex(world, |mut w| if w.forms.is_empty() { "" } else { w.forms[0].clone() })
+            let fields = pairs_in(form)
+            assert fields.lookup("code") == .Some("the-code")
+            assert fields.lookup("grant_type") == .Some("authorization_code")
+            assert fields.lookup("client_id") == .Some(client.id.clone())
+            assert fields.lookup("redirect_uri") == .Some(redirect.clone())
+            assert fields.lookup("client_secret") == .Some("fake-secret")
+            let verifier = fields.lookup("code_verifier") ?? ""
+            let hash = std.crypto.sha256(std.bytes.of_str(verifier))
+            assert std.enc.base64_str(hash, .UrlNoPad) == challenge
+            let raw: Vec<u8> = try { std.enc.base64_decode_vec_with(std.bytes.of_str(verifier), .Url, .Lenient)? } catch { _ => [] }
+            assert raw.len() == 32u64
+        }
+    } }
+}
+
+test "a wrong state, a missing state and other paths are refused and the wait goes on" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let s = begin_sign_in(Client { id: "x.apps.googleusercontent.com" }, "T", "L")?
+        defer s.close()
+        let q = query_of(s.url)
+        let state = q.lookup("state") ?? ""
+        let redirect = q.lookup("redirect_uri") ?? ""
+        let wrong = open_get(redirect, "/?code=no&state=wrong")?
+        assert s.poll(30u64).is_none()
+        let (bad_status, bad_page) = status_and_body(read_and_close(move wrong)?)
+        assert bad_status == 400u32 && !bad_page.contains("<html")
+        let missing = open_get(redirect, "/?code=no")?
+        assert s.poll(30u64).is_none()
+        let (missing_status, _) = status_and_body(read_and_close(move missing)?)
+        assert missing_status == 400u32
+        let favicon = open_get(redirect, "/favicon.ico")?
+        assert s.poll(30u64).is_none()
+        let (favicon_status, _) = status_and_body(read_and_close(move favicon)?)
+        assert favicon_status == 404u32
+        let good = open_get(redirect, "/?code=yes&state=$state")?
+        assert s.poll(5000u64) == .Some(Answer.Code("yes"))
+        let (good_status, _) = status_and_body(read_and_close(move good)?)
+        assert good_status == 200u32
+    }
+}
+
+test "a refusal by the user ends the sign-in" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let s = begin_sign_in(Client { id: "x.apps.googleusercontent.com" }, "T", "L")?
+        defer s.close()
+        let q = query_of(s.url)
+        let state = q.lookup("state") ?? ""
+        let redirect = q.lookup("redirect_uri") ?? ""
+        let c = open_get(redirect, "/?error=access_denied&state=$state")?
+        assert s.poll(5000u64) == .Some(Answer.Refused)
+        let (status, page) = status_and_body(read_and_close(move c)?)
+        assert status == 200u32 && page.contains("<html")
+    }
+}
+
+test "after one answer the server is gone and a second answer finds nobody" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let s = begin_sign_in(Client { id: "x.apps.googleusercontent.com" }, "T", "L")?
+        defer s.close()
+        let q = query_of(s.url)
+        let state = q.lookup("state") ?? ""
+        let redirect = q.lookup("redirect_uri") ?? ""
+        let c = open_get(redirect, "/?code=one&state=$state")?
+        assert s.poll(5000u64) == .Some(Answer.Code("one"))
+        std.sys.Net.close_quiet(move c)
+        assert s.poll(10u64).is_none()
+        let again = try {
+            let c = std.sys.Net.connect(std.sys.SocketAddr.localhost(port_of(redirect)), .None)?
+            std.sys.Net.close_quiet(move c)
+            true
+        } catch { _ => false }
+        assert !again
+    }
+}
+
+test "poll waits at most its time and returns nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let s = begin_sign_in(Client { id: "x.apps.googleusercontent.com" }, "T", "L")?
+        defer s.close()
+        let from = std.sys.Clock.now()
+        assert s.poll(200u64).is_none()
+        let elapsed = std.sys.Clock.now() - from
+        assert elapsed >= 180_000_000u64 && elapsed < 2_000_000_000u64
+    }
+}
+
+test "a slow client does not hold the next" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let s = begin_sign_in(Client { id: "x.apps.googleusercontent.com" }, "T", "L")?
+        defer s.close()
+        let q = query_of(s.url)
+        let state = q.lookup("state") ?? ""
+        let redirect = q.lookup("redirect_uri") ?? ""
+        let slow = open_raw(redirect, "GET /?state=$state HTTP/1.1\r\nHost: 127.0.0.1\r\n")?
+        defer std.sys.Net.close_quiet(move slow)
+        let c = open_get(redirect, "/?code=fast&state=$state")?
+        let from = std.sys.Clock.now()
+        assert s.poll(2000u64) == .Some(Answer.Code("fast"))
+        assert std.sys.Clock.now() - from < 1_000_000_000u64
+        std.sys.Net.close_quiet(move c)
+    }
+}
+
+test "a missing refresh token or a missing scope is a refusal" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            let no_refresh = try { let _ = finish_with(client, "no-refresh", "v", "http://127.0.0.1:1/")?; Failed { why: .Refused } } catch { e => e }
+            assert no_refresh.why == .Refused
+            let no_scope = try { let _ = finish_with(client, "no-scope", "v", "http://127.0.0.1:1/")?; Failed { why: .Refused } } catch { e => e }
+            assert no_scope.why == .Refused
+        }
+    } }
+}
+
+test "a refused refresh token is SignedOut, and no log has a token or a code" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            provide { Cloud.Google(client) } { provide { std.sys.Stdio.Capture } {
+                let bad = try { let _ = Cloud.access("bad-refresh", 100i64)?; Failed { why: .Refused } } catch { e => e }
+                assert bad.why == .SignedOut && bad.status == 400u32
+                let s = begin_sign_in(client, "T", "L")?
+                defer s.close()
+                let q = query_of(s.url)
+                let state = q.lookup("state") ?? ""
+                let redirect = q.lookup("redirect_uri") ?? ""
+                let c = open_get(redirect, "/?code=secret-code&state=$state")?
+                assert s.poll(5000u64) == .Some(Answer.Code("secret-code"))
+                std.sys.Net.close_quiet(move c)
+                let tokens = finish(client, s, "secret-code")?
+                assert !tokens.access.is_empty()
+                assert std.sys.Stdio.Capture.stderr_text()? == "" && std.sys.Stdio.Capture.stdout_text()? == ""
+                assert !std.text.show(bad).contains("bad-refresh") && !std.text.show(bad).contains("secret-code")
+            } }
+        }
+    } }
+}

@@ -1,0 +1,58 @@
+namespace gn.drive
+
+/// `Offline`: no answer. `SignedOut`: the sign-in is not accepted any more. `Full`: no space. `Busy`: the cloud asks to wait.
+/// `Missing`: the file is not there. `Damaged`: other bytes than expected. `Disk`: a file on this computer.
+@derive(Copy, Eq, Show)
+pub enum Why { Offline, SignedOut, Full, Busy, Missing, Refused, Damaged, Disk }
+
+@derive(Eq, Show)
+pub struct Failed { pub why: Why, pub status: u32 = 0u32 }
+
+/// The Google client of this build, and the addresses, which only tests change.
+pub struct Client {
+    pub id: str = ""
+    pub secret: str = ""
+    pub sign_in: str = "https://accounts.google.com/o/oauth2/v2/auth"
+    pub tokens: str = "https://oauth2.googleapis.com/token"
+    pub api: str = "https://www.googleapis.com/drive/v3"
+    pub upload: str = "https://www.googleapis.com/upload/drive/v3"
+}
+
+/// A key for the calls below. It lives for an hour, and only in memory.
+pub struct Access { priv token: str, pub until: i64 }
+
+pub struct About { pub account: str = "", pub used: u64 = 0, pub limit: Option<u64> = .None }
+
+/// A file that this app made. `created` is in seconds since 1970, from the clock of the cloud. `sha256` is
+/// what the cloud says of the bytes that it has (small hex letters), and empty for a folder.
+@derive(Eq)
+pub struct RemoteFile { pub id: str, pub name: str = "", pub size: u64 = 0, pub created: i64 = 0, pub parent: str = "", pub props: Map<str, str> = Map.new(), pub sha256: str = "" }
+
+/// A new file. `path` is the file on this computer.
+pub struct Upload { pub path: str, pub name: str, pub parent: str, pub props: Map<str, str> = Map.new(), pub size: u64 }
+
+/// An upload that was started. Its address allows writing this one file without a sign-in, so nothing may save or log it.
+pub struct Session { priv address: str, pub size: u64 }
+
+pub enum Step { More(u64), Done(RemoteFile) }
+
+/// A cloud with files. Google Drive is the only one now.
+pub shareable service Cloud {
+    fn access(refresh: str, now: i64) -> Access fails { Failed }
+    fn about(a: Access) -> About fails { Failed }
+    /// Every file of this app with these properties, from all pages.
+    fn list(a: Access, props: Map<str, str>) -> Vec<RemoteFile> fails { Failed }
+    fn make_folder(a: Access, name: str, parent: str, props: Map<str, str>) -> RemoteFile fails { Failed }
+    fn begin(a: Access, file: Upload) -> Session fails { Failed }
+    /// How many bytes of the upload the cloud has, or the file when it has them all.
+    fn reached(s: Session) -> Step fails { Failed }
+    /// Sends one part of `file` from byte `from`.
+    fn send(s: Session, file: Upload, from: u64) -> Step fails { Failed }
+    /// A small text file, such as a record.
+    fn put_text(a: Access, name: str, parent: str, props: Map<str, str>, text: str) -> RemoteFile fails { Failed }
+    fn read_text(a: Access, id: str, most: u64) -> str fails { Failed }
+    /// Writes the file to `to` and checks its size and its SHA-256 (hex). On a failure `to` is not there.
+    fn download(a: Access, id: str, to: str, size: u64, sha256: str) -> () fails { Failed }
+    /// A file that is not there counts as deleted.
+    fn delete(a: Access, id: str) -> () fails { Failed }
+}

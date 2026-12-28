@@ -1,0 +1,53 @@
+/// The Google client of the released app. Its secret is not in the source: a release build puts it in a file of the
+/// package. Google says that the secret of a desktop client is not confidential, because each copy of the app has it.
+///
+/// The files in the Drive of a user belong to this id: another id does not see them. So it must never change after the
+/// first release with one. `scripts/gnb` refuses a release that changes a value that was not empty.
+namespace gn.drive
+
+pub const CLIENT_ID: str = "215945640149-36mkt3rro0h8251mbgjm03pucjnn70pp.apps.googleusercontent.com"
+
+fn plain_text(text: str) -> bool { for i in 0..text.len() { let c = text.byte(i); if c <= 0x20u8 || c == 0x7fu8 { return false } }; true }
+
+/// The client of this package. `secret` is the text of its file `assets/google-secret.txt`. A build without the file, or
+/// with a broken one, has no client.
+pub fn Client.packaged(secret: str) -> Client {
+    let s = secret.trim()
+    if s.is_empty() || !plain_text(s) { return Client {} }
+    Client { id: CLIENT_ID, secret: s.clone(), ..Client {} }
+}
+
+/// Whether this build has a Google client. Without one the interface shows no cloud saves.
+pub fn Client.present(c: Client) -> bool { !c.id.is_empty() }
+
+/// Reads the text of `GAMENODE_GOOGLE_CLIENT`: `id` or `id:secret`, with an id that ends in
+/// `.apps.googleusercontent.com`. The one test form is `test:http://127.0.0.1:PORT`, which puts every address below
+/// that server; no other host is accepted here.
+pub fn Client.given(text: str) -> Option<Client> {
+    let t = text.trim()
+    if t.is_empty() { return .None }
+    if t.starts_with("test:") {
+        let rest = t[5u64..t.len()].clone()
+        let u = try { gn.net.Url.parse(rest)? } catch { _ => return .None }
+        if u.scheme != "http" || u.host != "127.0.0.1" || !u.username.is_empty() || u.password is .Some(_) { return .None }
+        if u.path != "/" || u.query is .Some(_) || u.fragment is .Some(_) { return .None }
+        let .Some(port) = u.port else { return .None }
+        if port == 0u16 { return .None }
+        let base = "http://127.0.0.1:${port.to_u64()}"
+        return .Some(Client {
+            id: "test.apps.googleusercontent.com",
+            secret: "",
+            sign_in: "$base/o/oauth2/v2/auth",
+            tokens: "$base/token",
+            api: "$base/drive/v3",
+            upload: "$base/upload/drive/v3",
+        })
+    }
+    let at = t.find(":") ?? t.len()
+    let id = t[0u64..at].clone()
+    let secret = if at < t.len() { t[at + 1u64..t.len()].clone() } else { "" }
+    let suffix = ".apps.googleusercontent.com"
+    if !id.ends_with(suffix) || id.len() <= suffix.len() { return .None }
+    if !plain_text(id) || !plain_text(secret) { return .None }
+    .Some(Client { id, secret, ..Client {} })
+}

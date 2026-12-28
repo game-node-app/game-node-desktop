@@ -1,0 +1,469 @@
+/// Google Drive over `gn.net.Http`: the service `Cloud`, with the addresses of `Client`.
+namespace gn.drive
+
+/// Of one file. A list wants them inside `files(...)`, and Drive refuses that form for one file.
+const FILE_FIELDS: str = "id,name,size,createdTime,parents,appProperties,sha256Checksum"
+const LIST_FIELDS: str = "nextPageToken,files($FILE_FIELDS)"
+/// The answer to a failed download is text of the cloud, which may be longer than a small file.
+const ERROR_BYTES: u64 = 1_048_576u64
+const PART_MOST: u64 = 8_388_608u64
+const MAX_PAGES: u64 = 50u64
+const MAX_PROPS: u64 = 30u64
+const PROP_BYTES: u64 = 124u64
+
+priv fn net_failed(why: gn.net.Failure) -> Failed {
+    match why {
+        .Redirect | .TooLarge | .BadUrl | .Unsupported | .Encoding | .Denied => Failed { why: .Refused }
+        _ => Failed { why: .Offline }
+    }
+}
+
+priv fn token_error(body: [u8]) -> str {
+    try { std.json.Cursor.new(body).opt_str("error")? ?? "" } catch { _ => "" }
+}
+
+priv fn drive_reason(body: [u8], wanted: str) -> bool {
+    try {
+        let err = std.json.Cursor.new(body).field("error")?
+        let .Some(list) = err.opt_field("errors")? else { return false }
+        let at = list
+        while at.next_elem()? is .Some(e) {
+            if (e.opt_str("reason")? ?? "") == wanted { return true }
+        }
+        false
+    } catch { _ => false }
+}
+
+priv fn fail_status(status: u32, body: [u8]) -> Failed {
+    if status == 401u32 { return Failed { why: .SignedOut, status } }
+    if status == 404u32 || status == 410u32 { return Failed { why: .Missing, status } }
+    if status == 403u32 {
+        if drive_reason(body, "storageQuotaExceeded") { return Failed { why: .Full, status } }
+        if drive_reason(body, "rateLimitExceeded") || drive_reason(body, "dailyLimitExceeded") || drive_reason(body, "userRateLimitExceeded") { return Failed { why: .Busy, status } }
+        return Failed { why: .Refused, status }
+    }
+    if status == 429u32 || status >= 500u32 { return Failed { why: .Busy, status } }
+    Failed { why: .Refused, status }
+}
+
+priv fn token_failed(status: u32, body: [u8]) -> Failed {
+    let code = token_error(body)
+    if code == "invalid_grant" { return Failed { why: .SignedOut, status } }
+    if code == "access_denied" { return Failed { why: .Refused, status } }
+    fail_status(status, body)
+}
+
+priv fn auth_headers(token: str) -> Vec<(str, str)> {
+    [("Authorization", "Bearer $token")]
+}
+
+priv fn check_props(props: Map<str, str>) -> () fails { Failed } {
+    if props.len() > MAX_PROPS { fail Failed { why: .Refused } }
+    for (k, v) in props.entries() {
+        if k.len() + v.len() > PROP_BYTES { fail Failed { why: .Refused } }
+    }
+}
+
+priv fn props_json(props: Map<str, str>) -> str {
+    let out = "{"
+    let first = true
+    for (k, v) in props.entries() {
+        if !first { out.push(",") }
+        first = false
+        out.push("${json_str(k)}:${json_str(v)}")
+    }
+    out.push("}")
+    out
+}
+
+priv fn metadata(name: str, parent: str, folder: bool, props: Map<str, str>) -> str {
+    let out = "{\"name\":${json_str(name)}"
+    if !parent.is_empty() { out.push(",\"parents\":[${json_str(parent)}]") }
+    if folder { out.push(",\"mimeType\":\"application/vnd.google-apps.folder\"") }
+    if !props.is_empty() { out.push(",\"appProperties\":${props_json(props)}") }
+    out.push("}")
+    out
+}
+
+priv fn escape_q(s: str) -> str {
+    std.text.replace(std.text.replace(s, "\\", "\\\\"), "'", "\\'")
+}
+
+priv fn query_for(props: Map<str, str>) -> str {
+    let q = ""
+    for (k, v) in props.entries() {
+        if !q.is_empty() { q.push(" and ") }
+        q.push("appProperties has { key='${escape_q(k)}' and value='${escape_q(v)}' }")
+    }
+    if !q.is_empty() { q.push(" and ") }
+    q.push("trashed=false")
+    q
+}
+
+priv fn size_of(v: std.json.Cursor) -> u64 fails { std.json.Bad, std.Malformed, std.Overflow } {
+    match v.kind()? {
+        .Str => std.num.parse_u64(v.as_str()?.trim())?,
+        .Number => v.as_u64()?,
+        .Null => 0u64,
+        _ => fail std.Malformed { at: 0u64 }
+    }
+}
+
+priv fn remote_at(c: std.json.Cursor) -> RemoteFile fails { std.json.Bad, std.Malformed, std.Overflow } {
+    let id = c.opt_str("id")? ?? ""
+    if id.is_empty() { fail std.Malformed { at: 0u64 } }
+    let name = c.opt_str("name")? ?? ""
+    let size = match c.opt_field("size")? {
+        .Some(v) => size_of(v)?,
+        .None => 0u64
+    }
+    let created = match c.opt_str("createdTime")? {
+        .Some(t) => std.time.parse_rfc3339(t)?.ns / 1_000_000_000i64,
+        .None => 0i64
+    }
+    let parent = match c.opt_field("parents")? {
+        .Some(list) => {
+            let at = list
+            match at.next_elem()? { .Some(p) => p.as_str()?.clone(), .None => "" }
+        }
+        .None => ""
+    }
+    let props: Map<str, str> = Map.new()
+    if c.opt_field("appProperties")? is .Some(obj) {
+        let at = obj
+        while at.next_field()? is .Some(f) {
+            props.insert(f.key_str()?, f.value.as_str()?)
+        }
+    }
+    let sha256 = gn.net.ascii_lower(c.opt_str("sha256Checksum")? ?? "")
+    RemoteFile { id, name, size, created, parent, props, sha256 }
+}
+
+priv fn parse_remote(body: [u8]) -> Option<RemoteFile> {
+    try { .Some(remote_at(std.json.Cursor.new(body))?) } catch { _ => .None }
+}
+
+priv fn parse_list_page(body: [u8]) -> Option<(Vec<RemoteFile>, Option<str>)> {
+    try {
+        let root = std.json.Cursor.new(body)
+        let files: Vec<RemoteFile> = []
+        if root.opt_field("files")? is .Some(arr) {
+            let at = arr
+            while at.next_elem()? is .Some(e) { files.push(remote_at(e)?) }
+        }
+        let next = root.opt_str("nextPageToken")?
+        .Some((files, next))
+    } catch { _ => .None }
+}
+
+priv fn quota_u64(c: std.json.Cursor, key: str) -> Option<u64> fails { std.json.Bad, std.Malformed, std.Overflow } {
+    match c.opt_field(key)? {
+        .Some(v) => match v.kind()? {
+            .Str => {
+                let t = v.as_str()?.trim().clone()
+                if t.is_empty() { .None } else { .Some(std.num.parse_u64(t)?) }
+            }
+            .Number => .Some(v.as_u64()?),
+            .Null => .None,
+            _ => fail std.Malformed { at: 0u64 }
+        }
+        .None => .None
+    }
+}
+
+priv fn about_from(body: [u8]) -> Option<About> {
+    try {
+        let root = std.json.Cursor.new(body)
+        let account = match root.opt_field("user")? {
+            .Some(u) => u.opt_str("emailAddress")? ?? "",
+            .None => ""
+        }
+        let used = 0u64
+        let limit: Option<u64> = .None
+        if root.opt_field("storageQuota")? is .Some(q) {
+            used = quota_u64(q, "usage")? ?? 0u64
+            limit = quota_u64(q, "limit")?
+        }
+        .Some(About { account, used, limit })
+    } catch { _ => .None }
+}
+
+priv fn range_next(value: str) -> u64 fails { Failed } {
+    let at = value.find("=") ?? fail Failed { why: .Refused }
+    let rest = value[at + 1u64..value.len()].clone()
+    let dash = rest.find("-") ?? fail Failed { why: .Refused }
+    let end = std.num.parse_u64(rest[dash + 1u64..rest.len()].trim()) ?? fail Failed { why: .Refused }
+    end + 1u64
+}
+
+priv fn step_from(r: gn.net.Response) -> Step fails { Failed } {
+    if r.status == 308u32 {
+        let next = match r.header("range") {
+            .Some(v) => range_next(v)?,
+            .None => 0u64
+        }
+        return .More(next)
+    }
+    if r.ok() {
+        let .Some(f) = parse_remote(r.body.clone()) else { fail Failed { why: .Refused, status: r.status } }
+        return .Done(f)
+    }
+    fail fail_status(r.status, r.body.clone())
+}
+
+priv fn boundary_candidate(n: u64) -> str {
+    let h = std.crypto.sha256(std.bytes.of_str("gamenode-boundary-$n"))
+    "gamenode-${std.enc.hex_str(h)[0u64..32u64].clone()}"
+}
+
+priv fn boundary_for(meta: str, text: str) -> str {
+    for n in 0..1000u64 {
+        let b = boundary_candidate(n)
+        if !meta.contains(b.clone()) && !text.contains(b.clone()) { return b }
+    }
+    boundary_candidate(1000u64)
+}
+
+priv fn multipart_body(boundary: str, meta: str, text: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n")
+    out.push_str(meta)
+    out.push_str("\r\n--$boundary\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n")
+    out.push_str(text)
+    out.push_str("\r\n--$boundary--\r\n")
+    out.into_vec()
+}
+
+priv fn cleanup_download(to: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove_tree("$to.part")?; true } catch { _ => false }
+    let _ = try { std.sys.Fs.remove_tree(to.clone())?; true } catch { _ => false }
+}
+
+priv fn check_part(to: str, size: u64, sha256: str) needs { std.sys.Fs } fails { Failed } {
+    let fd = try { std.sys.Fs.open("$to.part", std.sys.OpenHow.Read)? } catch { _ => fail Failed { why: .Disk } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = try { std.sys.Fs.stat_fd(fd)? } catch { _ => fail Failed { why: .Disk } }
+    if st.len != size { fail Failed { why: .Damaged } }
+    let h = std.crypto.Sha256.new()
+    let chunk = std.bytes.Bytes.with_capacity(65_536u64)
+    loop {
+        chunk.clear()
+        let n = try { std.sys.Fs.read_some(fd, mut chunk)? } catch { _ => fail Failed { why: .Disk } }
+        if n == 0u64 { break }
+        h.update(chunk.view_of())
+    }
+    let sum = std.enc.hex_str(h.finish())
+    if sum != gn.net.ascii_lower(sha256.clone()) { fail Failed { why: .Damaged } }
+}
+
+priv fn download_work(client: Client, a: Access, id: str, to: str, size: u64, sha256: str) -> () needs { gn.net.Http, std.sys.Fs } fails { Failed } {
+    let pre = try { std.sys.Fs.open("$to.part", std.sys.OpenHow.Truncate)? } catch { _ => fail Failed { why: .Disk } }
+    std.sys.Fs.close_quiet(move pre)
+    let url = "${client.api}/files/${gn.net.percent_encode(id.clone())}?alt=media"
+    let headers = auth_headers(a.token)
+    let r = try {
+        gn.net.Http.send(gn.net.Request {
+            url,
+            headers,
+            file: "$to.part",
+            max_bytes: if size > ERROR_BYTES { size } else { ERROR_BYTES },
+            total_ms: 0u32,
+            idle_ms: 60_000u32,
+            redirects: 2u64,
+        })?
+    } catch { gn.net.NetError { why } => fail if why is .TooLarge { Failed { why: .Damaged } } else { net_failed(why) } }
+    if !r.ok() { fail fail_status(r.status, r.body.clone()) }
+    check_part(to, size, sha256)?
+    try { std.sys.Fs.rename("$to.part", to.clone())? } catch { _ => fail Failed { why: .Disk } }
+}
+
+priv fn access_with(client: Client, refresh: str, now: i64) -> Access needs { gn.net.Http } fails { Failed } {
+    if refresh.is_empty() { fail Failed { why: .SignedOut } }
+    let pairs: Vec<(str, str)> = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh.clone()),
+        ("client_id", client.id.clone()),
+    ]
+    if !client.secret.is_empty() { pairs.push(("client_secret", client.secret.clone())) }
+    let form = gn.net.encode_query_pairs(pairs)
+    let headers: Vec<(str, str)> = [("Content-Type", "application/x-www-form-urlencoded")]
+    let r = try { gn.net.Http.send(gn.net.Request { url: client.tokens.clone(), method: "POST", headers, body: std.bytes.of_str(form), max_bytes: 1_048_576u64 })? } catch { gn.net.NetError { why } => fail net_failed(why) }
+    let body = r.body.clone()
+    let code = token_error(body)
+    if code == "invalid_grant" { fail Failed { why: .SignedOut, status: r.status } }
+    if !r.ok() { fail token_failed(r.status, body) }
+    if !code.is_empty() { fail Failed { why: .Refused, status: r.status } }
+    let token = try { std.json.Cursor.new(body).opt_str("access_token")? ?? "" } catch { _ => "" }
+    if token.is_empty() { fail Failed { why: .Refused, status: r.status } }
+    let expires = try { std.json.Cursor.new(body).opt_i64("expires_in")? ?? 3600i64 } catch { _ => 3600i64 }
+    let until = now + if expires < 0i64 { 0i64 } else { expires }
+    Access { token, until }
+}
+
+priv fn about_with(client: Client, a: Access) -> About needs { gn.net.Http } fails { Failed } {
+    let url = "${client.api}/about?fields=user(emailAddress),storageQuota(limit,usage)"
+    let headers = auth_headers(a.token)
+    let r = try { gn.net.Http.send(gn.net.Request { url, headers, max_bytes: 1_048_576u64 })? } catch { gn.net.NetError { why } => fail net_failed(why) }
+    if !r.ok() { fail fail_status(r.status, r.body.clone()) }
+    let .Some(about) = about_from(r.body.clone()) else { fail Failed { why: .Refused, status: r.status } }
+    about
+}
+
+priv fn list_with(client: Client, a: Access, props: Map<str, str>) -> Vec<RemoteFile> needs { gn.net.Http } fails { Failed } {
+    check_props(props)?
+    let q = query_for(props)
+    let out: Vec<RemoteFile> = []
+    let page_token = ""
+    for _ in 0..MAX_PAGES {
+        let pairs: Vec<(str, str)> = [
+            ("q", q.clone()),
+            ("spaces", "drive"),
+            ("pageSize", "1000"),
+            ("fields", LIST_FIELDS.clone()),
+        ]
+        if !page_token.is_empty() { pairs.push(("pageToken", page_token.clone())) }
+        let url = "${client.api}/files?${gn.net.encode_query_pairs(pairs)}"
+        let headers = auth_headers(a.token)
+        let r = try { gn.net.Http.send(gn.net.Request { url, headers, max_bytes: 16_777_216u64 })? } catch { gn.net.NetError { why } => fail net_failed(why) }
+        if !r.ok() { fail fail_status(r.status, r.body.clone()) }
+        let .Some((files, next)) = parse_list_page(r.body.clone()) else { fail Failed { why: .Refused, status: r.status } }
+        for f in files { out.push(f.clone()) }
+        match next {
+            .Some(t) => {
+                if t.is_empty() { return out }
+                page_token = t
+            }
+            .None => return out
+        }
+    }
+    fail Failed { why: .Refused }
+}
+
+priv fn make_folder_with(client: Client, a: Access, name: str, parent: str, props: Map<str, str>) -> RemoteFile needs { gn.net.Http } fails { Failed } {
+    check_props(props)?
+    let body = metadata(name, parent, true, props)
+    let url = "${client.api}/files?${gn.net.encode_query_pairs([("fields", FILE_FIELDS.clone())])}"
+    let headers: Vec<(str, str)> = [
+        ("Authorization", "Bearer ${a.token}"),
+        ("Content-Type", "application/json; charset=UTF-8"),
+    ]
+    let r = try { gn.net.Http.send(gn.net.Request { url, method: "POST", headers, body: std.bytes.of_str(body), max_bytes: 1_048_576u64 })? } catch { gn.net.NetError { why } => fail net_failed(why) }
+    if !r.ok() { fail fail_status(r.status, r.body.clone()) }
+    let .Some(f) = parse_remote(r.body.clone()) else { fail Failed { why: .Refused, status: r.status } }
+    f
+}
+
+priv fn begin_with(client: Client, a: Access, file: Upload) -> Session needs { gn.net.Http, std.sys.Fs } fails { Failed } {
+    check_props(file.props)?
+    let st = try { std.sys.Fs.stat(file.path.clone())? } catch { _ => fail Failed { why: .Disk } }
+    if st.len != file.size { fail Failed { why: .Disk } }
+    let body = metadata(file.name, file.parent, false, file.props)
+    let headers: Vec<(str, str)> = [
+        ("Authorization", "Bearer ${a.token}"),
+        ("Content-Type", "application/json; charset=UTF-8"),
+        ("X-Upload-Content-Type", "application/octet-stream"),
+        ("X-Upload-Content-Length", "${file.size}"),
+    ]
+    let url = "${client.upload}/files?${gn.net.encode_query_pairs([("uploadType", "resumable"), ("fields", FILE_FIELDS.clone())])}"
+    let r = try { gn.net.Http.send(gn.net.Request { url, method: "POST", headers, body: std.bytes.of_str(body), max_bytes: 1_048_576u64 })? } catch { gn.net.NetError { why } => fail net_failed(why) }
+    if !r.ok() { fail fail_status(r.status, r.body.clone()) }
+    let .Some(location) = r.header("location") else { fail Failed { why: .Refused, status: r.status } }
+    let up = try { gn.net.Url.parse(client.upload.clone())? } catch { _ => fail Failed { why: .Refused } }
+    let target = try { gn.net.Url.parse(location.clone())? } catch { _ => fail Failed { why: .Refused } }
+    if up.scheme != target.scheme || up.host != target.host || up.port != target.port { fail Failed { why: .Refused } }
+    Session { address: location, size: file.size }
+}
+
+priv fn reached_step(s: Session) -> Step needs { gn.net.Http } fails { Failed } {
+    let headers: Vec<(str, str)> = [("Content-Range", "bytes */${s.size}")]
+    let r = try { gn.net.Http.send(gn.net.Request { url: s.address.clone(), method: "PUT", headers, max_bytes: 1_048_576u64, total_ms: 0u32, idle_ms: 60_000u32 })? } catch { gn.net.NetError { why } => fail net_failed(why) }
+    step_from(r)?
+}
+
+/// The step after a part that began at `from`.
+priv fn after_part(step: Step, from: u64, size: u64) -> Step fails { Failed } {
+    if step is .More(next) {
+        if next > size { fail Failed { why: .Refused } }
+        // No progress: the caller waits before it tries again.
+        if next <= from { fail Failed { why: .Busy } }
+    }
+    step.clone()
+}
+
+/// The step after every byte was sent. An answer that asks for more would come for ever.
+priv fn after_all(step: Step, size: u64) -> Step fails { Failed } {
+    if step is .More(next) {
+        if next > size { fail Failed { why: .Refused } }
+        if next == size { fail Failed { why: .Busy } }
+    }
+    step.clone()
+}
+
+priv fn send_part(s: Session, file: Upload, from: u64) -> Step needs { gn.net.Http, std.sys.Fs } fails { Failed } {
+    if file.size != s.size { fail Failed { why: .Disk } }
+    let fd = try { std.sys.Fs.open(file.path.clone(), std.sys.OpenHow.Read)? } catch { _ => fail Failed { why: .Disk } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = try { std.sys.Fs.stat_fd(fd)? } catch { _ => fail Failed { why: .Disk } }
+    if st.len != s.size { fail Failed { why: .Disk } }
+    if from > s.size { fail Failed { why: .Refused } }
+    if from == s.size {
+        return after_all(reached_step(s)?, s.size)?
+    }
+    let left = s.size - from
+    let len = if left > PART_MOST { PART_MOST } else { left }
+    let end = from + len - 1u64
+    let body = try { std.sys.Fs.read_exact_at(fd, from, len)? } catch { _ => fail Failed { why: .Disk } }
+    let headers: Vec<(str, str)> = [("Content-Range", "bytes $from-$end/${s.size}")]
+    let r = try { gn.net.Http.send(gn.net.Request { url: s.address.clone(), method: "PUT", headers, body, max_bytes: 1_048_576u64, total_ms: 0u32, idle_ms: 60_000u32 })? } catch { gn.net.NetError { why } => fail net_failed(why) }
+    after_part(step_from(r)?, from, s.size)?
+}
+
+priv fn put_text_with(client: Client, a: Access, name: str, parent: str, props: Map<str, str>, text: str) -> RemoteFile needs { gn.net.Http } fails { Failed } {
+    check_props(props)?
+    let meta = metadata(name, parent, false, props)
+    let boundary = boundary_for(meta, text)
+    let body = multipart_body(boundary.clone(), meta, text)
+    let pairs: Vec<(str, str)> = [("uploadType", "multipart"), ("fields", FILE_FIELDS.clone())]
+    let url = "${client.upload}/files?${gn.net.encode_query_pairs(pairs)}"
+    let headers: Vec<(str, str)> = [
+        ("Authorization", "Bearer ${a.token}"),
+        ("Content-Type", "multipart/related; boundary=$boundary"),
+    ]
+    let r = try { gn.net.Http.send(gn.net.Request { url, method: "POST", headers, body, max_bytes: 1_048_576u64, total_ms: 60_000u32 })? } catch { gn.net.NetError { why } => fail net_failed(why) }
+    if !r.ok() { fail fail_status(r.status, r.body.clone()) }
+    let .Some(f) = parse_remote(r.body.clone()) else { fail Failed { why: .Refused, status: r.status } }
+    f
+}
+
+priv fn read_text_with(client: Client, a: Access, id: str, most: u64) -> str needs { gn.net.Http } fails { Failed } {
+    let url = "${client.api}/files/${gn.net.percent_encode(id.clone())}?alt=media"
+    let headers = auth_headers(a.token)
+    let r = try { gn.net.Http.send(gn.net.Request { url, headers, max_bytes: most, total_ms: 60_000u32 })? } catch { gn.net.NetError { why } => fail net_failed(why) }
+    if !r.ok() { fail fail_status(r.status, r.body.clone()) }
+    try { std.text.from_utf8(r.body.clone())? } catch { _ => fail Failed { why: .Refused, status: r.status } }
+}
+
+priv fn delete_with(client: Client, a: Access, id: str) -> () needs { gn.net.Http } fails { Failed } {
+    let url = "${client.api}/files/${gn.net.percent_encode(id.clone())}"
+    let headers = auth_headers(a.token)
+    let r = try { gn.net.Http.send(gn.net.Request { url, method: "DELETE", headers, max_bytes: 1_048_576u64 })? } catch { gn.net.NetError { why } => fail net_failed(why) }
+    if r.ok() || r.status == 404u32 || r.status == 410u32 { return }
+    fail fail_status(r.status, r.body.clone())
+}
+
+/// Google Drive as a layer of `Cloud`. Every address comes from `client`.
+pub layer Cloud.Google(client: Client): Cloud needs { gn.net.Http, std.sys.Fs } {
+    fn access(refresh: str, now: i64) -> Access fails { Failed } { access_with(client, refresh, now)? }
+    fn about(a: Access) -> About fails { Failed } { about_with(client, a)? }
+    fn list(a: Access, props: Map<str, str>) -> Vec<RemoteFile> fails { Failed } { list_with(client, a, props)? }
+    fn make_folder(a: Access, name: str, parent: str, props: Map<str, str>) -> RemoteFile fails { Failed } { make_folder_with(client, a, name, parent, props)? }
+    fn begin(a: Access, file: Upload) -> Session fails { Failed } { begin_with(client, a, file)? }
+    fn reached(s: Session) -> Step fails { Failed } { reached_step(s)? }
+    fn send(s: Session, file: Upload, from: u64) -> Step fails { Failed } { send_part(s, file, from)? }
+    fn put_text(a: Access, name: str, parent: str, props: Map<str, str>, text: str) -> RemoteFile fails { Failed } { put_text_with(client, a, name, parent, props, text)? }
+    fn read_text(a: Access, id: str, most: u64) -> str fails { Failed } { read_text_with(client, a, id, most)? }
+    fn download(a: Access, id: str, to: str, size: u64, sha256: str) -> () fails { Failed } {
+        try { download_work(client, a, id, to, size, sha256)? } catch { e => { cleanup_download(to); fail e } }
+    }
+    fn delete(a: Access, id: str) -> () fails { Failed } { delete_with(client, a, id)? }
+}

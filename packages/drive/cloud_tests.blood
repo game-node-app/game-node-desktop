@@ -1,0 +1,313 @@
+namespace gn.drive
+
+fn key(token: str) -> Access { Access { token: token.clone(), until: 0i64 } }
+
+fn cloud_pairs_in(query: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for part in query.split("&") {
+        if part.is_empty() { continue }
+        let at = part.find("=") ?? part.len()
+        let k = gn.net.form_decode(part[0u64..at].clone()) ?? ""
+        let v = if at < part.len() { gn.net.form_decode(part[at + 1u64..part.len()].clone()) ?? "" } else { "" }
+        out.insert(k, v)
+    }
+    out
+}
+
+fn seed(world: std.sync.Shared<std.sync.Mutex<FakeWorld>>, id: str, name: str, props: Map<str, str>) {
+    std.sync.Shared.with_mutex(world, |mut w| {
+        w.files.push(FakeFile { id: id.clone(), name: name.clone(), props: props.clone(), size: 3u64, content: [1u8, 2u8, 3u8], created: 1_700_000_000 })
+    })
+}
+
+fn about_fail(a: Access) -> Failed needs { Cloud } {
+    try { let _ = Cloud.about(a)?; Failed { why: .Refused } } catch { e => e }
+}
+
+fn delete_fail(a: Access, id: str) -> Failed needs { Cloud } {
+    try { Cloud.delete(a, id)?; Failed { why: .Refused } } catch { e => e }
+}
+
+fn read_fail(a: Access, id: str, most: u64) -> Failed needs { Cloud } {
+    try { let _ = Cloud.read_text(a, id, most)?; Failed { why: .Refused } } catch { e => e }
+}
+
+fn download_fail(a: Access, id: str, to: str, size: u64, sha: str) -> Failed needs { Cloud } {
+    try { Cloud.download(a, id, to, size, sha)?; Failed { why: .Refused } } catch { e => e }
+}
+
+fn list_fail(a: Access, props: Map<str, str>) -> Failed needs { Cloud } {
+    try { let _ = Cloud.list(a, props)?; Failed { why: .Refused } } catch { e => e }
+}
+
+test "about shows the account and the space, with or without a limit" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            provide { Cloud.Google(client) } {
+                seed(world, "f1", "a", Map.new())
+                let a = Cloud.access("refresh-1", 1000i64)?
+                assert a.until == 4600i64 && !a.token.is_empty()
+                let one = Cloud.about(a)?
+                assert one.account == "fake@example.com" && one.used == 3u64 && one.limit == .Some(15_000_000_000u64)
+                std.sync.Shared.with_mutex(world, |mut w| { w.quota = .None })
+                let two = Cloud.about(a)?
+                assert two.used == 3u64 && two.limit is .None
+            }
+        }
+    } }
+}
+
+test "list escapes properties, asks the needed fields and follows pages" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            provide { Cloud.Google(client) } {
+                let a = key("t")
+                let props: Map<str, str> = Map.new()
+                props.insert("kind", "save")
+                for n in 0..5u64 { seed(world, "f$n", "n$n", props.clone()) }
+                std.sync.Shared.with_mutex(world, |mut w| { w.page_size = 2u64 })
+                let found = Cloud.list(a, props.clone())?
+                assert found.len() == 5u64
+                assert std.sync.Shared.with_mutex(world, |mut w| w.counts.lookup("list") ?? 0u64) == 3u64
+                // The query has the property clause and the needed fields.
+                let first = std.sync.Shared.with_mutex(world, |mut w| w.seen[0].clone())
+                let at = first.find("?") ?? first.len()
+                let q = cloud_pairs_in(first[at + 1u64..first.len()].clone())
+                assert q.lookup("spaces") == .Some("drive")
+                assert q.lookup("pageSize") == .Some("1000")
+                assert q.lookup("fields") == .Some("nextPageToken,files(id,name,size,createdTime,parents,appProperties,sha256Checksum)")
+                assert (q.lookup("q") ?? "") == "appProperties has { key='kind' and value='save' } and trashed=false"
+                // Quotes and backslashes are escaped in the query.
+                let odd: Map<str, str> = Map.new()
+                odd.insert("a'b", "c\\d")
+                seed(world, "odd", "odd", odd.clone())
+                let one = Cloud.list(a, odd)?
+                assert one.len() == 1u64 && one[0].id == "odd"
+                // A second property joins with and.
+                let two: Map<str, str> = Map.new()
+                two.insert("kind", "save")
+                two.insert("a'b", "c\\d")
+                let both = Cloud.list(a, two)?
+                assert both.len() == 0u64
+                // Too many pages are refused instead of returning a partial list.
+                std.sync.Shared.with_mutex(world, |mut w| { w.page_size = 1u64 })
+                for n in 5u64..51u64 { seed(world, "f$n", "n$n", props.clone()) }
+                let many = list_fail(a, props.clone())
+                assert many.why == .Refused
+            }
+        }
+    } }
+}
+
+test "app properties are checked before a request" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            provide { Cloud.Google(client) } {
+                let a = key("t")
+                let many: Map<str, str> = Map.new()
+                for n in 0..31u64 { many.insert("k$n", "v") }
+                assert list_fail(a, many.clone()).why == .Refused
+                assert std.sync.Shared.with_mutex(world, |mut w| w.counts.lookup("list") ?? 0u64) == 0u64
+                let long: Map<str, str> = Map.new()
+                long.insert("k", std.text.repeat("a", 124u64))
+                let folder_bad = try { let _ = Cloud.make_folder(a, "x", "", long.clone())?; Failed { why: .Refused } } catch { e => e }
+                assert folder_bad.why == .Refused
+                assert std.sync.Shared.with_mutex(world, |mut w| w.counts.lookup("folder") ?? 0u64) == 0u64
+                let up_bad = try { let _ = Cloud.begin(a, Upload { path: "", name: "x", parent: "", props: many.clone(), size: 0u64 })?; Failed { why: .Refused } } catch { e => e }
+                assert up_bad.why == .Refused
+                assert std.sync.Shared.with_mutex(world, |mut w| w.counts.lookup("begin") ?? 0u64) == 0u64
+                let put_bad = try { let _ = Cloud.put_text(a, "x", "", long.clone(), "t")?; Failed { why: .Refused } } catch { e => e }
+                assert put_bad.why == .Refused
+                assert std.sync.Shared.with_mutex(world, |mut w| w.counts.lookup("put") ?? 0u64) == 0u64
+                // Exactly 124 bytes together is accepted.
+                let fit: Map<str, str> = Map.new()
+                fit.insert("k", std.text.repeat("a", 123u64))
+                let made = Cloud.make_folder(a, "fit", "", fit)?
+                assert made.name == "fit"
+                // Thirty properties are accepted.
+                let thirty: Map<str, str> = Map.new()
+                for n in 0..30u64 { thirty.insert("k$n", "v") }
+                assert Cloud.make_folder(a, "thirty", "", thirty)?.name == "thirty"
+            }
+        }
+    } }
+}
+
+test "folders and texts are made and read, and two clients share one server" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        let other = Fake.client("http://127.0.0.1:${std.sys.Net.local_port(l)?}")
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            provide { Cloud.Google(client) } {
+                let a = key("t")
+                let fp: Map<str, str> = Map.new()
+                fp.insert("kind", "folder")
+                let folder = Cloud.make_folder(a, "GameNode Saves", "", fp.clone())?
+                assert !folder.id.is_empty() && folder.name == "GameNode Saves" && folder.parent.is_empty() && folder.created > 0i64
+                let rp: Map<str, str> = Map.new()
+                rp.insert("kind", "record")
+                let text = "hello world"
+                let record = Cloud.put_text(a, "record.json", folder.id.clone(), rp.clone(), text.clone())?
+                assert record.name == "record.json" && record.parent == folder.id && record.size == 11u64 && record.props.lookup("kind") == .Some("record")
+                assert Cloud.read_text(a, record.id.clone(), 1024u64)? == text
+                // A boundary in the text is not used.
+                let bad = "x ${boundary_candidate(0u64)} y"
+                let second = Cloud.put_text(a, "boundary.txt", folder.id.clone(), Map.new(), bad.clone())?
+                assert Cloud.read_text(a, second.id.clone(), 1024u64)? == bad
+                // A second client sees the same files.
+                provide { Cloud.Google(other) } {
+                    let b = key("t")
+                    let seen = Cloud.list(b, rp.clone())?
+                    assert seen.len() == 1u64 && seen[0].id == record.id
+                    let folders = Cloud.list(b, fp.clone())?
+                    assert folders.len() == 1u64 && folders[0].id == folder.id
+                    Cloud.delete(b, record.id.clone())?
+                    Cloud.delete(b, record.id.clone())?
+                }
+                assert Cloud.list(a, rp.clone())?.is_empty()
+                assert read_fail(a, "gone", 1024u64).why == .Missing
+                assert read_fail(a, second.id.clone(), 3u64).why == .Refused
+                Fake.reset_counts(world)
+                Fake.fail_at(world, "media", 1u64, 401u32, "")
+                let refused = read_fail(a, second.id.clone(), 1024u64)
+                assert refused.why == .SignedOut && refused.status == 401u32
+            }
+        }
+    } }
+}
+
+test "download checks size and SHA-256 and leaves no file on failure" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            provide { Cloud.Google(client) } {
+                let a = key("t")
+                let dir = std.r#test.TempDir.with_prefix("gn-drive-dl")?
+                defer dir.close()?
+                let text = "download me"
+                let made = Cloud.put_text(a, "a.txt", "", Map.new(), text.clone())?
+                let sha = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text)))
+                let to = dir.join("copy.bin")?
+                Cloud.download(a, made.id.clone(), to.clone(), 11u64, sha.clone())?
+                assert std.sys.Fs.read_text(to.clone())? == text && !(std.sys.Fs.exists("$to.part") ?? true)
+                let bad_sha = dir.join("bad-sha.bin")?
+                let wrong = download_fail(a, made.id.clone(), bad_sha.clone(), 11u64, std.text.repeat("00", 32u64))
+                assert wrong.why == .Damaged
+                assert !(std.sys.Fs.exists(bad_sha.clone()) ?? true) && !(std.sys.Fs.exists("$bad_sha.part") ?? true)
+                let bad_size = dir.join("bad-size.bin")?
+                let sized = download_fail(a, made.id.clone(), bad_size.clone(), 12u64, sha.clone())
+                assert sized.why == .Damaged
+                assert !(std.sys.Fs.exists(bad_size.clone()) ?? true) && !(std.sys.Fs.exists("$bad_size.part") ?? true)
+                // A redirect to another host with the Authorization header is refused.
+                std.sync.Shared.with_mutex(world, |mut w| { w.media_redirect = "http://localhost:9/x" })
+                let moved = dir.join("moved.bin")?
+                assert download_fail(a, made.id.clone(), moved.clone(), 11u64, sha.clone()).why == .Refused
+                assert !(std.sys.Fs.exists(moved.clone()) ?? true) && !(std.sys.Fs.exists("$moved.part") ?? true)
+                std.sync.Shared.with_mutex(world, |mut w| { w.media_redirect = "" })
+                // A cut connection leaves no file.
+                Fake.reset_counts(world)
+                Fake.cut_at(world, "media", 1u64)
+                let cut = dir.join("cut.bin")?
+                assert download_fail(a, made.id.clone(), cut.clone(), 11u64, sha.clone()).why == .Offline
+                assert !(std.sys.Fs.exists(cut.clone()) ?? true) && !(std.sys.Fs.exists("$cut.part") ?? true)
+                Fake.clear_faults(world)
+                Cloud.delete(a, made.id.clone())?
+                let gone = dir.join("gone.bin")?
+                assert download_fail(a, made.id.clone(), gone.clone(), 11u64, sha.clone()).why == .Missing
+                assert !(std.sys.Fs.exists(gone.clone()) ?? true) && !(std.sys.Fs.exists("$gone.part") ?? true)
+            }
+        }
+    } }
+}
+
+test "delete, and errors of the Drive have a meaning" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.net.Native } { provide { gn.net.Http.Live } {
+        let world: std.sync.Shared<std.sync.Mutex<FakeWorld>> = std.sync.Shared.new_mutex(FakeWorld {})
+        defer std.sync.Shared.release_mutex(move world)
+        let l = Fake.listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+        let client = Fake.client(base)
+        scope {
+            let server = fork { Fake.serve(l, world) }
+            defer { Fake.stop(l); server.join_ok() }
+            provide { Cloud.Google(client) } {
+                let a = key("t")
+                Cloud.delete(a, "missing")?
+                Fake.reset_counts(world)
+                Fake.fail_at(world, "delete", 1u64, 410u32, "")
+                Cloud.delete(a, "gone")?
+                let cases: Vec<(u32, str, Why, u32)> = [
+                    (401u32, "", .SignedOut, 401u32),
+                    (403u32, "storageQuotaExceeded", .Full, 403u32),
+                    (403u32, "rateLimitExceeded", .Busy, 403u32),
+                    (403u32, "userRateLimitExceeded", .Busy, 403u32),
+                    (403u32, "other", .Refused, 403u32),
+                    (429u32, "", .Busy, 429u32),
+                    (500u32, "", .Busy, 500u32),
+                    (503u32, "", .Busy, 503u32),
+                    (404u32, "", .Missing, 404u32),
+                    (400u32, "", .Refused, 400u32),
+                ]
+                for c in cases {
+                    Fake.clear_faults(world)
+                    Fake.reset_counts(world)
+                    Fake.fail_at(world, "about", 1u64, c.0, c.1.clone())
+                    let got = about_fail(a)
+                    assert got == Failed { why: c.2, status: c.3 }
+                }
+                Fake.clear_faults(world)
+                Fake.reset_counts(world)
+                Fake.cut_at(world, "about", 1u64)
+                let cut = about_fail(a)
+                assert cut.why == .Offline && cut.status == 0u32
+                // A refresh token that is not accepted is SignedOut with its own status.
+                let refused = try { let _ = Cloud.access("bad-refresh", 100i64)?; Failed { why: .Refused } } catch { e => e }
+                assert refused == Failed { why: .SignedOut, status: 400u32 }
+                Fake.clear_faults(world)
+                Fake.reset_counts(world)
+                Fake.fail_at(world, "token", 1u64, 503u32, "")
+                let busy = try { let _ = Cloud.access("refresh-1", 100i64)?; Failed { why: .Refused } } catch { e => e }
+                assert busy == Failed { why: .Busy, status: 503u32 }
+            }
+        }
+    } }
+}

@@ -1,0 +1,13 @@
+/// `gn.drive`: the sign-in at Google and the few calls to Google Drive that saves in the cloud need.
+/// Nothing here writes a log, and no error has a token, a code or an address with parameters.
+Package {
+    name: "gn.drive"
+    test_caps: [.Net, .Scheduler, .Clock, .Env, .Fs, .Random, .Stdio]
+    deps: [
+        Dep { name: "gn.net", allow_ffi: true }
+    ]
+    batches: [
+        Batch { name: "drive", include: ["packages/drive/*.blood"], exclude: ["packages/drive/*_tests.blood", "packages/drive/fake.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["packages/drive/*.blood"] }
+    ]
+}

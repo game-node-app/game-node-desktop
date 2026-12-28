@@ -1,14 +1,20 @@
-/// Copies of saves with Ludusavi. A copy is made in a second folder and takes the place of the old
-/// one only when it is whole, so a crash never leaves a broken one.
+/// Copies of saves with Ludusavi. The backup program writes each copy directly into the history.
 namespace gn.engine
 
-const HELPER_VERSION: str = "ludusavi 0.31.0"
+const HELPER_VERSION: str = "ludusavi 0.32.1"
 
-pub struct Exec { pub tool: SaveTool, pub game: gn.store.LocalGame, pub save: gn.store.Save, pub dest: str, pub keep: u64 = 10, pub prefix: str = "" }
+/// `keep` is the number of copies that the user wants. `open` names the copies that were made while the game was open.
+pub struct Exec { pub tool: SaveTool, pub game: gn.store.LocalGame, pub save: gn.store.Save, pub dest: str, pub keep: u64 = 10, pub prefix: str = "", pub wine: str = "", pub open: Vec<str> = [], pub restore: Option<RestoreFrom> = .None }
+
+/// The copy to restore from. `folder` holds one folder with `mapping.yaml` and the copy, and is what the backup program reads with
+/// `--path`; `copy` is the name of the copy in that record. `redirects` pairs stored paths with present ones, `skip` names
+/// stored paths to leave out, and `wine` turns on the translation of Wine paths into the present prefix.
+@derive(Eq)
+pub struct RestoreFrom { pub folder: str, pub copy: str, pub redirects: Vec<(str, str)> = [], pub skip: Vec<str> = [], pub wine: bool = false }
 
 enum SaveOp { Preview, Copy, History, PlanRestore(str), Restore(str) }
 
-struct Report { state: gn.contract.JobState, value: std.json.Value, text: str }
+struct Report { state: gn.contract.JobState, value: std.json.Value, text: str, while_open: bool = false, error: str = "" }
 
 /// `text` is one of `gn.contract.LocalProblem`. `wrote`: a restore had begun to write over the saves.
 pub struct LocalError { pub text: str, pub wrote: bool = false }
@@ -40,6 +46,22 @@ fn real_path(path: str) -> Option<str> needs { gn.os.Desk } {
 /// The data folder and the prefix without links. The backup program reports such paths, and the data folder can be
 /// a link to another drive.
 fn real_places(x: Exec) -> (str, str) needs { gn.os.Desk } { (real_path(x.tool.data) ?? x.tool.data.clone(), real_path(x.prefix) ?? x.prefix.clone()) }
+
+/// The real path of the Wine prefix of a store game, or empty when the value is not a full path, is not a folder, or
+/// has no `drive_c` folder in it. Only Linux uses this value.
+fn store_prefix(raw: str) -> str needs { gn.os.Desk, std.sys.Fs } {
+    if raw.is_empty() || !raw.starts_with("/") { return "" }
+    let .Some(real) = real_folder(raw.clone()) else { return "" }
+    let ok = try { std.sys.Fs.stat(std.sys.Fs.resolve(real.clone())?)?.kind is .Dir } catch { _ => false }
+    if !ok { return "" }
+    let has = try { std.sys.Fs.stat(std.sys.Fs.resolve(gn.os.join(real.clone(), "drive_c"))?)?.kind is .Dir } catch { _ => false }
+    if has { real } else { "" }
+}
+
+/// The Exec with the prefix of a store game resolved. The check looks at the disk, so workers call this.
+fn ready_exec(x: Exec) -> Exec needs { gn.os.Desk, std.sys.Fs } {
+    if x.prefix.is_empty() && !x.wine.is_empty() { Exec { prefix: store_prefix(x.wine.clone()), ..x.clone() } } else { x }
+}
 
 /// Says why a folder must not hold copies; empty when it may.
 fn overlap(dest: str, guarded: Vec<str>) -> str needs { gn.os.Desk } {
@@ -88,7 +110,8 @@ fn has_failure(v: std.json.Value) -> bool {
     match v {
         .Object { keys, values } => {
             for n in 0..keys.len() {
-                if keys[n] == "failed" && values[n] is .Bool { value: true } { return true }
+                if keys[n] == "failed" && !(values[n] is .Null) && !(values[n] is .Bool { value: false }) { return true }
+                if keys[n] == "errors" && !(values[n] is .Null) { return true }
                 if keys[n] == "error" && !(values[n] is .Null) { return true }
                 if has_failure(values[n]) { return true }
             }
@@ -101,12 +124,40 @@ fn has_failure(v: std.json.Value) -> bool {
 
 fn still_open(g: gn.store.LocalGame) -> LocalError { if is_emulator_owner(g.r.id) { bad(.EmulatorRunning, "the emulator is open") } else { bad(.GameRunning, "game is running") } }
 
+/// The value of a rule answer such as `name:value` or `name:=value`.
+fn app_value(app: str, name: str) -> Option<str> {
+    if !app.starts_with("$name:") { return .None }
+    let v = app[name.len() + 1u64..app.len()].clone()
+    if v.starts_with("=") { .Some(v[1u64..v.len()].clone()) } else { .Some(v) }
+}
+
+/// Whether two paths name the same place, also through links.
+fn same_real(a: str, b: str) -> bool needs { gn.os.Desk } {
+    let ra = real_path(a.clone()) ?? gn.contract.plain_path(a)
+    let rb = real_path(b.clone()) ?? gn.contract.plain_path(b)
+    ra == rb
+}
+
 fn stopped(x: Exec) -> () needs { gn.os.Desk } fails { LocalError } {
     if !x.prefix.is_empty() {
-        let rule = gn.os.ProcessRule { name: "prefix".clone(), variables: [gn.proton.PREFIX_MARK.clone()] }
-        let list = try { gn.os.Desk.processes([rule])? } catch { _ => fail bad(.StopUnknown, "cannot confirm game is stopped") }
+        let rules: Vec<gn.os.ProcessRule> = [
+            gn.os.ProcessRule { name: "prefix".clone(), variables: [gn.proton.PREFIX_MARK.clone()] }
+            gn.os.ProcessRule { name: "wineprefix".clone(), variables: ["WINEPREFIX".clone()], name_variables: ["WINEPREFIX".clone()] }
+            gn.os.ProcessRule { name: "steamcompat".clone(), variables: ["STEAM_COMPAT_DATA_PATH".clone()], name_variables: ["STEAM_COMPAT_DATA_PATH".clone()] }
+        ]
+        let list = try { gn.os.Desk.processes(rules)? } catch { _ => fail bad(.StopUnknown, "cannot confirm game is stopped") }
         let mark = "prefix:${gn.proton.prefix_mark(x.prefix.clone())}"
-        for p in list { if p.apps.any(|a| a == mark) { fail bad(.PrefixBusy, "a program runs in the prefix") } }
+        let real_pfx = real_path(x.prefix.clone()) ?? gn.contract.plain_path(x.prefix.clone())
+        let parent = gn.contract.folder_of(real_pfx.clone())
+        for p in list {
+            if p.apps.any(|a| a == mark) { fail bad(.PrefixBusy, "a program runs in the prefix") }
+            for app in p.apps {
+                if app_value(app, "wineprefix") is .Some(v) && same_real(v, real_pfx.clone()) { fail bad(.PrefixBusy, "a program runs in the prefix") }
+                if app_value(app, "steamcompat") is .Some(v) && same_real(v, parent.clone()) { fail bad(.PrefixBusy, "a program runs in the prefix") }
+            }
+            // A program in the game folder also counts.
+            if !x.game.r.root.is_empty() && !p.exe.is_empty() && holds(x.game.r.root, p.exe) { fail still_open(x.game) }
+        }
         return
     }
     let g = x.game
@@ -154,8 +205,33 @@ fn write_rules(x: Exec) -> str needs { gn.os.Desk, std.sys.Fs } fails { LocalErr
     let (data, prefix) = real_places(x)
     let .Some(rules) = execution_rules(x.save.p.title, x.save.definition, x.game.r.root, data, prefix) else { fail bad(.NeedsPlace, "save rule requires a safe explicit installation context") }
     write_file(gn.os.join(dir, "manifest.yaml"), rules)?
-    write_file(gn.os.join(dir, "config.yaml"), "{\"roots\":[],\"manifest\":{\"enable\":true,\"secondary\":[]},\"customGames\":[],\"cloud\":{\"synchronize\":false},\"release\":{\"check\":false}}")?
+    write_file(gn.os.join(dir, "config.yaml"), config_text(x))?
     dir
+}
+
+/// The settings of one call of the backup program, with the paths of a restore when it has them.
+fn config_text(x: Exec) -> str {
+    let custom = "[]"
+    let scan = ""
+    let redirects = ""
+    let toggled = ""
+    if x.restore is .Some(rf) {
+        if rf.wine {
+            scan = ",\"scan\":{\"redirectWine\":true}"
+            if !x.prefix.is_empty() { custom = "[{\"name\":${quoted(x.save.p.title)},\"integration\":\"extend\",\"winePrefix\":[${quoted(x.prefix)}]}]" }
+        }
+        for pair in rf.redirects {
+            if !redirects.is_empty() { redirects.push(",") }
+            redirects.push("{\"source\":${quoted(pair.0)},\"target\":${quoted(pair.1)},\"kind\":\"restore\"}")
+        }
+        for s in rf.skip {
+            if !toggled.is_empty() { toggled.push(",") }
+            toggled.push("${quoted(s)}:false")
+        }
+    }
+    let red = if redirects.is_empty() { "" } else { ",\"redirects\":[$redirects]" }
+    let rest = if toggled.is_empty() { "" } else { ",\"restore\":{\"toggledPaths\":{${quoted(x.save.p.title)}:{$toggled}}}" }
+    "{\"roots\":[],\"manifest\":{\"enable\":true,\"secondary\":[]},\"customGames\":$custom$scan$red$rest,\"cloud\":{\"synchronize\":false},\"release\":{\"check\":false}}"
 }
 
 fn helper(x: Exec, args: Vec<str>, seconds: u64) -> (i64, str) needs { gn.os.Desk } fails { LocalError } {
@@ -164,8 +240,8 @@ fn helper(x: Exec, args: Vec<str>, seconds: u64) -> (i64, str) needs { gn.os.Des
     try { gn.os.Desk.run("", all, seconds)? } catch { gn.os.DeskError.NotFound => fail bad(.HelperMissing, "bundled backup helper is unavailable"), _ => fail bad(.HelperFailed, "the backup helper could not start") }
 }
 
-/// The seconds that the helper may need for the main call of `op`. A copy is written in a second folder, so a
-/// stop leaves the old copies. A restore writes over the saves, and a stop in the middle would damage them.
+/// The seconds that the helper may need for the main call of `op`. A restore writes over the saves, and a stop in
+/// the middle would damage them.
 fn helper_limit(op: SaveOp) -> u64 {
     match op { .Copy => COPY_LIMIT, .Restore(_) => 0u64, _ => gn.os.SHORT_RUN }
 }
@@ -204,19 +280,20 @@ fn execute(x: Exec, op: SaveOp, job: str) -> Report needs { gn.os.Desk, std.sys.
 
 /// `execute` after the check of the helper's version.
 fn execute_checked(x: Exec, op: SaveOp, job: str) -> Report needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+    let x = ready_exec(x)
     let title = x.save.p.title.clone()
     if title.trim().is_empty() { fail LocalError { text: bad_target() } }
     let active = copies_at(x.dest, x.game.r.id, x.save.p.id)?
     if op is .History && !there(active) { return Report { state: .Successful, value: .Null, text: "{\"games\":{}}" } }
-    mend(active)?
-    let copying = op is .Copy
-    if copying && !job.is_empty() && there(gn.os.join(active, ".gamenode-job.json")) {
-        // This job already ended; only its record was lost.
-        let mark = try { std.json.decode_value_bytes(std.sys.Fs.read(gn.os.join(active, ".gamenode-job.json"))?, 128u64)? } catch { _ => std.json.Value.Null }
-        if text_of(part(mark, "job")) == job { return Report { state: if text_of(part(mark, "state")) == "unchanged" { .Unchanged } else { .Successful }, value: part(mark, "report"), text: "" } }
+    let rules = ""
+    if op is .Copy && has_copies(active, title) {
+        rules = write_rules(x)?
+        if record_unreadable(x, rules, active, title)? { fail bad(.HistoryUnreadable, "the record of the copies cannot be read") }
     }
-    let rules = write_rules(x)?
-    let first: Vec<str> = ["--config", rules.clone(), "--no-manifest-update"]
+    mend(active)?
+    if rules.is_empty() { rules = write_rules(x)? }
+    let copying = op is .Copy
+    let first: Vec<str> = ["--config", rules.clone(), "--no-manifest-update", "--no-interactive"]
     if copying {
         let tail: Vec<str> = []
         tail.push("backup".clone()); tail.push("--preview".clone()); tail.push("--api".clone()); tail.push("--no-cloud-sync".clone()); tail.push("--path".clone()); tail.push(active.clone())
@@ -233,8 +310,9 @@ fn execute_checked(x: Exec, op: SaveOp, job: str) -> Report needs { gn.os.Desk, 
         if !why.is_empty() { fail LocalError { text: why } }
         if has_failure(seen) { fail bad(.PreviewFailed, "save preview reported partial failure") }
     }
-    if op is .Restore(backup) {
-        keep_present(x, backup, active)?
+    if op is .Restore(b) {
+        let from = match x.restore { .Some(rf) => rf.clone(), .None => RestoreFrom { folder: active.clone(), copy: b.clone() } }
+        keep_present(x, from)?
         // From here the saves may change, so every failure says that only a part may have come back.
         return try { run_helper(x, op, job, active, first)? } catch { LocalError { text, .. } => fail LocalError { text: bad(.RestorePartial, "restore stopped after it began to write: $text").text, wrote: true } }
     }
@@ -245,13 +323,13 @@ fn execute_checked(x: Exec, op: SaveOp, job: str) -> Report needs { gn.os.Desk, 
 fn run_helper(x: Exec, op: SaveOp, job: str, active: str, first: Vec<str>) -> Report needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
     let title = x.save.p.title.clone()
     let copying = op is .Copy
-    let stage = "$active.staging"
-    if copying {
-        stopped(x)?
-        drop_folder(stage)?
-        if there(active) { copy_tree(active, stage)? } else { make_folder(stage)? }
+    if copying { stopped(x)? }
+    let (verb, place, backup): (str, str, str) = match op {
+        .Preview | .Copy => ("backup".clone(), active.clone(), "")
+        .History => ("backups".clone(), active.clone(), "")
+        .PlanRestore(b) => { let rf = match x.restore { .Some(r) => r.clone(), .None => RestoreFrom { folder: active.clone(), copy: b.clone() } }; ("restore".clone(), rf.folder, rf.copy) }
+        .Restore(b) => { let rf = match x.restore { .Some(r) => r.clone(), .None => RestoreFrom { folder: active.clone(), copy: b.clone() } }; ("restore".clone(), rf.folder, rf.copy) }
     }
-    let verb = match op { .Preview | .Copy => "backup", .History => "backups", _ => "restore" }
     let args = first.clone()
     args.push(verb.clone())
     if op is .Preview | .Copy {
@@ -259,13 +337,13 @@ fn run_helper(x: Exec, op: SaveOp, job: str, active: str, first: Vec<str>) -> Re
     }
     args.push("--api".clone())
     args.push("--path".clone())
-    args.push(if copying { stage.clone() } else { active.clone() })
+    args.push(place)
     if !(op is .History) { args.push("--no-cloud-sync") }
     match op {
         .Preview => args.push("--preview")
-        .PlanRestore(b) => { args.push("--preview"); args.push("--backup"); args.push(b.clone()) }
-        .Copy => { for a in ["--force", "--full-limit", "${x.keep}", "--differential-limit", "0"] { args.push(a.clone()) } }
-        .Restore(b) => { args.push("--force"); args.push("--backup"); args.push(b.clone()) }
+        .PlanRestore(_) => { args.push("--preview"); args.push("--backup"); args.push(backup.clone()) }
+        .Copy => { for a in ["--force", "--full-limit", "${room_for(x, active)}", "--differential-limit", "0", "--format", "zip", "--compression", "zstd"] { args.push(a.clone()) } }
+        .Restore(_) => { args.push("--force"); args.push("--backup"); args.push(backup.clone()) }
         .History => {}
     }
     args.push("--")
@@ -278,70 +356,107 @@ fn run_helper(x: Exec, op: SaveOp, job: str, active: str, first: Vec<str>) -> Re
     if op is .Restore(_) | .PlanRestore(_) && listed.is_empty() { fail bad(.VersionMissing, "selected restore version is unavailable") }
     let all = part(value, "overall")
     let state: gn.contract.JobState = if has_failure(value) { .Partial } else if (all is .Object { .. } && number_of(part(all, "totalGames")) == 0u64) || number_of(part(part(all, "changedGames"), "same")) == 1u64 { .Unchanged } else { .Successful }
-    if copying {
+    if copying && (state is .Successful | .Unchanged) {
         // Saves that change while they are copied would not fit together.
-        stopped(x)?
-        if state is .Successful | .Unchanged {
-            write_file(gn.os.join(stage, ".gamenode-verified.json"), text)?
-            if !job.is_empty() { write_file(gn.os.join(stage, ".gamenode-job.json"), "{\"job\":${quoted(job)},\"state\":\"${if state is .Unchanged { "unchanged" } else { "successful" }}\",\"report\":$text}")? }
-            write_file("$active.journal", "verified promotion")?
-            if there(active) { move_folder(active, "$active.previous")? }
-            move_folder(stage, active)?
-            mend(active)?
+        let closed = ""
+        try { stopped(x)? } catch { LocalError { text, .. } => { closed = text } }
+        if !closed.is_empty() {
+            return Report { state: .Failed, value, text, while_open: state is .Successful, error: closed }
         }
     }
     Report { state, value, text }
 }
 
+/// The folder name that the backup program makes of a title.
+fn title_folder(title: str) -> str {
+    let out = title.clone()
+    for bad in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|", "\0"] { out = out.replace(bad, "_") }
+    if out.starts_with(".") { out = "_${out[1u64..out.len()]}" }
+    if out.ends_with(".") { out = "${out[0u64..out.len() - 1u64]}_" }
+    out
+}
+
+/// The folder in `active` that holds the copies and their record. One rule has one title, so another name that
+/// the program chose is the only folder there.
+fn record_folder(active: str, title: str) -> str needs { std.sys.Fs } {
+    let usual = gn.os.join(active, title_folder(title))
+    if there(usual) { return usual }
+    let others = [e.name.clone() for e in (std.sys.Fs.list(active) ?? []) if e.kind is .Dir && !e.name.starts_with(".")]
+    if others.len() == 1u64 { gn.os.join(active, others[0]) } else { usual }
+}
+
+/// How many copies the backup program may keep. Copies made while the game was open and that are still there do not
+/// take the place of the others.
+fn room_for(x: Exec, active: str) -> u64 needs { std.sys.Fs } {
+    let dir = record_folder(active, x.save.p.title)
+    let more: u64 = 0
+    for name in x.open { if there(gn.os.join(dir, name)) { more += 1u64 } }
+    std.num.min(255u64, x.keep + more)
+}
+
+/// Whether the folder of the game has copies whose record may be unreadable.
+fn has_copies(active: str, title: str) -> bool needs { std.sys.Fs } {
+    let dir = record_folder(active, title)
+    for e in (std.sys.Fs.list(dir) ?? []) { if e.name.starts_with("backup-") { return true } }
+    false
+}
+
+fn mapping_path(active: str, title: str) -> str needs { std.sys.Fs } { gn.os.join(record_folder(active, title), "mapping.yaml") }
+
+fn list_helper(x: Exec, rules: str, active: str, title: str) -> (std.json.Value, str) needs { gn.os.Desk } fails { LocalError } {
+    let args: Vec<str> = ["--config", rules.clone(), "--no-manifest-update", "--no-interactive", "backups", "--api", "--path", active.clone(), "--", title.clone()]
+    let got = ask_helper(x, args, gn.os.SHORT_RUN)?
+    got
+}
+
+/// Whether the folder of the game has copies but its record cannot be read. The program answers `{}` for such a record.
+fn record_unreadable(x: Exec, rules: str, active: str, title: str) -> bool needs { gn.os.Desk, std.sys.Fs } fails { LocalError } {
+    if !has_copies(active, title) { return false }
+    let text = try { std.sys.Fs.read_text(mapping_path(active, title))? } catch { _ => return true }
+    if text.trim().is_empty() { return true }
+    let (value, _) = list_helper(x, rules, active, title)?
+    !(part(part(value, "games"), title) is .Object { .. })
+}
+
 fn joined(a: Vec<str>, b: Vec<str>) -> Vec<str> { let out = a.clone(); for x in b { out.push(x.clone()) }; out }
 
+/// The files of a report of the helper that are not left out.
+fn active_files(game: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if part(game, "files") is .Object { keys, values } {
+        for n in 0..keys.len() {
+            if part(values[n], "ignored") is .Bool { value: true } { continue }
+            out.push(keys[n].clone())
+        }
+    }
+    out
+}
+
 /// Before saves come back, the files they replace are copied under a name of their own.
-fn keep_present(x: Exec, backup: str, active: str) -> () needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
-    if backup.is_empty() { fail LocalError { text: bad_target() } }
+fn keep_present(x: Exec, from: RestoreFrom) -> () needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+    if from.copy.is_empty() { fail LocalError { text: bad_target() } }
+    let active = copies_at(x.dest, x.game.r.id, x.save.p.id)?
     stopped(x)?
-    let plan = execute(x, .PlanRestore(backup.clone()), "")?
-    let other = other_prefix_of(x, plan.value.clone())
-    if !other.is_empty() { fail bad(.OtherPrefix, other) }
+    let plan = execute(Exec { restore: .Some(from.clone()), ..x.clone() }, .PlanRestore(from.copy.clone()), "")?
     if plan.state is .Partial { fail bad(.RestorePreviewFailed, "restore preview failed") }
     let game = part(part(plan.value, "games"), x.save.p.title)
     if !(game is .Object { .. }) { fail bad(.RestorePreviewFailed, "restore preview omitted game") }
     let rules = ""
-    let files = names_of(part(game, "files"))
+    let files = active_files(game)
     let (data, prefix) = real_places(x)
     for f in files { if !safe_file_rule(f, data, prefix) { fail bad(.RestorePreviewFailed, "restore target referenced a blocked file path") } }
     if !files.is_empty() { rules.push("files:\n"); for f in files { rules.push("  ${quoted(literal_path(f))}: {}\n") } }
     let keys = names_of(part(game, "registry"))
     for k in keys { if !safe_registry_rule(k) { fail bad(.RestorePreviewFailed, "restore target referenced a blocked registry key") } }
     if !keys.is_empty() { rules.push("registry:\n"); for k in keys { rules.push("  ${quoted(k)}: {}\n") } }
-    let id = recovery_id(x.save.p.id)
-    let kept = execute(Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: id.clone(), ..x.save.p.clone() }, definition: rules, ..x.save.clone() }, ..x.clone() }, .Copy, "")?
-    if !(kept.state is .Successful | .Unchanged) { fail bad(.RecoveryFailed, "recovery backup failed; restore aborted") }
-    make_folder(active)?
-    write_file(gn.os.join(active, ".gamenode-restore-recovery.json"), "{\"backup\":${quoted(backup)},\"recovery\":${quoted(copies_at(x.dest, x.game.r.id, id)?)},\"state\":\"${if kept.state is .Unchanged { "unchanged" } else { "successful" }}\"}")?
-    stopped(x)?
-}
-
-/// The prefix of a listed save file when that file lies in another prefix; empty otherwise.
-fn other_prefix_of(x: Exec, value: std.json.Value) -> str needs { gn.os.Desk } {
-    if x.prefix.is_empty() { return "" }
-    let own = real_places(x).1
-    let game = part(part(value, "games"), x.save.p.title)
-    for file in names_of(part(game, "files")) {
-        let plain = gn.contract.plain_path(file.clone())
-        let low = gn.text.lower(plain.clone())
-        let other = ""
-        let at = plain.find("/drive_c/") ?? plain.len()
-        if at < plain.len() { other = plain[0u64..at].clone() }
-        else {
-            for name in ["system.reg", "user.reg", "userdef.reg"] {
-                if low.ends_with("/$name") || low == name { other = gn.contract.folder_of(plain.clone()) }
-            }
-        }
-        if other.is_empty() { continue }
-        if holds(own, plain) { continue }
-        return other
+    if !files.is_empty() || !keys.is_empty() {
+        let id = recovery_id(x.save.p.id)
+        let kept = execute(Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: id.clone(), ..x.save.p.clone() }, definition: rules }, restore: .None, ..x.clone() }, .Copy, "")?
+        if !(kept.state is .Successful | .Unchanged) { fail bad(.RecoveryFailed, "recovery backup failed; restore aborted") }
+        make_folder(active)?
+        write_file(gn.os.join(active, ".gamenode-restore-recovery.json"), "{\"backup\":${quoted(from.copy)},\"recovery\":${quoted(copies_at(x.dest, x.game.r.id, id)?)},\"state\":\"${if kept.state is .Unchanged { "unchanged" } else { "successful" }}\"}")?
     }
-    ""
+    stopped(x)?
 }
 
 /// A copy of a copy keeps the name of the rule it came from.
@@ -370,8 +485,7 @@ fn save_for(g: gn.store.LocalGame, x: ManifestGame, hash: str) -> gn.store.Save 
     gn.store.Save { p: gn.contract.SaveProfile { id: random_text(16u64), installation: g.r.id.clone(), title: x.title.clone(), support: .Supported }, hash: hash.clone(), definition: x.definition.clone() }
 }
 
-fn make_one(g: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool, windows: bool) -> gn.store.Save needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
-    let prefix = prefix_for(tool.clone(), g.clone(), windows)
+fn make_one(g: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool, windows: bool, prefix: str) -> gn.store.Save needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
     match wish {
         .Title(title) => {
             let .Some(m) = load_manifest(tool.clone()) else { fail bad(.GameListMissing, "the list of games is missing") }
@@ -395,8 +509,7 @@ fn make_one(g: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool, wi
 const AUTOMATIC_LIMIT: u64 = 104_857_600
 
 /// The rule of a game of a store, by its id there. None when the list does not have the game.
-fn store_save(g: gn.store.LocalGame, at: StorePlace, dest: str, tool: SaveTool, windows: bool) -> Option<gn.store.Save> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
-    let prefix = prefix_for(tool.clone(), g.clone(), windows)
+fn store_save(g: gn.store.LocalGame, at: StorePlace, dest: str, tool: SaveTool, windows: bool, prefix: str) -> Option<gn.store.Save> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
     let .Some(m) = load_manifest(tool.clone()) else { fail bad(.GameListMissing, "the list of games is missing") }
     let known = m.of_store(at.list, at.id)
     if known is .None { let same = m.exact(g.r.title); if same.len() == 1u64 { known = .Some(same[0].clone()) } }
@@ -428,20 +541,37 @@ fn newest(v: std.json.Value, title: str) -> str {
     best.1
 }
 
-fn back_up_now(w: gn.store.Work, x: Exec) -> (gn.store.Work, Option<gn.store.Meta>) needs { gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+fn back_up_now(w: gn.store.Work, x: Exec) -> (gn.store.Work, Option<gn.store.Meta>) needs { gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } { let (done, meta, _) = back_up_found(w, x); (done, meta) }
+
+/// Makes a copy. Last come the files that the copy has.
+fn back_up_found(w: gn.store.Work, x: Exec) -> (gn.store.Work, Option<gn.store.Meta>, Vec<str>) needs { gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } {
     let j = w.j.clone()
+    let files: Vec<str> = []
     let meta: Option<gn.store.Meta> = .None
     try {
         let r = execute(x, .Copy, j.id)?
-        j.state = r.state
-        j.error = .None
-        if r.state is .Successful | .Unchanged {
+        if r.while_open {
             let id = newest(execute(x, .History, "")?.value, x.save.p.title)
-            if !id.is_empty() { j.backup_id = .Some(id.clone()) }
-            if r.state is .Successful && !id.is_empty() { meta = .Some(gn.store.Meta { installation: j.installation.clone(), profile: j.profile.clone(), backup: id, reason: if w.period.is_empty() { .Manual } else { .AfterSession }, seconds: if w.period.is_empty() { .None } else { .Some(w.seconds) }, created: seconds() }) }
+            if !id.is_empty() {
+                j.backup_id = .Some(id.clone())
+                meta = .Some(gn.store.Meta { installation: j.installation.clone(), profile: j.profile.clone(), backup: id, reason: .WhileOpen, seconds: if w.period.is_empty() { .None } else { .Some(w.seconds) }, created: seconds() })
+            }
+        }
+        if !r.error.is_empty() {
+            j.state = .Failed
+            j.error = .Some(r.error.clone())
+        } else {
+            j.state = r.state
+            j.error = .None
+            if r.state is .Successful | .Unchanged {
+                files = active_files(part(part(r.value, "games"), x.save.p.title))
+                let id = newest(execute(x, .History, "")?.value, x.save.p.title)
+                if !id.is_empty() { j.backup_id = .Some(id.clone()) }
+                if r.state is .Successful && !id.is_empty() { meta = .Some(gn.store.Meta { installation: j.installation.clone(), profile: j.profile.clone(), backup: id, reason: if w.period.is_empty() { .Manual } else { .AfterSession }, seconds: if w.period.is_empty() { .None } else { .Some(w.seconds) }, created: seconds() }) }
+            }
         }
     } catch { LocalError { text, .. } => { j.state = .Failed; j.error = .Some(text) } }
-    (gn.store.Work { j, ..w.clone() }, meta)
+    (gn.store.Work { j, ..w.clone() }, meta, files)
 }
 
 /// `2024-01-31T10:20:30…` in seconds since 1970.
@@ -463,6 +593,11 @@ fn read_versions(x: Exec, metas: Vec<gn.store.Meta>, mut last: Checked, mut out:
     check_once(x, mut last)?
     let r = execute_checked(x, .History, "")?
     let game = part(part(r.value, "games"), x.save.p.title)
+    if !(part(game, "backups") is .List { .. }) {
+        let active = copies_at(x.dest, x.game.r.id, x.save.p.id)?
+        if has_copies(active, x.save.p.title) { fail bad(.HistoryUnreadable, "the record of the copies cannot be read") }
+        return
+    }
     if part(game, "backups") is .List { items } {
         // The helper may bring the record up to date while it lists the copies, so the record is read after it.
         let at = text_of(part(game, "backupPath"))
@@ -482,19 +617,28 @@ fn read_versions(x: Exec, metas: Vec<gn.store.Meta>, mut last: Checked, mut out:
     }
 }
 
-fn history(list: Vec<Exec>, metas: Vec<gn.store.Meta>) -> Vec<gn.contract.BackupVersion> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+/// The copies of all rules of `list`, and the rules whose record cannot be read.
+fn read_history(list: Vec<Exec>, metas: Vec<gn.store.Meta>) -> (Vec<gn.contract.BackupVersion>, Vec<str>) needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
     let out: Vec<gn.contract.BackupVersion> = []
+    let broken: Vec<str> = []
     let last = Checked {}
     for x in list {
-        read_versions(x, metas, mut last, mut out)?
+        let all: Vec<Exec> = [x.clone()]
         // The copies made before a restore stand beside the rule they came from.
-        let dir = copies_home(x.dest, x.game.r.id)
-        for e in (std.sys.Fs.list(dir) ?? []) {
-            if e.kind is .Dir && e.name.starts_with("${x.save.p.id}_recovery_") && plain_id(e.name) { read_versions(Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: e.name.clone(), ..x.save.p.clone() }, ..x.save.clone() }, ..x.clone() }, metas, mut last, mut out)? }
+        for e in (std.sys.Fs.list(copies_home(x.dest, x.game.r.id)) ?? []) {
+            if e.kind is .Dir && e.name.starts_with("${x.save.p.id}_recovery_") && plain_id(e.name) {
+                all.push(Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: e.name.clone(), ..x.save.p.clone() }, ..x.save.clone() }, ..x.clone() })
+            }
+        }
+        for one in all {
+            try { read_versions(one.clone(), metas.clone(), mut last, mut out)? } catch { LocalError { text, .. } => {
+                if gn.contract.LocalProblem.of(text) != .Some(.HistoryUnreadable) { fail LocalError { text } }
+                broken.push(one.save.p.id.clone())
+            } }
         }
     }
     out.sort_by(|a, b| { let c = (b.created_at ?? 0).cmp(a.created_at ?? 0); if c != Ordering.Equal { c } else { b.label.cmp(a.label) } })
-    out
+    (out, broken)
 }
 
 /// Ludusavi keeps one folder for the game, and in it one folder for each copy. A lone copy may have none.
@@ -540,6 +684,151 @@ fn measure_usage(dest: str, names: Vec<(str, str)>) -> gn.contract.BackupUsage n
     u
 }
 
+/// Removes a folder of this app without turning a failure of the cleanup into a failure of the work.
+fn drop_quiet(path: str) needs { std.sys.Fs } {
+    if path.is_empty() { return }
+    let _ = try { std.sys.Fs.remove_tree(path)?; true } catch { _ => false }
+}
+
+fn has_backups_header(text: str) -> bool {
+    let at: u64 = 0
+    while at < text.len() {
+        let stop = line_end(text, at, text.len())
+        if text[at..stop] == "backups:" { return true }
+        at = stop + 1u64
+    }
+    false
+}
+
+fn unquoted_key(line: str) -> str {
+    let s = line.trim().clone()
+    let (key, _) = scalar(s, 0u64, s.len())
+    key
+}
+
+/// The Wine prefix that a record of copies names, from its `semantics` block or from the paths of its files.
+fn stored_prefix(cut: str) -> str {
+    let at: u64 = 0
+    let in_semantics = false
+    let in_dirs = false
+    let pending = ""
+    while at < cut.len() {
+        let stop = line_end(cut, at, cut.len())
+        let line = cut[at..stop].clone()
+        at = stop + 1u64
+        if line == "    semantics:" { in_semantics = true; continue }
+        if in_semantics && line == "      directories:" { in_dirs = true; continue }
+        if in_dirs && line.starts_with("        ") && line.ends_with(":") {
+            pending = line[8u64..line.len() - 1u64].clone()
+            continue
+        }
+        if in_dirs && !pending.is_empty() && line.starts_with("          kind: ") {
+            if line[16u64..line.len()].trim() == "wine" { return unquoted_key(pending.clone()) }
+            pending = ""
+            continue
+        }
+        if in_semantics && line.starts_with("    ") && !line.starts_with("      ") { in_semantics = false; in_dirs = false }
+    }
+    // A copy of a prefix without registry files has no `semantics` block, but its paths lie in the prefix.
+    at = 0u64
+    let in_files = false
+    while at < cut.len() {
+        let stop = line_end(cut, at, cut.len())
+        let line = cut[at..stop].clone()
+        at = stop + 1u64
+        if line == "    files:" { in_files = true; continue }
+        if in_files && line.starts_with("    ") && !line.starts_with("      ") { in_files = false }
+        if !in_files || !line.starts_with("      ") || !line.ends_with(":") { continue }
+        let path = unquoted_key(line[6u64..line.len() - 1u64].clone())
+        let at_drive = path.find("/drive_c/") ?? path.len()
+        if at_drive < path.len() && at_drive > 0u64 { return path[0u64..at_drive].clone() }
+        let low = gn.text.lower(path.clone())
+        for name in ["system.reg", "user.reg", "userdef.reg"] {
+            if low.ends_with("/$name") { return gn.contract.folder_of(path.clone()) }
+        }
+    }
+    ""
+}
+
+fn restore_root(x: Exec) -> str { gn.os.join(gn.os.join(x.tool.data, "private"), "restores") }
+
+/// Puts the copy into the private folder: a link when the system makes one, else a copy.
+fn place_copy(source: str, dest: str) -> () needs { std.sys.Fs } fails { LocalError } {
+    let is_dir = try { std.sys.Fs.stat(std.sys.Fs.resolve(source.clone())?)?.kind is .Dir } catch { _ => fail bad(.DamagedCopy, "the selected copy is not there") }
+    let linked = try { std.sys.Fs.symlink(source.clone(), dest.clone())?; true } catch { _ => false }
+    if linked { return }
+    if is_dir { copy_tree(source, dest)?; return }
+    try { let _ = std.sys.Fs.copy_file_with(source, dest, std.sys.CopyOptions {})? } catch { _ => fail bad(.DiskFailed, "a file could not be copied") }
+}
+
+/// Checks the selected copy in a private folder with only that copy, and gives the restore that reads from there.
+/// Removes folders left by a crash first.
+fn prepare_restore(x: Exec, copy: str) -> RestoreFrom needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+    check_version(x)?
+    let x = ready_exec(x)
+    drop_quiet(restore_root(x.clone()))
+    let title = x.save.p.title.clone()
+    let active = copies_at(x.dest, x.game.r.id, x.save.p.id)?
+    let text = try { std.sys.Fs.read_text(mapping_path(active, title.clone()))? } catch { _ => fail bad(.HistoryUnreadable, "the record of the copies cannot be read") }
+    let cut = match gn.cloud.cut_mapping(text.clone(), copy.clone()) {
+        .Some(c) => c
+        .None => { if has_backups_header(text) { fail bad(.VersionMissing, "selected restore version is unavailable") } else { fail bad(.HistoryUnreadable, "the record of the copies cannot be read") } }
+    }
+    let source = gn.os.join(record_folder(active, title), copy.clone())
+    let present = if !x.prefix.is_empty() && dir_exists(x.prefix.clone()) { real_path(x.prefix.clone()) ?? x.prefix.clone() } else { "" }
+    let old = stored_prefix(cut.clone())
+    let redirects: Vec<(str, str)> = []
+    let skip: Vec<str> = []
+    let wine = false
+    if !old.is_empty() {
+        if present.is_empty() { fail bad(.NoPrefix, "the prefix of the game does not exist") }
+        wine = true
+        if !same_real(old.clone(), present.clone()) {
+            redirects.push((gn.os.join(old.clone(), "drive_c"), gn.os.join(present.clone(), "drive_c")))
+            for name in ["system.reg", "user.reg", "userdef.reg"] { skip.push(gn.os.join(old.clone(), name)) }
+        }
+    } else if !present.is_empty() { wine = true }
+    let base = gn.os.join(restore_root(x.clone()), "check-${random_text(8u64)}")
+    let dir = gn.os.join(base.clone(), "copy")
+    make_folder(dir.clone())?
+    let from = RestoreFrom { folder: base.clone(), copy: copy.clone(), redirects, skip, wine }
+    let rx = Exec { restore: .Some(from.clone()), ..x.clone() }
+    let checked = try {
+        write_file(gn.os.join(dir.clone(), "mapping.yaml"), cut)?
+        place_copy(source, gn.os.join(dir.clone(), copy.clone()))?
+        let rules = write_rules(rx.clone())?
+        let args: Vec<str> = ["--config", rules.clone(), "--no-manifest-update", "--no-interactive", "validate", "--api", "--path", from.folder.clone(), "--", title.clone()]
+        let (value, _) = ask_helper(rx, args, COPY_LIMIT)?
+        let valid = part(part(value, "games"), title)
+        if has_failure(value) || !(part(valid, "valid") is .Bool { value: true }) { fail bad(.DamagedCopy, "the selected copy is damaged") }
+        true
+    } catch { LocalError { text, .. } => { drop_quiet(base.clone()); fail LocalError { text } } }
+    let _ = checked
+    from
+}
+
+fn plan_restore(exec: Exec, version: gn.contract.BackupVersion) -> Result<Vec<str>, LocalError> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    let from = try { prepare_restore(exec.clone(), version.id.clone())? } catch { e => return .Err(e) }
+    let rx = Exec { restore: .Some(from.clone()), ..exec.clone() }
+    let answer: Result<Vec<str>, LocalError> = try {
+        let r = execute(rx, .PlanRestore(version.id.clone()), "")?
+        if r.state is .Partial { fail bad(.RestorePreviewFailed, "restore preview failed") }
+        let game = part(part(r.value, "games"), exec.save.p.title)
+        if !(game is .Object { .. }) { fail bad(.RestorePreviewFailed, "restore preview omitted game") }
+        let files = active_files(game)
+        let keys = names_of(part(game, "registry"))
+        let (data, prefix) = real_places(ready_exec(exec.clone()))
+        for f in files { if !safe_file_rule(f, data, prefix) { fail bad(.RestorePreviewFailed, "restore target referenced a blocked file path") } }
+        for k in keys { if !safe_registry_rule(k) { fail bad(.RestorePreviewFailed, "restore target referenced a blocked registry key") } }
+        let targets: Vec<str> = []
+        for f in files { targets.push(shown_target(f.clone())) }
+        for k in keys { targets.push(shown_target(k.clone())) }
+        .Ok(targets)
+    } catch { LocalError { text, .. } => .Err(LocalError { text }) }
+    drop_quiet(from.folder)
+    answer
+}
+
 fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } {
     match j {
         .Enrich { games, blank, dest, tool, windows } => {
@@ -566,13 +855,14 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
             }
             tell(.Enriched(out))
         }
-        .MakeSave { game, wish, dest, tool, windows } => {
-            try { tell(.SaveMade { save: .Some(make_one(game, wish, dest, tool, windows)?), error: "" }) } catch { LocalError { text, .. } => tell(.SaveMade { save: .None, error: text }) }
+        .MakeSave { game, wish, dest, tool, windows, wine } => {
+            let prefix = if wine.is_empty() { prefix_for(tool.clone(), game.clone(), windows) } else if windows { "" } else { store_prefix(wine.clone()) }
+            try { tell(.SaveMade { save: .Some(make_one(game, wish, dest, tool, windows, prefix)?), error: "" }) } catch { LocalError { text, .. } => tell(.SaveMade { save: .None, error: text }) }
         }
-        .FindSaves { game, place, emulator, dest, tool, period, seconds, windows } => {
-            let prefix = prefix_for(tool.clone(), game.clone(), windows)
+        .FindSaves { game, place, emulator, dest, tool, period, seconds, windows, wine } => {
+            let prefix = if wine.is_empty() { prefix_for(tool.clone(), game.clone(), windows) } else if windows { "" } else { store_prefix(wine.clone()) }
             let prefix_missing = !windows && gn.contract.runs_with_proton(game.r.executable.clone(), windows) && !dir_exists(prefix.clone())
-            let save: Option<gn.store.Save> = try { match emulator { .Some(x) => .Some(emulator_save(game.clone(), x, dest, tool.clone(), windows)?), .None => store_save(game.clone(), place, dest, tool.clone(), windows)? } } catch { LocalError { text, .. } => { Inbox.put(.Note("saves not found: $text")); .None } }
+            let save: Option<gn.store.Save> = try { match emulator { .Some(x) => .Some(emulator_save(game.clone(), x, dest, tool.clone(), windows)?), .None => store_save(game.clone(), place, dest, tool.clone(), windows, prefix.clone())? } } catch { LocalError { text, .. } => { Inbox.put(.Note("saves not found: $text")); .None } }
             tell(.SavesFound { id: game.r.id.clone(), save, period: period.clone(), seconds, prefix_missing })
         }
         .RefreshSaves { game, save, prefix, dest, tool, period, seconds } => {
@@ -583,34 +873,41 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
             let updated: Option<gn.store.Save> = try { .Some(preview(tool.clone(), game.clone(), save.clone(), dest.clone(), prefix.clone())?) } catch { _ => .None }
             tell(.SavesRefreshed { id: game.r.id.clone(), save: updated, period: period.clone(), seconds, ready: true })
         }
-        .Backup { work, exec } => { let (w, meta) = back_up_now(work, exec); tell(.BackupDone { work: w, meta }) }
+        .Backup { work, exec } => { let (w, meta, files) = back_up_found(work, exec); tell(.BackupDone { work: w, meta, files }) }
         .ReadHistory { id, list, metas } => {
-            try { tell(.History { id: id.clone(), versions: history(list, metas)?, error: "" }) } catch { LocalError { text, .. } => tell(.History { id: id.clone(), versions: [], error: text }) }
+            try { let (versions, broken) = read_history(list, metas)?; tell(.History { id: id.clone(), versions, broken, error: "" }) } catch { LocalError { text, .. } => tell(.History { id: id.clone(), versions: [], broken: [], error: text }) }
         }
         .PlanRestore { version, exec } => {
-            try {
-                let r = execute(exec.clone(), .PlanRestore(version.id.clone()), "")?
-                let other = other_prefix_of(exec.clone(), r.value.clone())
-                if !other.is_empty() { fail bad(.OtherPrefix, other) }
-                if r.state is .Partial { fail bad(.RestorePreviewFailed, "restore preview failed") }
-                let game = part(part(r.value, "games"), exec.save.p.title)
-                tell(.Plan { id: version.installation.clone(), version: version.clone(), targets: joined(names_of(part(game, "files")), names_of(part(game, "registry"))), error: "" })
-            } catch { LocalError { text, .. } => tell(.Plan { id: version.installation.clone(), version: version.clone(), targets: [], error: text }) }
+            match plan_restore(exec.clone(), version.clone()) {
+                .Ok(targets) => tell(.Plan { id: version.installation.clone(), version: version.clone(), targets, error: "" })
+                .Err(e) => tell(.Plan { id: version.installation.clone(), version: version.clone(), targets: [], error: e.text })
+            }
         }
+        .CloudInspect { owner, list, metas, base } => tell(.CloudInspected(cloud_inspect(owner, list, metas, base)))
+        .CloudZip { owner, version, exec, data_dir } => tell(.CloudZipped(cloud_zip(owner, version, exec, data_dir)))
+        .CloudFind { owner, entry_key, title, game, place, emulator, base, dest, tool, windows, wine } => tell(.CloudFound(cloud_find(owner, entry_key, title, game, place, emulator, base, dest, tool, windows, wine)))
+        .CloudPlan(ask) => tell(.CloudPlanned(cloud_plan(ask)))
+        .CloudRestore { ask, zip, present, files, now } => tell(.CloudRestored(cloud_restore(ask, zip, present, files, now)))
         .Restore { version, exec, now } => {
             let error = ""
             let meta: Option<gn.store.Meta> = .None
-            let before = recovery_names(exec)
+            let before = recovery_names(exec.clone())
             let wrote = false
+            let from: Option<RestoreFrom> = .None
             try {
-                let r = execute(exec, .Restore(version.id.clone()), "")?
+                stopped(exec.clone())?
+                let prepared = prepare_restore(exec.clone(), version.id.clone())?
+                from = .Some(prepared.clone())
+                let rx = Exec { restore: .Some(prepared.clone()), ..exec.clone() }
+                let r = execute(rx, .Restore(version.id.clone()), "")?
                 wrote = true
                 if r.state is .Partial { error = bad(.RestorePartial, "restore partially completed; recovery snapshot retained in the backup namespace").text }
             } catch { LocalError { text, wrote: began } => { error = text; wrote = began } }
+            if from is .Some(f) { drop_quiet(f.folder.clone()) }
             // Once the restore began to write, the copy of the former saves is the way back.
             if wrote {
                 try {
-                    for name in recovery_names(exec) {
+                    for name in recovery_names(exec.clone()) {
                         if before.contains(name) { continue }
                         let kept = Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: name.clone(), ..exec.save.p.clone() }, ..exec.save.clone() }, ..exec.clone() }
                         let id = newest(execute(kept, .History, "")?.value, exec.save.p.title)
@@ -625,3 +922,251 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
 }
 
 fn recovery_names(x: Exec) -> Vec<str> needs { std.sys.Fs } { [e.name.clone() for e in (std.sys.Fs.list(copies_home(x.dest, x.game.r.id)) ?? []) if e.kind is .Dir && e.name.contains("_recovery_")] }
+
+// --- cloud work ----------------------------------------------------------------------------------
+
+/// The folder that holds all of `paths`; the folder of one file when there is one.
+fn cloud_common_folder(paths: Vec<str>) -> str {
+    if paths.is_empty() { return "" }
+    let first = gn.contract.plain_path(paths[0].clone())
+    let base = gn.contract.folder_of(first.clone())
+    if paths.len() == 1u64 { return base }
+    let start = base.clone()
+    let cur = start.clone()
+    for _ in 0..200u64 {
+        if cur.is_empty() { return start.clone() }
+        let ok = paths.any(|p| !gn.contract.path_holds(cur.clone(), gn.contract.plain_path(p.clone())))
+        if !ok { return cur.clone() }
+        let up = gn.contract.folder_of(cur.clone())
+        if up.is_empty() || up == cur { return cur.clone() }
+        cur = up
+    }
+    cur.clone()
+}
+
+/// The user folder below a prefix: the one that the prefix has.
+fn cloud_prefix_user(prefix: str) -> str needs { std.sys.Fs } {
+    let users = gn.os.join(prefix.clone(), "drive_c/users")
+    let found: Result<Vec<std.sys.DirEntry>, std.sys.IoError> = try { .Ok(std.sys.Fs.list(users.clone())?) } catch { e => .Err(e) }
+    let name = "steamuser".clone()
+    match found {
+        .Ok(list) => {
+            let chosen = ""
+            for e in list {
+                if !(e.kind is .Dir) { continue }
+                if e.name == "steamuser" { chosen = e.name.clone(); break }
+                if e.name == "Public" || e.name == "Default" || e.name == "defaultuser0" || e.name == "All Users" { continue }
+                if chosen.is_empty() { chosen = e.name.clone() }
+            }
+            if !chosen.is_empty() { name = chosen }
+        }
+        .Err(_) => {}
+    }
+    gn.contract.plain_path(gn.os.join(users, name))
+}
+
+/// The folder that the user chose. The rule names it; the files of today can all be in one folder below it.
+fn cloud_chosen_folder(save: gn.store.Save) -> str {
+    let folders: Vec<str> = []
+    for line in save.definition.lines() {
+        if !line.starts_with("  \"") { continue }
+        let (key, _) = scalar(line, 2u64, line.len())
+        let path = unescape_glob(key)
+        if is_full_path(path) { folders.push(gn.contract.plain_path(path)) }
+    }
+    if folders.len() == 1u64 { folders[0].clone() } else { cloud_common_folder(save.p.files.clone()) }
+}
+
+/// The Documents folder: Windows can have it in another place, for example in OneDrive, and a prefix can have a link.
+fn cloud_documents(system: gn.cloud.System, user: str) -> str needs { gn.os.Desk } {
+    if user.is_empty() { return "" }
+    let usual = gn.os.join(user.clone(), "Documents")
+    let found = match system {
+        .Windows => gn.os.Desk.reg_get("HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", "Personal")
+        .Prefix => real_path(usual.clone())
+        .Linux => Option<str>.None
+    }
+    let path = gn.contract.plain_path(found ?? usual)
+    if is_full_path(path) { path } else { "" }
+}
+
+/// A folder without links, because the backup program reports its paths so. A drive of the network keeps its letter.
+fn cloud_real_folder(path: str) -> str needs { gn.os.Desk } {
+    if path.is_empty() { return "" }
+    let real = gn.contract.plain_path(real_path(path) ?? path)
+    if std.os.windows() && !(real.len() > 1u64 && real.byte(1u64) == ':') { gn.contract.plain_path(path) } else { real }
+}
+
+/// The places of this computer for a game, as the cloud record keeps them.
+fn cloud_places_for(base: CloudPlaceBase, save: gn.store.Save) -> gn.cloud.Places needs { gn.os.Desk, std.sys.Fs } {
+    let prefix = cloud_real_folder(base.prefix)
+    let user = if base.system is .Prefix {
+        if prefix.is_empty() { "".clone() } else { cloud_prefix_user(prefix.clone()) }
+    } else { cloud_real_folder(base.home) }
+    let chosen = if !base.chosen.is_empty() { gn.contract.plain_path(base.chosen.clone()) }
+        else if save.hash == "custom" && !save.p.files.is_empty() { cloud_chosen_folder(save) }
+        else { "".clone() }
+    let documents = cloud_documents(base.system, user)
+    let saves = [gn.contract.plain_path(s) for s in base.saves]
+    if base.emulator is .Some(e) { for f in emulator_folders(e, documents) { saves.push(f.clone()) } }
+    gn.cloud.Places {
+        system: base.system,
+        user: user.clone(),
+        documents,
+        game: cloud_real_folder(base.game),
+        prefix,
+        chosen: cloud_real_folder(chosen),
+        saves: [cloud_real_folder(f) for f in saves],
+    }
+}
+
+fn cloud_while_open(metas: Vec<gn.store.Meta>, owner: str, profile: str, copy: str) -> bool {
+    for m in metas {
+        if m.installation == owner && m.profile == profile && m.backup == copy && m.reason is .WhileOpen { return true }
+    }
+    false
+}
+
+fn cloud_play_of(metas: Vec<gn.store.Meta>, owner: str, profile: str, copy: str) -> Option<i64> {
+    for m in metas {
+        if m.installation == owner && m.profile == profile && m.backup == copy { return m.seconds }
+    }
+    .None
+}
+
+fn cloud_inspect(owner: str, list: Vec<Exec>, metas: Vec<gn.store.Meta>, base: CloudPlaceBase) -> CloudInspectResult needs { gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    let out = CloudInspectResult { owner: owner.clone(), places: cloud_places_for(base.clone(), if list.is_empty() { gn.store.Save { p: gn.contract.SaveProfile { id: "", installation: owner.clone(), title: "" } } } else { list[0].save.clone() }) }
+    if list.is_empty() { out.detail = gn.contract.LocalProblem.NeedsPlace.text("no save profile"); return out }
+    let versions: Vec<gn.contract.BackupVersion> = []
+    let broken: Vec<str> = []
+    let last = Checked {}
+    for x in list.clone() {
+        let got: Result<Vec<gn.contract.BackupVersion>, LocalError> = try {
+            let one: Vec<gn.contract.BackupVersion> = []
+            read_versions(x.clone(), metas.clone(), mut last, mut one)?
+            .Ok(one)
+        } catch { e => .Err(e) }
+        match got {
+            .Ok(one) => for v in one { versions.push(v.clone()) }
+            .Err(e) => {
+                if gn.contract.LocalProblem.of(e.text.clone()) != .Some(.HistoryUnreadable) { out.detail = e.text.clone(); return out }
+                broken.push(x.save.p.id.clone())
+            }
+        }
+    }
+    if versions.is_empty() && !broken.is_empty() {
+        out.detail = gn.contract.LocalProblem.HistoryUnreadable.text("the record of the copies cannot be read")
+        return out
+    }
+    versions.sort_by(|a, b| { let c = (b.created_at ?? 0).cmp(a.created_at ?? 0); if c != Ordering.Equal { c } else { b.label.cmp(a.label) } })
+    let main = list[0].clone()
+    out.profile = main.save.p.id.clone()
+    out.destination = main.dest.clone()
+    out.places = cloud_places_for(base.clone(), main.save.clone())
+    // The preview says whether the saves on the disk are those of the last copy.
+    let prev: Result<Report, LocalError> = try { .Ok(execute(main.clone(), .Preview, "")?) } catch { e => .Err(e) }
+    let .Ok(r) = prev else { out.detail = gn.contract.LocalProblem.HelperFailed.text("save preview failed"); return out }
+    if r.state is .Partial { out.detail = gn.contract.LocalProblem.PreviewFailed.text("save preview failed"); return out }
+    let game = part(part(r.value, "games"), main.save.p.title)
+    // The registry files of a prefix are there before the first save, and no other computer can use them.
+    let files = active_files(game).filter(|f| !(out.places.system is .Prefix && f.ends_with(".reg") && gn.contract.folder_of(f) == out.places.prefix))
+    let has_saves = !files.is_empty() || !names_of(part(game, "registry")).is_empty()
+    out.bytes = number_of(part(part(r.value, "overall"), "totalBytes"))
+    if !has_saves { out.ok = true; return out }
+    out.has_saves = true
+    out.changed = !(r.state is .Unchanged)
+    if versions.is_empty() {
+        // No local copy yet: the preview is the proof of what the saves are.
+        out.changed = true
+        out.ok = true
+        return out
+    }
+    let v = versions[0].clone()
+    out.created_at = v.created_at
+    out.play_seconds = v.play_seconds
+    out.newest_while_open = cloud_while_open(metas.clone(), owner.clone(), v.profile.clone(), v.id.clone())
+    out.copies = [x.id.clone() for x in versions]
+    let exec = match list.clone().find(|x| x.save.p.id == v.profile && x.dest == v.destination) { .Some(x) => x.clone(), .None => main.clone() }
+    out.profile = v.profile.clone()
+    out.destination = v.destination.clone()
+    let active_res: Result<str, LocalError> = try { .Ok(copies_at(v.destination.clone(), owner.clone(), v.profile.clone())?) } catch { e => .Err(e) }
+    let .Ok(active) = active_res else { out.detail = gn.contract.LocalProblem.BadTarget.text("bad copies folder"); return out }
+    let rf = record_folder(active, exec.save.p.title.clone())
+    out.copy = v.id.clone()
+    out.mapping_path = gn.os.join(rf.clone(), "mapping.yaml")
+    out.folder_copy = !v.id.ends_with(".zip")
+    out.zip_path = if out.folder_copy { "".clone() } else { gn.os.join(rf.clone(), v.id.clone()) }
+    let mapping_res: Result<str, str> = try { .Ok(std.sys.Fs.read_text(out.mapping_path.clone())?) } catch { _ => .Err("".clone()) }
+    let .Ok(mapping) = mapping_res else { out.detail = gn.contract.LocalProblem.HistoryUnreadable.text("the record of the copies cannot be read"); return out }
+    let cut_opt = gn.cloud.cut_mapping(mapping, v.id.clone())
+    let .Some(cut) = cut_opt else { out.detail = gn.contract.LocalProblem.DamagedCopy.text("the record of the copy has no entry"); return out }
+    let content_opt = gn.cloud.content_of(cut, v.id.clone(), out.places.clone())
+    let .Some(content) = content_opt else { out.detail = gn.contract.LocalProblem.DamagedCopy.text("the record of the copy cannot be read"); return out }
+    if !out.changed { out.content = content.mark() }
+    out.ok = true
+    out
+}
+
+fn cloud_zip(owner: str, version: str, exec: Exec, data_dir: str) -> CloudZipDone needs { gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    let root = gn.os.join(gn.os.join(gn.os.join(data_dir.clone(), "cloud"), "zips"), version.clone())
+    drop_quiet(root.clone())
+    let out = CloudZipDone { owner: owner.clone(), version: version.clone(), folder: root.clone() }
+    let x = Exec {
+        save: gn.store.Save { p: gn.contract.SaveProfile { id: "v".clone(), retention: .Some(5u64), automatic: .Some(true), ..exec.save.p.clone() }, ..exec.save.clone() },
+        dest: root.clone(),
+        keep: 1u64,
+        open: [],
+        restore: .None,
+        ..exec.clone()
+    }
+    let r_res: Result<Report, LocalError> = try { .Ok(execute(x.clone(), .Copy, "")?) } catch { e => .Err(e) }
+    let .Ok(r) = r_res else { out.detail = gn.contract.LocalProblem.HelperFailed.text("save copy failed"); drop_quiet(root); return out }
+    if !r.error.is_empty() || !(r.state is .Successful | .Unchanged) {
+        out.detail = if r.error.is_empty() { gn.contract.LocalProblem.HelperFailed.text("save copy failed") } else { r.error.clone() }
+        drop_quiet(root)
+        return out
+    }
+    let hist_res: Result<Report, LocalError> = try { .Ok(execute(x.clone(), .History, "")?) } catch { e => .Err(e) }
+    let .Ok(hist) = hist_res else { out.detail = gn.contract.LocalProblem.HelperFailed.text("save history failed"); drop_quiet(root); return out }
+    let id = newest(hist.value, x.save.p.title.clone())
+    if id.is_empty() { out.detail = gn.contract.LocalProblem.DamagedCopy.text("the copy has no name"); drop_quiet(root); return out }
+    let active_res: Result<str, LocalError> = try { .Ok(copies_at(root.clone(), x.game.r.id.clone(), "v".clone())?) } catch { e => .Err(e) }
+    let .Ok(active) = active_res else { out.detail = gn.contract.LocalProblem.BadTarget.text("bad private folder"); drop_quiet(root); return out }
+    let rf = record_folder(active, x.save.p.title.clone())
+    out.copy = id.clone()
+    out.zip_path = gn.os.join(rf.clone(), id)
+    out.mapping_path = gn.os.join(rf, "mapping.yaml")
+    out.ok = true
+    out
+}
+
+fn cloud_find(owner: str, entry_key: str, title: str, game: gn.store.LocalGame, place: StorePlace, emulator: Option<EmulatorPlace>, base: CloudPlaceBase, dest: str, tool: SaveTool, windows: bool, wine: str) -> CloudFindResult needs { gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    let out = CloudFindResult { owner: owner.clone(), entry_key: entry_key.clone(), title: title.clone(), places: gn.cloud.Places { system: base.system } }
+    let prefix = if wine.is_empty() { prefix_for(tool.clone(), game.clone(), windows) } else if windows { "".clone() } else { store_prefix(wine.clone()) }
+    out.prefix_missing = !windows && gn.contract.runs_with_proton(game.r.executable.clone(), windows) && !dir_exists(prefix.clone())
+    let found: Result<Option<gn.store.Save>, LocalError> = try {
+        match emulator {
+            .Some(x) => .Ok(.Some(emulator_save(game.clone(), x, dest.clone(), tool.clone(), windows)?))
+            .None => .Ok(store_save(game.clone(), place.clone(), dest.clone(), tool.clone(), windows, prefix.clone())?)
+        }
+    } catch { e => .Err(e) }
+    match found {
+        .Err(e) => { out.ok = false; out.detail = e.text.clone() }
+        .Ok(save) => {
+            out.ok = true
+            out.save = save.clone()
+            if save is .Some(s) {
+                out.places = cloud_places_for(base.clone(), s.clone())
+                let bytes: u64 = 0u64
+                for f in s.p.files.clone() {
+                    let st: Result<std.sys.Stat, std.sys.IoError> = try { .Ok(std.sys.Fs.stat(f.clone())?) } catch { e => .Err(e) }
+                    if st is .Ok(x) { if x.kind is .File { bytes += x.len } }
+                }
+                out.bytes = bytes
+            } else {
+                out.places = cloud_places_for(base.clone(), gn.store.Save { p: gn.contract.SaveProfile { id: "", installation: owner.clone(), title: title.clone() } })
+            }
+        }
+    }
+    out
+}

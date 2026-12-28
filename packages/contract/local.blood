@@ -46,6 +46,12 @@ pub enum LocalProblem {
     PrefixBusy
     /// The chosen save folder has the whole prefix, and so the links to every drive.
     WholePrefix
+    /// A file of the selected copy is missing or damaged.
+    DamagedCopy
+    /// The record of the copies cannot be read, so the app makes no new copy there. `LocalInput.NewHistory` helps.
+    HistoryUnreadable
+    /// The present prefix of the game does not exist: the user must start the game once.
+    NoPrefix
 }
 
 pub fn LocalProblem.text(p: LocalProblem, detail: str) -> str {
@@ -150,7 +156,8 @@ pub struct BackupJob {
 }
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum BackupReason { AfterSession, Manual, Recovery }
+/// `WhileOpen`: the game ran while the copy was made, so its files may not fit together. It never goes to the cloud.
+pub enum BackupReason { AfterSession, Manual, Recovery, WhileOpen }
 
 @derive(Eq, std.Json)
 pub struct BackupSettings {
@@ -238,6 +245,8 @@ pub struct LocalView {
     pub history_bytes: u64 = 0
     pub history_count: u64 = 0
     pub restore: Option<RestorePlan> = .None
+    /// The owners whose record of copies cannot be read; their copies stay as they are.
+    pub unreadable: Vec<str> = []
     /// Only the emulated games on the screen.
     pub emulated_saves: Vec<EmulatedSaves> = []
     pub busy: bool = false

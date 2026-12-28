@@ -44,6 +44,10 @@ pub struct Setup {
     pub official_dir: str = ""
     pub texts_en: HostTexts = HostTexts.none()
     pub texts_pt: HostTexts = HostTexts.none()
+    /// The Google client of this build; empty without one.
+    pub cloud: gn.drive.Client = gn.drive.Client {}
+    /// The name of this computer in the records of the cloud.
+    pub computer: str = ""
 }
 
 pub struct Core {
@@ -73,6 +77,7 @@ pub struct Core {
     pub summary: Summary = Summary {}
     pub share: Shares = Shares {}
     pub local: Local = Local {}
+    pub cloud: Cloud = Cloud {}
     pub emulation: Emulation = Emulation {}
     pub proton: Proton = Proton {}
     pub getter: Getter = Getter {}
@@ -224,6 +229,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Icons { list, silent } => ach_icons(mut c, list, silent)
         .IconBytes(n) => { if c.tools.icon_bytes != n { c.tools.icon_bytes = n; c.dirty = true } }
         .Local(e) => { local_event(mut c, e); c.dirty = true }
+        .Cloud(e) => { cloud_event(mut c, e); c.dirty = true }
         .Emulation(e) => { emulation_event(mut c, e); c.dirty = true }
         .Proton(e) => { proton_event(mut c, e); c.dirty = true }
         .ProtonGet(e) => { get_event(mut c, e); c.dirty = true }
@@ -276,6 +282,7 @@ pub fn Core.tick(mut c: Core) {
     c.m.learn_more()
     copies_tick(mut c)
     update_tick(mut c)
+    cloud_tick(mut c)
     flow(mut c)
 }
 
@@ -317,6 +324,7 @@ fn boot(mut c: Core, b: Boot) {
     emulation_boot(mut c, b.data.emulation)
     tool_boot(mut c, b.data.tools)
     update_boot(mut c, b.data.later, b.data.later_until)
+    cloud_boot(mut c, b.data.cloud)
     c.auth.start()
 }
 
@@ -457,6 +465,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         }
         .Auth(input) => { c.auth.apply(input, c.nonce); c.nonce = "" }
         .Local(input) => local_input(mut c, input)
+        .Cloud(input) => cloud_input(mut c, input)
         .Emulation(input) => emulation_input(mut c, input)
         .Proton(input) => proton_input(mut c, input)
         .Tool(input) => tool_input(mut c, input)
@@ -635,6 +644,10 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind, force: bool = fal
     let .Some(found) = c.m.entries.get_view(key) else { return }
     let e = found.clone()
     if kind is .Uninstall && (!e.installed || c.play.runs.contains(key)) { return }
+    if kind is .Play {
+        if !force && cloud_holds_start(mut c, key) { return }
+        c.cloud.launched.insert(key.clone(), c.now)
+    }
     c.launch_seq += 1u64
     let seq = c.launch_seq
     c.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: key.clone(), kind })
@@ -889,4 +902,5 @@ pub fn Core.publish(mut c: Core) {
     plugins_publish(mut c)
     tool_publish(mut c)
     update_publish(mut c)
+    cloud_publish(mut c)
 }

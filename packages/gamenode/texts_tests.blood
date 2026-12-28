@@ -12,3 +12,17 @@ test "the tray has its texts in both languages" {
         assert en.drm_free == "DRM-free" && pt.pick_watch == "Escolha uma pasta para acompanhar"
     }
 }
+
+test "the computer name comes from COMPUTERNAME, HOSTNAME or /etc/hostname" {
+    provide { std.sys.Host } {
+        assert computer_name_from("desk", "host", "file", false) == "desk"
+        assert computer_name_from("  ", "host", "file", false) == "host"
+        assert computer_name_from("", " ", "  file\n", false) == "file"
+        assert computer_name_from("", "", "", false) == ""
+        assert computer_name_from("", "", "file", true) == ""
+        let env_computer = std.sys.Env.var_non_empty("COMPUTERNAME") ?? ""
+        let env_host = std.sys.Env.var_non_empty("HOSTNAME") ?? ""
+        let file = if std.os.windows() { "" } else { try { std.sys.Fs.read_text("/etc/hostname")? } catch { _ => "" } }
+        assert computer_name() == computer_name_from(env_computer, env_host, file, std.os.windows())
+    }
+}

@@ -72,14 +72,12 @@ fn games(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>, dir: st
     settle(mut c, b)
     say(mut n, "a copy is made", c.snap.local.versions.len() == 1u64 && c.snap.local.versions[0].bytes == 5u64, "${c.snap.local.jobs.len()} ${why(c)}")
     put(save, "second!")
-    let _ = try { std.tasks.sleep(std.time.millis(1100))?; true } catch { _ => false }
     c.handle(.Command(.Local(.BackUp(id.clone()))))
     settle(mut c, b)
     say(mut n, "a second copy is made", c.snap.local.versions.len() == 2u64, why(c))
     if c.snap.local.versions.len() == 2u64 {
         c.handle(.Command(.Local(.PreviewRestore { installation: id.clone(), backup: c.snap.local.versions[1].id.clone() })))
         settle(mut c, b)
-        let _ = try { std.tasks.sleep(std.time.millis(1100))?; true } catch { _ => false }
         c.handle(.Command(.Local(.ConfirmRestore)))
         settle(mut c, b)
         say(mut n, "the first copy comes back", read(save) == "first", why(c))

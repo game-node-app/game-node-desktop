@@ -37,14 +37,20 @@ pub enum LocalEvent {
     SavesRefreshed { id: str, save: Option<gn.store.Save>, period: str, seconds: i64, ready: bool }
     DestinationPicked { path: str, error: str }
     SettingsChecked { settings: gn.contract.BackupSettings, error: str }
-    BackupDone { work: gn.store.Work, meta: Option<gn.store.Meta> }
-    History { id: str, versions: Vec<gn.contract.BackupVersion>, error: str }
+    BackupDone { work: gn.store.Work, meta: Option<gn.store.Meta>, files: Vec<str> }
+    /// `broken` has the rules whose record cannot be read.
+    History { id: str, versions: Vec<gn.contract.BackupVersion>, broken: Vec<str>, error: str }
     Plan { id: str, version: gn.contract.BackupVersion, targets: Vec<str>, error: str }
     Restored { id: str, meta: Option<gn.store.Meta>, error: str }
     Usage(gn.contract.BackupUsage)
     Measured(Measure)
     /// The job that had the backup program to itself has ended.
     LaneFree
+    CloudInspected(CloudInspectResult)
+    CloudZipped(CloudZipDone)
+    CloudFound(CloudFindResult)
+    CloudPlanned(CloudPlanned)
+    CloudRestored(CloudRestored)
 }
 
 pub struct Local {
@@ -101,6 +107,8 @@ pub struct Local {
     serial: u64 = 0
     /// Games whose saves were not found because the prefix did not exist yet.
     pub prefix_waits: Vec<str> = []
+    /// Owners whose record of copies cannot be read.
+    unreadable: Vec<str> = []
 }
 
 fn put_game(mut c: Core, change: gn.store.LocalGame) {
@@ -759,6 +767,7 @@ fn local_event(mut c: Core, e: LocalEvent) {
         .Enriched(list) => enriched(mut c, list)
         .Measured(m) => measured(mut c, m)
         .LaneFree => { c.local.lane_busy = false; next_in_lane(mut c) }
+        .CloudInspected(_) | .CloudZipped(_) | .CloudFound(_) | .CloudPlanned(_) | .CloudRestored(_) => cloud_local_event(mut c, e)
         _ => saves_event(mut c, e)
     }
 }

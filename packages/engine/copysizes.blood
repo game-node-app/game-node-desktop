@@ -60,10 +60,26 @@ fn copy_sizes(text: str) -> Map<str, u64> {
             sure = false
             path = ""
             part = "copy"
-        } else if part == "copy" && (line.starts_with("    when: ") || line.starts_with("    os: ") || line == "    locked: true" || line == "    files: {}") {
+        } else if part == "copy" && (line.starts_with("    when: ") || line.starts_with("    os: ") || line == "    locked: true" || line == "    files: {}" || line == "    semantics: {}") {
+        } else if part == "copy" && line == "    semantics:" {
+            part = "semantics"
         } else if part == "copy" && line == "    files:" {
             part = "files"
             sure = true
+        } else if part == "semantics" && line == "      directories:" {
+            part = "dirs"
+        } else if part == "semantics" && (line == "      directories: {}" || line == "    files: {}") {
+        } else if part == "dirs" && line.starts_with("        ") && line.ends_with(":") {
+            part = "dir_kind"
+        } else if part == "dir_kind" && line.starts_with("          kind: ") && line.len() > 16u64 {
+            part = "dirs"
+        } else if (part == "dirs" || part == "semantics") && line == "    files:" {
+            part = "files"
+            sure = true
+        } else if (part == "dirs" || part == "semantics") && line == "    files: {}" {
+            part = "copy"
+        } else if (part == "dirs" || part == "semantics") && line == "    registry:" {
+            part = "registry"
         } else if part == "files" && line.starts_with("      ") && line.ends_with(":") {
             let next = recorded_path(line[6u64..line.len() - 1u64].clone())
             // Ludusavi sorts the paths, so a path that is there twice cannot hide.

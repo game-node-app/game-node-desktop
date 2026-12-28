@@ -148,6 +148,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .ReadLog(dir) => Inbox.put(.LogLines(log_tail(dir)))
         .ReadReport { dir, hide, titles } => Inbox.put(.ReportLines { titles, lines: report_log(dir, hide) })
         .Local(j) => local_job(j)
+        .Cloud(_) => {}
         .Emulation(j) => emulation_job(j)
         .Proton(j) => proton_job(j)
         // `do_job` runs these.

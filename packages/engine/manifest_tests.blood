@@ -142,6 +142,53 @@ test "the real manifest is read whole" {
     }
 }
 
+test "full Linux paths keep colons and control characters, and other paths stay strict" {
+    let data = "/tmp/custom-data"
+    for good in [
+        "/home/ana/Saves/a: b.sav"
+        "/home/ana/Saves/C:"
+        "/home/ana/Saves/tab\there.sav"
+        "/home/ana/Saves/new\nline.sav"
+        "/home/ana/Saves/one\u{1}two\u{2}.sav"
+    ] { assert safe_file_rule(good, data) == !std.os.windows() }
+    for bad in [
+        "C:/Users/ana/Game/a.sav:x"
+        "C:/Users/ana/Game/ntuser.dat::$$DATA"
+        "C:/Users/ana/Game/a\tb.sav"
+        "C:/Users/ana/Game/a\nb.sav"
+        "<base>/a:b"
+        "<base>/a\tb"
+        "dosdevices/z:"
+        "/home/ana/Saves/.ssh/id"
+    ] { assert !safe_file_rule(bad, data) }
+    let path = "/home/ana/Saves/one\u{1}[x]\u{2}*?.sav"
+    let literal = literal_path(path)
+    assert literal == "/home/ana/Saves/one\u{1}[[]x[]]\u{2}[*][?].sav"
+    assert unescape_glob(literal) == path
+    for other in ["/home/ana/[日本語]/slot.sav", "C:/Games/[😀]/a.sav", "/a/[é]/b", "/a/["] {
+        assert unescape_glob(other) == other && unescape_glob(literal_path(other)) == other
+    }
+    assert shown_target("/a/a\nb\tc\rd\u{1}e.sav") == "/a/a\\nb\\tc\\rd\\u0001e.sav"
+}
+
+test "an SD card below run/media is accepted and the rest of run stays closed" {
+    let data = "/tmp/custom-data"
+    assert safe_file_rule("/run/media/ana/SD/Portal/a.sav", data)
+    assert safe_file_rule("/run/media/ana/My Disk/Saves/a: b.sav", data) == !std.os.windows()
+    for bad in [
+        "/run/user/1000/a.sav"
+        "/run/media"
+        "/run/media/ana"
+        "/run/media/ana/SD"
+        "/run/media/*/SD/a.sav"
+        "/run/media/ana/S*/a.sav"
+        "/run/media/ana/SD/.ssh/id"
+        "/run/media/ana/SD/Game/.aws/credentials"
+        "/run/media/ana/SD/GameNode Desktop/private/x"
+    ] { assert !safe_file_rule(bad, data) }
+    assert !safe_file_rule("/run/media/ana/SD/data/private/x", "/run/media/ana/SD/data")
+}
+
 test "a folder of the user is the folder itself, so that the files in it are copied too" {
     assert own_rules("/home/u/My Saves") == "files:\n  \"/home/u/My Saves\": {}\n"
     assert !own_rules("/home/u/My Saves").contains("*")

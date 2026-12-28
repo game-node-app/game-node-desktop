@@ -43,6 +43,7 @@ pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std
     let slow = std.sync.Channel.new<Job>(1000u64)
     let stays = std.sync.Channel.new<Job>(1000u64)
     let keep = std.sync.Channel.new<StoreJob>(4000u64)
+    let cloud = std.sync.Channel.new<Job>(1000u64)
     // Closed when all changes are saved.
     let kept = std.sync.Channel.new<bool>(1u64)
     let ex = exchange()
@@ -51,7 +52,7 @@ pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std
     let root = gn.os.join(setup.paths.data_dir(), "plugins")
     scope {
         // This task reads the plugins of the app before the core starts; the interface does not wait for it.
-        let core = fork { core_task(with_official(setup), board, msgs, prompt, quick, pictures, slow, stays, keep, ex) }
+        let core = fork { core_task(with_official(setup), board, msgs, prompt, quick, pictures, slow, stays, keep, cloud, ex) }
         let store = fork { keep_task(setup.paths.database_file(), keep, msgs, kept) }
         let first = fork { crew(prompt, msgs, PROMPT, busy, ex, root, names) }
         let short = fork { crew(quick, msgs, QUICK, busy, ex, root, names) }
@@ -79,6 +80,58 @@ pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std
     std.sync.Channel.release(move slow)
     std.sync.Channel.release(move stays)
     std.sync.Channel.release(move keep)
+    std.sync.Channel.release(move cloud)
+    std.sync.Channel.release(move kept)
+    std.sync.Shared.release_atomic(move busy)
+    release_exchange(move ex)
+}
+
+/// The whole engine with the lane of cloud saves, which needs the network service for the sign-in.
+pub fn run_engine_cloud(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, ended: std.sync.Channel<bool>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    let prompt = std.sync.Channel.new<Job>(1000u64)
+    let quick = std.sync.Channel.new<Job>(4000u64)
+    let pictures = std.sync.Channel.new<Job>(1000u64)
+    let slow = std.sync.Channel.new<Job>(1000u64)
+    let stays = std.sync.Channel.new<Job>(1000u64)
+    let keep = std.sync.Channel.new<StoreJob>(4000u64)
+    let cloud = std.sync.Channel.new<Job>(1000u64)
+    let kept = std.sync.Channel.new<bool>(1u64)
+    let ex = exchange()
+    let busy = std.sync.Shared.new_atomic<u64>(0u64)
+    let root = gn.os.join(setup.paths.data_dir(), "plugins")
+    let cloud_setup = setup.clone()
+    let sign_in_line = if cloud_setup.info.system_pt_br { cloud_setup.texts_pt.cloud_sign_in.clone() } else { cloud_setup.texts_en.cloud_sign_in.clone() }
+    scope {
+        let core = fork { core_task(with_official(setup), board, msgs, prompt, quick, pictures, slow, stays, keep, cloud, ex) }
+        let cloud_jobs = fork { cloud_task(cloud_setup.cloud.clone(), cloud_setup.paths.clone(), cloud_setup.home.clone(), cloud_setup.windows, cloud_setup.computer.clone(), sign_in_line.clone(), cloud, msgs, ex) }
+        let store = fork { keep_task(setup.paths.database_file(), keep, msgs, kept) }
+        let first = fork { crew(prompt, msgs, PROMPT, busy, ex, root, names) }
+        let short = fork { crew(quick, msgs, QUICK, busy, ex, root, names) }
+        let seen = fork { crew(pictures, msgs, PICTURES, busy, ex, root, names) }
+        let long = fork { crew(slow, msgs, SLOW, busy, ex, root, names) }
+        let open = fork { crew(stays, msgs, STAYS, busy, ex, root, names) }
+        std.tasks.Task.join_ok(move core)
+        let _ = try { std.sync.Channel.recv(kept)? } catch { std.sync.ChannelClosed { .. } => false }
+        for _ in 0..PATIENCE {
+            if std.sync.Shared.with(busy, |a| a.load(.SeqCst)) == 0u64 { break }
+            try { std.tasks.sleep(std.time.millis(50))? } catch { _ => break }
+        }
+        std.sync.Channel.close(ended)
+        std.tasks.Task.join_ok(move cloud_jobs)
+        std.tasks.Task.join_ok(move first)
+        std.tasks.Task.join_ok(move store)
+        std.tasks.Task.join_ok(move short)
+        std.tasks.Task.join_ok(move seen)
+        std.tasks.Task.join_ok(move long)
+        std.tasks.Task.join_ok(move open)
+    }
+    std.sync.Channel.release(move prompt)
+    std.sync.Channel.release(move quick)
+    std.sync.Channel.release(move pictures)
+    std.sync.Channel.release(move slow)
+    std.sync.Channel.release(move stays)
+    std.sync.Channel.release(move keep)
+    std.sync.Channel.release(move cloud)
     std.sync.Channel.release(move kept)
     std.sync.Shared.release_atomic(move busy)
     release_exchange(move ex)

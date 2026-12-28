@@ -1,0 +1,513 @@
+/// Saves in the cloud: made-up states and answers to every cloud input.
+namespace gn.mock
+
+const CLOUD_DAY: i64 = 86400
+
+fn cloud_key(n: u64) -> str {
+    let provider = if n % 2u64 == 0u64 { "steam" } else if n == 1u64 || n == 3u64 { "gog" } else { "epic" }
+    "$provider:${n + 1u64}"
+}
+
+fn cloud_title(n: u64) -> str { TITLES[std.num.min<u64>(n, 11u64)].clone() }
+
+fn cloud_version(id: str, computer: str, own: bool, at: i64, play: Option<i64>, bytes: u64, head: bool) -> gn.contract.CloudVersion {
+    gn.contract.CloudVersion { id: id.clone(), computer: computer.clone(), own, created_at: at, play_seconds: play, bytes, head }
+}
+
+fn cloud_game(n: u64, state: gn.contract.CloudState) -> gn.contract.CloudGame {
+    gn.contract.CloudGame { owner: cloud_key(n), entry_key: cloud_key(n), title: cloud_title(n), cover_file: .Some(cover(n)), mode: .Sync, state }
+}
+
+fn cloud_heads(owner: str, now: i64, count: u64) -> Vec<gn.contract.CloudVersion> {
+    let out: Vec<gn.contract.CloudVersion> = []
+    for k in 0..count {
+        let computer = if k == 0u64 { "Ana's laptop" } else if k == 1u64 { "Work PC" } else { "Old laptop" }
+        out.push(cloud_version("$owner-v${k + 1u64}", computer, false, now - (k.to_i64() + 1i64) * 3 * 3600, .Some(2 * 3600 + k.to_i64() * 600), 4_800_000u64 + k * 120_000u64, true))
+    }
+    out
+}
+
+fn cloud_own(owner: str, now: i64, title: str) -> gn.contract.CloudVersion {
+    cloud_version("$owner-here", "This computer", true, now - 7200, .Some(3 * 3600 + 1200), 5_100_000u64, false)
+}
+
+fn cloud_versions(owner: str, now: i64) -> Vec<gn.contract.CloudVersion> {
+    [
+        cloud_version("$owner-v1", "Ana's laptop", false, now - 3 * 3600, .Some(2 * 3600 + 1800), 4_800_000u64, true)
+        cloud_version("$owner-own", "This computer", true, now - 2 * CLOUD_DAY, .Some(4 * 3600), 5_200_000u64, false)
+        cloud_version("$owner-v3", "Work PC", false, now - 5 * CLOUD_DAY, .Some(3600), 4_100_000u64, false)
+    ]
+}
+
+fn cloud_targets(title: str) -> Vec<str> {
+    ["%APPDATA%\\$title\\Saves\\slot1.sav", "%APPDATA%\\$title\\Config\\settings.ini"]
+}
+
+fn cloud_histories(now: i64) -> Vec<gn.contract.CloudHistory> {
+    [
+        gn.contract.CloudHistory { game: "cloud:old-harbor", title: "Old Harbor", computer: "Ana's laptop", created_at: now - 2 * CLOUD_DAY, versions: 3u64 }
+        gn.contract.CloudHistory { game: "cloud:neon", title: "Neon Courier 2088", computer: "Work PC", created_at: now - 5 * CLOUD_DAY, versions: 2u64 }
+        gn.contract.CloudHistory { game: "cloud:ashes", title: "Atlas of Ash", computer: "", created_at: now - 12 * CLOUD_DAY, versions: 1u64 }
+    ]
+}
+
+fn cloud_plan_game(title: str, owner: str, version: gn.contract.CloudVersion, problem: Option<gn.contract.CloudProblem>, detail: str, registry: bool, targets: Vec<str>) -> gn.contract.CloudPlanGame {
+    gn.contract.CloudPlanGame { owner: owner.clone(), title: title.clone(), version: version.clone(), targets: targets.clone(), registry_stays: registry, problem, detail: detail.clone() }
+}
+
+fn cloud_plan_for(c: gn.contract.CloudView, now: i64, pairs: Vec<(str, str)>) -> gn.contract.CloudPlan {
+    let games: Vec<gn.contract.CloudPlanGame> = []
+    for pair in pairs {
+        let (owner, version_id) = pair
+        let title = owner.clone()
+        let problem: Option<gn.contract.CloudProblem> = .None
+        let detail = ""
+        let chosen: Option<gn.contract.CloudVersion> = .None
+        for g in c.games {
+            if g.owner != owner { continue }
+            title = g.title.clone()
+            if g.state is .Blocked { problem = g.problem }
+            detail = g.detail.clone()
+            for h in g.heads { if h.id == version_id { chosen = .Some(h.clone()) } }
+        }
+        let id = if version_id.is_empty() { "$owner-v1" } else { version_id.clone() }
+        let version = chosen ?? cloud_version(id, "Ana's laptop", false, now - 3 * 3600, .Some(2 * 3600), 4_800_000u64, true)
+        let registry = problem is .Some(.OnlyRegistry) || owner == cloud_key(3u64)
+        games.push(cloud_plan_game(title, owner, version, problem, detail, registry, cloud_targets(title)))
+    }
+    gn.contract.CloudPlan { games, ready: true }
+}
+
+/// The state of the cloud for the name of a scenario.
+fn cloud_fixture(mut w: World) {
+    let name = w.s.cloud.clone()
+    if name.is_empty() || name == "none" || name == "no-client" { return }
+    let now = w.snap.now
+    w.snap.cloud = gn.contract.CloudView {
+        available: true, link: .Connected, account: "ana@example.invalid"
+        used: .Some(2_400_000_000u64), limit: .Some(15_000_000_000u64), own_bytes: 180_000_000u64, looked_at: .Some(now - 240)
+    }
+    match name {
+        "not-connected" => {
+            w.snap.cloud.link = .NotConnected
+            w.snap.cloud.account = ""
+            w.snap.cloud.used = .None
+            w.snap.cloud.limit = .None
+            w.snap.cloud.own_bytes = 0u64
+            w.snap.cloud.looked_at = .None
+        }
+        "error" => {
+            w.snap.cloud.link = .NotConnected
+            w.snap.cloud.account = ""
+            w.snap.cloud.used = .None
+            w.snap.cloud.limit = .None
+            w.snap.cloud.own_bytes = 0u64
+            w.snap.cloud.looked_at = .None
+            w.snap.cloud.sign_in_error = .Some(.Refused)
+            w.snap.cloud.sign_in_errors = 1u64
+        }
+        "connecting" => { w.snap.cloud.link = .Connecting; w.snap.cloud.account = ""; w.snap.cloud.used = .None; w.snap.cloud.limit = .None; w.snap.cloud.own_bytes = 0u64; w.snap.cloud.looked_at = .None; w.snap.cloud.can_reopen = true }
+        "connecting-stuck" => { w.snap.cloud.link = .Connecting; w.snap.cloud.account = ""; w.snap.cloud.used = .None; w.snap.cloud.limit = .None; w.snap.cloud.own_bytes = 0u64; w.snap.cloud.looked_at = .None }
+        "expired" => {
+            w.snap.cloud.link = .Expired
+            w.snap.cloud.account = ""
+            let g = cloud_game(0u64, .Newer)
+            g.heads = cloud_heads(g.owner.clone(), now, 1u64)
+            w.snap.cloud.games = [g]
+        }
+        "no-limit" => { w.snap.cloud.limit = .None }
+        "problem" => { w.snap.cloud.problem = .Some(.Full) }
+        "looking" => { w.snap.cloud.looking = true; w.snap.cloud.looked_at = .Some(now - 120) }
+        "first-run" => {
+            w.snap.cloud.first_run = .Some(gn.contract.CloudFirstRun { done: 4u64, total: 12u64, copies: 6u64, sent: 3u64, finished: false })
+            w.snap.cloud.games = [cloud_game(0u64, .InSync), cloud_game(2u64, .InSync)]
+        }
+        "first-large" => {
+            w.snap.cloud.first_run = .Some(gn.contract.CloudFirstRun {
+                done: 12u64, total: 12u64, copies: 8u64, sent: 5u64, finished: true
+                large: [
+                    gn.contract.CloudLarge { owner: cloud_key(0u64), entry_key: cloud_key(0u64), title: cloud_title(0u64), bytes: 1_200_000_000u64 }
+                    gn.contract.CloudLarge { owner: cloud_key(2u64), entry_key: cloud_key(2u64), title: cloud_title(2u64), bytes: 2_500_000_000u64 }
+                ]
+                unknown: ["Drift", "Moss & Machine", "Frostbyte Arcade"]
+            })
+        }
+        "first-done" => { w.snap.cloud.first_run = .Some(gn.contract.CloudFirstRun { done: 12u64, total: 12u64, copies: 8u64, sent: 8u64, finished: true }) }
+        "connected" => {
+            let a = cloud_game(0u64, .InSync); a.synced_at = .Some(now - 300)
+            let b = cloud_game(2u64, .InSync); b.synced_at = .Some(now - 1200)
+            let c = cloud_game(4u64, .Sending); c.percent = .Some(35u64)
+            let d = cloud_game(6u64, .Waiting)
+            let e = cloud_game(3u64, .Off); e.mode = .Off
+            w.snap.cloud.games = [a, b, c, d, e]
+            w.snap.cloud.histories = cloud_histories(now)
+        }
+        "empty" => {}
+        "insync" => {
+            let a = cloud_game(0u64, .InSync); a.synced_at = .Some(now - 300)
+            let b = cloud_game(2u64, .InSync); b.synced_at = .Some(now - 1200)
+            let c = cloud_game(4u64, .InSync); c.synced_at = .Some(now - 9000)
+            w.snap.cloud.games = [a, b, c]
+        }
+        "insync-many" => {
+            for n in 0..12u64 { let g = cloud_game(n, .InSync); g.synced_at = .Some(now - (n.to_i64() + 1i64) * 900); w.snap.cloud.games.push(g) }
+        }
+        "results" => {
+            let g = cloud_game(0u64, .InSync); g.synced_at = .Some(now - 60)
+            w.snap.cloud.games = [g]
+            w.snap.cloud.results = [
+                gn.contract.CloudResult { owner: cloud_key(0u64), title: cloud_title(0u64) }
+                gn.contract.CloudResult { owner: cloud_key(2u64), title: cloud_title(2u64), problem: .Some(.NoPrefix) }
+                gn.contract.CloudResult { owner: cloud_key(4u64), title: cloud_title(4u64), problem: .Some(.Local), detail: gn.contract.LocalProblem.DamagedCopy.text("") }
+            ]
+        }
+        "conflict" => {
+            let g = cloud_game(0u64, .Conflict)
+            g.heads = cloud_heads(g.owner.clone(), now, 1u64)
+            g.here = .Some(cloud_own(g.owner.clone(), now, g.title.clone()))
+            w.snap.cloud.games = [g]
+        }
+        "conflict-many" => {
+            let a = cloud_game(0u64, .Conflict)
+            a.heads = cloud_heads(a.owner.clone(), now, 2u64)
+            let b = cloud_game(2u64, .Conflict)
+            b.heads = cloud_heads(b.owner.clone(), now, 1u64)
+            b.here = .Some(cloud_own(b.owner.clone(), now, b.title.clone()))
+            w.snap.cloud.games = [a, b]
+        }
+        "newer" => {
+            let g = cloud_game(0u64, .Newer)
+            g.heads = cloud_heads(g.owner.clone(), now, 1u64)
+            w.snap.cloud.games = [g]
+        }
+        "newer-many" => {
+            for n in 0..4u64 {
+                let g = cloud_game(n * 2u64, .Newer)
+                g.heads = cloud_heads(g.owner.clone(), now, 1u64)
+                w.snap.cloud.games.push(g)
+            }
+        }
+        "blocked" => {
+            let a = cloud_game(0u64, .Blocked); a.problem = .Some(.NoPrefix)
+            let b = cloud_game(2u64, .Blocked); b.problem = .Some(.OtherSystem)
+            let c = cloud_game(4u64, .Blocked); c.problem = .Some(.OnlyRegistry)
+            let d = cloud_game(1u64, .Blocked); d.problem = .Some(.Local); d.detail = gn.contract.LocalProblem.DamagedCopy.text("")
+            w.snap.cloud.games = [a, b, c, d]
+        }
+        "uploads" => {
+            let a = cloud_game(0u64, .Waiting)
+            let b = cloud_game(2u64, .Failed); b.problem = .Some(.Full)
+            let c = cloud_game(4u64, .Sending); c.percent = .Some(35u64)
+            let d = cloud_game(1u64, .Waiting); d.problem = .Some(.Offline)
+            w.snap.cloud.games = [a, b, c, d]
+        }
+        "histories" => { w.snap.cloud.histories = cloud_histories(now) }
+        "plan" => {
+            let a = cloud_game(0u64, .Newer); a.heads = cloud_heads(a.owner.clone(), now, 1u64)
+            let b = cloud_game(2u64, .Newer); b.heads = cloud_heads(b.owner.clone(), now, 1u64)
+            w.snap.cloud.games = [a, b]
+            let v0 = cloud_version("v-plan-0", "Ana's laptop", false, now - 3 * 3600, .Some(2 * 3600 + 1800), 4_800_000u64, true)
+            let v1 = cloud_version("v-plan-1", "Work PC", false, now - 2 * CLOUD_DAY, .Some(3600), 4_100_000u64, true)
+            let long = "%APPDATA%\\Clockwork Harbor\\Saves\\slots\\autosave\\slot-01-backup.sav"
+            w.snap.cloud.plan = .Some(gn.contract.CloudPlan { ready: true, games: [
+                cloud_plan_game("Aster Vale", cloud_key(0u64), v0, .None, "", false, cloud_targets("Aster Vale"))
+                cloud_plan_game("Clockwork Harbor", cloud_key(2u64), v1, .Some(.NoPrefix), "", false, [long.clone()])
+                cloud_plan_game("Distant Skies", cloud_key(3u64), v1, .None, "", true, cloud_targets("Distant Skies"))
+            ] })
+        }
+        "plan-busy" => {
+            let g = cloud_game(0u64, .Newer); g.heads = cloud_heads(g.owner.clone(), now, 1u64)
+            w.snap.cloud.games = [g]
+            let v0 = cloud_version("v-plan-0", "Ana's laptop", false, now - 3 * 3600, .Some(2 * 3600), 4_800_000u64, true)
+            w.snap.cloud.plan = .Some(gn.contract.CloudPlan { ready: false, games: [cloud_plan_game("Aster Vale", cloud_key(0u64), v0, .None, "", false, cloud_targets("Aster Vale"))] })
+        }
+        "run" => {
+            let a = cloud_game(0u64, .Newer); a.heads = cloud_heads(a.owner.clone(), now, 1u64)
+            let b = cloud_game(2u64, .Newer); b.heads = cloud_heads(b.owner.clone(), now, 1u64)
+            w.snap.cloud.games = [a, b]
+            w.snap.cloud.run = .Some(gn.contract.CloudRun { owner: cloud_key(0u64), done: 2u64, total: 5u64 })
+        }
+        "start-looking" => { w.snap.cloud.start = .Some(gn.contract.CloudStart { key: cloud_key(0u64), owner: cloud_key(0u64), title: cloud_title(0u64), state: .Looking }) }
+        "start-ask" => {
+            let owner = cloud_key(0u64)
+            let g = cloud_game(0u64, .Newer); g.heads = cloud_heads(owner.clone(), now, 1u64)
+            w.snap.cloud.games = [g.clone()]
+            let v = cloud_version("$owner-v1", "Ana's laptop", false, now - 3 * 3600, .Some(2 * 3600 + 1800), 4_800_000u64, true)
+            w.snap.cloud.start = .Some(gn.contract.CloudStart { key: owner.clone(), owner, title: cloud_title(0u64), state: .Ask, version: .Some(v), registry_stays: true, targets: cloud_targets(cloud_title(0u64)) })
+        }
+        "start-restoring" => {
+            let owner = cloud_key(0u64)
+            let v = cloud_version("$owner-v1", "Ana's laptop", false, now - 3 * 3600, .Some(2 * 3600 + 1800), 4_800_000u64, true)
+            w.snap.cloud.start = .Some(gn.contract.CloudStart { key: owner.clone(), owner, title: cloud_title(0u64), state: .Restoring, version: .Some(v), targets: cloud_targets(cloud_title(0u64)) })
+        }
+        "start-failed" => {
+            let owner = cloud_key(0u64)
+            w.snap.cloud.start = .Some(gn.contract.CloudStart { key: owner.clone(), owner, title: cloud_title(0u64), state: .Failed, problem: .Some(.NoPrefix) })
+        }
+        "unreadable" => {
+            let g = cloud_game(0u64, .InSync); g.synced_at = .Some(now - 300)
+            w.snap.cloud.games = [g]
+            w.snap.local.unreadable = [cloud_key(0u64)]
+        }
+        "detail-insync" => {
+            let a = cloud_game(0u64, .InSync); a.synced_at = .Some(now - 300)
+            let b = cloud_game(2u64, .InSync); b.synced_at = .Some(now - 1200)
+            w.snap.cloud.games = [a, b]
+        }
+        "detail-sending" => {
+            let a = cloud_game(0u64, .Sending); a.percent = .Some(62u64)
+            w.snap.cloud.games = [a, cloud_game(2u64, .InSync)]
+        }
+        "detail-waiting" => {
+            let a = cloud_game(0u64, .Waiting); a.problem = .Some(.Offline)
+            w.snap.cloud.games = [a]
+        }
+        "detail-failed" => {
+            let a = cloud_game(0u64, .Failed); a.problem = .Some(.Full)
+            w.snap.cloud.games = [a]
+        }
+        "detail-newer" => {
+            let a = cloud_game(0u64, .Newer); a.heads = cloud_heads(a.owner.clone(), now, 1u64)
+            w.snap.cloud.games = [a]
+        }
+        "detail-conflict" => {
+            let a = cloud_game(0u64, .Conflict); a.heads = cloud_heads(a.owner.clone(), now, 1u64); a.here = .Some(cloud_own(a.owner.clone(), now, a.title.clone()))
+            w.snap.cloud.games = [a]
+        }
+        "detail-blocked" => {
+            let a = cloud_game(0u64, .Blocked); a.problem = .Some(.NoPrefix)
+            w.snap.cloud.games = [a]
+        }
+        "detail-off" => {
+            let a = cloud_game(0u64, .Off); a.mode = .Off
+            w.snap.cloud.games = [a]
+        }
+        "detail-unsent" => { w.snap.cloud.games = [cloud_game(0u64, .Unsent)] }
+        "dialog" => {
+            let a = cloud_game(0u64, .InSync); a.synced_at = .Some(now - 300)
+            let b = cloud_game(2u64, .Newer); b.heads = cloud_heads(b.owner.clone(), now, 1u64)
+            let c = cloud_game(4u64, .Waiting); c.problem = .Some(.Offline)
+            w.snap.cloud.games = [a, b, c]
+            w.snap.cloud.histories = cloud_histories(now)
+        }
+        "dialog-newer" => {
+            let a = cloud_game(0u64, .Newer); a.heads = cloud_heads(a.owner.clone(), now, 1u64)
+            w.snap.cloud.games = [a]
+            w.snap.cloud.histories = cloud_histories(now)
+        }
+        "dialog-conflict" => {
+            let a = cloud_game(0u64, .Conflict); a.heads = cloud_heads(a.owner.clone(), now, 1u64); a.here = .Some(cloud_own(a.owner.clone(), now, a.title.clone()))
+            w.snap.cloud.games = [a]
+            w.snap.cloud.histories = cloud_histories(now)
+        }
+        "dialog-failed" => {
+            let a = cloud_game(0u64, .Failed); a.problem = .Some(.Full)
+            w.snap.cloud.games = [a]
+            w.snap.cloud.histories = cloud_histories(now)
+        }
+        "dialog-waiting" => {
+            w.snap.cloud.games = [cloud_game(0u64, .Waiting)]
+            w.snap.cloud.histories = cloud_histories(now)
+        }
+        "dialog-off" => {
+            let a = cloud_game(0u64, .Off); a.mode = .Off
+            w.snap.cloud.games = [a]
+            w.snap.cloud.histories = cloud_histories(now)
+        }
+        "dialog-sending" => {
+            let a = cloud_game(0u64, .Sending); a.percent = .Some(35u64)
+            w.snap.cloud.games = [a]
+            w.snap.cloud.histories = cloud_histories(now)
+        }
+        "dialog-linked" => {
+            let a = cloud_game(0u64, .InSync); a.synced_at = .Some(now - 300); a.linked = true
+            w.snap.cloud.games = [a]
+            w.snap.cloud.histories = cloud_histories(now)
+        }
+        _ => {}
+    }
+}
+
+fn cloud_connected_done(mut w: World, now: i64) {
+    w.snap.cloud.link = .Connected
+    w.snap.cloud.account = "ana@example.invalid"
+    w.snap.cloud.used = .Some(2_400_000_000u64)
+    w.snap.cloud.limit = .Some(15_000_000_000u64)
+    w.snap.cloud.own_bytes = 180_000_000u64
+    w.snap.cloud.looked_at = .Some(now)
+    w.snap.cloud.can_reopen = false
+    w.snap.cloud.sign_in_error = .None
+    w.snap.cloud.problem = .None
+    w.snap.cloud.first_run = .Some(gn.contract.CloudFirstRun { done: 2u64, total: 8u64, copies: 2u64, sent: 1u64 })
+    if w.snap.cloud.games.is_empty() {
+        let g = cloud_game(0u64, .InSync)
+        g.synced_at = .Some(now - 60)
+        w.snap.cloud.games = [g]
+    }
+}
+
+fn cloud_send_large(mut w: World, owners: Vec<str>, now: i64) {
+    let .Some(fr) = w.snap.cloud.first_run.clone() else { return }
+    let sent: u64 = 0
+    let keep: Vec<gn.contract.CloudLarge> = []
+    for x in fr.large {
+        if owners.contains(x.owner) {
+            sent += 1u64
+            let g = gn.contract.CloudGame { owner: x.owner.clone(), entry_key: x.entry_key.clone(), title: x.title.clone(), mode: .Sync, state: .InSync, synced_at: .Some(now) }
+            w.snap.cloud.games.push(move g)
+        } else { keep.push(x.clone()) }
+    }
+    fr.large = move keep
+    fr.sent += sent
+    fr.copies += sent
+    w.snap.cloud.first_run = .Some(fr)
+}
+
+fn cloud_set_mode(mut w: World, owner: str, mode: gn.contract.CloudMode) {
+    let found = false
+    for g in mut w.snap.cloud.games {
+        if g.owner != owner { continue }
+        found = true
+        g.mode = mode
+        if mode is .Off { g.state = .Off; g.problem = .None; g.percent = .None }
+        else if g.state is .Off || mode is .BackupOnly && g.state is .Newer | .Conflict { g.state = .Unsent; g.heads = []; g.here = .None }
+    }
+    if !found {
+        w.snap.cloud.games.push(gn.contract.CloudGame { owner: owner.clone(), entry_key: owner.clone(), title: owner.clone(), mode, state: if mode is .Off { .Off } else { .Unsent } })
+    }
+}
+
+fn cloud_retry(mut w: World, owner: str, now: i64) {
+    for g in mut w.snap.cloud.games {
+        if g.owner != owner { continue }
+        match g.state {
+            .Waiting | .Failed => { g.state = .InSync; g.synced_at = .Some(now); g.problem = .None; g.detail = ""; g.percent = .None }
+            .Newer | .Blocked => { g.state = .Newer; g.problem = .None; g.detail = ""; if g.heads.is_empty() { g.heads = cloud_heads(owner.clone(), now, 1u64) } }
+            _ => {}
+        }
+    }
+}
+
+fn cloud_confirm_plan(mut w: World, now: i64) {
+    let .Some(plan) = w.snap.cloud.plan.clone() else { return }
+    let results: Vec<gn.contract.CloudResult> = []
+    for x in plan.games {
+        results.push(gn.contract.CloudResult { owner: x.owner.clone(), title: x.title.clone(), problem: x.problem, detail: x.detail.clone() })
+        if x.problem is .None {
+            for g in mut w.snap.cloud.games {
+                if g.owner != x.owner { continue }
+                g.state = .InSync
+                g.synced_at = .Some(now)
+                g.problem = .None
+                g.detail = ""
+                g.percent = .None
+                g.heads = []
+                g.here = .None
+            }
+        }
+    }
+    w.snap.cloud.plan = .None
+    w.snap.cloud.run = .None
+    w.snap.cloud.results = move results
+}
+
+fn cloud_input(mut w: World, x: gn.contract.CloudInput) {
+    if !w.snap.cloud.available { return }
+    let now = w.snap.now
+    match x {
+        .Connect => {
+            if w.snap.cloud.link is .NotConnected | .Expired {
+                w.snap.cloud.link = .Connecting
+                w.snap.cloud.can_reopen = true
+                w.snap.cloud.sign_in_error = .None
+                w.snap.cloud.problem = .None
+            }
+        }
+        .CancelConnect => {
+            if w.snap.cloud.link is .Connecting { w.snap.cloud.link = .NotConnected; w.snap.cloud.can_reopen = false }
+        }
+        .ReopenBrowser => { if w.snap.cloud.link is .Connecting { w.snap.cloud.can_reopen = true } }
+        .Disconnect => {
+            w.snap.cloud.link = .NotConnected
+            w.snap.cloud.account = ""
+            w.snap.cloud.used = .None
+            w.snap.cloud.limit = .None
+            w.snap.cloud.own_bytes = 0u64
+            w.snap.cloud.problem = .None
+            w.snap.cloud.looked_at = .None
+            w.snap.cloud.looking = false
+            w.snap.cloud.can_reopen = false
+            w.snap.cloud.sign_in_error = .None
+            w.snap.cloud.first_run = .None
+            w.snap.cloud.games = []
+            w.snap.cloud.histories = []
+            w.snap.cloud.versions_of = ""
+            w.snap.cloud.versions = []
+            w.snap.cloud.plan = .None
+            w.snap.cloud.run = .None
+            w.snap.cloud.results = []
+            w.snap.cloud.start = .None
+        }
+        .Look => { if w.snap.cloud.link is .Connected { w.snap.cloud.looked_at = .Some(now); w.snap.cloud.looking = false } }
+        .Focused => {
+            if w.snap.cloud.link is .Connecting { cloud_connected_done(mut w, now) }
+            else if w.snap.cloud.looking { w.snap.cloud.looking = false; w.snap.cloud.looked_at = .Some(now) }
+        }
+        .SetMode { owner, mode } => cloud_set_mode(mut w, owner, mode)
+        .SendLarge(owners) => cloud_send_large(mut w, owners, now)
+        .Show(owner) => {
+            w.snap.cloud.versions_of = owner.clone()
+            w.snap.cloud.versions = if owner.is_empty() || w.s.cloud == "unreadable" { [] } else { cloud_versions(owner, now) }
+        }
+        .Retry(owner) => cloud_retry(mut w, owner, now)
+        .Plan(pairs) => {
+            if pairs.is_empty() { w.snap.cloud.plan = .None; return }
+            let plan = cloud_plan_for(w.snap.cloud.clone(), now, pairs)
+            plan.ready = w.s.cloud != "plan-busy"
+            w.snap.cloud.plan = .Some(move plan)
+        }
+        .ConfirmPlan => cloud_confirm_plan(mut w, now)
+        .CancelPlan => { w.snap.cloud.plan = .None; w.snap.cloud.run = .None }
+        .KeepHere(owner) => {
+            for g in mut w.snap.cloud.games {
+                if g.owner != owner { continue }
+                g.state = .InSync
+                g.synced_at = .Some(now)
+                g.problem = .None
+                g.detail = ""
+                g.percent = .None
+                g.heads = []
+                g.here = .None
+            }
+        }
+        .KeepCloud { owner, version } => {
+            let plan = cloud_plan_for(w.snap.cloud.clone(), now, [(owner.clone(), version.clone())])
+            w.snap.cloud.plan = .Some(move plan)
+        }
+        .CloseResults => { w.snap.cloud.results = [] }
+        .AnswerStart(answer) => {
+            let .Some(st) = w.snap.cloud.start.clone() else { return }
+            match answer {
+                .Cancel | .PlayHere => { w.snap.cloud.start = .None }
+                .RestoreAndPlay => {
+                    if st.state is .Ask { st.state = .Restoring; w.snap.cloud.start = .Some(st) } else { w.snap.cloud.start = .None }
+                }
+            }
+        }
+        .Link { owner, game } => {
+            w.snap.cloud.histories.retain(|h| h.game != game)
+            for g in mut w.snap.cloud.games {
+                if g.owner != owner { continue }
+                g.linked = true
+                if g.state is .Unsent { g.state = .Newer; g.heads = cloud_heads(owner.clone(), now, 1u64) }
+            }
+        }
+        .Unlink(owner) => { for g in mut w.snap.cloud.games { if g.owner == owner { g.linked = false } } }
+        .DeleteGame(owner) => {
+            cloud_set_mode(mut w, owner, .Off)
+            for g in mut w.snap.cloud.games { if g.owner == owner { g.linked = false; g.synced_at = .None; g.heads = []; g.here = .None } }
+            w.snap.cloud.histories.retain(|h| h.game != owner)
+            if w.snap.cloud.versions_of == owner { w.snap.cloud.versions_of = ""; w.snap.cloud.versions = [] }
+        }
+    }
+}

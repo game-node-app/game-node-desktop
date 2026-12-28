@@ -327,6 +327,7 @@ fn backups_page(a: App, mut v: ui.View<Msg>, w: f32) {
         })
         note_line(mut v, "note", "${a.t("settings.backups.localNote")} ${a.t("settings.perGameControlsAreInEachGame")}", w)
     })
+    cloud_settings_group(a, mut v, w)
     group(mut v, "used", a.t("settings.backups.spaceUsed"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| { usage(a, mut v, w) })
 }
 

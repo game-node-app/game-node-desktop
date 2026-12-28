@@ -1847,3 +1847,1185 @@ test "saved views offer a keyboard menu button, restore focus on Escape, and ope
     r.key(.F { n: 10u8 }, ui.Mods { shift: true })
     assert r.a.menu == .SavedView(7u64) && r.has("view-menu/at/m")
 }
+
+// ---- Cloud saves --------------------------------------------------------------------------------
+
+fn cloud_test_game(owner: str, title: str, state: gn.contract.CloudState) -> gn.contract.CloudGame {
+    gn.contract.CloudGame { owner: owner.clone(), entry_key: owner.clone(), title: title.clone(), mode: .Sync, state }
+}
+
+fn cloud_test_version(id: str, computer: str, own: bool) -> gn.contract.CloudVersion {
+    gn.contract.CloudVersion { id: id.clone(), computer: computer.clone(), own, created_at: 1_000_000i64 - 3600i64, play_seconds: .Some(5400), bytes: 4_800_000u64, head: true }
+}
+
+fn cloud_test_view() -> gn.contract.CloudView {
+    gn.contract.CloudView { available: true, link: .Connected, account: "ana@example.invalid", used: .Some(2_400_000_000u64), limit: .Some(15_000_000_000u64), own_bytes: 180_000_000u64, looked_at: .Some(999_000i64) }
+}
+
+fn cloud_test_snapshot(c: gn.contract.CloudView) -> gn.contract.Snapshot {
+    let s = signed_snapshot()
+    s.now = 1_000_000i64
+    s.cloud = c.clone()
+    s.library = .Some(gn.contract.LibraryView { access: .Verified, total: 1u64, installed_total: 1u64 })
+    s
+}
+
+fn cloud_test_app(c: gn.contract.CloudView) -> App {
+    let a = App {}
+    a.show(cloud_test_snapshot(c))
+    a
+}
+
+const CLOUD_SET: str = "$WIN/body/b/pane/p1/cloud"
+
+fn cloud_tall_rig(move a: App) -> Rig {
+    a.w = 1280.0
+    a.h = 1600.0
+    let r = Rig { a: move a, w: ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0), shell: ui.FakeShell {} }
+    r.draws()
+    r
+}
+
+fn cloud_settings_rig(c: gn.contract.CloudView) -> Rig {
+    let r = cloud_tall_rig(cloud_test_app(c))
+    r.a.floats.insert("settings", gn.uikit.Float { h: 1400.0 })
+    r.send_msg(.Settings(.Backups))
+    r
+}
+
+test "the cloud group of the backups settings is absent without a client and shows every connection state" {
+    let mut_c = cloud_test_view()
+    mut_c.available = false
+    let off = cloud_settings_rig(mut_c)
+    assert !off.has(CLOUD_SET)
+    let off_palette = App {}
+    off_palette.show(cloud_test_snapshot(mut_c))
+    let palette_label = off_palette.t("Palette::Cloud saves")
+    assert !hits(off_palette).any(|h| h.label == palette_label)
+
+    // NotConnected: one line with the help and the Connect button.
+    let c = cloud_test_view()
+    c.link = .NotConnected
+    c.account = ""
+    c.used = .None
+    c.limit = .None
+    c.own_bytes = 0u64
+    c.looked_at = .None
+    let r = cloud_settings_rig(c.clone())
+    assert r.has("$CLOUD_SET/connect/s/r/c/b") && !r.has("$CLOUD_SET/err")
+    r.a.out = []
+    // The provider is a row of the group, below what the cloud is for.
+    assert r.has("$CLOUD_SET/why")
+    r.click("$CLOUD_SET/connect/s/r/c/b")
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .Connect)
+
+    // A failed sign-in adds the reason below.
+    c.sign_in_error = .Some(.Refused)
+    let e = cloud_settings_rig(c.clone())
+    assert e.has("$CLOUD_SET/err/p/t")
+    c.sign_in_error = .Some(.TimedOut)
+    assert cloud_settings_rig(c).has("$CLOUD_SET/err/p/t")
+
+    // Connecting: reopen only when the browser can come back, and Cancel always.
+    let k = cloud_test_view()
+    k.link = .Connecting
+    k.account = ""
+    k.used = .None
+    k.limit = .None
+    k.own_bytes = 0u64
+    k.looked_at = .None
+    k.can_reopen = true
+    let con = cloud_settings_rig(k.clone())
+    assert con.has("$CLOUD_SET/connecting/s/r/c/r") && con.has("$CLOUD_SET/connecting/s/r/c/c")
+    con.a.out = []
+    con.click("$CLOUD_SET/connecting/s/r/c/r")
+    assert con.a.out.any(|x| x is .Cloud(y) && y is .ReopenBrowser)
+    con.a.out = []
+    con.click("$CLOUD_SET/connecting/s/r/c/c")
+    assert con.a.out.any(|x| x is .Cloud(y) && y is .CancelConnect)
+    k.can_reopen = false
+    let stuck = cloud_settings_rig(k)
+    assert !stuck.has("$CLOUD_SET/connecting/s/r/c/r") && stuck.has("$CLOUD_SET/connecting/s/r/c/c")
+
+    // Expired: warning line and Connect again.
+    let x = cloud_test_view()
+    x.link = .Expired
+    x.account = ""
+    let exp = cloud_settings_rig(x)
+    assert exp.has("$CLOUD_SET/expired/s/r/c/b")
+    exp.a.out = []
+    exp.click("$CLOUD_SET/expired/s/r/c/b")
+    assert exp.a.out.any(|x| x is .Cloud(y) && y is .Connect)
+}
+
+test "the connected cloud settings look now, disconnect with a question and show the first run" {
+    let r = cloud_settings_rig(cloud_test_view())
+    assert r.has("$CLOUD_SET/account/s/r/c/b") && r.has("$CLOUD_SET/look/s/r/c/b")
+    r.a.out = []
+    r.click("$CLOUD_SET/look/s/r/c/b")
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .Look)
+    // While looking the button is off.
+    let busy = cloud_test_view()
+    busy.looking = true
+    let b = cloud_settings_rig(busy)
+    b.a.out = []
+    b.click("$CLOUD_SET/look/s/r/c/b")
+    assert !b.a.out.any(|x| x is .Cloud(y) && y is .Look)
+
+    // Disconnect asks first, and Escape keeps the connection.
+    r.click("$CLOUD_SET/account/s/r/c/b")
+    assert r.a.showing(.CloudDisconnect) && r.has("cloud-disconnect/at/d")
+    r.key(.Escape)
+    assert !r.a.showing(.CloudDisconnect) && !r.a.out.any(|x| x is .Cloud(y) && y is .Disconnect)
+    r.click("$CLOUD_SET/account/s/r/c/b")
+    r.a.out = []
+    r.click("cloud-disconnect/at/d/a/d")
+    assert !r.a.showing(.CloudDisconnect) && r.a.out.any(|x| x is .Cloud(y) && y is .Disconnect)
+    r.click("$CLOUD_SET/account/s/r/c/b")
+    r.click("cloud-disconnect/at/d/a/c")
+    assert !r.a.showing(.CloudDisconnect)
+
+    // A problem of the account replaces the help line; no limit drops it.
+    let p = cloud_test_view()
+    p.problem = .Some(.Full)
+    assert cloud_settings_rig(p).has("$CLOUD_SET/account/s/r/c/b")
+    let no_limit = cloud_test_view()
+    no_limit.limit = .None
+    assert cloud_settings_rig(no_limit).has("$CLOUD_SET/account/s/r/c/b")
+
+    // First run: the count while it runs.
+    let run = cloud_test_view()
+    run.first_run = .Some(gn.contract.CloudFirstRun { done: 4u64, total: 12u64, copies: 6u64, sent: 3u64, finished: false })
+    let f = cloud_settings_rig(run)
+    assert f.has("$CLOUD_SET/first/t") && f.has("$CLOUD_SET/first/p") && f.has("$CLOUD_SET/first/s")
+    assert !f.has("$CLOUD_SET/large") && !f.has("$CLOUD_SET/unknown")
+
+    // Large saves: none picked, so Send selected is off; picking one sends it.
+    let large = cloud_test_view()
+    large.first_run = .Some(gn.contract.CloudFirstRun {
+        done: 12u64, total: 12u64, copies: 8u64, sent: 5u64, finished: true
+        large: [
+            gn.contract.CloudLarge { owner: "steam:1", entry_key: "steam:1", title: "Aster Vale", bytes: 1_200_000_000u64 }
+            gn.contract.CloudLarge { owner: "gog:2", entry_key: "gog:2", title: "Clockwork Harbor", bytes: 2_500_000_000u64 }
+        ]
+        unknown: ["Drift", "Moss & Machine"]
+    })
+    let l = cloud_settings_rig(large)
+    assert l.has("$CLOUD_SET/large/l-steam:1/c") && l.has("$CLOUD_SET/large/l-gog:2/c") && l.has("$CLOUD_SET/large/b/send")
+    l.a.out = []
+    l.click("$CLOUD_SET/large/b/send")
+    assert !l.a.out.any(|x| x is .Cloud(y) && y is .SendLarge(_))
+    l.click("$CLOUD_SET/large/l-steam:1/c")
+    l.a.out = []
+    l.click("$CLOUD_SET/large/b/send")
+    assert l.a.out.any(|x| x is .Cloud(y) && y is .SendLarge(owners) && owners == ["steam:1"])
+    // The unknown games stay folded until asked.
+    assert l.has("$CLOUD_SET/unknown/u") && !l.has("$CLOUD_SET/unknown/list")
+    l.click("$CLOUD_SET/unknown/u")
+    assert l.has("$CLOUD_SET/unknown/list/t0") && l.has("$CLOUD_SET/unknown/list/t1")
+}
+
+test "the cloud settings work from the keyboard" {
+    let c = cloud_test_view()
+    c.link = .NotConnected
+    c.account = ""
+    let r = cloud_settings_rig(c)
+    r.focus("$CLOUD_SET/connect/s/r/c/b")
+    assert r.on("$CLOUD_SET/connect/s/r/c/b")
+    r.a.out = []
+    r.key(.Enter)
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .Connect)
+
+    // Tab stays inside the settings window and reaches the cloud buttons.
+    let connected = cloud_settings_rig(cloud_test_view())
+    let seen = false
+    for n in 0..60u64 {
+        connected.key(.Tab)
+        if connected.on("$CLOUD_SET/look/s/r/c/b") { seen = true }
+    }
+    assert seen
+    // The question closes with Escape and gives the focus back.
+    connected.focus("$CLOUD_SET/account/s/r/c/b")
+    connected.key(.Enter)
+    assert connected.a.showing(.CloudDisconnect)
+    connected.key(.Escape)
+    assert !connected.a.showing(.CloudDisconnect) && connected.on("$CLOUD_SET/account/s/r/c/b")
+}
+
+fn cloud_page_rig(c: gn.contract.CloudView) -> Rig {
+    let a = cloud_test_app(c)
+    a.page = .CloudSaves
+    cloud_tall_rig(move a)
+}
+
+const CLOUD_PAGE: str = "shell/body/cloud/s"
+
+test "the cloud page is empty without a client, without a connection and without games, and goes back" {
+    let no_client = cloud_test_view()
+    no_client.available = false
+    let a = cloud_test_app(no_client)
+    a.page = .Library
+    let r = cloud_tall_rig(move a)
+    r.send_msg(.Go(.CloudSaves))
+    assert r.a.page is .CloudSaves && r.a.before_cloud is .Library
+    assert r.has("$CLOUD_PAGE/empty/a/settings")
+    r.click("$CLOUD_PAGE/back")
+    assert r.a.page is .Library
+    r.send_msg(.Go(.CloudSaves))
+    r.key(.Escape)
+    assert r.a.page is .Library
+    r.send_msg(.Go(.CloudSaves))
+    r.click("$CLOUD_PAGE/empty/a/settings")
+    assert r.a.showing(.Settings) && r.a.topic is .Backups
+
+    let off = cloud_test_view()
+    off.link = .NotConnected
+    off.account = ""
+    let o = cloud_page_rig(off)
+    assert o.has("$CLOUD_PAGE/empty/a/settings") && !o.has("$CLOUD_PAGE/head")
+
+    // Connected with no games: the empty state, and Open settings works.
+    let empty = cloud_page_rig(cloud_test_view())
+    assert empty.has("$CLOUD_PAGE/empty/a/settings") && empty.has("$CLOUD_PAGE/back")
+    empty.click("$CLOUD_PAGE/empty/a/settings")
+    assert empty.a.showing(.Settings) && empty.a.topic is .Backups
+
+    // Only games in sync: everything is up to date above the quiet list.
+    let quiet = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .InSync)
+    g.synced_at = .Some(999_700)
+    quiet.games = [g]
+    let q = cloud_page_rig(quiet)
+    assert q.has("$CLOUD_PAGE/uptodate/t") && q.has("$CLOUD_PAGE/sync/list/l") && !q.has("$CLOUD_PAGE/newer")
+    q.a.out = []
+    q.click("$CLOUD_PAGE/head/look")
+    assert q.a.out.any(|x| x is .Cloud(y) && y is .Look)
+}
+
+test "the cloud page shows the results of a restore, what cannot come and the uploads" {
+    let c = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .InSync)
+    g.synced_at = .Some(999_700)
+    c.games = [g]
+    c.results = [
+        gn.contract.CloudResult { owner: "steam:1", title: "Aster Vale" }
+        gn.contract.CloudResult { owner: "gog:2", title: "Clockwork Harbor", problem: .Some(.NoPrefix) }
+        gn.contract.CloudResult { owner: "steam:3", title: "A very long title that must wrap without hiding the reason of the restore", problem: .Some(.Local), detail: gn.contract.LocalProblem.DamagedCopy.text("") }
+    ]
+    let r = cloud_page_rig(c)
+    assert r.has("$CLOUD_PAGE/results/r-steam:1/n") && r.has("$CLOUD_PAGE/results/r-gog:2/t/s") && r.has("$CLOUD_PAGE/results/r-steam:3/t/n")
+    r.a.out = []
+    r.click("$CLOUD_PAGE/results/a/close")
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .CloseResults)
+
+    // Blocked games: each reason is on its row, including the local one.
+    let b = cloud_test_view()
+    let b1 = cloud_test_game("steam:1", "Aster Vale", .Blocked); b1.problem = .Some(.NoPrefix)
+    let b2 = cloud_test_game("gog:2", "Clockwork Harbor", .Blocked); b2.problem = .Some(.OtherSystem)
+    let b3 = cloud_test_game("steam:3", "Old Harbor", .Blocked); b3.problem = .Some(.OnlyRegistry)
+    let b4 = cloud_test_game("gog:4", "Damaged Copy", .Blocked); b4.problem = .Some(.Local); b4.detail = gn.contract.LocalProblem.DamagedCopy.text("")
+    b.games = [b1, b2, b3, b4]
+    let br = cloud_page_rig(b)
+    assert br.has("$CLOUD_PAGE/blocked/r-steam:1/t/s") && br.has("$CLOUD_PAGE/blocked/r-gog:2/t/s") && br.has("$CLOUD_PAGE/blocked/r-steam:3/t/s") && br.has("$CLOUD_PAGE/blocked/r-gog:4/t/s")
+    // Only a problem that can go away has the button.
+    assert br.has("$CLOUD_PAGE/blocked/r-steam:1/b") && !br.has("$CLOUD_PAGE/blocked/r-gog:2/b") && !br.has("$CLOUD_PAGE/blocked/r-steam:3/b") && br.has("$CLOUD_PAGE/blocked-h")
+
+    // Uploads: waiting, failed, sending and offline waiting.
+    let u = cloud_test_view()
+    let w1 = cloud_test_game("steam:1", "Aster Vale", .Waiting)
+    let f2 = cloud_test_game("gog:2", "Clockwork Harbor", .Failed); f2.problem = .Some(.Full)
+    let s3 = cloud_test_game("steam:3", "Sending Game", .Sending); s3.percent = .Some(35u64)
+    let w4 = cloud_test_game("gog:4", "Offline Game", .Waiting); w4.problem = .Some(.Offline)
+    u.games = [w1, f2, s3, w4]
+    let ur = cloud_page_rig(u.clone())
+    assert ur.has("$CLOUD_PAGE/uploads/r-steam:1/b") && ur.has("$CLOUD_PAGE/uploads/r-gog:2/b")
+    assert ur.has("$CLOUD_PAGE/uploads/r-steam:3/t/p") && !ur.has("$CLOUD_PAGE/uploads/r-steam:3/b")
+    assert ur.has("$CLOUD_PAGE/uploads/r-gog:4/t/s")
+    ur.a.out = []
+    ur.click("$CLOUD_PAGE/uploads/r-steam:1/b")
+    assert ur.a.out.any(|x| x is .Cloud(y) && y is .Retry(owner) && owner == "steam:1")
+    ur.a.out = []
+    ur.click("$CLOUD_PAGE/uploads/r-gog:2/b")
+    assert ur.a.out.any(|x| x is .Cloud(y) && y is .Retry(owner) && owner == "gog:2")
+
+    // While a restore runs, the uploads cannot be tried again.
+    u.run = .Some(gn.contract.CloudRun { owner: "steam:1", done: 1u64, total: 2u64 })
+    let busy = cloud_page_rig(u)
+    busy.a.out = []
+    busy.click("$CLOUD_PAGE/uploads/r-steam:1/b")
+    assert !busy.a.out.any(|x| x is .Cloud(y) && y is .Retry(_))
+}
+
+test "the cloud page shows one or more sides of a conflict and keeps the chosen saves" {
+    let c = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .Conflict)
+    g.heads = [cloud_test_version("v1", "Ana's laptop", false)]
+    g.here = .Some(cloud_test_version("here", "This computer", true))
+    c.games = [g]
+    let r = cloud_page_rig(c)
+    assert r.has("$CLOUD_PAGE/c-steam:1/sides/here/b/use") && r.has("$CLOUD_PAGE/c-steam:1/sides/theirs/h0/b/use")
+    assert r.has("$CLOUD_PAGE/c-steam:1/note") && r.has("$CLOUD_PAGE/conflict-h")
+    r.a.out = []
+    r.click("$CLOUD_PAGE/c-steam:1/sides/here/b/use")
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .KeepHere(owner) && owner == "steam:1")
+    r.a.out = []
+    r.click("$CLOUD_PAGE/c-steam:1/sides/theirs/h0/b/use")
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .KeepCloud { owner, version } && owner == "steam:1" && version == "v1")
+
+    // More heads are a list; without local saves the left side is empty but can still be kept.
+    let many = cloud_test_view()
+    let a = cloud_test_game("steam:1", "Aster Vale", .Conflict)
+    a.heads = [cloud_test_version("v1", "Ana's laptop", false), cloud_test_version("v2", "Work PC", false), cloud_test_version("v3", "", false)]
+    let b = cloud_test_game("gog:2", "Clockwork Harbor", .Conflict)
+    b.heads = [cloud_test_version("b1", "Ana's laptop", false)]
+    b.here = .Some(cloud_test_version("b-here", "This computer", true))
+    many.games = [a, b]
+    let m = cloud_page_rig(many)
+    assert m.has("$CLOUD_PAGE/c-steam:1/sides/here/b/use") && m.has("$CLOUD_PAGE/c-steam:1/sides/theirs/h2/b/use") && m.has("$CLOUD_PAGE/c-gog:2/sides/here/b/use")
+    m.a.out = []
+    m.click("$CLOUD_PAGE/c-steam:1/sides/theirs/h2/b/use")
+    assert m.a.out.any(|x| x is .Cloud(y) && y is .KeepCloud { owner, version } && owner == "steam:1" && version == "v3")
+}
+
+test "the cloud page picks newer saves, restores one or many and shows a running restore" {
+    let one = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .Newer)
+    g.heads = [cloud_test_version("v1", "Ana's laptop", false)]
+    one.games = [g]
+    let r = cloud_page_rig(one)
+    assert r.has("$CLOUD_PAGE/newer/r-steam:1/r/c") && r.has("$CLOUD_PAGE/newer/r-steam:1/r/b")
+    assert !r.has("$CLOUD_PAGE/newer/top")
+    r.a.out = []
+    r.click("$CLOUD_PAGE/newer/r-steam:1/r/b")
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .Plan(pairs) && pairs.len() == 1u64 && pairs[0] == ("steam:1", "v1"))
+
+    // Many: none picked, select all picks every one, and Restore sends every pair.
+    let many = cloud_test_view()
+    let owners = ["steam:1", "gog:2", "steam:3", "gog:4"]
+    for n in 0..owners.len() {
+        let x = cloud_test_game(owners[n].clone(), "Game ${n + 1u64}", .Newer)
+        x.heads = [cloud_test_version("v${n + 1u64}", "Ana's laptop", false)]
+        many.games.push(x)
+    }
+    let m = cloud_page_rig(many)
+    assert m.has("$CLOUD_PAGE/newer/top/all") && m.has("$CLOUD_PAGE/newer/top/go")
+    m.a.out = []
+    m.click("$CLOUD_PAGE/newer/top/go")
+    assert !m.a.out.any(|x| x is .Cloud(y) && y is .Plan(_))
+    m.click("$CLOUD_PAGE/newer/r-gog:2/r/c")
+    m.a.out = []
+    m.click("$CLOUD_PAGE/newer/top/go")
+    assert m.a.out.any(|x| x is .Cloud(y) && y is .Plan(pairs) && pairs.len() == 1u64 && pairs[0] == ("gog:2", "v2"))
+    m.click("$CLOUD_PAGE/newer/top/all")
+    m.a.out = []
+    m.click("$CLOUD_PAGE/newer/top/go")
+    assert m.a.out.any(|x| x is .Cloud(y) && y is .Plan(pairs) && pairs.len() == 4u64)
+
+    // A running restore takes the place of the action and turns off every restore button.
+    let run = cloud_test_view()
+    let x = cloud_test_game("steam:1", "Aster Vale", .Newer)
+    x.heads = [cloud_test_version("v1", "Ana's laptop", false)]
+    run.games = [x]
+    run.run = .Some(gn.contract.CloudRun { owner: "steam:1", done: 2u64, total: 5u64 })
+    let rr = cloud_page_rig(run)
+    assert rr.has("$CLOUD_PAGE/newer/top/run/t") && rr.has("$CLOUD_PAGE/newer/top/run/p")
+    assert !rr.has("$CLOUD_PAGE/newer/top/go")
+    rr.a.out = []
+    rr.click("$CLOUD_PAGE/newer/r-steam:1/r/b")
+    assert !rr.a.out.any(|x| x is .Cloud(y) && y is .Plan(_))
+}
+
+test "the cloud page folds long sync lists, draws only visible rows and folds the cloud histories" {
+    let c = cloud_test_view()
+    for n in 0..12u64 {
+        let g = cloud_test_game(if n % 2u64 == 0u64 { "steam:${n + 1u64}" } else { "gog:${n + 1u64}" }, "Game ${n + 1u64}", .InSync)
+        g.synced_at = .Some(999_000i64 - n.to_i64() * 60i64)
+        c.games.push(g)
+    }
+    c.histories = [
+        gn.contract.CloudHistory { game: "cloud:old-harbor", title: "Old Harbor", computer: "Ana's laptop", created_at: 900_000, versions: 3u64 }
+        gn.contract.CloudHistory { game: "cloud:neon", title: "Neon Courier 2088", computer: "", created_at: 800_000, versions: 2u64 }
+    ]
+    let r = cloud_page_rig(c)
+    let list = place("$CLOUD_PAGE/sync/list/l")
+    assert r.has("$CLOUD_PAGE/sync/more/b")
+    assert r.w.rect_of(list.index(0u64).child("t")) is .Some(_)
+    assert r.w.rect_of(list.index(9u64).child("t")) is .Some(_)
+    assert r.w.rect_of(list.index(10u64).child("t")) is .None
+    r.click("$CLOUD_PAGE/sync/more/b")
+    assert r.w.rect_of(list.index(10u64).child("t")) is .Some(_)
+    // The list is taller than its viewport, so the last row waits for the scroll.
+    assert r.w.rect_of(list.index(11u64).child("t")) is .None
+    r.send_msg(.Wheel { list: "cloud-sync", dy: 200.0, view: 360.0, total: 432.0 })
+    assert r.w.rect_of(list.index(11u64).child("t")) is .Some(_)
+    r.click("$CLOUD_PAGE/sync/more/b")
+    assert r.w.rect_of(list.index(10u64).child("t")) is .None
+
+    // Histories stay folded until asked.
+    assert r.has("$CLOUD_PAGE/histories/u") && !r.has("$CLOUD_PAGE/histories/list")
+    r.click("$CLOUD_PAGE/histories/u")
+    assert r.has("$CLOUD_PAGE/histories/list/r-cloud:old-harbor/t") && r.has("$CLOUD_PAGE/histories/list/r-cloud:neon/m")
+}
+
+test "the restore plan shows one or many games, their files and problems, and answers with Cancel or Restore" {
+    let one = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .Newer)
+    g.heads = [cloud_test_version("v1", "Ana's laptop", false)]
+    one.games = [g]
+    one.plan = .Some(gn.contract.CloudPlan { ready: true, games: [
+        gn.contract.CloudPlanGame { owner: "steam:1", title: "Aster Vale", version: cloud_test_version("v1", "Ana's laptop", false), targets: ["%APPDATA%\\Aster Vale\\Saves\\slot1.sav", "%APPDATA%\\Aster Vale\\Saves\\slots\\autosave\\a-very-long-file-name-that-must-wrap-in-the-paths-box.sav"] }
+    ] })
+    let r = cloud_page_rig(one)
+    assert r.has("plan/at/win/c/body/b/g-steam:1/n") && r.has("plan/at/win/c/body/b/g-steam:1/v")
+    assert r.has("plan/at/win/c/foot/cancel") && r.has("plan/at/win/c/foot/restore")
+    assert !r.has("plan/at/win/c/body/b/g-steam:1/files/paths")
+    r.click("plan/at/win/c/body/b/g-steam:1/files/u")
+    assert r.has("plan/at/win/c/body/b/g-steam:1/files/paths/m")
+    r.a.out = []
+    r.click("plan/at/win/c/foot/restore")
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .ConfirmPlan)
+    r.a.out = []
+    r.click("plan/at/win/c/foot/cancel")
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .CancelPlan)
+    r.a.out = []
+    r.key(.Escape)
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .CancelPlan)
+
+    // Many games: a registry line, a game that stays as it is, and a restore that still works.
+    let many = cloud_test_view()
+    let p1 = gn.contract.CloudPlanGame { owner: "steam:1", title: "Aster Vale", version: cloud_test_version("v1", "Ana's laptop", false), registry_stays: true, targets: ["%APPDATA%\\Aster Vale\\Saves\\slot1.sav"] }
+    let p2 = gn.contract.CloudPlanGame { owner: "gog:2", title: "Clockwork Harbor", version: cloud_test_version("v2", "Work PC", false), problem: .Some(.NoPrefix), targets: ["C:\\Saves\\clock.sav"] }
+    many.games = [cloud_test_game("steam:1", "Aster Vale", .Newer), cloud_test_game("gog:2", "Clockwork Harbor", .Newer)]
+    many.plan = .Some(gn.contract.CloudPlan { ready: true, games: [p1, p2] })
+    let m = cloud_page_rig(many)
+    assert m.has("plan/at/win/c/body/b/g-steam:1/reg") && m.has("plan/at/win/c/body/b/g-gog:2/p")
+    assert !m.has("plan/at/win/c/body/b/busy")
+    m.a.out = []
+    m.click("plan/at/win/c/foot/restore")
+    assert m.a.out.any(|x| x is .Cloud(y) && y is .ConfirmPlan)
+
+    // No game can be restored: Restore is off.
+    let none = cloud_test_view()
+    let q = gn.contract.CloudPlanGame { owner: "gog:2", title: "Clockwork Harbor", version: cloud_test_version("v2", "Work PC", false), problem: .Some(.OtherSystem), targets: [] }
+    none.games = [cloud_test_game("gog:2", "Clockwork Harbor", .Newer)]
+    none.plan = .Some(gn.contract.CloudPlan { ready: true, games: [q] })
+    let nr = cloud_page_rig(none)
+    nr.a.out = []
+    nr.click("plan/at/win/c/foot/restore")
+    assert !nr.a.out.any(|x| x is .Cloud(y) && y is .ConfirmPlan)
+
+    // While the plan is prepared: busy line, Restore off, Cancel works.
+    let busy = cloud_test_view()
+    let bq = gn.contract.CloudPlanGame { owner: "steam:1", title: "Aster Vale", version: cloud_test_version("v1", "Ana's laptop", false), targets: ["C:\\Saves\\a.sav"] }
+    busy.games = [cloud_test_game("steam:1", "Aster Vale", .Newer)]
+    busy.plan = .Some(gn.contract.CloudPlan { ready: false, games: [bq] })
+    let br = cloud_page_rig(busy)
+    assert br.has("plan/at/win/c/body/b/busy/t")
+    br.a.out = []
+    br.click("plan/at/win/c/foot/restore")
+    assert !br.a.out.any(|x| x is .Cloud(y) && y is .ConfirmPlan)
+    br.click("plan/at/win/c/foot/cancel")
+    assert br.a.out.any(|x| x is .Cloud(y) && y is .CancelPlan)
+}
+
+// ---- The window before a start ------------------------------------------------------------------
+
+test "the cloud start search waits before it shows, and a new start hides it again" {
+    let c = cloud_test_view()
+    c.start = .Some(gn.contract.CloudStart { key: "steam:1", owner: "steam:1", title: "Aster Vale", state: .Looking })
+    let r = cloud_tall_rig(cloud_test_app(c.clone()))
+    assert r.a.ticking() && !r.has("cloud-start/at/d")
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    cloud_watch(mut r.a, mut cmds)
+    r.again()
+    let gen = r.a.cloud_start_timer
+    assert gen > 0u64
+    // Another pass of the watch keeps the same wait.
+    cloud_watch(mut r.a, mut cmds)
+    assert r.a.cloud_start_timer == gen && !r.has("cloud-start/at/d")
+    // An answer of an older wait does nothing.
+    r.send_msg(.CloudStartWait(gen + 1u64))
+    assert r.a.ticking() && !r.has("cloud-start/at/d")
+    r.send_msg(.CloudStartWait(gen))
+    assert !r.a.ticking() && r.has("cloud-start/at/d/a/c")
+    r.a.out = []
+    r.click("cloud-start/at/d/a/c")
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .AnswerStart(z) && z is .Cancel)
+    r.a.out = []
+    r.key(.Escape)
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .AnswerStart(z) && z is .Cancel)
+
+    // A different start begins hidden again.
+    let next = cloud_test_view()
+    next.start = .Some(gn.contract.CloudStart { key: "gog:2", owner: "gog:2", title: "Clockwork Harbor", state: .Looking })
+    r.a.show(cloud_test_snapshot(next))
+    r.again()
+    assert r.a.ticking() && !r.has("cloud-start/at/d")
+}
+
+test "the cloud start question shows the newer saves and works from the keyboard with Restore first" {
+    let c = cloud_test_view()
+    let v = cloud_test_version("v1", "Ana's laptop", false)
+    c.start = .Some(gn.contract.CloudStart { key: "steam:1", owner: "steam:1", title: "Aster Vale", state: .Ask, version: .Some(v), registry_stays: true, targets: ["%APPDATA%\\Aster Vale\\Saves\\slot1.sav", "%APPDATA%\\Aster Vale\\Saves\\slots\\autosave\\a-very-long-file-name.sav"] })
+    let r = cloud_tall_rig(cloud_test_app(c))
+    assert r.a.want_focus == "cloud-start-restore" && r.a.focus_ready()
+    assert r.has("cloud-start/at/d/v") && r.has("cloud-start/at/d/reg") && r.has("cloud-start/at/d/files/u")
+    assert !r.has("cloud-start/at/d/files/paths")
+    r.click("cloud-start/at/d/files/u")
+    assert r.has("cloud-start/at/d/files/paths/m")
+    // The primary button is first in the ring; Enter restores and plays.
+    r.focus("cloud-start/at/d/a/restore")
+    assert r.on("cloud-start/at/d/a/restore")
+    r.a.out = []
+    r.key(.Enter)
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .AnswerStart(z) && z is .RestoreAndPlay)
+    r.a.out = []
+    r.key(.Tab)
+    assert r.on("cloud-start/at/d/a/here")
+    r.key(.Tab)
+    assert r.on("cloud-start/at/d/a/cancel")
+    r.key(.Enter)
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .AnswerStart(z) && z is .Cancel)
+    r.a.out = []
+    r.click("cloud-start/at/d/a/here")
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .AnswerStart(z) && z is .PlayHere)
+    r.a.out = []
+    r.key(.Escape)
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .AnswerStart(z) && z is .Cancel)
+
+    // One file without a registry line, and no files at all.
+    let one = cloud_test_view()
+    one.start = .Some(gn.contract.CloudStart { key: "steam:1", owner: "steam:1", title: "Aster Vale", state: .Ask, version: .None, targets: ["C:\\Saves\\a.sav"] })
+    let o = cloud_tall_rig(cloud_test_app(one))
+    assert !o.has("cloud-start/at/d/v") && !o.has("cloud-start/at/d/reg") && o.has("cloud-start/at/d/files/u")
+    let none = cloud_test_view()
+    none.start = .Some(gn.contract.CloudStart { key: "steam:1", owner: "steam:1", title: "A very long title that must wrap in the start window without hiding any button", state: .Ask })
+    let n = cloud_tall_rig(cloud_test_app(none))
+    assert !n.has("cloud-start/at/d/v") && !n.has("cloud-start/at/d/reg") && !n.has("cloud-start/at/d/files")
+    assert n.has("cloud-start/at/d/a/restore") && n.has("cloud-start/at/d/a/here") && n.has("cloud-start/at/d/a/cancel")
+}
+
+test "the cloud start window shows a restore in progress and a failure with the ways out" {
+    let v = cloud_test_version("v1", "Ana's laptop", false)
+    let c = cloud_test_view()
+    c.start = .Some(gn.contract.CloudStart { key: "steam:1", owner: "steam:1", title: "Aster Vale", state: .Restoring, version: .Some(v.clone()), targets: ["C:\\Saves\\a.sav"] })
+    let r = cloud_tall_rig(cloud_test_app(c))
+    assert r.has("cloud-start/at/d/busy/t") && r.has("cloud-start/at/d/v")
+    assert !r.has("cloud-start/at/d/a/restore") && !r.has("cloud-start/at/d/a/cancel")
+    r.a.out = []
+    r.key(.Escape)
+    assert r.a.out.is_empty()
+
+    let failed = cloud_test_view()
+    failed.start = .Some(gn.contract.CloudStart { key: "steam:1", owner: "steam:1", title: "Aster Vale", state: .Failed, problem: .Some(.NoPrefix) })
+    let f = cloud_tall_rig(cloud_test_app(failed))
+    assert f.has("cloud-start/at/d/c/t") && f.has("cloud-start/at/d/c/b") && f.has("cloud-start/at/d/a/here") && f.has("cloud-start/at/d/a/close")
+    f.a.out = []
+    f.click("cloud-start/at/d/a/here")
+    assert f.a.out.any(|x| x is .Cloud(y) && y is .AnswerStart(z) && z is .PlayHere)
+    f.a.out = []
+    f.click("cloud-start/at/d/a/close")
+    assert f.a.out.any(|x| x is .Cloud(y) && y is .AnswerStart(z) && z is .Cancel)
+    f.a.out = []
+    f.key(.Escape)
+    assert f.a.out.any(|x| x is .Cloud(y) && y is .AnswerStart(z) && z is .Cancel)
+
+    // A failure without a known reason still says that the game did not start.
+    let plain = cloud_test_view()
+    plain.start = .Some(gn.contract.CloudStart { key: "steam:1", owner: "steam:1", title: "Aster Vale", state: .Failed })
+    assert cloud_tall_rig(cloud_test_app(plain)).has("cloud-start/at/d/c/b")
+}
+
+// ---- The game page and the save dialog ----------------------------------------------------------
+
+fn cloud_detail_snapshot(c: gn.contract.CloudView) -> gn.contract.Snapshot {
+    let s = cloud_test_snapshot(c)
+    let row = gn.contract.Row { key: "steam:1", title: "Aster Vale", provider: "steam", provider_name: "Steam", installed: true, status: .Matched { game_id: 7u64, source: .StoreId } }
+    s.library = .Some(gn.contract.LibraryView { access: .Verified, total: 1u64, installed_total: 1u64, rows: [row.clone()], selected: ["steam:1"], detail: .Some(gn.contract.DetailView { row }) })
+    s
+}
+
+test "the game page shows the cloud state of a game and opens its saves" {
+    let a = App {}
+    a.show(cloud_detail_snapshot(cloud_test_view()))
+    a.page = .Library
+    let r = cloud_tall_rig(move a)
+    assert !r.has("shell/body/detail/in/one/body/cloud")
+    let states = [gn.contract.CloudState.Off, .Unsent, .InSync, .Sending, .Waiting, .Newer, .Conflict, .Blocked, .Failed]
+    for state in states {
+        let c = cloud_test_view()
+        let g = cloud_test_game("steam:1", "Aster Vale", state)
+        if state is .Sending { g.percent = .Some(62u64) }
+        if state is .Waiting { g.problem = .Some(.Offline) }
+        if state is .Failed { g.problem = .Some(.Full) }
+        c.games = [g]
+        r.a.show(cloud_detail_snapshot(c))
+        r.again()
+        if state is .Off { assert !r.has("shell/body/detail/in/one/body/cloud/t") }
+        else { assert r.has("shell/body/detail/in/one/body/cloud/t") }
+    }
+    // No line without a client or without a connection, or with the cloud off for the game.
+    let off = cloud_test_view()
+    off.link = .NotConnected
+    off.games = [cloud_test_game("steam:1", "Aster Vale", .InSync)]
+    r.a.show(cloud_detail_snapshot(off))
+    r.again()
+    assert !r.has("shell/body/detail/in/one/body/cloud")
+    let no_client = cloud_test_view()
+    no_client.available = false
+    no_client.games = [cloud_test_game("steam:1", "Aster Vale", .InSync)]
+    r.a.show(cloud_detail_snapshot(no_client))
+    r.again()
+    assert !r.has("shell/body/detail/in/one/body/cloud")
+    let mode_off = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .Off)
+    g.mode = .Off
+    mode_off.games = [g]
+    r.a.show(cloud_detail_snapshot(mode_off))
+    r.again()
+    assert !r.has("shell/body/detail/in/one/body/cloud")
+
+    // A click opens the save dialog of the game.
+    let c = cloud_test_view()
+    c.games = [cloud_test_game("steam:1", "Aster Vale", .InSync)]
+    r.a.show(cloud_detail_snapshot(c))
+    r.again()
+    r.a.out = []
+    r.click("shell/body/detail/in/one/body/cloud/t")
+    assert r.a.showing(.Saves("steam:1"))
+    assert r.a.out.any(|x| x is .Local(.LoadHistory(id)) && id == "steam:1")
+}
+
+fn cloud_save_snapshot(c: gn.contract.CloudView) -> gn.contract.Snapshot {
+    let s = cloud_test_snapshot(c)
+    let row = gn.contract.Row { key: "steam:1", title: "Aster Vale", provider: "steam", provider_name: "Steam", installed: true, status: .Matched { game_id: 7u64, source: .StoreId } }
+    s.library = .Some(gn.contract.LibraryView { access: .Verified, total: 1u64, installed_total: 1u64, rows: [row.clone()], selected: ["steam:1"] })
+    s.local.profiles = [gn.contract.SaveProfile { id: "p", installation: "steam:1", title: "Aster Vale", files: ["C:\\Saves\\slot1.sav"], support: .Supported, automatic: .Some(true) }]
+    s
+}
+
+fn cloud_save_rig(c: gn.contract.CloudView) -> Rig {
+    let a = App {}
+    a.show(cloud_save_snapshot(c))
+    let r = cloud_tall_rig(move a)
+    r.a.floats.insert("saves", gn.uikit.Float { h: 1400.0 })
+    r.send_msg(.Show(.Saves("steam:1")))
+    r
+}
+
+const CLOUD_GD: str = "saves/at/win/c/body/b/gd"
+
+test "the save dialog shows the cloud state and sends its actions" {
+    // Without a connection the part is absent.
+    let off = cloud_test_view()
+    off.link = .NotConnected
+    let o = cloud_save_rig(off)
+    assert !o.has(CLOUD_GD)
+
+    // Newer saves: Restore asks for the newest version.
+    let newer = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .Newer)
+    g.heads = [cloud_test_version("v1", "Ana's laptop", false)]
+    newer.games = [g]
+    let n = cloud_save_rig(newer)
+    assert n.has("$CLOUD_GD/state/act") && n.has("$CLOUD_GD/l") && n.has("$CLOUD_GD/mode")
+    n.a.out = []
+    n.click("$CLOUD_GD/state/act")
+    assert n.a.out.any(|x| x is .Cloud(y) && y is .Plan(pairs) && pairs.len() == 1u64 && pairs[0] == ("steam:1", "v1"))
+
+    // Conflict: Choose closes the dialog and opens the cloud page.
+    let conflict = cloud_test_view()
+    let cg = cloud_test_game("steam:1", "Aster Vale", .Conflict)
+    cg.heads = [cloud_test_version("v1", "Ana's laptop", false)]
+    cg.here = .Some(cloud_test_version("here", "This computer", true))
+    conflict.games = [cg]
+    let c = cloud_save_rig(conflict)
+    c.a.out = []
+    c.click("$CLOUD_GD/state/act")
+    assert c.a.page is .CloudSaves && !c.a.showing(.Saves("steam:1"))
+
+    // Failed and waiting uploads: Try again sends Retry.
+    for state in [gn.contract.CloudState.Failed, .Waiting] {
+        let u = cloud_test_view()
+        let ug = cloud_test_game("steam:1", "Aster Vale", state)
+        if state is .Failed { ug.problem = .Some(.Full) }
+        u.games = [ug]
+        let ur = cloud_save_rig(u)
+        ur.a.out = []
+        ur.click("$CLOUD_GD/state/act")
+        assert ur.a.out.any(|x| x is .Cloud(y) && y is .Retry(owner) && owner == "steam:1")
+    }
+
+    // In sync has no action; Off hides the state line and keeps the modes.
+    let sync = cloud_test_view()
+    let sg = cloud_test_game("steam:1", "Aster Vale", .InSync)
+    sg.synced_at = .Some(999_700)
+    sync.games = [sg]
+    let sr = cloud_save_rig(sync)
+    assert sr.has("$CLOUD_GD/state/t") && !sr.has("$CLOUD_GD/state/act")
+
+    let off_mode = cloud_test_view()
+    let og = cloud_test_game("steam:1", "Aster Vale", .Off)
+    og.mode = .Off
+    off_mode.games = [og]
+    let mr = cloud_save_rig(off_mode)
+    assert !mr.has("$CLOUD_GD/state") && mr.has("$CLOUD_GD/help")
+    mr.a.out = []
+    mr.click_id(place("$CLOUD_GD/mode").index(0u64))
+    assert mr.a.out.any(|x| x is .Cloud(y) && y is .SetMode { owner, mode } && owner == "steam:1" && mode is .Sync)
+    mr.a.out = []
+    mr.click_id(place("$CLOUD_GD/mode").index(1u64))
+    assert mr.a.out.any(|x| x is .Cloud(y) && y is .SetMode { owner, mode } && owner == "steam:1" && mode is .BackupOnly)
+    mr.a.out = []
+    mr.click_id(place("$CLOUD_GD/mode").index(2u64))
+    assert mr.a.out.any(|x| x is .Cloud(y) && y is .SetMode { owner, mode } && owner == "steam:1" && mode is .Off)
+}
+
+test "the save dialog lists cloud versions and restores all but the newest in sync" {
+    let c = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .InSync)
+    g.synced_at = .Some(999_700)
+    c.games = [g]
+    c.versions_of = "steam:1"
+    c.versions = [cloud_test_version("v1", "Ana's laptop", false), cloud_test_version("v2", "This computer", true)]
+    let r = cloud_save_rig(c)
+    let list = place("$CLOUD_GD/list")
+    assert r.w.rect_of(list.index(0u64).child("r").child("t").child("t")) is .Some(_)
+    assert r.w.rect_of(list.index(0u64).child("r").child("restore")) is .None
+    assert r.w.rect_of(list.index(1u64).child("r").child("restore")) is .Some(_)
+    r.a.out = []
+    r.click_id(list.index(1u64).child("r").child("restore"))
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .Plan(pairs) && pairs.len() == 1u64 && pairs[0] == ("steam:1", "v2"))
+
+    // The only version is the same as the saves here: no list that says it again.
+    let same = cloud_test_view()
+    let only = cloud_test_game("steam:1", "Aster Vale", .InSync)
+    only.synced_at = .Some(999_700)
+    same.games = [only]
+    same.versions_of = "steam:1"
+    same.versions = [cloud_test_version("v1", "This computer", true)]
+    let sr = cloud_save_rig(same)
+    assert sr.has("$CLOUD_GD/state/t") && !sr.has("$CLOUD_GD/list") && !sr.has("$CLOUD_GD/none")
+
+    // With newer saves in the cloud the newest version can be restored too.
+    let n = cloud_test_view()
+    let ng = cloud_test_game("steam:1", "Aster Vale", .Newer)
+    ng.heads = [cloud_test_version("v1", "Ana's laptop", false)]
+    n.games = [ng]
+    n.versions_of = "steam:1"
+    n.versions = [cloud_test_version("v1", "Ana's laptop", false), cloud_test_version("v2", "This computer", true)]
+    let nr = cloud_save_rig(n)
+    assert nr.has("$CLOUD_GD/list") && nr.w.rect_of(place("$CLOUD_GD/list").index(0u64).child("r").child("restore")) is .Some(_)
+    nr.a.out = []
+    nr.click_id(place("$CLOUD_GD/list").index(0u64).child("r").child("restore"))
+    assert nr.a.out.any(|x| x is .Cloud(y) && y is .Plan(pairs) && pairs.len() == 1u64 && pairs[0] == ("steam:1", "v1"))
+
+    // No versions yet.
+    let none = cloud_test_view()
+    none.games = [cloud_test_game("steam:1", "Aster Vale", .Unsent)]
+    let er = cloud_save_rig(none)
+    assert er.has("$CLOUD_GD/none") && !er.has("$CLOUD_GD/list")
+}
+
+test "the save dialog links, unlinks and deletes cloud copies from More" {
+    let c = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .InSync)
+    g.synced_at = .Some(999_700)
+    c.games = [g]
+    c.histories = [
+        gn.contract.CloudHistory { game: "cloud:old-harbor", title: "Old Harbor", computer: "Ana's laptop", created_at: 900_000, versions: 3u64 }
+        gn.contract.CloudHistory { game: "cloud:neon", title: "Neon Courier 2088", computer: "Work PC", created_at: 800_000, versions: 2u64 }
+    ]
+    let r = cloud_save_rig(c)
+    assert r.has("$CLOUD_GD/more/u") && !r.has("$CLOUD_GD/more/link")
+    r.click("$CLOUD_GD/more/u")
+    assert r.has("$CLOUD_GD/more/link/f/f/in") && r.has("$CLOUD_GD/more/delete")
+    let list = place("$CLOUD_GD/more/link/list")
+    assert r.w.rect_of(list.index(0u64).child("link")) is .Some(_) && r.w.rect_of(list.index(1u64).child("link")) is .Some(_)
+    // The search keeps only the games that match.
+    r.send_msg(.Fill { name: "cloud-link-search", text: "neon" })
+    assert r.w.rect_of(list.index(0u64).child("t").child("n")) is .Some(_) && r.w.rect_of(list.index(1u64).child("link")) is .None
+    r.a.out = []
+    r.click_id(list.index(0u64).child("link"))
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .Link { owner, game } && owner == "steam:1" && game == "cloud:neon")
+    // A search with no match says so.
+    r.send_msg(.Fill { name: "cloud-link-search", text: "zzz" })
+    assert r.has("$CLOUD_GD/more/link/none") && !r.has("$CLOUD_GD/more/link/list")
+
+    // A linked game can undo the link.
+    let linked = cloud_test_view()
+    let lg = cloud_test_game("steam:1", "Aster Vale", .InSync)
+    lg.linked = true
+    linked.games = [lg]
+    let lr = cloud_save_rig(linked)
+    lr.click("$CLOUD_GD/more/u")
+    assert lr.has("$CLOUD_GD/more/unlink") && !lr.has("$CLOUD_GD/more/link")
+    lr.a.out = []
+    lr.click("$CLOUD_GD/more/unlink")
+    assert lr.a.out.any(|x| x is .Cloud(y) && y is .Unlink(owner) && owner == "steam:1")
+
+    // Delete asks first and Escape keeps the copies.
+    let d = cloud_save_rig(linked)
+    d.click("$CLOUD_GD/more/u")
+    d.click("$CLOUD_GD/more/delete")
+    assert d.a.showing(.CloudDelete("steam:1")) && d.has("cloud-delete/at/d")
+    d.key(.Escape)
+    assert !d.a.showing(.CloudDelete("steam:1")) && !d.a.out.any(|x| x is .Cloud(y) && y is .DeleteGame(_))
+    d.click("$CLOUD_GD/more/delete")
+    d.a.out = []
+    d.click("cloud-delete/at/d/a/d")
+    assert !d.a.showing(.CloudDelete("steam:1")) && d.a.out.any(|x| x is .Cloud(y) && y is .DeleteGame(owner) && owner == "steam:1")
+    d.click("$CLOUD_GD/more/delete")
+    d.click("cloud-delete/at/d/a/c")
+    assert !d.a.showing(.CloudDelete("steam:1"))
+}
+
+test "the save dialog tells the cloud which game it shows and clears it when it closes" {
+    let c = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .InSync)
+    g.synced_at = .Some(999_700)
+    c.games = [g]
+    let a = App {}
+    a.show(cloud_save_snapshot(c))
+    let r = cloud_tall_rig(move a)
+    r.send_msg(.Show(.Saves("steam:1")))
+    r.a.out = []
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    cloud_watch(mut r.a, mut cmds)
+    assert r.a.cloud_versions_for == "steam:1" && r.a.out.any(|x| x is .Cloud(y) && y is .Show(owner) && owner == "steam:1")
+    r.a.out = []
+    cloud_watch(mut r.a, mut cmds)
+    assert !r.a.out.any(|x| x is .Cloud(y) && y is .Show(_))
+    // Another window over the saves does not clear the versions.
+    r.send_msg(.Show(.Shortcuts))
+    r.a.out = []
+    cloud_watch(mut r.a, mut cmds)
+    assert !r.a.out.any(|x| x is .Cloud(y) && y is .Show(_))
+    r.send_msg(.Hide)
+    r.a.out = []
+    cloud_watch(mut r.a, mut cmds)
+    assert r.a.cloud_versions_for == "steam:1" && !r.a.out.any(|x| x is .Cloud(y) && y is .Show(_))
+    r.send_msg(.Hide)
+    r.a.out = []
+    cloud_watch(mut r.a, mut cmds)
+    assert r.a.cloud_versions_for.is_empty() && r.a.out.any(|x| x is .Cloud(y) && y is .Show(owner) && owner.is_empty())
+}
+
+test "the save dialog warns when the history cannot be read and disables Back up now" {
+    let c = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .InSync)
+    g.synced_at = .Some(999_700)
+    c.games = [g]
+    let s = cloud_save_snapshot(c)
+    s.local.unreadable = ["steam:1"]
+    let a = App {}
+    a.show(s)
+    let r = cloud_tall_rig(move a)
+    r.a.floats.insert("saves", gn.uikit.Float { h: 1400.0 })
+    r.send_msg(.Show(.Saves("steam:1")))
+    assert r.has("saves/at/win/c/body/b/bad/e/o") && r.has("saves/at/win/c/body/b/bad/e/n")
+    assert !r.has("saves/at/win/c/body/b/on")
+    r.a.out = []
+    r.click("saves/at/win/c/foot/now")
+    assert !r.a.out.any(|x| x is .Local(.BackUp(_)))
+    r.a.out = []
+    r.click("saves/at/win/c/body/b/bad/e/o")
+    assert r.a.out.any(|x| x is .Local(.OpenBackups(owner)) && owner == "steam:1")
+    r.a.out = []
+    r.click("saves/at/win/c/body/b/bad/e/n")
+    assert r.a.out.any(|x| x is .Local(.NewHistory(owner)) && owner == "steam:1")
+
+    // A damaged copy after a restore leaves the other copies usable.
+    let d = cloud_test_view()
+    let dg = cloud_test_game("steam:1", "Aster Vale", .Failed)
+    dg.problem = .Some(.Local)
+    dg.detail = gn.contract.LocalProblem.DamagedCopy.text("")
+    d.games = [dg]
+    d.versions_of = "steam:1"
+    d.versions = [cloud_test_version("v2", "This computer", true), cloud_test_version("v1", "Ana's laptop", false)]
+    let dr = cloud_save_rig(d)
+    assert dr.has("$CLOUD_GD/state/act") && dr.has("$CLOUD_GD/list")
+    dr.a.out = []
+    dr.click_id(place("$CLOUD_GD/list").index(1u64).child("r").child("restore"))
+    assert dr.a.out.any(|x| x is .Cloud(y) && y is .Plan(pairs) && pairs[0] == ("steam:1", "v1"))
+}
+
+// ---- The notification on the first page and the way into the cloud page -------------------------
+
+fn cloud_home_snapshot(c: gn.contract.CloudView) -> gn.contract.Snapshot {
+    let s = home_snapshot(someone())
+    s.now = 1_000_000i64
+    s.cloud = c.clone()
+    s
+}
+
+test "the first page says when newer saves wait, opens them and can be closed until more arrive" {
+    // Nothing waits: no message.
+    let quiet = cloud_home_snapshot(cloud_test_view())
+    let a = App {}
+    a.show(quiet.clone())
+    let .Some(l) = a.snap.library.clone() else { assert false; return }
+    assert !(notice(a, l) is .Some(n) && n.kind == "cloud")
+    let qr = rig(move a)
+    assert !qr.has("shell/body/home/float")
+
+    // One game: its title. The page stays where it is.
+    let one = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .Newer)
+    g.heads = [cloud_test_version("v1", "Ana's laptop", false)]
+    one.games = [g]
+    let a = App {}
+    a.show(cloud_home_snapshot(one))
+    let .Some(l) = a.snap.library.clone() else { assert false; return }
+    let .Some(n) = notice(a, l) else { assert false; return }
+    assert n.kind == "cloud" && n.title == "Newer saves for Aster Vale" && n.action == "Open" && n.msg is .Go(.CloudSaves)
+    let r = rig(move a)
+    assert r.a.page is .Home && r.has("shell/body/home/s") && r.has("shell/body/home/float/b/r/a")
+    r.a.out = []
+    r.click("shell/body/home/float/b/x")
+    assert r.a.dismissed.contains("cloud:steam:1,v1")
+    r.again()
+    assert !r.has("shell/body/home/float")
+    // The number grows: the message comes back with a new key.
+    let two = cloud_test_view()
+    let g1 = cloud_test_game("steam:1", "Aster Vale", .Newer); g1.heads = [cloud_test_version("v1", "Ana's laptop", false)]
+    let g2 = cloud_test_game("gog:2", "Clockwork Harbor", .Conflict); g2.heads = [cloud_test_version("v2", "Work PC", false)]
+    two.games = [g1, g2]
+    r.a.show(cloud_home_snapshot(two))
+    r.again()
+    assert r.has("shell/body/home/float/b/r/a")
+    let .Some(l2) = r.a.snap.library.clone() else { assert false; return }
+    let .Some(n2) = notice(r.a, l2) else { assert false; return }
+    assert n2.key == "cloud:steam:1,v1,gog:2,v2" && n2.title == "2 games have newer saves"
+    r.a.out = []
+    r.click("shell/body/home/float/b/r/a")
+    assert r.a.page is .CloudSaves
+
+    // Not over the cloud page, and not without a connection or a client.
+    let c = cloud_test_view()
+    c.games = [cloud_test_game("steam:1", "Aster Vale", .Blocked)]
+    let a = App {}
+    a.show(cloud_home_snapshot(c))
+    a.page = .CloudSaves
+    let .Some(l3) = a.snap.library.clone() else { assert false; return }
+    assert !(notice(a, l3) is .Some(n) && n.kind == "cloud")
+    let off = cloud_test_view()
+    off.link = .NotConnected
+    off.games = [cloud_test_game("steam:1", "Aster Vale", .Newer)]
+    let a = App {}
+    a.show(cloud_home_snapshot(off))
+    let .Some(l4) = a.snap.library.clone() else { assert false; return }
+    assert !(notice(a, l4) is .Some(n) && n.kind == "cloud")
+    let none = cloud_test_view()
+    none.available = false
+    none.games = [cloud_test_game("steam:1", "Aster Vale", .Newer)]
+    let a = App {}
+    a.show(cloud_home_snapshot(none))
+    let .Some(l5) = a.snap.library.clone() else { assert false; return }
+    assert !(notice(a, l5) is .Some(n) && n.kind == "cloud")
+}
+
+test "the cloud saves item is in the sidebar, the app menu and the palette only while linked" {
+    let off = cloud_test_view()
+    off.link = .NotConnected
+    let a = cloud_test_app(off.clone())
+    let r = rig(move a)
+    assert !r.has("shell/body/sidebar/in/c/s/space/cloud/b")
+    assert !app_menu_items(r.a).any(|i| i.msg is .Some(.Go(.CloudSaves)))
+    let label = r.a.t("Palette::Cloud saves")
+    assert !hits(r.a).any(|h| h.label == label)
+
+    let c = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .Newer)
+    g.heads = [cloud_test_version("v1", "Ana's laptop", false)]
+    c.games = [g]
+    let a = cloud_test_app(c.clone())
+    let r = rig(move a)
+    assert r.has("shell/body/sidebar/in/c/s/space/cloud/b") && r.has("shell/body/sidebar/in/c/s/space/cloud/b/n")
+    assert app_menu_items(r.a).any(|i| i.msg is .Some(.Go(.CloudSaves)))
+    let label = r.a.t("Palette::Cloud saves")
+    assert hits(r.a).any(|h| h.label == label && h.found is .Act { msg } && msg is .Go(.CloudSaves))
+    r.a.out = []
+    r.click("shell/body/sidebar/in/c/s/space/cloud/b")
+    assert r.a.page is .CloudSaves && r.a.before_cloud is .Home
+    r.key(.Escape)
+    assert r.a.page is .Home
+
+    // Expired still shows the item; without waiting there is no number.
+    let exp = cloud_test_view()
+    exp.link = .Expired
+    exp.games = []
+    let a = cloud_test_app(exp)
+    let er = rig(move a)
+    assert er.has("shell/body/sidebar/in/c/s/space/cloud/b") && !er.has("shell/body/sidebar/in/c/s/space/cloud/b/n")
+}
+
+test "the cloud screens fit a narrow window in Portuguese with long titles" {
+    let long = "Um título muito comprido que precisa caber na janela estreita sem esconder nenhum botão ou motivo"
+    let c = cloud_test_view()
+    let g = cloud_test_game("steam:1", long.clone(), .Newer)
+    g.heads = [cloud_test_version("v1", "Notebook da Ana", false)]
+    let h = cloud_test_game("gog:2", long.clone(), .Conflict)
+    h.heads = [cloud_test_version("v2", "Computador do trabalho", false)]
+    h.here = .Some(cloud_test_version("here", "Este computador", true))
+    let b = cloud_test_game("steam:3", long.clone(), .Blocked); b.problem = .Some(.NoPrefix)
+    let u = cloud_test_game("gog:4", long.clone(), .Failed); u.problem = .Some(.Full)
+    c.games = [g, h, b, u]
+    c.histories = [gn.contract.CloudHistory { game: "cloud:x", title: long.clone(), computer: "", created_at: 900_000, versions: 1u64 }]
+    let s = cloud_test_snapshot(c.clone())
+    s.preferences.locale = .PtBr
+    let a = App {}
+    a.show(s)
+    a.page = .CloudSaves
+    a.w = 960.0
+    a.h = 640.0
+    let r = Rig { a: move a, w: ui.Scene.open<Msg>(4096u64, 960.0, 640.0), shell: ui.FakeShell {} }
+    r.draws()
+    assert r.has("$CLOUD_PAGE/back") && r.has("$CLOUD_PAGE/head/t") && r.has("$CLOUD_PAGE/newer/r-steam:1/r/b")
+    assert r.has("$CLOUD_PAGE/c-gog:2/sides/here/b/use") && r.has("$CLOUD_PAGE/blocked/r-steam:3/t/s") && r.has("$CLOUD_PAGE/uploads/r-gog:4/b")
+
+    // The plan in a narrow window, in Portuguese.
+    let p = cloud_test_view()
+    p.games = [cloud_test_game("steam:1", long.clone(), .Newer)]
+    p.plan = .Some(gn.contract.CloudPlan { ready: true, games: [
+        gn.contract.CloudPlanGame { owner: "steam:1", title: long.clone(), version: cloud_test_version("v1", "Notebook da Ana", false), registry_stays: true, targets: ["%APPDATA%\\$long\\Saves\\slot1.sav"] }
+    ] })
+    let ps = cloud_test_snapshot(p)
+    ps.preferences.locale = .PtBr
+    let a = App {}
+    a.show(ps)
+    a.page = .CloudSaves
+    a.w = 960.0
+    a.h = 640.0
+    let pr = Rig { a: move a, w: ui.Scene.open<Msg>(4096u64, 960.0, 640.0), shell: ui.FakeShell {} }
+    pr.draws()
+    assert pr.has("plan/at/win/c/body/b/g-steam:1/n") && pr.has("plan/at/win/c/body/b/g-steam:1/reg")
+    assert pr.has("plan/at/win/c/foot/cancel") && pr.has("plan/at/win/c/foot/restore")
+
+    // The save dialog in a narrow window, in Portuguese.
+    let ds = cloud_save_snapshot(c)
+    ds.preferences.locale = .PtBr
+    let a = App {}
+    a.show(ds)
+    a.w = 960.0
+    a.h = 640.0
+    let dr = Rig { a: move a, w: ui.Scene.open<Msg>(4096u64, 960.0, 640.0), shell: ui.FakeShell {} }
+    dr.a.floats.insert("saves", gn.uikit.Float { h: 1400.0 })
+    dr.send_msg(.Show(.Saves("steam:1")))
+    assert dr.has("saves/at/win/c/body/b/gd/state") && dr.has("saves/at/win/c/body/b/gd/mode")
+    assert dr.has("saves/at/win/c/foot/now")
+}
+
+/// Whether the box of `inner` is in the width of the box of `outer`.
+fn within(r: Rig, inner: str, outer: str) -> bool {
+    let (x, _, w, _) = place_of(r, inner)
+    let (ox, _, ow, _) = place_of(r, outer)
+    w > 0.0 && x >= ox && x + w <= ox + ow
+}
+
+test "the buttons of the cloud states stay in their rows in Portuguese" {
+    for state in [gn.contract.CloudState.Newer, .Conflict, .Failed, .Waiting, .Blocked] {
+        let c = cloud_test_view()
+        let g = cloud_test_game("steam:1", "Aster Vale", state)
+        g.problem = if state is .Blocked { .Some(.Damaged) } else if state is .Failed { .Some(.Full) } else { .None }
+        g.heads = [cloud_test_version("v1", "Notebook da Ana", false)]
+        c.games = [g]
+        let s = cloud_save_snapshot(c)
+        s.preferences.locale = .PtBr
+        let r = cloud_save_rig(c)
+        r.a.show(s)
+        r.again()
+        assert within(r, "$CLOUD_GD/state/act", "$CLOUD_GD/state") && within(r, "$CLOUD_GD/state/t", "$CLOUD_GD/state")
+        let (tx, _, tw, _) = place_of(r, "$CLOUD_GD/state/t")
+        let (bx, _, _, _) = place_of(r, "$CLOUD_GD/state/act")
+        assert tx + tw <= bx
+        if !(state is .Failed | .Blocked) { continue }
+        r.a.dialogs = []
+        r.send_msg(.Go(.CloudSaves))
+        let row = if state is .Failed { "$CLOUD_PAGE/uploads/r-steam:1" } else { "$CLOUD_PAGE/blocked/r-steam:1" }
+        let (px, _, pw, _) = place_of(r, "$row/t/s")
+        let (qx, _, _, _) = place_of(r, "$row/b")
+        assert within(r, "$row/b", row) && pw > 0.0 && px + pw <= qx
+    }
+}
+
+test "the cloud page says that the sign-in ended and offers a new one" {
+    let c = cloud_test_view()
+    c.link = .Expired
+    c.games = [cloud_test_game("steam:1", "Aster Vale", .Waiting)]
+    let r = cloud_page_rig(c)
+    assert r.has("$CLOUD_PAGE/trouble/t") && !r.has("$CLOUD_PAGE/head/look")
+    r.a.out = []
+    r.click("$CLOUD_PAGE/head/again")
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .Connect)
+}
+
+test "a deletion from the cloud that failed is told although the mode is Off" {
+    let c = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .Failed)
+    g.mode = .Off
+    g.problem = .Some(.Offline)
+    c.games = [g]
+    let r = cloud_save_rig(c)
+    r.a.out = []
+    r.click("$CLOUD_GD/state/act")
+    assert r.a.out.any(|x| x is .Cloud(y) && y is .Retry(owner) && owner == "steam:1")
+}
+
+test "the window that gets the focus again looks for newer saves" {
+    let a = cloud_test_app(cloud_test_view())
+    let r = cloud_tall_rig(move a)
+    let info = ui.WindowInfo { w: 1280.0, h: 800.0, scale: 1.0, focused: true }
+    r.a.out = []
+    for on in [true, true, false, true] { r.send_msg(.Changed(ui.WindowInfo { focused: on, ..info })) }
+    assert r.a.out.filter(|x| x is .Cloud(y) && y is .Focused).len() == 2u64
+    r.a.snap.cloud.link = .NotConnected
+    r.a.out = []
+    for on in [false, true] { r.send_msg(.Changed(ui.WindowInfo { focused: on, ..info })) }
+    assert r.a.out.is_empty()
+}
+
+test "a mark for a restore does not go to another version, and Back leaves the page" {
+    let c = cloud_test_view()
+    let g = cloud_test_game("steam:1", "Aster Vale", .Newer)
+    g.heads = [cloud_test_version("v1", "Notebook", false)]
+    c.games = [g.clone()]
+    let r = cloud_page_rig(c.clone())
+    r.send_msg(.Set { name: "cloud-pick:steam:1", value: "1" })
+    r.a.show(cloud_test_snapshot(c.clone()))
+    assert cloud_picked(r.a, "steam:1")
+    g.heads = [cloud_test_version("v2", "Notebook", false)]
+    c.games = [g]
+    r.a.show(cloud_test_snapshot(c))
+    assert !cloud_picked(r.a, "steam:1")
+    r.a.page = .Summary
+    r.a.before_summary = .Home
+    r.send_msg(.Go(.CloudSaves))
+    assert r.a.before_cloud is .Home
+}
+
+test "the cloud page tells about a failed deletion, games that are off and versions without a time" {
+    let c = cloud_test_view()
+    let g = gn.contract.CloudGame { mode: .Off, problem: .Some(.Offline), ..cloud_test_game("steam:1", "Aster Vale", .Failed) }
+    c.games = [g.clone()]
+    let a = cloud_test_app(c.clone())
+    // No promise of another try by itself.
+    let deleted = "The copies were not deleted from the cloud. Check your connection and try again."
+    assert cloud_state_text(a, g) == deleted && cloud_game_problem(a, g) == deleted
+    g.problem = .Some(.SignedOut)
+    assert cloud_game_problem(a, g) == deleted
+    let expired = cloud_test_view()
+    expired.link = .Expired
+    assert cloud_game_problem(cloud_test_app(expired), g) == cloud_problem(a, .Some(.SignedOut), "")
+    let sync = gn.contract.CloudGame { problem: .Some(.Offline), ..cloud_test_game("steam:1", "Aster Vale", .Failed) }
+    assert cloud_game_problem(a, sync) == cloud_problem(a, .Some(.Offline), "")
+    assert !cloud_page_rig(c.clone()).has("$CLOUD_PAGE/none")
+
+    c.games = [gn.contract.CloudGame { mode: .Off, ..cloud_test_game("steam:1", "Aster Vale", .Off) }, cloud_test_game("gog:2", "Clockwork Harbor", .Unsent)]
+    let off = cloud_page_rig(c.clone())
+    assert off.has("$CLOUD_PAGE/none") && !off.has("$CLOUD_PAGE/uptodate")
+
+    let h = cloud_test_version("v1", "Work PC", false)
+    h.created_at = 0
+    assert cloud_parts([cloud_computer(a, h), ""]) == "Work PC"
+}

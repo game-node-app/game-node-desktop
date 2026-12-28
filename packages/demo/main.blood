@@ -4,7 +4,8 @@
 ///             [--scanning] [--discoveries] [--claim] [--sync-first] [--measured] [--offline] [--linux] [--pending]
 ///             [--plugin review|refused|bundle|folder|launch|form|note]
 ///             [--summary] [--storage newer|unreadable|not-saved] [--recap KEY]
-///             [--rating loading|unread|unsaved] [--update available|failed|portable|downloading|ready|installing|restart|current|off]
+///             [--cloud STATE] [--rating loading|unread|unsaved]
+///             [--update available|failed|portable|downloading|ready|installing|restart|current|off]
 ///             [--go STEP]...
 ///
 /// `--shot FILE` draws the interface into a PNG file without a window and ends.
@@ -16,6 +17,37 @@ fn settings(name: str) -> gn.views.Topic {
 }
 
 fn at(x: f32, y: f32) -> ui.Rect { ui.Rect { x, y, w: 0.0, h: 0.0 } }
+
+/// `--go cloud:<action>[:ARG]` sends one cloud input.
+fn cloud_step(value: str) -> gn.views.Msg {
+    let at = value.find(":") ?? value.len()
+    let action: str = value[0..at].clone()
+    let arg: str = if at < value.len() { value[at + 1u64..value.len()].clone() } else { "" }
+    let input: gn.contract.CloudInput = match action {
+        "connect" => .Connect
+        "cancel-connect" => .CancelConnect
+        "reopen" => .ReopenBrowser
+        "disconnect" => .Disconnect
+        "look" => .Look
+        "focused" => .Focused
+        "show" => .Show(arg.clone())
+        "retry" => .Retry(arg.clone())
+        "keep-here" => .KeepHere(arg.clone())
+        "keep-cloud" => { let sep = arg.find("|") ?? arg.len(); .KeepCloud { owner: arg[0..sep].clone(), version: if sep < arg.len() { arg[sep + 1u64..arg.len()].clone() } else { "" } } }
+        "unlink" => .Unlink(arg.clone())
+        "delete" => .DeleteGame(arg.clone())
+        "send-large" => .SendLarge([arg.clone()])
+        "set-mode" => { let sep = arg.find("|") ?? arg.len(); .SetMode { owner: arg[0..sep].clone(), mode: match if sep < arg.len() { arg[sep + 1u64..arg.len()].clone() } else { "" } { "backup" => .BackupOnly, "off" => .Off, _ => .Sync } } }
+        "confirm-plan" => .ConfirmPlan
+        "cancel-plan" => .CancelPlan
+        "close-results" => .CloseResults
+        "start-restore" => .AnswerStart(.RestoreAndPlay)
+        "start-here" => .AnswerStart(.PlayHere)
+        "start-cancel" => .AnswerStart(.Cancel)
+        _ => .Look
+    }
+    .Do(.Cloud(move input))
+}
 
 fn step(name: str, value: str) -> gn.views.Msg {
     match name {
@@ -67,7 +99,10 @@ fn step(name: str, value: str) -> gn.views.Msg {
         // Makes a window taller, for a picture of a long page.
         "tall" => .Float { name: value.clone(), d: gn.uikit.FloatDrag { kind: .Start, resize: true, dx: 0.0, dy: 3000.0, base: gn.uikit.Float { w: 960.0, h: 720.0 } } }
         "sync" => .Show(.SyncInfo)
-        "page" => .Go(match value { "library" => .Library, "sign-in" => .SignIn, _ => .Home })
+        "cloud-disconnect" => .Show(.CloudDisconnect)
+        "cloud-delete" => .Show(.CloudDelete(value.clone()))
+        "cloud" => cloud_step(value)
+        "page" => .Go(match value { "library" => .Library, "sign-in" => .SignIn, "cloud" => .CloudSaves, _ => .Home })
         "free" => .Scope(.FreeSpace)
         "sort" => {
             let key: gn.contract.SortKey = match value {
@@ -159,6 +194,7 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--card" => { f.card = move next }
             "--card-summary" => { f.month = true }
             "--summary" => { f.scenario.summary = true }
+            "--cloud" => { f.scenario.cloud = move next }
             "--card-plain" => { f.plain = true }
             "--go" => {
                 let at = next.find(":") ?? next.len()

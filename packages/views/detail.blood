@@ -97,6 +97,7 @@ fn one(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.D
         v.col("act", ui.Box { h: .Hug, gap: 8.0 }, |mut v| { actions(a, mut v, l, d, room) })
         launch_note(a, mut v, d, room)
         pills(a, mut v, d, room)
+        cloud_detail_line(a, mut v, r, room)
         stats(a, mut v, d, room)
         if r.shared && !r.owned { let from = r.provider_name.clone(); for p in l.providers { if p.id == r.provider && p.shared_label is .Some(s) { from = s.clone() } }; gn.uikit.callout(mut v, "family", .Neutral, .InfoCircle, "", a.t1("Detail::Shared game note", from), room) }
         if d.emulated is .Some(e) { v.col("em", ui.Box { h: .Hug, gap: 6.0 }, |mut v| { emulated_part(a, mut v, r, e, room) }) }

@@ -24,7 +24,7 @@ fn topics(a: App) -> Vec<(str, Vec<TopicInfo>)> {
         lib.push(TopicInfo { topic: .Proton, icon: .Bolt, title: "settings.nav.proton", note: "settings.proton.description", rows: ["settings.proton.installed", "settings.proton.default", "settings.proton.automatic", "settings.proton.get", "settings.proton.install", "settings.proton.folders", "settings.proton.addFolder", "settings.proton.removeFolder"] })
     }
     lib.push(TopicInfo { topic: .Emulators, icon: .DeviceGamepad, title: "settings.nav.emulators", note: "settings.emulators.description", rows: ["settings.emulators.list", "settings.emulators.chooseProgram", "settings.emulators.folders", "settings.emulators.addFolder", "settings.emulators.consoles"] })
-    lib.push(TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", note: "settings.backups.description", rows: joined([rows_if(a, .Local, ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed"]), ["copies.lastLabel", "copies.restoreLabel", "copies.folderLabel"]]) })
+    lib.push(TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", note: "settings.backups.description", rows: joined([rows_if(a, .Local, ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed"]), rows_if(a, .Cloud, ["Cloud::Cloud", "Cloud::Google Drive"]), ["copies.lastLabel", "copies.restoreLabel", "copies.folderLabel"]]) })
     [
         ("settings.shell.navGroup.account", [
             TopicInfo { topic: .Account, icon: .User, title: "settings.nav.accountSync", note: "settings.account.description", rows: ["settings.account.syncWithGamenode", "settings.account.playtimeSource", "settings.account.lastSync", "settings.account.whatIsSynced", "settings.account.openProfile"] }
@@ -101,6 +101,8 @@ struct SettingLine {
     help: str = ""
     icon: Option<gn.uikit.IconName> = .None
     warn: bool = false
+    /// The help says that something needs the user's attention.
+    help_warn: bool = false
     /// The low rows of lists.
     low: bool = false
     small: bool = false
@@ -122,14 +124,15 @@ fn line(a: App, mut v: ui.View<Msg>, key: str, w: f32, l: SettingLine, control: 
                 v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 3.0 }, |mut v| {
                     let q = a.settings_query()
                     let ink = gn.uikit.Ink { size: if l.small { 13.0 } else { 14.0 }, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY }
-                    if !q.is_empty() && gn.text.fold(l.label).contains(q) {
+                    if l.label.is_empty() {}
+                    else if !q.is_empty() && gn.text.fold(l.label).contains(q) {
                         v.stack("m", ui.Box { h: .Hug }, |mut v| {
                             gn.uikit.txt_fill(mut v, "l", l.label, ink)
                             let tw = std.num.min<f32>(room, gn.uikit.measure(mut v, l.label, ink))
                             v.col("u", ui.Box { h: .Fixed { pt: 21.0 }, justify: .End }, |mut v| { v.rect("r", ui.Box { w: .Fixed { pt: tw }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)) }) }) })
                         })
                     } else { gn.uikit.txt_fill(mut v, "l", l.label, ink) }
-                    if !l.help.is_empty() { gn.uikit.para(mut v, "h", l.help, std.num.min<f32>(400.0, room), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 }) }
+                    if !l.help.is_empty() { gn.uikit.para(mut v, "h", l.help, std.num.min<f32>(400.0, room), gn.uikit.Ink { size: 12.0, color: if l.help_warn { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_DIMMED }, lh: 17.0 }) }
                 })
                 if l.side <= 0.0 { gn.uikit.flex(mut v, "f"); control(mut v) }
                 else { v.row("c", ui.Box { w: .Fixed { pt: l.side }, h: .Hug, align: .Center, justify: .End }, |mut v| { control(mut v) }) }

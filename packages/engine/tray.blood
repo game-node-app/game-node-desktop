@@ -95,6 +95,7 @@ fn tray_play(mut c: Core, line: str) {
             launch(mut c, key, .Play)
             // The same start can be on its way already.
             c.tray.seq = c.launch_seq
+            if c.cloud.wait.clone() is .Some(w) { if w.key == key { c.cloud.wait = .Some(CloudWait { tray: true, ..w }) } }
         }
         _ => tray_show(mut c, key)
     }

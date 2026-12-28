@@ -38,6 +38,8 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
             .DataEmpty => data_empty(a, mut v)
             .RemoveProton(path) => remove_proton(a, mut v, path)
             .ProtonReleases(id) => proton_releases(a, mut v, id)
+            .CloudDisconnect => cloud_disconnect_dialog(a, mut v)
+            .CloudDelete(owner) => cloud_delete_dialog(a, mut v, owner)
         }
     }
     if a.snap.local.pending_claim is .Some(c) { claim(a, mut v, c) }
@@ -50,6 +52,9 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
     plugin_dialogs(a, mut v)
     if a.menu is .Select(name) && (!a.showing(.Settings) || name.starts_with("plugin-choice:") || name.starts_with("offer-console:")) { pick_menu(a, mut v, name) }
     if a.signed_in() && !a.snap.sync.explained && !a.showing(.SyncInfo) { sync_info(a, mut v) }
+    // The restore confirmation and the window before a start lie over every other window.
+    if a.snap.cloud.plan is .Some(plan) { cloud_plan(a, mut v, plan) }
+    if a.snap.cloud.start is .Some(st) { cloud_start(a, mut v, st) }
 }
 
 fn game_dialogs(a: App, mut v: ui.View<Msg>) {

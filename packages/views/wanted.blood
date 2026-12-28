@@ -39,6 +39,7 @@ pub fn App.wanted(a: App) -> Vec<Want> {
     if a.page is .Home { home_pictures(a, l, mut out) }
     else if a.page is .Diary { diary_pictures(a, mut out) }
     else if a.page is .Summary { summary_pictures(a, mut out) }
+    else if a.page is .CloudSaves { for g in a.snap.cloud.games { if !(g.state is .InSync | .Off | .Unsent) { small(mut out, g.cover_file) } } }
     else if a.page is .Library {
         let (all, total) = lines(a, l)
         let h = std.num.max<f32>(400.0, a.list_h.load(.Relaxed).to_f32())
@@ -82,6 +83,7 @@ pub fn App.take_changed(mut a: App) -> bool { let was = a.touched; a.touched = f
 /// Something on the screen changes with the time.
 pub fn App.ticking(a: App) -> bool {
     if !a.toasts.is_empty() { return true }
+    if a.snap.cloud.start is .Some(st) && st.state is .Looking && !a.cloud_start_visible { return true }
     a.snap.library is .Some(l) && l.scope_counts.running > 0u64
 }
 

@@ -378,7 +378,8 @@ typedef struct {
 } Rule;
 
 #define ID_ROOM 65
-#define NAME_ROOM 258
+/* A name can be a path, such as the folder in WINEPREFIX. */
+#define NAME_ROOM 4098
 #define PROC_TEXT_ROOM 262144
 
 static Rule read_rule(char *text) {

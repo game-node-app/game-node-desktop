@@ -1,0 +1,1027 @@
+/// Saves in the cloud: the work with the network, the cache of records and the uploads.
+/// The core decides; these jobs do the I/O and answer with `Msg.Cloud`.
+namespace gn.engine
+
+const CLOUD_SECRET: str = "cloud-google"
+/// The cloud of an account in the database.
+const CLOUD_PROVIDER: str = "google"
+const CLOUD_RECORD_LIMIT: u64 = 8_388_608
+const CLOUD_SIGN_IN_LIMIT: i64 = 300
+const CLOUD_ORPHAN_AGE: i64 = 172_800
+const CLOUD_PART_PAUSE_NS: u64 = 500_000_000
+
+/// The account and the space of the cloud, as `about` says.
+@derive(Eq)
+pub struct CloudAbout { pub account: str = "", pub used: u64 = 0u64, pub limit: Option<u64> = .None }
+
+pub enum CloudSignInResult {
+    Connected { account: gn.store.CloudAccount, about: Option<CloudAbout>, problem: Option<gn.contract.CloudProblem> }
+    Failed(gn.contract.CloudSignInError)
+    Cancelled
+}
+
+pub struct CloudListFile { pub id: str, pub name: str = "", pub size: u64 = 0u64, pub created: i64 = 0i64, pub parent: str = "", pub props: Map<str, str> = Map.new() }
+
+pub struct CloudReadAsk { pub version: str, pub id: str, pub size: u64 }
+
+pub struct CloudRecordResult { pub version: str, pub read: gn.cloud.Read }
+
+/// The folders of a computer for one game, before the worker fills the user folder and the chosen folder.
+pub struct CloudPlaceBase {
+    pub system: gn.cloud.System
+    pub home: str = ""
+    pub game: str = ""
+    pub prefix: str = ""
+    pub chosen: str = ""
+    pub saves: Vec<str> = []
+    pub emulator: Option<EmulatorPlace> = .None
+}
+
+/// What the cloud needs to know about the saves on the disk now.
+pub struct CloudInspectResult {
+    pub owner: str
+    pub ok: bool = false
+    pub detail: str = ""
+    pub has_saves: bool = false
+    pub changed: bool = false
+    pub content: str = ""
+    pub bytes: u64 = 0u64
+    pub places: gn.cloud.Places = gn.cloud.Places { system: .Linux }
+    pub profile: str = ""
+    pub destination: str = ""
+    pub copy: str = ""
+    pub copies: Vec<str> = []
+    pub zip_path: str = ""
+    pub mapping_path: str = ""
+    pub folder_copy: bool = false
+    pub newest_while_open: bool = false
+    pub created_at: Option<i64> = .None
+    pub play_seconds: Option<i64> = .None
+}
+
+pub struct CloudZipDone {
+    pub owner: str
+    pub version: str
+    pub ok: bool = false
+    pub detail: str = ""
+    pub zip_path: str = ""
+    pub mapping_path: str = ""
+    pub copy: str = ""
+    pub folder: str = ""
+}
+
+pub struct CloudFindResult {
+    pub owner: str
+    pub entry_key: str = ""
+    pub title: str = ""
+    pub ok: bool = false
+    pub detail: str = ""
+    pub save: Option<gn.store.Save> = .None
+    pub bytes: u64 = 0u64
+    pub places: gn.cloud.Places = gn.cloud.Places { system: .Linux }
+    pub prefix_missing: bool = false
+}
+
+/// Everything that one upload needs. The core knows the game and the record; the worker knows the files and the cloud.
+pub struct CloudUploadAsk {
+    pub version: str
+    pub owner: str
+    pub profile: str
+    pub destination: str
+    pub copy: str
+    pub zip_path: str
+    pub mapping_path: str
+    pub title: str
+    pub game: str
+    pub parents: Vec<str> = []
+    pub ancestors: Vec<str> = []
+    pub keys: Vec<str> = []
+    pub places: gn.cloud.Places
+    pub content: str = ""
+    pub seconds: Option<i64> = .None
+    pub time: i64 = 0i64
+    pub computer: str = ""
+    pub computer_id: str = ""
+    /// A private folder with a zip that this upload made; removed after the upload.
+    pub zip_folder: str = ""
+}
+
+pub struct CloudUploadDone {
+    pub version: str
+    pub owner: str
+    pub game: str
+    pub profile: str
+    pub destination: str
+    pub copy: str
+    pub record_file: str
+    pub zip_file: str
+    pub folder: str
+    pub content: str
+    pub title: str
+    pub computer: str
+    pub computer_id: str
+    pub created_at: i64
+    pub play_seconds: Option<i64>
+    pub bytes: u64
+    pub parents: Vec<str> = []
+    pub keys: Vec<str> = []
+}
+
+pub enum CloudEvent {
+    SignInOpened { gen: u64, serial: u64 }
+    SignInEnded { gen: u64, serial: u64, result: CloudSignInResult }
+    About { gen: u64, about: Option<CloudAbout>, problem: Option<gn.contract.CloudProblem> }
+    Looked { gen: u64, serial: u64, ok: bool, problem: Option<gn.contract.CloudProblem>, files: Vec<CloudListFile> }
+    Records { gen: u64, serial: u64, results: Vec<CloudRecordResult>, problem: Option<gn.contract.CloudProblem> }
+    UploadProgress { gen: u64, version: str, percent: u64 }
+    UploadDone { gen: u64, done: CloudUploadDone }
+    UploadFailed { gen: u64, version: str, owner: str, problem: Option<gn.contract.CloudProblem>, detail: str }
+    UploadStopped { gen: u64, version: str, owner: str }
+    RetentionDone { gen: u64, game: str, deleted: Vec<str>, failed: bool }
+    OrphansDone { gen: u64 }
+    DeletedGame { gen: u64, owner: str, game: str, ok: bool, problem: Option<gn.contract.CloudProblem>, detail: str }
+    Disconnected { gen: u64 }
+    Forgotten { gen: u64 }
+    Cleaned { gen: u64 }
+    /// The zip of a version is at `path`, checked against its record.
+    Downloaded { gen: u64, serial: u64, path: str, problem: Option<gn.contract.CloudProblem>, detail: str }
+}
+
+pub enum CloudJob {
+    /// `stop` is `Cloud.stop` when the core asked: a stop that comes while the job still waits in the lane counts too.
+    SignIn { gen: u64, serial: u64, stop: u64 }
+    About { gen: u64 }
+    Look { gen: u64, serial: u64 }
+    ReadRecords { gen: u64, serial: u64, asks: Vec<CloudReadAsk> }
+    Upload { gen: u64, ask: CloudUploadAsk, stop: u64 }
+    Retention { gen: u64, game: str, versions: Vec<str> }
+    Orphans { gen: u64, computer_id: str, records: Vec<str>, uploads: Vec<str> }
+    DeleteGame { gen: u64, owner: str, game: str }
+    Disconnect { gen: u64 }
+    ForgetSecret { gen: u64 }
+    /// Removes private files of the cloud that nothing waits for.
+    CleanZips { gen: u64, keep: Vec<str> }
+    /// Gets the zip of a version for a restore.
+    Download { gen: u64, serial: u64, version: str, size: u64, sha256: str, stop: u64 }
+    /// Removes a download that nothing needs any more.
+    DropDownload { path: str }
+}
+
+/// Why a call of `gn.drive.Cloud` failed, in the words of the contract.
+struct CloudFail { pub problem: gn.contract.CloudProblem, pub detail: str = "", pub why: gn.drive.Why = .Refused, pub status: u32 = 0u32 }
+
+struct PendingUpload { pub version: str, pub session: gn.drive.Session }
+
+/// The memory of the cloud worker: the client, the places, the access key and the upload session that may resume.
+pub struct CloudWorker {
+    pub client: gn.drive.Client
+    pub paths: gn.os.DataPaths
+    pub home: str = ""
+    pub windows: bool = false
+    pub computer: str = ""
+    pub sign_in_line: str = ""
+    /// How long a sign-in waits for the browser, in seconds.
+    pub sign_in_limit: i64 = CLOUD_SIGN_IN_LIMIT
+    access: Option<gn.drive.Access> = .None
+    pending: Option<PendingUpload> = .None
+    /// A refresh token of a sign-in whose account name is not known yet. It is never saved in the keyring until
+    /// the name is known, so a restart cannot leave a token without an account.
+    pending_refresh: Option<str> = .None
+    sizes: Map<str, u64> = Map.new()
+}
+
+pub fn cloud_zips_root(paths: gn.os.DataPaths) -> str { gn.os.join(gn.os.join(paths.data_dir(), "cloud"), "zips") }
+fn cloud_records_dir(w: CloudWorker) -> str { gn.os.join(gn.os.join(w.paths.data_dir(), "cloud"), "records") }
+fn cloud_zips_dir(w: CloudWorker) -> str { cloud_zips_root(w.paths.clone()) }
+fn cloud_forget_path(w: CloudWorker) -> str { gn.os.join(gn.os.join(w.paths.data_dir(), "cloud"), "forget") }
+fn cloud_forget_pending(w: CloudWorker) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(cloud_forget_path(w.clone())) ?? false }
+fn cloud_mark_forget(w: CloudWorker) needs { std.sys.Fs } {
+    let path = cloud_forget_path(w)
+    let _ = try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path.clone()))?; std.sys.Fs.write_atomic(path, std.bytes.of_str(""))?; true } catch { _ => false }
+}
+fn cloud_clear_forget(w: CloudWorker) needs { std.sys.Fs } {
+    let path = cloud_forget_path(w)
+    if std.sys.Fs.exists(path.clone()) ?? false { let _ = try { std.sys.Fs.remove(path)?; true } catch { _ => false } }
+}
+
+fn cloud_fail(e: gn.drive.Failed) -> CloudFail {
+    let p: gn.contract.CloudProblem = match e.why {
+        .Offline => .Offline
+        .SignedOut => .SignedOut
+        .Full => .Full
+        .Busy => .Busy
+        .Missing => .Missing
+        .Refused => .Refused
+        .Damaged => .Damaged
+        .Disk => .Local
+    }
+    CloudFail { problem: p, why: e.why, status: e.status, detail: "" }
+}
+
+fn cloud_is_401(e: CloudFail) -> bool { e.why is .SignedOut && e.status == 401u32 }
+
+fn cloud_access(mut w: CloudWorker, now: i64) -> gn.drive.Access needs { gn.drive.Cloud, gn.os.Desk, std.sys.Fs } fails { CloudFail } {
+    if w.access is .Some(a) { if a.until > now + 30i64 { return a.clone() } }
+    let refresh = match w.pending_refresh.clone() {
+        .Some(r) => r.clone()
+        .None => {
+            // A failed delete of the old token blocks every use of it until the app has tried again.
+            if cloud_forget_pending(w.clone()) { fail CloudFail { problem: .SignedOut, why: .SignedOut, status: 401 } }
+            try { gn.os.Desk.secret_get(CLOUD_SECRET)? } catch { _ => fail CloudFail { problem: .SignedOut, why: .SignedOut, status: 401 } }
+        }
+    }
+    if refresh.is_empty() { fail CloudFail { problem: .SignedOut, why: .SignedOut, status: 401 } }
+    let got: Result<gn.drive.Access, gn.drive.Failed> = try { .Ok(gn.drive.Cloud.access(refresh, now)?) } catch { e => .Err(e) }
+    match got {
+        .Ok(a) => { w.access = .Some(a.clone()); a }
+        .Err(e) => fail cloud_fail(e)
+    }
+}
+
+fn cloud_401_again(e: CloudFail) -> bool { cloud_is_401(e.clone()) }
+
+fn drive_about(mut w: CloudWorker, now: i64) -> CloudAbout needs { gn.drive.Cloud, gn.os.Desk, std.sys.Fs } fails { CloudFail } {
+    let a = cloud_access(mut w, now)?
+    let first: Result<gn.drive.About, CloudFail> = try { .Ok(gn.drive.Cloud.about(a)?) } catch { e => .Err(cloud_fail(e)) }
+    let got = match first {
+        .Ok(v) => v
+        .Err(e) => {
+            if !cloud_401_again(e.clone()) { fail e }
+            w.access = .None
+            let b = cloud_access(mut w, now)?
+            let second: Result<gn.drive.About, CloudFail> = try { .Ok(gn.drive.Cloud.about(b)?) } catch { e2 => .Err(cloud_fail(e2)) }
+            match second { .Ok(v) => v, .Err(e2) => fail e2 }
+        }
+    }
+    CloudAbout { account: got.account.clone(), used: got.used, limit: got.limit }
+}
+
+fn drive_list(mut w: CloudWorker, props: Map<str, str>, now: i64) -> Vec<gn.drive.RemoteFile> needs { gn.drive.Cloud, gn.os.Desk, std.sys.Fs } fails { CloudFail } {
+    let a = cloud_access(mut w, now)?
+    let first: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(gn.drive.Cloud.list(a, props.clone())?) } catch { e => .Err(cloud_fail(e)) }
+    match first {
+        .Ok(v) => v
+        .Err(e) => {
+            if !cloud_401_again(e.clone()) { fail e }
+            w.access = .None
+            let b = cloud_access(mut w, now)?
+            let second: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(gn.drive.Cloud.list(b, props.clone())?) } catch { e2 => .Err(cloud_fail(e2)) }
+            match second { .Ok(v) => v, .Err(e2) => fail e2 }
+        }
+    }
+}
+
+fn drive_folder(mut w: CloudWorker, name: str, parent: str, props: Map<str, str>, now: i64) -> gn.drive.RemoteFile needs { gn.drive.Cloud, gn.os.Desk, std.sys.Fs } fails { CloudFail } {
+    let a = cloud_access(mut w, now)?
+    let first: Result<gn.drive.RemoteFile, CloudFail> = try { .Ok(gn.drive.Cloud.make_folder(a, name.clone(), parent.clone(), props.clone())?) } catch { e => .Err(cloud_fail(e)) }
+    match first {
+        .Ok(v) => v
+        .Err(e) => {
+            if !cloud_401_again(e.clone()) { fail e }
+            w.access = .None
+            let b = cloud_access(mut w, now)?
+            let second: Result<gn.drive.RemoteFile, CloudFail> = try { .Ok(gn.drive.Cloud.make_folder(b, name.clone(), parent.clone(), props.clone())?) } catch { e2 => .Err(cloud_fail(e2)) }
+            match second { .Ok(v) => v, .Err(e2) => fail e2 }
+        }
+    }
+}
+
+fn drive_begin(mut w: CloudWorker, file: gn.drive.Upload, now: i64) -> gn.drive.Session needs { gn.drive.Cloud, gn.os.Desk, std.sys.Fs } fails { CloudFail } {
+    let a = cloud_access(mut w, now)?
+    let first: Result<gn.drive.Session, CloudFail> = try { .Ok(gn.drive.Cloud.begin(a, file.clone())?) } catch { e => .Err(cloud_fail(e)) }
+    match first {
+        .Ok(v) => v
+        .Err(e) => {
+            if !cloud_401_again(e.clone()) { fail e }
+            w.access = .None
+            let b = cloud_access(mut w, now)?
+            let second: Result<gn.drive.Session, CloudFail> = try { .Ok(gn.drive.Cloud.begin(b, file.clone())?) } catch { e2 => .Err(cloud_fail(e2)) }
+            match second { .Ok(v) => v, .Err(e2) => fail e2 }
+        }
+    }
+}
+
+fn drive_reached(mut w: CloudWorker, s: gn.drive.Session, now: i64) -> gn.drive.Step needs { gn.drive.Cloud, gn.os.Desk, std.sys.Fs } fails { CloudFail } {
+    let a = cloud_access(mut w, now)?
+    let first: Result<gn.drive.Step, CloudFail> = try { .Ok(gn.drive.Cloud.reached(s.clone())?) } catch { e => .Err(cloud_fail(e)) }
+    match first {
+        .Ok(v) => v
+        .Err(e) => {
+            if !cloud_401_again(e.clone()) { fail e }
+            w.access = .None
+            let b = cloud_access(mut w, now)?
+            let second: Result<gn.drive.Step, CloudFail> = try { .Ok(gn.drive.Cloud.reached(s.clone())?) } catch { e2 => .Err(cloud_fail(e2)) }
+            match second { .Ok(v) => v, .Err(e2) => fail e2 }
+        }
+    }
+}
+
+fn drive_send(mut w: CloudWorker, s: gn.drive.Session, file: gn.drive.Upload, from: u64, now: i64) -> gn.drive.Step needs { gn.drive.Cloud, gn.os.Desk, std.sys.Fs } fails { CloudFail } {
+    let a = cloud_access(mut w, now)?
+    let first: Result<gn.drive.Step, CloudFail> = try { .Ok(gn.drive.Cloud.send(s.clone(), file.clone(), from)?) } catch { e => .Err(cloud_fail(e)) }
+    match first {
+        .Ok(v) => v
+        .Err(e) => {
+            if !cloud_401_again(e.clone()) { fail e }
+            w.access = .None
+            let b = cloud_access(mut w, now)?
+            let second: Result<gn.drive.Step, CloudFail> = try { .Ok(gn.drive.Cloud.send(s.clone(), file.clone(), from)?) } catch { e2 => .Err(cloud_fail(e2)) }
+            match second { .Ok(v) => v, .Err(e2) => fail e2 }
+        }
+    }
+}
+
+fn drive_put(mut w: CloudWorker, name: str, parent: str, props: Map<str, str>, text: str, now: i64) -> gn.drive.RemoteFile needs { gn.drive.Cloud, gn.os.Desk, std.sys.Fs } fails { CloudFail } {
+    let a = cloud_access(mut w, now)?
+    let first: Result<gn.drive.RemoteFile, CloudFail> = try { .Ok(gn.drive.Cloud.put_text(a, name.clone(), parent.clone(), props.clone(), text.clone())?) } catch { e => .Err(cloud_fail(e)) }
+    match first {
+        .Ok(v) => v
+        .Err(e) => {
+            if !cloud_401_again(e.clone()) { fail e }
+            w.access = .None
+            let b = cloud_access(mut w, now)?
+            let second: Result<gn.drive.RemoteFile, CloudFail> = try { .Ok(gn.drive.Cloud.put_text(b, name.clone(), parent.clone(), props.clone(), text.clone())?) } catch { e2 => .Err(cloud_fail(e2)) }
+            match second { .Ok(v) => v, .Err(e2) => fail e2 }
+        }
+    }
+}
+
+fn drive_read(mut w: CloudWorker, id: str, most: u64, now: i64) -> str needs { gn.drive.Cloud, gn.os.Desk, std.sys.Fs } fails { CloudFail } {
+    let a = cloud_access(mut w, now)?
+    let first: Result<str, CloudFail> = try { .Ok(gn.drive.Cloud.read_text(a, id.clone(), most)?) } catch { e => .Err(cloud_fail(e)) }
+    match first {
+        .Ok(v) => v
+        .Err(e) => {
+            if !cloud_401_again(e.clone()) { fail e }
+            w.access = .None
+            let b = cloud_access(mut w, now)?
+            let second: Result<str, CloudFail> = try { .Ok(gn.drive.Cloud.read_text(b, id.clone(), most)?) } catch { e2 => .Err(cloud_fail(e2)) }
+            match second { .Ok(v) => v, .Err(e2) => fail e2 }
+        }
+    }
+}
+
+fn drive_download(mut w: CloudWorker, id: str, to: str, size: u64, sha256: str, now: i64) -> () needs { gn.drive.Cloud, gn.os.Desk, std.sys.Fs } fails { CloudFail } {
+    let a = cloud_access(mut w, now)?
+    let first: Result<bool, CloudFail> = try { gn.drive.Cloud.download(a, id, to, size, sha256)?; .Ok(true) } catch { e => .Err(cloud_fail(e)) }
+    if first is .Err(e) {
+        if !cloud_401_again(e.clone()) { fail e }
+        w.access = .None
+        let b = cloud_access(mut w, now)?
+        try { gn.drive.Cloud.download(b, id, to, size, sha256)? } catch { e2 => fail cloud_fail(e2) }
+    }
+}
+
+fn drive_delete(mut w: CloudWorker, id: str, now: i64) -> () needs { gn.drive.Cloud, gn.os.Desk, std.sys.Fs } fails { CloudFail } {
+    let a = cloud_access(mut w, now)?
+    let first: Result<bool, CloudFail> = try { gn.drive.Cloud.delete(a, id.clone())?; .Ok(true) } catch { e => .Err(cloud_fail(e)) }
+    match first {
+        .Ok(_) => {}
+        .Err(e) => {
+            if !cloud_401_again(e.clone()) { fail e }
+            w.access = .None
+            let b = cloud_access(mut w, now)?
+            let second: Result<bool, CloudFail> = try { gn.drive.Cloud.delete(b, id.clone())?; .Ok(true) } catch { e2 => .Err(cloud_fail(e2)) }
+            match second { .Ok(_) => {}, .Err(e2) => fail e2 }
+        }
+    }
+}
+
+fn cloud_stopped(ex: std.sync.Shared<std.sync.Mutex<Exchange>>, stop_seq: u64) -> bool {
+    std.sync.Shared.with_mutex(ex, |mut x| x.closed || x.cloud_stop != stop_seq)
+}
+
+fn cloud_stop_now(ex: std.sync.Shared<std.sync.Mutex<Exchange>>) -> u64 { std.sync.Shared.with_mutex(ex, |mut x| x.cloud_stop) }
+fn cloud_reopen_now(ex: std.sync.Shared<std.sync.Mutex<Exchange>>) -> u64 { std.sync.Shared.with_mutex(ex, |mut x| x.cloud_reopen) }
+
+fn cloud_put(move e: CloudEvent) needs { Inbox } { Inbox.put(.Cloud(move e)) }
+
+fn record_path(w: CloudWorker, version: str) -> str { gn.os.join(cloud_records_dir(w.clone()), "${version}.json") }
+
+fn cloud_computer_id(w: CloudWorker) -> str needs { std.sys.Fs, std.sys.Random } {
+    let file = gn.os.join(gn.os.join(w.paths.data_dir(), "cloud"), "computer")
+    let old = try { std.sys.Fs.read_text(file.clone())? } catch { _ => "" }
+    let id = old.trim().clone()
+    if id.len() >= 8u64 && id.len() <= 64u64 {
+        let ok = true
+        for n in 0..id.len() { let c = id.byte(n); if !(std.text.is_ascii_alnum(c) || c == '-' || c == '_') { ok = false } }
+        if ok { return id }
+    }
+    let fresh = random_text(16u64)
+    let _ = try { std.sys.Fs.make_dir_all(gn.contract.folder_of(file.clone()))?; std.sys.Fs.write_atomic(file, std.bytes.of_str(fresh.clone()))?; true } catch { _ => false }
+    fresh
+}
+
+fn cloud_computer_name(w: CloudWorker) -> str { if w.computer.trim().is_empty() { "GameNode".clone() } else { gn.cloud.shown(w.computer.trim().clone()) } }
+
+fn folder_part(text: str) -> str {
+    let out = text.clone()
+    for bad in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|", "\n", "\r", "\t"] { out = out.replace(bad, "_") }
+    if out.trim().is_empty() { "Game".clone() } else { gn.cloud.shown(out.trim().clone()) }
+}
+
+fn file_part(text: str) -> str {
+    let out = text.clone()
+    for bad in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|", "\n", "\r", "\t"] { out = out.replace(bad, "_") }
+    if out.trim().is_empty() { "Computer".clone() } else { gn.cloud.shown(out.trim().clone()) }
+}
+
+fn cloud_stamp(time: i64) -> str {
+    let at = if time < 0i64 { 0i64 } else { time }
+    let text = std.time.format_rfc3339(std.time.Timestamp { ns: at * 1_000_000_000i64 })
+    if text.len() < 19u64 { return "0000-00-00 00.00.00" }
+    "${text[0u64..10u64]} ${text[11u64..13u64]}.${text[14u64..16u64]}.${text[17u64..19u64]}"
+}
+
+fn file_size_sha(path: str) -> Option<(u64, str)> needs { std.sys.Fs } {
+    let fd = try { std.sys.Fs.open(path.clone(), .Read)? } catch { _ => return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = try { std.sys.Fs.stat_fd(fd)? } catch { _ => return .None }
+    let h = std.crypto.Sha256.new()
+    let chunk = std.bytes.Bytes.with_capacity(65_536u64)
+    loop {
+        chunk.clear()
+        let n = try { std.sys.Fs.read_some(fd, mut chunk)? } catch { _ => return .None }
+        if n == 0u64 { break }
+        h.update(chunk.view_of())
+    }
+    .Some((st.len, std.enc.hex_str(h.finish())))
+}
+
+fn cache_read(w: CloudWorker, version: str, size: u64) -> Option<gn.cloud.Read> needs { std.sys.Fs } {
+    if !gn.cloud.valid_id(version) { return .None }
+    let path = record_path(w.clone(), version)
+    let st = try { std.sys.Fs.stat(path.clone())? } catch { _ => return .None }
+    if st.len != size { return .None }
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => return .None }
+    let r = gn.cloud.read(text, CLOUD_RECORD_LIMIT)
+    match r { .Good(_) | .NewerForm => .Some(r), .Bad => .None }
+}
+
+fn cache_write(w: CloudWorker, version: str, text: str) needs { std.sys.Fs } {
+    if !gn.cloud.valid_id(version) { return }
+    let path = record_path(w.clone(), version)
+    let dir = cloud_records_dir(w)
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?; true } catch { _ => false }
+}
+
+fn cloud_job_sign_in(mut w: CloudWorker, gen: u64, serial: u64, stop_seq: u64, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.drive.Cloud, gn.os.Desk, gn.net.Http, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    if cloud_stopped(ex, stop_seq) { cloud_put(.SignInEnded { gen, serial, result: .Cancelled }); return }
+    let started: Result<gn.drive.SignIn, gn.drive.Failed> = try { .Ok(gn.drive.begin_sign_in(w.client.clone(), "GameNode".clone(), w.sign_in_line.clone())?) } catch { e => .Err(e) }
+    let .Ok(sign_in) = started else { cloud_put(.SignInEnded { gen, serial, result: .Failed(.Unreachable) }); return }
+    let opened = try { gn.os.Desk.open(sign_in.url.clone())?; true } catch { _ => false }
+    if !opened { sign_in.close(); cloud_put(.SignInEnded { gen, serial, result: .Failed(.NoBrowser) }); return }
+    cloud_put(.SignInOpened { gen, serial })
+    let start = std.sys.Clock.wall().ns / 1_000_000_000i64
+    let last_reopen = cloud_reopen_now(ex)
+    let answer: Option<gn.drive.Answer> = .None
+    let cancelled = false
+    while answer is .None && !cancelled {
+        if cloud_stopped(ex, stop_seq) { cancelled = true; break }
+        let reopen = cloud_reopen_now(ex)
+        if reopen != last_reopen { last_reopen = reopen; let _ = try { gn.os.Desk.open(sign_in.url.clone())?; true } catch { _ => false } }
+        let now = std.sys.Clock.wall().ns / 1_000_000_000i64
+        if now - start >= w.sign_in_limit { break }
+        answer = sign_in.poll(200u64)
+    }
+    if cancelled { sign_in.close(); cloud_put(.SignInEnded { gen, serial, result: .Cancelled }); return }
+    let .Some(a) = answer else { sign_in.close(); cloud_put(.SignInEnded { gen, serial, result: .Failed(.TimedOut) }); return }
+    match a {
+        .Refused => { sign_in.close(); cloud_put(.SignInEnded { gen, serial, result: .Failed(.Refused) }) }
+        .Failed => { sign_in.close(); cloud_put(.SignInEnded { gen, serial, result: .Failed(.Refused) }) }
+        .Code(code) => {
+            if cloud_stopped(ex, stop_seq) { sign_in.close(); cloud_put(.SignInEnded { gen, serial, result: .Cancelled }); return }
+            let got_tokens: Result<gn.drive.Tokens, gn.drive.Failed> = try { .Ok(gn.drive.finish(w.client.clone(), sign_in, code)?) } catch { e => .Err(e) }
+            let .Ok(tokens) = got_tokens else { cloud_put(.SignInEnded { gen, serial, result: .Failed(.Unreachable) }); return }
+            if cloud_stopped(ex, stop_seq) { w.pending_refresh = .None; cloud_put(.SignInEnded { gen, serial, result: .Cancelled }); return }
+            w.access = .None
+            w.pending = .None
+            w.pending_refresh = .Some(tokens.refresh.clone())
+            let now = std.sys.Clock.wall().ns / 1_000_000_000i64
+            let cid = cloud_computer_id(w.clone())
+            let account = gn.store.CloudAccount { provider: CLOUD_PROVIDER.clone(), name: "", connected_at: now, computer_id: cid, computer: cloud_computer_name(w.clone()), folder: "", first_run_done: false }
+            let about: Option<CloudAbout> = .None
+            let problem: Option<gn.contract.CloudProblem> = .None
+            let failed: Option<gn.contract.CloudSignInError> = .None
+            let got_about: Result<CloudAbout, CloudFail> = try { .Ok(drive_about(mut w, now)?) } catch { e => .Err(e) }
+            match got_about {
+                .Ok(got) => {
+                    if !got.account.trim().is_empty() { account.name = got.account.clone(); about = .Some(got) }
+                    else { problem = .Some(.Refused) }
+                }
+                .Err(e) => { if e.problem is .SignedOut { failed = .Some(.Unreachable) } else { problem = .Some(e.problem) } }
+            }
+            if failed is .Some(_) {
+                w.pending_refresh = .None
+                let f = failed.clone() ?? .Unreachable
+                cloud_put(.SignInEnded { gen, serial, result: .Failed(f) })
+                return
+            }
+            if about is .Some(_) {
+                if cloud_stopped(ex, stop_seq) { w.pending_refresh = .None; cloud_put(.SignInEnded { gen, serial, result: .Cancelled }); return }
+                let saved = try { gn.os.Desk.secret_set(CLOUD_SECRET, tokens.refresh.clone())?; true } catch { _ => false }
+                if !saved { w.pending_refresh = .None; cloud_put(.SignInEnded { gen, serial, result: .Failed(.NotSaved) }); return }
+                if cloud_stopped(ex, stop_seq) {
+                    let deleted = try { gn.os.Desk.secret_delete(CLOUD_SECRET)?; true } catch { _ => false }
+                    if !deleted { cloud_mark_forget(w.clone()) }
+                    w.pending_refresh = .None
+                    cloud_put(.SignInEnded { gen, serial, result: .Cancelled })
+                    return
+                }
+                cloud_clear_forget(w.clone())
+                w.pending_refresh = .None
+                cloud_put(.SignInEnded { gen, serial, result: .Connected { account, about, problem } })
+            } else {
+                if cloud_stopped(ex, stop_seq) { w.pending_refresh = .None; cloud_put(.SignInEnded { gen, serial, result: .Cancelled }); return }
+                cloud_put(.SignInEnded { gen, serial, result: .Connected { account, about: .None, problem } })
+            }
+        }
+    }
+}
+
+fn cloud_job_look(mut w: CloudWorker, gen: u64, serial: u64, now: i64) needs { Inbox, gn.drive.Cloud, gn.os.Desk, std.sys.Fs } {
+    let props: Map<str, str> = Map.new()
+    props.insert("kind", "record".clone())
+    let got: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(drive_list(mut w, props, now)?) } catch { e => .Err(e) }
+    match got {
+        .Err(e) => cloud_put(.Looked { gen, serial, ok: false, problem: .Some(e.problem), files: [] })
+        .Ok(files) => {
+            let out: Vec<CloudListFile> = []
+            for f in files {
+                let v = f.props.lookup("version") ?? ""
+                if !v.is_empty() { w.sizes.insert(v, f.size) }
+                out.push(CloudListFile { id: f.id.clone(), name: f.name.clone(), size: f.size, created: f.created, parent: f.parent.clone(), props: f.props.clone() })
+            }
+            cloud_put(.Looked { gen, serial, ok: true, problem: .None, files: out })
+        }
+    }
+}
+
+fn cloud_job_records(mut w: CloudWorker, gen: u64, serial: u64, asks: Vec<CloudReadAsk>, now: i64) needs { Inbox, gn.drive.Cloud, gn.os.Desk, std.sys.Fs } {
+    let results: Vec<CloudRecordResult> = []
+    let problem: Option<gn.contract.CloudProblem> = .None
+    let aborted = false
+    for ask in asks {
+        if aborted { break }
+        let read: Option<gn.cloud.Read> = .None
+        let cached = cache_read(w.clone(), ask.version.clone(), ask.size)
+        if cached is .Some(r) { read = .Some(r) }
+        else {
+            let got: Result<str, CloudFail> = try { .Ok(drive_read(mut w, ask.id.clone(), CLOUD_RECORD_LIMIT, now)?) } catch { e => .Err(e) }
+            match got {
+                .Err(e) => {
+                    match e.problem {
+                        .Offline | .Busy | .Full | .SignedOut => { problem = .Some(e.problem); aborted = true }
+                        _ => { read = .Some(gn.cloud.Read.Bad) }
+                    }
+                }
+                .Ok(text) => {
+                    cache_write(w.clone(), ask.version.clone(), text.clone())
+                    read = .Some(gn.cloud.read(text, CLOUD_RECORD_LIMIT))
+                }
+            }
+        }
+        if aborted { break }
+        if read is .Some(r) { results.push(CloudRecordResult { version: ask.version.clone(), read: r }) }
+    }
+    cloud_put(.Records { gen, serial, results, problem })
+}
+
+fn cloud_clean_zip(ask: CloudUploadAsk) needs { std.sys.Fs } {
+    if !ask.zip_folder.is_empty() { let _ = try { std.sys.Fs.remove_tree(ask.zip_folder.clone())?; true } catch { _ => false } }
+}
+
+fn cloud_upload_fail(gen: u64, ask: CloudUploadAsk, problem: gn.contract.CloudProblem, detail: str, keep_zip: bool) needs { Inbox, std.sys.Fs } {
+    if !keep_zip { cloud_clean_zip(ask.clone()) }
+    cloud_put(.UploadFailed { gen, version: ask.version.clone(), owner: ask.owner.clone(), problem: .Some(problem), detail: detail.clone() })
+}
+
+fn cloud_job_upload(mut w: CloudWorker, gen: u64, ask: CloudUploadAsk, now: i64, stop_seq: u64, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.drive.Cloud, gn.os.Desk, std.sys.Fs, std.sys.Clock } {
+    if cloud_stopped(ex, stop_seq) {
+        w.pending = .None
+        cloud_clean_zip(ask.clone())
+        cloud_put(.UploadStopped { gen, version: ask.version.clone(), owner: ask.owner.clone() })
+        return
+    }
+    let mapping_res: Result<str, str> = try { .Ok(std.sys.Fs.read_text(ask.mapping_path.clone())?) } catch { _ => .Err("") }
+    let .Ok(mapping) = mapping_res else { cloud_upload_fail(gen, ask.clone(), .Local, gn.contract.LocalProblem.DiskFailed.text("the record of the copy could not be read"), false); return }
+    let cut_opt = gn.cloud.cut_mapping(mapping, ask.copy.clone())
+    let .Some(cut) = cut_opt else { cloud_upload_fail(gen, ask.clone(), .Local, gn.contract.LocalProblem.DamagedCopy.text("the record of the copy has no entry"), false); return }
+    let content_opt = gn.cloud.content_of(cut.clone(), ask.copy.clone(), ask.places.clone())
+    let .Some(content) = content_opt else { cloud_upload_fail(gen, ask.clone(), .Local, gn.contract.LocalProblem.DamagedCopy.text("the record of the copy cannot be read"), false); return }
+    let size_opt = file_size_sha(ask.zip_path.clone())
+    let .Some((size, sha256)) = size_opt else { cloud_upload_fail(gen, ask.clone(), .Local, gn.contract.LocalProblem.DamagedCopy.text("the zip of the copy is not there"), false); return }
+    let record = gn.cloud.Record {
+        form: gn.cloud.FORM,
+        version: ask.version.clone(),
+        parents: ask.parents.clone(),
+        ancestors: ask.ancestors.clone(),
+        game: ask.game.clone(),
+        keys: ask.keys.clone(),
+        title: ask.title.clone(),
+        computer: ask.computer.clone(),
+        computer_id: ask.computer_id.clone(),
+        time: ask.time,
+        seconds: ask.seconds,
+        size,
+        sha256: sha256.clone(),
+        places: ask.places.clone(),
+        content: content.clone(),
+        mapping: cut.clone(),
+        copy: ask.copy.clone(),
+    }
+    let record_text = gn.cloud.to_text(record.clone())
+    match gn.cloud.read(record_text.clone(), CLOUD_RECORD_LIMIT) {
+        .Good(_) => {}
+        _ => { cloud_upload_fail(gen, ask.clone(), .Local, gn.contract.LocalProblem.BadTarget.text("the record of this copy cannot be read"), false); return }
+    }
+    let stamp = cloud_stamp(ask.time)
+    let base_name = "${stamp} ${file_part(ask.computer.clone())}"
+    let zip_name = "${base_name}.zip"
+    let record_name = "${base_name}.json"
+    let zip_props: Map<str, str> = Map.new()
+    zip_props.insert("kind", "zip".clone())
+    zip_props.insert("game", ask.game.clone())
+    zip_props.insert("version", ask.version.clone())
+    zip_props.insert("computer_id", ask.computer_id.clone())
+    let zip_props_ask: Map<str, str> = Map.new()
+    zip_props_ask.insert("kind", "zip".clone())
+    zip_props_ask.insert("version", ask.version.clone())
+    let old_zips_res: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(drive_list(mut w, zip_props_ask.clone(), now)?) } catch { e => .Err(e) }
+    let old_zips = match old_zips_res {
+        .Ok(v) => v
+        .Err(e) => { cloud_upload_fail(gen, ask.clone(), e.problem, e.detail.clone(), true); return }
+    }
+    let zip_file: Option<gn.drive.RemoteFile> = .None
+    for f in old_zips {
+        if (f.props.lookup("game") ?? "") == ask.game && (f.props.lookup("computer_id") ?? "") == ask.computer_id {
+            if f.size == size && f.sha256 == sha256 && zip_file is .None { zip_file = .Some(f.clone()) }
+            else { let _ = try { drive_delete(mut w, f.id.clone(), now)?; true } catch { _ => false } }
+        }
+    }
+    let folder_id = ""
+    let zip_id = ""
+    match zip_file {
+        .Some(f) => { folder_id = f.parent.clone(); zip_id = f.id.clone() }
+        .None => {
+            let root_props: Map<str, str> = Map.new()
+            root_props.insert("kind", "root".clone())
+            let roots_res: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(drive_list(mut w, root_props.clone(), now)?) } catch { e => .Err(e) }
+            let roots = match roots_res {
+                .Ok(v) => v
+                .Err(e) => { cloud_upload_fail(gen, ask.clone(), e.problem, e.detail.clone(), true); return }
+            }
+            let root: gn.drive.RemoteFile = if !roots.is_empty() { roots[0].clone() } else {
+                let made: Result<gn.drive.RemoteFile, CloudFail> = try { .Ok(drive_folder(mut w, "GameNode Saves".clone(), "".clone(), root_props, now)?) } catch { e => .Err(e) }
+                match made {
+                    .Ok(v) => v
+                    .Err(e) => { cloud_upload_fail(gen, ask.clone(), e.problem, e.detail.clone(), true); return }
+                }
+            }
+            let game_props: Map<str, str> = Map.new()
+            game_props.insert("kind", "game".clone())
+            game_props.insert("game", ask.game.clone())
+            let folders_res: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(drive_list(mut w, game_props.clone(), now)?) } catch { e => .Err(e) }
+            let folders = match folders_res {
+                .Ok(v) => v
+                .Err(e) => { cloud_upload_fail(gen, ask.clone(), e.problem, e.detail.clone(), true); return }
+            }
+            let game_folder: gn.drive.RemoteFile = if !folders.is_empty() { folders[0].clone() } else {
+                let made: Result<gn.drive.RemoteFile, CloudFail> = try { .Ok(drive_folder(mut w, folder_part(ask.title.clone()), root.id.clone(), game_props, now)?) } catch { e => .Err(e) }
+                match made {
+                    .Ok(v) => v
+                    .Err(e) => { cloud_upload_fail(gen, ask.clone(), e.problem, e.detail.clone(), true); return }
+                }
+            }
+            folder_id = game_folder.id.clone()
+            let file = gn.drive.Upload { path: ask.zip_path.clone(), name: zip_name.clone(), parent: folder_id.clone(), props: zip_props.clone(), size }
+            let session: Option<gn.drive.Session> = .None
+            match w.pending.clone() {
+                .Some(p) => if p.version == ask.version { session = .Some(p.session.clone()) } else { w.pending = .None }
+                .None => {}
+            }
+            let from: u64 = 0u64
+            let done_file: Option<gn.drive.RemoteFile> = .None
+            let active: Option<gn.drive.Session> = .None
+            if session is .Some(s) {
+                let step_res: Result<gn.drive.Step, CloudFail> = try { .Ok(drive_reached(mut w, s.clone(), now)?) } catch { e => .Err(e) }
+                match step_res {
+                    .Err(e) => {
+                        if e.problem is .Missing { w.pending = .None }
+                        else if e.problem is .Offline | .Busy { cloud_upload_fail(gen, ask.clone(), e.problem, e.detail.clone(), true); return }
+                        else { w.pending = .None }
+                        session = .None
+                    }
+                    .Ok(.Done(f)) => { done_file = .Some(f.clone()); w.pending = .None }
+                    .Ok(.More(at)) => { from = at; active = .Some(s.clone()) }
+                }
+            }
+            if done_file is .None && active is .None && session is .None {
+                let made: Result<gn.drive.Session, CloudFail> = try { .Ok(drive_begin(mut w, file.clone(), now)?) } catch { e => .Err(e) }
+                match made {
+                    .Ok(s) => { w.pending = .Some(PendingUpload { version: ask.version.clone(), session: s.clone() }); active = .Some(s.clone()) }
+                    .Err(e) => {
+                        let keep = e.problem is .Offline | .Busy
+                        cloud_upload_fail(gen, ask.clone(), e.problem, e.detail.clone(), keep)
+                        return
+                    }
+                }
+            }
+            if done_file is .None {
+                let .Some(s) = active else { cloud_upload_fail(gen, ask.clone(), .Local, gn.contract.LocalProblem.DiskFailed.text("the upload gave no file"), true); return }
+                let last_ns = std.sys.Clock.now()
+                let sent_first = false
+                loop {
+                    if cloud_stopped(ex, stop_seq) {
+                        w.pending = .None
+                        cloud_clean_zip(ask.clone())
+                        cloud_put(.UploadStopped { gen, version: ask.version.clone(), owner: ask.owner.clone() })
+                        return
+                    }
+                    let step_res: Result<gn.drive.Step, CloudFail> = try { .Ok(drive_send(mut w, s.clone(), file.clone(), from, now)?) } catch { e => .Err(e) }
+                    match step_res {
+                        .Err(e) => {
+                            let keep = e.problem is .Offline | .Busy
+                            if !keep { w.pending = .None }
+                            cloud_upload_fail(gen, ask.clone(), e.problem, e.detail.clone(), keep)
+                            return
+                        }
+                        .Ok(.Done(f)) => { done_file = .Some(f.clone()); w.pending = .None; break }
+                        .Ok(.More(at)) => {
+                            from = at
+                            let ns = std.sys.Clock.now()
+                            let percent = if size == 0u64 { 100u64 } else { std.num.min(99u64, from * 100u64 / size) }
+                            if !sent_first || ns - last_ns >= CLOUD_PART_PAUSE_NS {
+                                cloud_put(.UploadProgress { gen, version: ask.version.clone(), percent })
+                                sent_first = true
+                                last_ns = ns
+                            }
+                        }
+                    }
+                }
+            }
+            let .Some(zf) = done_file else { cloud_upload_fail(gen, ask.clone(), .Local, gn.contract.LocalProblem.DiskFailed.text("the upload gave no file"), true); return }
+            // The zip can change while it is sent, and a session can go on with the parts of an earlier zip.
+            if zf.sha256 != sha256 {
+                let _ = try { drive_delete(mut w, zf.id.clone(), now)?; true } catch { _ => false }
+                cloud_upload_fail(gen, ask.clone(), .Busy, "", true)
+                return
+            }
+            zip_id = zf.id.clone()
+        }
+    }
+    let record_props = gn.cloud.props(record.clone())
+    let rec_ask: Map<str, str> = Map.new()
+    rec_ask.insert("kind", "record".clone())
+    rec_ask.insert("version", ask.version.clone())
+    let old_records_res: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(drive_list(mut w, rec_ask.clone(), now)?) } catch { e => .Err(e) }
+    let old_records = match old_records_res {
+        .Ok(v) => v
+        .Err(e) => { cloud_upload_fail(gen, ask.clone(), e.problem, e.detail.clone(), true); return }
+    }
+    let record_file: Option<gn.drive.RemoteFile> = .None
+    for f in old_records {
+        if (f.props.lookup("game") ?? "") == ask.game {
+            if record_file is .None {
+                let text_res: Result<str, CloudFail> = try { .Ok(drive_read(mut w, f.id.clone(), CLOUD_RECORD_LIMIT, now)?) } catch { e => .Err(e) }
+                match text_res {
+                    .Err(e) => { cloud_upload_fail(gen, ask.clone(), e.problem, e.detail.clone(), e.problem is .Offline | .Busy); return }
+                    .Ok(text) => {
+                        let same = match gn.cloud.read(text, CLOUD_RECORD_LIMIT) {
+                            .Good(r) => r.version == record.version && r.game == record.game && r.size == record.size && r.sha256 == record.sha256
+                            _ => false
+                        }
+                        if same { record_file = .Some(f.clone()) }
+                        else { let _ = try { drive_delete(mut w, f.id.clone(), now)?; true } catch { _ => false } }
+                    }
+                }
+            } else { let _ = try { drive_delete(mut w, f.id.clone(), now)?; true } catch { _ => false } }
+        }
+    }
+    let rf = match record_file {
+        .Some(f) => f
+        .None => {
+            let put_res: Result<gn.drive.RemoteFile, CloudFail> = try { .Ok(drive_put(mut w, record_name.clone(), folder_id.clone(), record_props.clone(), record_text.clone(), now)?) } catch { e => .Err(e) }
+            match put_res {
+                .Ok(f) => f
+                .Err(e) => { cloud_upload_fail(gen, ask.clone(), e.problem, e.detail.clone(), e.problem is .Offline | .Busy); return }
+            }
+        }
+    }
+    cloud_clean_zip(ask.clone())
+    let keys: Vec<str> = []
+    for k in record.keys.clone() { keys.push(gn.cloud.key_mark(k)) }
+    cloud_put(.UploadDone { gen, done: CloudUploadDone {
+        version: ask.version.clone(), owner: ask.owner.clone(), game: ask.game.clone(), profile: ask.profile.clone(), destination: ask.destination.clone(), copy: ask.copy.clone()
+        record_file: rf.id.clone(), zip_file: zip_id.clone(), folder: folder_id.clone(), content: content.mark(), title: record.title.clone(), computer: record.computer.clone()
+        computer_id: record.computer_id.clone(), created_at: record.time, play_seconds: record.seconds, bytes: size, parents: record.parents.clone(), keys
+    } })
+}
+
+fn cloud_job_retention(mut w: CloudWorker, gen: u64, game: str, versions: Vec<str>, now: i64) needs { Inbox, gn.drive.Cloud, gn.os.Desk, std.sys.Fs } {
+    let game_id = game.clone()
+    let rp: Map<str, str> = Map.new()
+    rp.insert("kind", "record".clone())
+    rp.insert("game", game_id.clone())
+    let zp: Map<str, str> = Map.new()
+    zp.insert("kind", "zip".clone())
+    zp.insert("game", game_id.clone())
+    let records_res: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(drive_list(mut w, rp, now)?) } catch { e => .Err(e) }
+    let .Ok(records) = records_res else { cloud_put(.RetentionDone { gen, game: game.clone(), deleted: [], failed: true }); return }
+    let zips_res: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(drive_list(mut w, zp, now)?) } catch { e => .Err(e) }
+    let .Ok(zips) = zips_res else { cloud_put(.RetentionDone { gen, game: game.clone(), deleted: [], failed: true }); return }
+    let rec_by: Map<str, gn.drive.RemoteFile> = Map.new()
+    for f in records { let v = f.props.lookup("version") ?? ""; if v != "" && (f.props.lookup("kind") ?? "") == "record" && (f.props.lookup("game") ?? "") == game { rec_by.insert(v, f.clone()) } }
+    let zip_by: Map<str, gn.drive.RemoteFile> = Map.new()
+    for f in zips { let v = f.props.lookup("version") ?? ""; if v != "" && (f.props.lookup("kind") ?? "") == "zip" && (f.props.lookup("game") ?? "") == game { zip_by.insert(v, f.clone()) } }
+    let deleted: Vec<str> = []
+    let failed = false
+    for v in versions {
+        match rec_by.lookup(v.clone()) {
+            .Some(f) => { let r: Result<bool, CloudFail> = try { drive_delete(mut w, f.id.clone(), now)?; .Ok(true) } catch { e => .Err(e) }; if r is .Err(_) { failed = true; break } }
+            .None => {}
+        }
+        match zip_by.lookup(v.clone()) {
+            .Some(f) => { let r: Result<bool, CloudFail> = try { drive_delete(mut w, f.id.clone(), now)?; .Ok(true) } catch { e => .Err(e) }; if r is .Err(_) { failed = true; break } }
+            .None => {}
+        }
+        deleted.push(v.clone())
+    }
+    cloud_put(.RetentionDone { gen, game: game_id.clone(), deleted, failed })
+}
+
+fn cloud_job_orphans(mut w: CloudWorker, gen: u64, computer_id: str, records: Vec<str>, uploads: Vec<str>, now: i64) needs { Inbox, gn.drive.Cloud, gn.os.Desk, std.sys.Fs } {
+    let zp: Map<str, str> = Map.new()
+    zp.insert("kind", "zip".clone())
+    let zips_res: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(drive_list(mut w, zp, now)?) } catch { e => .Err(e) }
+    let .Ok(zips) = zips_res else { cloud_put(.OrphansDone { gen }); return }
+    for f in zips {
+        if (f.props.lookup("kind") ?? "") != "zip" { continue }
+        if (f.props.lookup("computer_id") ?? "") != computer_id { continue }
+        let version = f.props.lookup("version") ?? ""
+        if version.is_empty() || records.contains(version.clone()) || uploads.contains(version.clone()) { continue }
+        if f.created <= 0i64 || f.created >= now - CLOUD_ORPHAN_AGE { continue }
+        let _ = try { drive_delete(mut w, f.id.clone(), now)?; true } catch { _ => false }
+    }
+    cloud_put(.OrphansDone { gen })
+}
+
+fn cloud_job_delete_game(mut w: CloudWorker, gen: u64, owner: str, game: str, now: i64) needs { Inbox, gn.drive.Cloud, gn.os.Desk, std.sys.Fs } {
+    let owner_id = owner.clone()
+    let game_id = game.clone()
+    let rp: Map<str, str> = Map.new()
+    rp.insert("kind", "record".clone())
+    rp.insert("game", game.clone())
+    let zp: Map<str, str> = Map.new()
+    zp.insert("kind", "zip".clone())
+    zp.insert("game", game.clone())
+    let fp: Map<str, str> = Map.new()
+    fp.insert("kind", "game".clone())
+    fp.insert("game", game.clone())
+    let records_res: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(drive_list(mut w, rp, now)?) } catch { e => .Err(e) }
+    let .Ok(records) = records_res else { cloud_put(.DeletedGame { gen, owner: owner_id.clone(), game: game_id.clone(), ok: false, problem: .Some(.Offline), detail: "" }); return }
+    for f in records {
+        if (f.props.lookup("kind") ?? "") != "record" || (f.props.lookup("game") ?? "") != game { continue }
+        let r: Result<bool, CloudFail> = try { drive_delete(mut w, f.id.clone(), now)?; .Ok(true) } catch { e => .Err(e) }
+        if r is .Err(e) { cloud_put(.DeletedGame { gen, owner: owner_id.clone(), game: game_id.clone(), ok: false, problem: .Some(e.problem), detail: e.detail.clone() }); return }
+    }
+    let zips_res: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(drive_list(mut w, zp, now)?) } catch { e => .Err(e) }
+    let .Ok(zips) = zips_res else { cloud_put(.DeletedGame { gen, owner: owner_id.clone(), game: game_id.clone(), ok: false, problem: .Some(.Offline), detail: "" }); return }
+    for f in zips {
+        if (f.props.lookup("kind") ?? "") != "zip" || (f.props.lookup("game") ?? "") != game { continue }
+        let r: Result<bool, CloudFail> = try { drive_delete(mut w, f.id.clone(), now)?; .Ok(true) } catch { e => .Err(e) }
+        if r is .Err(e) { cloud_put(.DeletedGame { gen, owner: owner_id.clone(), game: game_id.clone(), ok: false, problem: .Some(e.problem), detail: e.detail.clone() }); return }
+    }
+    let folders_res: Result<Vec<gn.drive.RemoteFile>, CloudFail> = try { .Ok(drive_list(mut w, fp, now)?) } catch { e => .Err(e) }
+    let .Ok(folders) = folders_res else { cloud_put(.DeletedGame { gen, owner: owner_id.clone(), game: game_id.clone(), ok: false, problem: .Some(.Offline), detail: "" }); return }
+    for f in folders {
+        if (f.props.lookup("kind") ?? "") != "game" || (f.props.lookup("game") ?? "") != game { continue }
+        let r: Result<bool, CloudFail> = try { drive_delete(mut w, f.id.clone(), now)?; .Ok(true) } catch { e => .Err(e) }
+        if r is .Err(e) { cloud_put(.DeletedGame { gen, owner: owner_id.clone(), game: game_id.clone(), ok: false, problem: .Some(e.problem), detail: e.detail.clone() }); return }
+    }
+    cloud_put(.DeletedGame { gen, owner: owner_id.clone(), game: game_id.clone(), ok: true, problem: .None, detail: "" })
+}
+
+fn cloud_job_disconnect(mut w: CloudWorker, gen: u64) needs { Inbox, gn.os.Desk, std.sys.Fs } {
+    let deleted = try { gn.os.Desk.secret_delete(CLOUD_SECRET)?; true } catch { _ => false }
+    if deleted { cloud_clear_forget(w.clone()) } else { cloud_mark_forget(w.clone()) }
+    w.access = .None
+    w.pending = .None
+    w.pending_refresh = .None
+    cloud_put(.Disconnected { gen })
+}
+
+fn cloud_job_forget(mut w: CloudWorker, gen: u64) needs { Inbox, gn.os.Desk, std.sys.Fs } {
+    if cloud_forget_pending(w.clone()) {
+        let deleted = try { gn.os.Desk.secret_delete(CLOUD_SECRET)?; true } catch { _ => false }
+        if deleted { cloud_clear_forget(w.clone()) }
+        w.access = .None
+        w.pending = .None
+        w.pending_refresh = .None
+    }
+    cloud_put(.Forgotten { gen })
+}
+
+fn cloud_job_clean(mut w: CloudWorker, gen: u64, keep: Vec<str>) needs { Inbox, std.sys.Fs } {
+    let root = cloud_zips_dir(w.clone())
+    let entries: Result<Vec<std.sys.DirEntry>, std.sys.IoError> = try { .Ok(std.sys.Fs.list(root.clone())?) } catch { e => .Err(e) }
+    match entries {
+        .Ok(list) => {
+            for e in list {
+                if keep.contains(e.name.clone()) { continue }
+                let _ = try { std.sys.Fs.remove_tree(gn.os.join(root.clone(), e.name.clone()))?; true } catch { _ => false }
+            }
+        }
+        .Err(_) => {}
+    }
+    drop_quiet(cloud_restores_root(w.paths.data_dir()))
+    cloud_put(.Cleaned { gen })
+}
+
+/// Two uploads of one version can leave two zips, so each one is tried until its bytes are those of the record.
+fn cloud_job_download(mut w: CloudWorker, gen: u64, serial: u64, version: str, size: u64, sha256: str, now: i64, stop_seq: u64, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.drive.Cloud, gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    // Without a path and a problem: a stop came. It can be meant for another game, so the core decides.
+    if cloud_stopped(ex, stop_seq) { cloud_put(.Downloaded { gen, serial, path: "", problem: .None, detail: "" }); return }
+    let root = cloud_restores_root(w.paths.data_dir())
+    let to = gn.os.join(root, "zip-${random_text(8u64)}")
+    let problem: Option<gn.contract.CloudProblem> = .Some(.Missing)
+    let detail = ""
+    try {
+        try { std.sys.Fs.make_dir_all(root)? } catch { _ => fail CloudFail { problem: .Local, detail: gn.contract.LocalProblem.DiskFailed.text("the folder could not be made") } }
+        let props: Map<str, str> = Map.new()
+        props.insert("kind", "zip")
+        props.insert("version", version.clone())
+        for f in drive_list(mut w, props, now)? {
+            if cloud_stopped(ex, stop_seq) { break }
+            let end: Result<bool, CloudFail> = try { drive_download(mut w, f.id, to, size, sha256, now)?; .Ok(true) } catch { e => .Err(e) }
+            match end {
+                .Ok(_) => { problem = .None; break }
+                .Err(e) => { if !(e.problem is .Damaged | .Missing) { fail e }; if problem != .Some(.Damaged) { problem = .Some(e.problem) } }
+            }
+        }
+    } catch { CloudFail { problem: p, detail: d, .. } => { problem = .Some(p); detail = d } }
+    if cloud_stopped(ex, stop_seq) { drop_quiet(to); cloud_put(.Downloaded { gen, serial, path: "", problem: .None, detail: "" }); return }
+    cloud_put(.Downloaded { gen, serial, path: if problem is .None { to } else { "" }, problem, detail })
+}
+
+/// One job of the cloud lane. The worker keeps its access key between jobs.
+pub fn cloud_job(mut w: CloudWorker, job: CloudJob, now: i64, stop_seq: u64, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.drive.Cloud, gn.os.Desk, gn.net.Http, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    match job {
+        .SignIn { gen, serial, stop } => cloud_job_sign_in(mut w, gen, serial, stop, ex)
+        .About { gen } => {
+            let about: Option<CloudAbout> = .None
+            let problem: Option<gn.contract.CloudProblem> = .None
+            let got: Result<CloudAbout, CloudFail> = try { .Ok(drive_about(mut w, now)?) } catch { e => .Err(e) }
+            match got {
+                .Ok(a) => {
+                    if !a.account.trim().is_empty() && w.pending_refresh is .Some(_) {
+                        if cloud_stopped(ex, stop_seq) { w.pending_refresh = .None }
+                        else {
+                            let refresh = match w.pending_refresh.clone() { .Some(r) => r.clone(), .None => "" }
+                            let saved = try { gn.os.Desk.secret_set(CLOUD_SECRET, refresh)?; true } catch { _ => false }
+                            if saved { cloud_clear_forget(w.clone()); w.pending_refresh = .None; about = .Some(a) }
+                            else { w.pending_refresh = .None; problem = .Some(.SignedOut) }
+                        }
+                    } else { about = .Some(a) }
+                }
+                .Err(e) => {
+                    if e.problem is .SignedOut { w.pending_refresh = .None }
+                    problem = .Some(e.problem)
+                }
+            }
+            cloud_put(.About { gen, about, problem })
+        }
+        .Look { gen, serial } => cloud_job_look(mut w, gen, serial, now)
+        .ReadRecords { gen, serial, asks } => cloud_job_records(mut w, gen, serial, asks, now)
+        .Upload { gen, ask, stop } => cloud_job_upload(mut w, gen, ask, now, stop, ex)
+        .Retention { gen, game, versions } => cloud_job_retention(mut w, gen, game, versions, now)
+        .Orphans { gen, computer_id, records, uploads } => cloud_job_orphans(mut w, gen, computer_id, records, uploads, now)
+        .DeleteGame { gen, owner, game } => cloud_job_delete_game(mut w, gen, owner, game, now)
+        .Disconnect { gen } => cloud_job_disconnect(mut w, gen)
+        .ForgetSecret { gen } => cloud_job_forget(mut w, gen)
+        .CleanZips { gen, keep } => cloud_job_clean(mut w, gen, keep)
+        .Download { gen, serial, version, size, sha256, stop } => cloud_job_download(mut w, gen, serial, version, size, sha256, now, stop, ex)
+        .DropDownload { path } => drop_quiet(path)
+    }
+}
+
+/// The one task of the cloud lane: one job at a time, and the worker keeps its key while the app runs.
+pub fn cloud_task(client: gn.drive.Client, paths: gn.os.DataPaths, home: str, windows: bool, computer: str, sign_in_line: str, jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    provide { Inbox.Live(msgs) } {
+            provide { gn.drive.Cloud.Google(client.clone()) } {
+                let w = CloudWorker { client: client.clone(), paths: paths.clone(), home: home.clone(), windows, computer: computer.clone(), sign_in_line: sign_in_line.clone() }
+                loop {
+                    let next: Option<Job> = try { .Some(std.sync.Channel.recv(jobs)?) } catch { _ => .None }
+                    match next {
+                        .Some(j) => {
+                            let stop_seq = cloud_stop_now(ex)
+                            let now = std.sys.Clock.wall().ns / 1_000_000_000i64
+                            if j is .Cloud(cj) { cloud_job(mut w, cj, now, stop_seq, ex) }
+                            let _ = std.mem.trim_heap()
+                        }
+                        .None => break
+                    }
+                }
+            }
+        }
+}

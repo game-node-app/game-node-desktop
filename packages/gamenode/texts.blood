@@ -33,5 +33,7 @@ fn host_texts(l: gn.i18n.Locale) -> gn.engine.HostTexts {
         pick_proton: gn.i18n.tr(l, "Picker::Choose a folder with Proton versions")
         pick_prefix: gn.i18n.tr(l, "Picker::Choose the prefix folder")
         pick_prefix_program: gn.i18n.tr(l, "Picker::Choose a Windows program or installer")
+        cloud_sign_in: gn.i18n.tr(l, "Cloud::Finish the sign-in in your browser")
+        cloud_newer: gn.i18n.tr(l, "Cloud::Newer saves of this game wait in the cloud.")
     }
 }

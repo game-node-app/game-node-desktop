@@ -311,6 +311,7 @@ pub fn local_error(a: App, text: str) -> str {
         .PreviewFailed => "drmFree.problemPreviewFailed", .VersionMissing => "drmFree.problemVersionMissing", .RestorePreviewFailed => "drmFree.problemRestorePreviewFailed"
         .RecoveryFailed => "drmFree.problemRecoveryFailed", .RestorePartial => "drmFree.problemRestorePartial", .Busy => "drmFree.problemBusy"
         .OtherPrefix => "drmFree.problemOtherPrefix", .PrefixUnusable => "drmFree.problemPrefixUnusable", .BadVariable => "drmFree.problemBadVariable", .PrefixBusy => "drmFree.problemPrefixBusy", .WholePrefix => "drmFree.problemWholePrefix"
+        .DamagedCopy => "drmFree.problemDamagedCopy", .HistoryUnreadable => "drmFree.problemHistoryUnreadable", .NoPrefix => "drmFree.problemNoPrefix"
     })
 }
 

@@ -26,6 +26,9 @@ pub linear struct Exchange {
     get_stop: u64 = 0
     /// A game runs, so no new file is read for its hash.
     hash_hold: bool = false
+    /// The last cloud work that the user stopped, and the last opening of the sign-in browser.
+    cloud_stop: u64 = 0
+    cloud_reopen: u64 = 0
     closed: bool = false
 }
 

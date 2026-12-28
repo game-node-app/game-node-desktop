@@ -7,8 +7,9 @@ namespace gn.engine
 pub const MANIFEST_SOURCE: str = "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/manifest.yaml"
 pub const MANIFEST_LIMIT: u64 = 33_554_432
 
-/// `ids` has the name of a store list in the file and the id of the game there.
-pub struct ManifestGame { pub title: str, pub hints: Vec<str> = [], pub ids: Vec<(str, str)> = [], pub definition: str = "" }
+/// `ids` has the name of a store list in the file and the id of the game there. `cloud` names the stores that sync
+/// their saves for this game.
+pub struct ManifestGame { pub title: str, pub hints: Vec<str> = [], pub ids: Vec<(str, str)> = [], pub cloud: Vec<str> = [], pub definition: str = "" }
 
 struct Chunk { title: str, from: u64, to: u64 }
 
@@ -219,6 +220,10 @@ fn Manifest.game(m: Manifest, id: u64) -> ManifestGame {
         let (name, after) = scalar(line, room, line.len())
         if room == 2u64 { part = name }
         else if room == 4u64 && part == "launch" { g.hints.push(name) }
+        else if room == 4u64 && part == "cloud" {
+            let (on, _) = value_after(line, after, line.len())
+            if on == "true" { g.cloud.push(name) }
+        }
         else if room == 4u64 && name == "id" {
             let (id, _) = value_after(line, after, line.len())
             g.ids.push((part.clone(), id))
@@ -244,11 +249,67 @@ pub fn Manifest.corroborate(m: Manifest, evidence: Vec<gn.contract.Evidence>, fo
     out
 }
 
-/// Escapes what a path pattern would read as a wildcard.
-pub fn literal_path(path: str) -> str { gn.contract.slashes(path).replace("[", "\u{1}").replace("]", "\u{2}").replace("*", "[*]").replace("?", "[?]").replace("\u{1}", "[[]").replace("\u{2}", "[]]") }
+/// Escapes what a path pattern would read as a wildcard, in one pass so that the bytes 1 and 2 of a name stay.
+pub fn literal_path(path: str) -> str {
+    let text = gn.contract.slashes(path)
+    let out = ""
+    let from: u64 = 0
+    let n: u64 = 0
+    while n < text.len() {
+        let b = text.byte(n)
+        let add = match b { '[' => "[[]", ']' => "[]]", '*' => "[*]", '?' => "[?]", _ => "" }
+        if !add.is_empty() {
+            out.push(text[from..n])
+            out.push(add)
+            n += 1u64
+            from = n
+        } else { n += 1u64 }
+    }
+    if from < text.len() { out.push(text[from..text.len()]) }
+    out
+}
 
 fn unescape_glob(path: str) -> str {
-    path.replace("[[]", "\u{1}").replace("[]]", "\u{2}").replace("[*]", "*").replace("[?]", "?").replace("\u{1}", "[").replace("\u{2}", "]")
+    let out = ""
+    let from: u64 = 0
+    let n: u64 = 0
+    while n < path.len() {
+        let add = if n + 3u64 <= path.len() && path.byte(n) == '[' {
+            // By bytes: the three can end in the middle of a character.
+            if path.byte(n + 2u64) != ']' { "" } else { match path.byte(n + 1u64) { '[' => "[", ']' => "]", '*' => "*", '?' => "?", _ => "" } }
+        } else { "" }
+        if !add.is_empty() {
+            out.push(path[from..n])
+            out.push(add)
+            n += 3u64
+            from = n
+        } else { n += 1u64 }
+    }
+    if from < path.len() { out.push(path[from..path.len()]) }
+    out
+}
+
+/// A path as the interface shows it: control characters are written out, so that a name cannot look like two lines.
+pub fn shown_target(path: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let n: u64 = 0
+    while n < path.len() {
+        let b = path.byte(n)
+        let add = match b {
+            10u8 => "\\n", 9u8 => "\\t", 13u8 => "\\r"
+            v if v < 32u8 || v == 127u8 => { let hex = "0123456789abcdef"; let x = v.to_u32(); let hi = (x >> 4u32) & 15u32; let lo = x & 15u32; "\\u00${hex[hi.to_u64()..hi.to_u64() + 1u64]}${hex[lo.to_u64()..lo.to_u64() + 1u64]}" }
+            _ => ""
+        }
+        if !add.is_empty() {
+            out.push(path[from..n])
+            out.push(add)
+            n += 1u64
+            from = n
+        } else { n += 1u64 }
+    }
+    if from < path.len() { out.push(path[from..path.len()]) }
+    out
 }
 
 fn has_control_chars(s: str) -> bool {
@@ -261,6 +322,8 @@ fn is_wildcard_only(seg: str) -> bool {
     for n in 0..seg.len() { let b = seg.byte(n); if b != '*' && b != '?' && b != '.' { return false } }
     true
 }
+
+fn media_name(s: str) -> bool { !s.is_empty() && s != "." && s != ".." && !s.contains("*") && !s.contains("?") }
 
 fn is_sensitive_segment(seg: str) -> bool {
     for bad in [
@@ -325,7 +388,8 @@ fn takes_prefix(path: str, prefix: str) -> bool {
 /// user chose that place; the names below it are. `data_dir` and `prefix` must be paths without links, as in the
 /// reports of the backup program.
 pub fn safe_file_rule(raw: str, data_dir: str = "", prefix: str = "") -> bool {
-    if raw.is_empty() || has_control_chars(raw) { return false }
+    let linux = raw.starts_with("/") && !std.os.windows()
+    if raw.is_empty() || (!linux && has_control_chars(raw)) { return false }
     if raw.starts_with("\\\\") || raw.starts_with("//") { return false }
     let slashed = gn.contract.slashes(raw)
     if slashed.starts_with("//") { return false }
@@ -352,10 +416,15 @@ pub fn safe_file_rule(raw: str, data_dir: str = "", prefix: str = "") -> bool {
         if low[1] == "programdata" && low.len() >= 3u64 && low[2] == "microsoft" { return false }
     } else if norm.starts_with("/") {
         if low.len() < 2u64 || is_wildcard_only(first) { return false }
-        for bad in ["etc", "usr", "bin", "sbin", "lib", "lib64", "boot", "dev", "proc", "sys", "root", "run", "snap", "nix"] {
-            if first == bad { return false }
+        if first == "run" {
+            // Only removable disks below /run/media/<user>/<disk> are open; the rest of /run stays closed.
+            if low.len() < 5u64 || low[1] != "media" || !media_name(low[2]) || !media_name(low[3]) { return false }
+        } else {
+            for bad in ["etc", "usr", "bin", "sbin", "lib", "lib64", "boot", "dev", "proc", "sys", "root", "snap", "nix"] {
+                if first == bad { return false }
+            }
+            if first == "var" && (low[1] == "lib" || low[1] == "log" || low[1] == "run" || low[1] == "spool" || low[1] == "db" || low[1] == "backups") { return false }
         }
-        if first == "var" && (low[1] == "lib" || low[1] == "log" || low[1] == "run" || low[1] == "spool" || low[1] == "db" || low[1] == "backups") { return false }
         if (first == "home" || first == "users") && (low.len() < 3u64 || is_wildcard_only(low[1]) || is_wildcard_only(low[2])) { return false }
     } else if first.starts_with("<") && first.ends_with(">") {
         if first == "<windir>" { return false }
@@ -372,7 +441,7 @@ pub fn safe_file_rule(raw: str, data_dir: str = "", prefix: str = "") -> bool {
     let root = gn.contract.cut_slashes(gn.contract.slashes(prefix))
     let from: u64 = if !root.is_empty() && norm.starts_with("$root/") { prefix.split("/").filter(|p| !p.is_empty()).len() } else { 0u64 }
     for n in from..low.len() {
-        if n > 0u64 && low[n].contains(":") { return false }
+        if n > 0u64 && !linux && low[n].contains(":") { return false }
         if is_sensitive_segment(low[n]) { return false }
         if n + 1u64 < low.len() && is_sensitive_pair(low[n], low[n + 1u64]) { return false }
     }

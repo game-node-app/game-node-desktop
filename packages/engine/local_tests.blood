@@ -1335,7 +1335,8 @@ test "programs in the prefix are seen by WINEPREFIX and STEAM_COMPAT_DATA_PATH a
             let prefix = "$parent/pfx"
             make_prefix(prefix.clone(), "old", "S")
             let root = "$dir/steam/steamapps/common/Portal"
-            put_bytes("$root/Portal.exe", std.sys.Fs.read("/bin/sleep") ?? [], true)
+            // Not a copy of `sleep`: the one of Ubuntu 26.04 does not run with another name.
+            put_bytes("$root/Portal.exe", std.sys.Fs.read("/bin/sh")?, true)
             std.sys.Fs.symlink(prefix.clone(), "$dir/linkpfx")?
             let game = gn.store.LocalGame { r: gn.contract.Registration { id: "steam:10", title: "Portal", executable: "", root: root.clone() }, identity: "" }
             let save = gn.store.Save { p: gn.contract.SaveProfile { id: "p1", installation: "steam:10", title: "Portal", support: .Supported } }
@@ -1371,7 +1372,7 @@ test "programs in the prefix are seen by WINEPREFIX and STEAM_COMPAT_DATA_PATH a
                 let _ = try { std.tasks.sleep(std.time.millis(20))?; true } catch { _ => false }
             }
             // A program in the game folder counts too.
-            let pid3 = gn.os.Desk.spawn("", ["$root/Portal.exe", "30"])?
+            let pid3 = gn.os.Desk.spawn("", ["$root/Portal.exe", "-c", "while :; do sleep 1; done"])?
             let err3 = ""
             for _ in 0..100u64 {
                 err3 = try { stopped(x.clone())?; "" } catch { LocalError { text, .. } => text }

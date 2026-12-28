@@ -1623,6 +1623,51 @@ fn Scene.note_measure_stale<Msg>(mut w: ui.Scene<Msg>) {
 @derive(Copy, Eq)
 priv enum FocusTiming { AfterDraw, BeforeDraw }
 
+/// GameNode: scrolls each `Scroll` container around a control, so that the control is inside it. The last frame says
+/// where both are. Returns whether something moved.
+priv fn reveal_control<Msg>(mut w: ui.Scene<Msg>, key: ui.Id) -> bool {
+    let out = false
+    let .Some(node) = w.slab.v.decl.find(key) else { return out }
+    let i = node.to_u64()
+    if i >= w.slab.shown.presented.len() || i >= w.slab.shown.id.len() || w.slab.shown.id[i] != key { return out }
+    let at = w.slab.shown.presented[i]
+    let up = w.slab.v.decl.parent[i]
+    while up != ui.NO_NODE {
+        let p = up.to_u64()
+        if w.slab.v.decl.kind[p] is ui.engine.Kind.Scroll {
+            let id = w.slab.v.decl.id[p]
+            if w.scroll_range_for(id.bits) is .Some(s) {
+                let view = w.slab.shown.presented[p]
+                let below = at.y + at.h - (view.y + view.h)
+                let dy = if at.y < view.y { at.y - view.y } else if below > 0.0 { std.num.min<f32>(below, at.y - view.y) } else { 0.0 }
+                if dy != 0.0 && w.eph.scroll_by(id, dy, s.most, w.now_ns) {
+                    at.y -= dy
+                    out = true
+                    w.scroll_moved = true
+                    w.pending = w.pending.join(.Paint)
+                }
+            }
+        }
+        up = w.slab.v.decl.parent[p]
+    }
+    out
+}
+
+/// GameNode: Page Up and Page Down move the tallest page in reach by most of its height.
+priv fn page_key<Msg>(mut w: ui.Scene<Msg>, down: bool) -> ui.engine.FrameKind {
+    let best: Option<ui.engine.ScrollRange> = .None
+    for s in w.routing.displayed.scrolls {
+        if s.most <= 0.0 { continue }
+        let .Some(node) = w.slab.v.decl.find(ui.Id { bits: s.key }) else { continue }
+        if w.routing.displayed.top_modal is .Some(m) && node < m { continue }
+        if best is .None || best is .Some(b) && s.height > b.height { best = .Some(s) }
+    }
+    let .Some(s) = best else { return .Idle }
+    let moved = w.eph.scroll_by(ui.Id { bits: s.key }, s.height * (if down { 0.85 } else { -0.85 }), s.most, w.now_ns)
+    if moved { w.scroll_moved = true }
+    paint_if(moved)
+}
+
 /// Applies `Effect.Focus` against the current scene and authority registry, returning `true`
 /// when the caller should queue a `.Paint` frame. Under `.BeforeDraw`, an unresolved non-none
 /// key clears existing focus immediately and waits in `pending_focus_key` for the next draw.
@@ -1634,6 +1679,8 @@ priv fn apply_focus_effect<Msg>(mut w: ui.Scene<Msg>, key: ui.Id, timing: FocusT
     if key.is_none() {
         return focus_button(mut w.eph, ui.Id.none())
     }
+    // GameNode: a control outside the view of its page can get the focus too.
+    let _ = reveal_control(mut w, key)
     if w.control(key) is .Some(pick) {
         let moved = focus_button(mut w.eph, key)
         w.eph.focus_owner = .Some(pick.target.owner)
@@ -4118,6 +4165,7 @@ priv fn own_key<Msg: std.Clone>(mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mo
             (ui.engine.step_caret_key(mut w, .Line, key is ui.KeyIn.Down, mods.shift), .Done)
         }
         ui.KeyIn.Escape => (ui.engine.collapse_field_selection(mut w), .Done)
+        ui.KeyIn.PageUp | ui.KeyIn.PageDown => (page_key(mut w, key is ui.KeyIn.PageDown), .Done)
         _ => (ui.engine.FrameKind.Idle, .Done)
     }
 }
@@ -4543,6 +4591,9 @@ fn input_begin_with_meta<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u
                 w.eph.focus_owner = .Some(pick.target.owner)
                 let field_moved = ui.engine.place_field_focus(mut w, id)
                 (paint_if(moved || field_moved), .Done)
+            } else if reveal_control(mut w, id) {
+                // GameNode: a screen reader can choose a control outside the view of its page.
+                (paint_if(apply_focus_effect(mut w, id, .BeforeDraw)), .Done)
             } else { (ui.engine.FrameKind.Idle, .Done) }
         }
         ui.Input.Voice { id } => (paint_if(w.eph.voice_to(id)), .Done)

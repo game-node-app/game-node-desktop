@@ -207,15 +207,6 @@ fn summary_about(a: App, x: gn.contract.SummaryView) -> str {
     std.text.join(lines, " ")
 }
 
-/// A quiet card on Home in the first days of a month. It waits while the app has something to say there.
-fn ready_card(a: App, mut v: ui.View<Msg>, p: gn.contract.Period, w: f32) {
-    let label = a.t("Summary::See it")
-    inset(mut v, "ready", w, Inset { icon: .Calendar, title: a.t1("Summary::Your {} is ready", period_name(a, p)), text: a.t("Summary::What you played, with a picture to share."), side: btn_w(mut v, label, false) + 36.0 }, |mut v| {
-        act(mut v, "open", label, gn.uikit.Btn {}, .Summary(.Some(p)))
-        gn.uikit.icon_button(mut v, "x", .X, a.t("Library::Dismiss"), gn.uikit.IconBtn { size: 28.0 }, .Do(.Summary(.DismissReady)))
-    })
-}
-
 fn summary_pictures(a: App, mut out: Vec<Want>) {
     let .Some(x) = a.snap.summary else { return }
     for g in x.top { small(mut out, g.cover_file) }

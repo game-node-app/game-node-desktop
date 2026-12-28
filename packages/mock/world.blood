@@ -268,6 +268,7 @@ fn publish(mut w: World) {
         let next = v.clone()
         if next.home.last is .Some(_) { next.home.last_session = .Some(6120); home_sessions(w, mut next.home) }
         next.home.ready = w.ready
+        next.home.insights_ready = w.s.insights == "ready"
         for p in mut next.providers { p.can_install = w.m.provider(p.id) is .Some(x) && x.can_install; p.can_uninstall = w.m.provider(p.id) is .Some(y) && y.can_uninstall }
         if next.detail is .Some(d) {
             let steam = d.row.provider == "steam"

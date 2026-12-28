@@ -11,6 +11,8 @@ pub struct Insights {
     /// The number of the newest request. An answer to another one is late.
     request: u64 = 0
     answer: InsightsAnswer = .Waiting
+    /// Home does not offer the page any more.
+    seen: bool = false
 }
 
 /// What the storage worker counted.
@@ -342,10 +344,12 @@ fn insights_input(mut c: Core, x: gn.contract.InsightsInput) {
         .Open(part) => {
             c.insights.open = .Some(part)
             c.insights.answer = .Waiting
+            insights_seen(mut c)
             insights_ask(mut c)
         }
         // The number stays, so that an answer on its way is late.
-        .Close => { c.insights = Insights { request: c.insights.request + 1u64 } }
+        .Close => { c.insights = Insights { request: c.insights.request + 1u64, seen: c.insights.seen } }
+        .DismissReady => insights_seen(mut c)
     }
     c.dirty = true
 }
@@ -396,4 +400,33 @@ fn insights_publish(mut c: Core) {
         }
     }
     c.snap.insights = .Some(gn.contract.InsightsView { part, state })
+}
+
+// --- the card of Home --------------------------------------------------------------------------
+
+/// The user opened the page, or took the card away.
+fn insights_seen(mut c: Core) {
+    if c.insights.seen { return }
+    c.insights.seen = true
+    c.writes.push(.Write([.InsightsSeen]))
+}
+
+/// Whether the fingerprint has enough play. It looks from the newest session back and stops as soon as it knows, and it
+/// gives a session over midnight only one day, so it is never earlier than the page.
+fn insights_ready(c: Core) -> bool {
+    if c.insights.seen || c.m.phase is .Loading { return false }
+    let (seconds, days, last, edge): (i64, u64, i64, i64) = (0, 0, std.i64.MIN, c.now)
+    for n in 0..c.play.sessions.len() {
+        let s = c.play.sessions[c.play.sessions.len() - 1u64 - n]
+        if s.started_at < c.now - YEAR_LONG { return false }
+        // Sessions that lie over each other count one time.
+        let part = std.num.min<i64>(s.ended_at ?? c.now, edge) - s.started_at
+        if part < DIARY_FROM || c.m.hidden.contains(s.key) { continue }
+        edge = s.started_at
+        seconds += part
+        let day = whole_day_of(s.started_at + c.setup.info.utc_offset)
+        if day != last { last = day; days += 1u64 }
+        if seconds >= gn.contract.FINGERPRINT_SECONDS && days >= gn.contract.FINGERPRINT_DAYS { return true }
+    }
+    false
 }

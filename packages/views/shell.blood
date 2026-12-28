@@ -149,7 +149,6 @@ fn app_menu_items(a: App) -> Vec<gn.uikit.MenuItem<Msg>> {
         gn.uikit.item(a.t("AppMenu::Library"), .Books, .Go(.Library))
         gn.uikit.item(a.t("Summary::Your month"), .Calendar, .Summary(.None))
         gn.uikit.item(a.t("Summary::Your year"), .Calendar, .Summary(.Some(month_now(a).whole_year())))
-        gn.uikit.item(a.t("Insights::Insights"), .Sparkles, .Insights)
     ]
     if has_local(a) { items.push(gn.uikit.item(a.t("AppMenu::Add a game"), .Plus, .Do(.Local(.PickGame)))) }
     if cloud_linked(a) { items.push(gn.uikit.item(a.t("AppMenu::Cloud saves"), .Cloud, .Go(.CloudSaves))) }
@@ -337,6 +336,7 @@ fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
     let n = l.scope_counts
     v.col("space", col, |mut v| {
         nav(mut v, "home", a.t("Sidebar::Home"), Item { icon: .Home, active: a.page is .Home }, small, .Go(.Home))
+        nav(mut v, "insights", a.t("Insights::Insights"), Item { icon: .Sparkles, active: a.page is .Insights }, small, .Insights)
         if !small { gn.uikit.gap_v(mut v, "hg", 10.0) }
         section(a, mut v, "l", a.t("Sidebar::Your space"), small, false)
         nav(mut v, "all", a.t("Sidebar::All games"), Item { icon: .Books, count: .Some(n.all), active: here && scope is .All && stores.is_empty() }, small, .Scope(.All))

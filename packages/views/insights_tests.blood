@@ -220,15 +220,47 @@ test "insights: a removed game has no diary, and Leave out has an Undo" {
     assert r.a.out.any(|c| c is .Library(x) && x is .SetHidden { keys, hidden } && !hidden && keys == ["shop:9"])
 }
 
-test "insights: both ways to the page, and back to the one that opened it" {
+test "insights: the sidebar and the first page lead to the page" {
+    let item = "shell/body/sidebar/in/c/s/space/insights/b"
+    let s = home_snapshot(someone())
+    if s.library.clone() is .Some(l) {
+        l.home.days = [0, 0, 0, 0, 0, 0, 3600]
+        l.home.insights_ready = true
+        s.library = .Some(move l)
+    }
+    for way in [item.clone(), "shell/body/home/s/mid/week/more/insights", "shell/body/home/s/ready/e/open"] {
+        let a = App {}
+        a.show(s.clone())
+        let r = rig(move a)
+        r.click(way)
+        r.again()
+        assert r.a.page is .Insights && asked_insights(r.a) == (1u64, 0u64)
+        // The item of the open page does not open it again.
+        r.click(item)
+        assert r.a.page is .Insights && asked_insights(r.a) == (1u64, 0u64)
+        r.key(.Escape)
+        assert r.a.page is .Home
+    }
+    // The card goes away for good, and the summary of a month comes before it.
+    let a = App {}
+    a.show(s.clone())
+    let r = rig(move a)
+    r.click("shell/body/home/s/ready/e/x")
+    assert r.a.out.any(|c| c is .Insights(x) && x is .DismissReady) && r.a.page is .Home
+    if s.library.clone() is .Some(l) { l.home.ready = .Some(NOV); l.home.insights_ready = false; s.library = .Some(move l) }
+    r.a.show(s)
+    r.again()
+    r.click("shell/body/home/s/ready/e/open")
+    assert r.a.page is .Summary
+}
+
+test "insights: the palette, and back to the page that opened it" {
     let a = App {}
     a.show(insights_snapshot(.Some(.Stories(some_stories()))))
     a.set_text("palette", "insights")
     assert hits(a).any(|h| h.found is .Act { msg, .. } && msg is .Insights)
-    let items = app_menu_items(a)
-    let at: u64 = 0
-    for n in 0..items.len() { if items[n].msg is .Some(m) && m is .Insights { at = n } }
-    assert at > 0u64 && items[at - 1u64].msg is .Some(m) && m is .Summary(p) && p is .Some(_)
+    // The sidebar has it always, so the menu of the app does not repeat it.
+    assert !app_menu_items(a).any(|i| i.msg is .Some(m) && m is .Insights)
 
     a.page = .Library
     let r = rig(move a)

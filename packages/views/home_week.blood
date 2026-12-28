@@ -121,7 +121,10 @@ fn week_card(a: App, mut v: ui.View<Msg>, x: gn.contract.HomeView, rows: u64, w:
             if total >= 60 { gn.uikit.txt(mut v, "s", long_time(a, .Some(total)), gn.uikit.Ink { size: 18.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY }) }
         })
         week_bars(a, mut v, x.days, room)
-        link_button(mut v, "month", a.t("Summary::Your month"), 12.0, false, .Summary(.None))
+        v.row("more", ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
+            link_button(mut v, "month", a.t("Summary::Your month"), 12.0, false, .Summary(.None))
+            link_button(mut v, "insights", a.t("Insights::Insights"), 12.0, false, .Insights)
+        })
         if rows > 0u64 { session_rows(a, mut v, x.sessions, rows, room) }
     })
 }

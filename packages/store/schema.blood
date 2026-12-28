@@ -1237,6 +1237,11 @@ const PLAY_FACTS: str = """
     INSERT OR IGNORE INTO played_games (account_id, entry_key, title) SELECT s.account_id, s.entry_key, g.name FROM play_sessions s JOIN games g ON g.id = s.game_id WHERE g.name <> '' ORDER BY s.started_at DESC, s.id DESC;
     """
 
+const INSIGHTS_SEEN: str = """
+    -- The user opened Insights, or took its card away from the first page.
+    ALTER TABLE app_state ADD COLUMN insights_seen INTEGER NOT NULL DEFAULT 0 CHECK (insights_seen IN (0, 1));
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
@@ -1252,9 +1257,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 18, name: "proton", up: PROTON.clone() }
         sql.Migration { version: 19, name: "saves in the cloud", up: CLOUD.clone() }
         sql.Migration { version: 20, name: "facts about play", up: PLAY_FACTS.clone() }
+        sql.Migration { version: 21, name: "insights seen", up: INSIGHTS_SEEN.clone() }
     ]
 }
-const NEWEST: i64 = 20
+const NEWEST: i64 = 21
 
 /// Consolidated schema at version `NEWEST` for brand-new empty databases.
 /// Avoids replaying all 16 historical migrations (including table drop/rebuild cycles) on fresh databases
@@ -1317,7 +1323,8 @@ const FRESH_SCHEMA: str = """
         folders_checked_at INTEGER,
         update_later_version TEXT,
         update_later_until INTEGER,
-        summary_seen_month INTEGER
+        summary_seen_month INTEGER,
+        insights_seen INTEGER NOT NULL DEFAULT 0 CHECK (insights_seen IN (0, 1))
     ) STRICT;
 
     CREATE TABLE accounts (

@@ -4,6 +4,7 @@ namespace gn.mock
 fn insights_input(mut w: World, x: gn.contract.InsightsInput) {
     match x {
         .Open(part) => {
+            if w.s.insights == "ready" { w.s.insights = "" }
             let few = w.s.insights == "few"
             let state: gn.contract.InsightsState = if w.s.insights == "loading" { .Loading } else if w.s.insights == "failed" { .Failed } else {
                 match part {
@@ -15,6 +16,7 @@ fn insights_input(mut w: World, x: gn.contract.InsightsInput) {
             w.snap.insights = .Some(gn.contract.InsightsView { part, state })
         }
         .Close => { w.snap.insights = .None }
+        .DismissReady => { w.s.insights = "" }
     }
 }
 

@@ -64,7 +64,20 @@ pub fn home_page(a: App, mut v: ui.View<Msg>) {
 
 fn home_first(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) { if l.home.last is .Some(g) { hero(a, mut v, l.home, g, w) } else { welcome(a, mut v, l, w) } }
 
-fn home_ready(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) { if l.home.ready is .Some(p) { ready_card(a, mut v, p, w) } }
+/// One offer at a time. The summary goes first, because it is there only for some days.
+fn home_ready(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
+    if l.home.ready is .Some(p) { ready_card(a, mut v, .Calendar, a.t1("Summary::Your {} is ready", period_name(a, p)), a.t("Summary::What you played, with a picture to share."), .Summary(.Some(p)), .Do(.Summary(.DismissReady)), w) }
+    else if l.home.insights_ready { ready_card(a, mut v, .Sparkles, a.t("Insights::Insights has something to tell you"), a.t("Insights::When you play, and the games that marked each month."), .Insights, .Do(.Insights(.DismissReady)), w) }
+}
+
+/// Offers a page that has something new, until the user opens it or takes the card away.
+fn ready_card(a: App, mut v: ui.View<Msg>, icon: gn.uikit.IconName, move title: str, move text: str, move open: Msg, move dismiss: Msg, w: f32) {
+    let label = a.t("Summary::See it")
+    inset(mut v, "ready", w, Inset { icon, title, text, side: btn_w(mut v, label, false) + 36.0 }, |mut v| {
+        act(mut v, "open", label, gn.uikit.Btn {}, open.clone())
+        gn.uikit.icon_button(mut v, "x", .X, a.t("Library::Dismiss"), gn.uikit.IconBtn { size: 28.0 }, dismiss.clone())
+    })
+}
 
 fn play_button(a: App, mut v: ui.View<Msg>, g: gn.contract.HomeGame, kind: gn.uikit.ButtonKind) {
     if g.running { gn.uikit.pill(mut v, "run", a.t("Library::Running"), .Success, .Some(.PlayerPlayFilled)); return }

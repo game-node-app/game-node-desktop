@@ -85,4 +85,6 @@ pub struct HomeView {
     pub learning: bool = false
     /// The month or the year that ended a few days ago, until the user has seen its summary.
     pub ready: Option<Period> = .None
+    /// There is enough play for the first card of Insights, and the user has not seen the page. Never together with `ready`.
+    pub insights_ready: bool = false
 }

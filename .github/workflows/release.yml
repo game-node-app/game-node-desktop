@@ -1,12 +1,16 @@
 # Stable releases run every Monday and when a maintainer asks for one. They take the latest successful nightly
 # commit (`nightly` tag), add the notes of every change since the last stable tag, and publish that version as
 # GitHub's Latest release. A manual start without `publish` only rehearses the build: it makes no release and
-# uses no secret. Nightly builds are in nightly.yml.
+# uses no secret but the one of the Google client. Nightly builds are in nightly.yml.
 #
 # Secrets, in the environment `release` (docs/releasing.md):
 #   GAMENODE_UPDATE_KEY    the stable Ed25519 private key file that signs update.json and SHA256SUMS.txt
 #   GAMENODE_SIGN_COMMAND  optional: the command that signs a Windows program; it gets the path as its last word. Used
 #                          only in the isolated `sign-windows` job when repository variable SIGN_WINDOWS is "true"
+#
+# Secret of the repository, which the builds of both workflows use:
+#   GAMENODE_GOOGLE_SECRET the secret of the Google client, for saves in Google Drive (docs/cloud-saves.md). Each copy of the
+#                          app has it, so it is not confidential; it is only not in the source.
 name: Release
 
 on:
@@ -116,15 +120,26 @@ jobs:
         run: sudo apt-get install -q -y --no-install-recommends squashfs-tools wixl msitools
       - name: Build for Linux
         if: matrix.system == 'linux'
+        env:
+          GNB_GOOGLE_SECRET: ${{ secrets.GAMENODE_GOOGLE_SECRET }}
         run: scripts/gnb stage --release --archive
       - name: Build for Windows (unsigned archive)
         if: matrix.system == 'windows' && !(vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)))
         env:
+          GNB_GOOGLE_SECRET: ${{ secrets.GAMENODE_GOOGLE_SECRET }}
           GNB_MSI: "1"
         run: scripts/gnb stage --windows --release --archive
       - name: Stage for Windows (to be signed separately)
         if: matrix.system == 'windows' && vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true))
+        env:
+          GNB_GOOGLE_SECRET: ${{ secrets.GAMENODE_GOOGLE_SECRET }}
         run: scripts/gnb stage --windows --release --with-setup
+      # Forks have no secret, and their packages have no saves in Google Drive.
+      - name: Look for the Google client in the package
+        if: github.repository == 'game-node-app/game-node-desktop'
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: test -s "dist/$SYSTEM/GameNode/assets/google-secret.txt"
       - name: Compare the version in the package
         env:
           SYSTEM: ${{ matrix.system }}

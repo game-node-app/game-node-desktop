@@ -1,9 +1,12 @@
-/// The two packages that other programs make: the .AppImage of Linux and the .msi of Windows.
+/// The packages that other programs make: the .AppImage, the .deb and the .rpm of Linux, and the .msi of Windows.
 namespace gn.dev
 
 /// The program at the start of an AppImage. It opens the files behind it as a folder and starts the app there.
 const RUNTIME: str = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
 const RUNTIME_SUM: str = "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+/// The program that makes the .deb and the .rpm from `packaging/linux/nfpm.yaml`.
+const NFPM: str = "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz"
+const NFPM_SUM: str = "494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15"
 /// The folder of an installation for one user, in the words of Windows Installer.
 const INSTALLED: str = "[LocalAppDataFolder]$INSTALL_FOLDER"
 
@@ -23,6 +26,30 @@ fn app_image(top: str, out: str, target: str) -> () needs { std.sys.Env, std.sys
     remove_file(files)?
     save(target, all)?
     let _ = run(["chmod", "755", target.clone()], top)?
+}
+
+/// The text of `packaging/linux/nfpm.yaml` for one version and one copy of the repository.
+pub fn package_text(model: str, top: str, version: str) -> str fails { Stop } {
+    // Both go between quotes in the file.
+    for x in [top.clone(), version.clone()] { if x.is_empty() || x.contains("\"") || x.contains("\\") || x.contains("\n") { fail stop("a Linux package cannot be made with the path or version $x") } }
+    std.text.replace(std.text.replace(model, "@TOP@", top), "@VERSION@", version)
+}
+
+/// Makes the .deb and the .rpm from the staged folder.
+fn linux_packages(top: str) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Stop } {
+    let tool = "$top/dist/nfpm/$NFPM_SUM"
+    if !there(tool) {
+        save(tool, from_tar_gz(fetch(NFPM, NFPM_SUM)?, "nfpm")?)?
+        let _ = run(["chmod", "755", tool.clone()], top)?
+    }
+    let config = "$top/dist/nfpm/nfpm.yaml"
+    save(config, std.bytes.of_str(package_text(text_of("$top/packaging/linux/nfpm.yaml")?, top, version())?))?
+    for kind in ["deb", "rpm"] {
+        let target = "$top/dist/${package_name(kind)}"
+        if there(target) { remove_file(target)? }
+        let _ = run([tool.clone(), "package", "--config", config.clone(), "--packager", kind.clone(), "--target", target.clone()], top)?
+        say_size(target)
+    }
 }
 
 fn remove_file(path: str) -> () needs { std.sys.Fs } fails { Stop } { try { std.sys.Fs.remove(path)? } catch { _ => fail stop("cannot remove $path") } }

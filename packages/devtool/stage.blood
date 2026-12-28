@@ -1,7 +1,7 @@
 /// Builds GameNode Desktop and puts everything it needs in one folder: dist/linux/GameNode or
 /// dist/windows/GameNode. The folder can be moved: the program looks for its files beside itself.
-/// `--archive` makes the files that people download: an AppImage for Linux, and a setup program and a .msi for
-/// Windows.
+/// `--archive` makes the files that people download: an AppImage, a .deb and a .rpm for Linux, and a setup
+/// program and a .msi for Windows.
 namespace gn.dev
 
 /// The version of the app. No other place has it: the app reads it from assets/version.txt.
@@ -297,7 +297,7 @@ fn pack_windows_archive(top: str, out: str, sign: bool) -> () needs { std.sys.En
 
 /// Puts the folder in one file. The .pdb files stay out: they are only for a debugger.
 /// Never invokes `GNB_SIGN`; use `scripts/gnb sign-windows` in a separate step after staging to sign.
-fn archive(top: str, out: str, windows: bool, release: bool, setup_built: bool) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+fn archive(top: str, out: str, windows: bool, release: bool, setup_built: bool) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { Stop } {
     if windows {
         let setup = Program { package: "gn.setup", place: "GameNode-Desktop-Setup.exe", title: "GameNode Desktop Setup", look: "packages/setup/setup.manifest" }
         if !setup_built { build_all(top, [setup.clone()], "$top/dist/setup", true, release)? }
@@ -306,6 +306,7 @@ fn archive(top: str, out: str, windows: bool, release: bool, setup_built: bool) 
         let target = "$top/dist/${archive_name(false)}"
         app_image(top, out, target)?
         say_size(target)
+        linux_packages(top)?
     }
 }
 

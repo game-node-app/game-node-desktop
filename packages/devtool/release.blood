@@ -40,6 +40,8 @@ pub struct ReleaseInfo { pub schema: u64 = 1, pub version: str, pub date: str, p
 
 /// The .msi. The updates of the app never use it: it runs the setup program that is inside.
 pub fn msi_name() -> str needs { std.sys.Env } { "GameNode-Desktop-${version()}.msi" }
+/// The .deb and the .rpm. The updates of the app never use them: the package manager owns the files.
+pub fn package_name(kind: str) -> str needs { std.sys.Env } { "GameNode-Desktop-${version()}-${if kind == "deb" { "amd64" } else { "x86_64" }}.$kind" }
 /// With "1", `stage --windows --archive` stops when it cannot make the .msi.
 const MUST_MSI: str = "GNB_MSI"
 

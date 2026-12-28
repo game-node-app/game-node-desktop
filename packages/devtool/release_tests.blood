@@ -132,3 +132,16 @@ test "each version is another product of the .msi, and the commands name the ins
     // The text goes in a statement between ' and '.
     for (_, _, _, command) in msi_actions() { assert !command.contains("'") && command.contains("\\GameNode Desktop") }
 }
+
+test "the Linux packages have the version in their names and no mark left in their description" {
+    provide { std.sys.Host } {
+        assert package_name("deb") == "GameNode-Desktop-${version()}-amd64.deb"
+        assert package_name("rpm") == "GameNode-Desktop-${version()}-x86_64.rpm"
+    }
+    let model = "version: \"@VERSION@\"\nsrc: \"@TOP@/dist\"\nsrc: \"@TOP@/LICENSE\"\n"
+    assert package_text(model, "/home/a b/app", "0.2.0-nightly.7")? == "version: \"0.2.0-nightly.7\"\nsrc: \"/home/a b/app/dist\"\nsrc: \"/home/a b/app/LICENSE\"\n"
+    for bad in ["", "/a\"b", "/a\nb"] {
+        let why = try { let _ = package_text(model, bad, "0.2.0")?; "" } catch { Stop { why, .. } => why }
+        assert why.contains("cannot be made")
+    }
+}

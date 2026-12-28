@@ -1,0 +1,4 @@
+- On Linux, Game tools now installs, updates and removes OptiScaler in Windows games that run with Proton. For a game of a store, the window shows the launch options to copy when the chosen DLL name needs them.
+- Connect your Google Drive in Settings > Backups to keep copies of your saves there and continue on another computer, also between Windows and Linux. The app asks before it replaces saves.
+- On Linux, the saves of Steam, Heroic and Lutris games that run with Proton or Wine are now found and copied, also on an SD card.
+- A backup from another Proton folder can now be restored, and a damaged copy is refused before any file changes.

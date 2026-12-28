@@ -27,8 +27,8 @@ When this document and the code disagree, fix whichever one is wrong in the same
    borders. Large padding is kept for modals and empty states.
 5. **One accent.** Brand orange `#F15025` marks the primary action, the current selection and focus.
    Do not use it for decoration. Only the charts of Insights have more colours: the `HUE_*` of section 2.
-   No violet or purple, and no gradient as decoration: a ground is one flat colour. Only a dark veil that keeps
-   text readable over a cover may fade.
+   A ground is one flat colour. Do not add gradients as decoration: only a dark veil that keeps text readable
+   over a cover may fade.
 6. **Dark only.** There is no light theme, theme switcher or premium palette.
 7. **Never block the UI thread.** Loading, scanning and syncing appear as inline status, never as a
    frozen window.

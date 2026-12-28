@@ -368,13 +368,14 @@ fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
             v.row("none", ui.Box { h: .Hug, pad: ui.Insets.xy(8.0, 4.0) }, |mut v| { gn.uikit.para(mut v, "t", a.t("Sidebar::No collections or views yet"), a.sidebar_width() - 33.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
         }
     })
-    v.col("browse", col, |mut v| {
-        section(a, mut v, "l", a.t("Sidebar::Browse"), small, false)
-        let found: u64 = 0
-        for c in a.snap.local.candidates { if !c.ignored { found += 1u64 } }
-        // The last one, because it comes and goes with the checks of the folders.
-        if found > 0u64 { nav(mut v, "disc", a.t("Sidebar::Discovered games"), Item { icon: .Radar, count: .Some(found), brand: true }, small, .Show(.Discovery)) }
-    })
+    // The last part, because it comes and goes with the checks of the folders.
+    let found = a.snap.local.candidates.filter(|c| !c.ignored).len()
+    if found > 0u64 {
+        v.col("browse", col, |mut v| {
+            section(a, mut v, "l", a.t("Sidebar::Browse"), small, false)
+            nav(mut v, "disc", a.t("Sidebar::Discovered games"), Item { icon: .Radar, count: .Some(found), brand: true }, small, .Show(.Discovery))
+        })
+    }
 }
 
 pub fn saved_view_menu(a: App, mut v: ui.View<Msg>, id: u64) {

@@ -487,6 +487,16 @@ test "games and achievements are read, a private account is told apart" {
     }
 }
 
+test "achievement pictures come from the place that has them for all games" {
+    let new = "https://shared.akamai.steamstatic.com/community_assets/images/apps/2694490/f4.jpg"
+    for host in ["steamcdn-a.akamaihd.net", "cdn.akamai.steamstatic.com", "media.steampowered.com"] {
+        assert icon_address(.Some("https://$host/steamcommunity/public/images/apps/2694490/f4.jpg")) == .Some(new.clone())
+    }
+    assert icon_address(.Some(new.clone())) == .Some(new.clone())
+    assert icon_address(.Some("https://cdn/i.jpg")) == .Some("https://cdn/i.jpg")
+    assert icon_address(.None) is .None
+}
+
 test "store pages of an unknown shape do not stop a sign-in" {
     // {"exp":4102444800} and {"exp":1}
     let good = "steamLoginSecure=765%7C%7Ca.eyJleHAiOjQxMDI0NDQ4MDB9.c"
@@ -546,13 +556,13 @@ test "the answers have the shape of the protocol" {
         answers.push(("https://api.steampowered.com/IPlayerService/", 200u32, "{\"response\":{\"games\":[{\"appid\":10,\"name\":\"Half-Life®\"}]}}", "", ""))
         answers.push(("https://api.steampowered.com/IFamilyGroupsService/GetFamilyGroupForUser", 200u32, "{\"response\":{\"family_groupid\":\"77\"}}", "", ""))
         answers.push(("https://api.steampowered.com/IFamilyGroupsService/GetSharedLibraryApps", 200u32, "{\"response\":{\"apps\":[{\"appid\":5,\"name\":\"A\"}]}}", "", ""))
-        answers.push(("https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?access_token=t&key=&appid=10&l=brazilian&", 200u32, "{\"game\":{\"availableGameStats\":{\"achievements\":[{\"name\":\"A1\",\"displayName\":\"One\",\"description\":\"Do it\",\"hidden\":1,\"icon\":\"https://cdn/i.jpg\",\"icongray\":\"https://cdn/g.jpg\"},{\"name\":\"A2\",\"displayName\":\"Two\"}]}}}", "", ""))
+        answers.push(("https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?access_token=t&key=&appid=10&l=brazilian&", 200u32, "{\"game\":{\"availableGameStats\":{\"achievements\":[{\"name\":\"A1\",\"displayName\":\"One\",\"description\":\"Do it\",\"hidden\":1,\"icon\":\"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/10/i.jpg\",\"icongray\":\"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/10/g.jpg\"},{\"name\":\"A2\",\"displayName\":\"Two\"}]}}}", "", ""))
         answers.push(("https://api.steampowered.com/ISteamUserStats/GetSchemaForGame", 400u32, "{}", "", ""))
         answers.push(("https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements", 200u32, "{\"playerstats\":{\"success\":true,\"achievements\":[{\"apiname\":\"A1\",\"achieved\":1,\"unlocktime\":99}]}}", "", ""))
         answers.push(("https://api.steampowered.com/ISteamUserStats/GetGlobal", 200u32, "{\"achievementpercentages\":{\"achievements\":[{\"name\":\"A1\",\"percent\":\"12.34\"}]}}", "", ""))
         assert said(answers, [], "owned", "{$SIGNED_IN}") == "{\"games\":[{\"id\":\"10\",\"name\":\"Half-Life\",\"fields\":{}}]}"
         assert said(answers, [], "shared", "{$SIGNED_IN}") == "{\"games\":[{\"id\":\"5\",\"name\":\"A\",\"fields\":{}}]}"
-        assert said(answers, [], "achievements", "{$SIGNED_IN,\"id\":\"10\",\"locale\":\"pt-BR\"}") == "{\"known\":true,\"achievements\":[{\"id\":\"A1\",\"name\":\"One\",\"description\":\"Do it\",\"hidden\":true,\"icon\":\"https://cdn/i.jpg\",\"icon_gray\":\"https://cdn/g.jpg\",\"unlocked\":true,\"unlocked_at\":99,\"global_centi\":1234},{\"id\":\"A2\",\"name\":\"Two\",\"description\":\"\",\"hidden\":false,\"icon\":null,\"icon_gray\":null,\"unlocked\":false,\"unlocked_at\":null,\"global_centi\":null}]}"
+        assert said(answers, [], "achievements", "{$SIGNED_IN,\"id\":\"10\",\"locale\":\"pt-BR\"}") == "{\"known\":true,\"achievements\":[{\"id\":\"A1\",\"name\":\"One\",\"description\":\"Do it\",\"hidden\":true,\"icon\":\"https://shared.akamai.steamstatic.com/community_assets/images/apps/10/i.jpg\",\"icon_gray\":\"https://shared.akamai.steamstatic.com/community_assets/images/apps/10/g.jpg\",\"unlocked\":true,\"unlocked_at\":99,\"global_centi\":1234},{\"id\":\"A2\",\"name\":\"Two\",\"description\":\"\",\"hidden\":false,\"icon\":null,\"icon_gray\":null,\"unlocked\":false,\"unlocked_at\":null,\"global_centi\":null}]}"
         assert said(answers, [], "achievements", "{$SIGNED_IN,\"id\":\"12\",\"locale\":\"en\"}") == "{\"known\":false,\"achievements\":[]}"
         let dir = std.r#test.TempDir.with_prefix("gn-steam")?
         defer dir.close()?

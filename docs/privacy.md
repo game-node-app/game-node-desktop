@@ -16,7 +16,10 @@ The app has no analytics and no telemetry. This is what leaves your computer:
   time of each game and when you last played it. For games whose store has no counter, this is the total that the app
   measured, with a random number for this computer; single sessions stay here.
 - **Screenshots**: only when you send them.
-- **Pictures**: covers come from `images.igdb.com` and achievement icons from the servers of the store.
+- **Pictures**: covers and artworks come from `images.igdb.com` and achievement icons from the servers of the store. When you open
+  *Game pictures* of a matched game, the app asks GameNode for the other covers and the artworks with the GameNode number of the game, and
+  `images.igdb.com` for their small pictures. What you choose, and a picture from your computer, stay on this computer: GameNode does
+  not learn of them, and the cover on your profile does not change.
 - **Stores**: the plugin of a store talks to that store, with the sign-in that you gave it. GameNode does not get
   that sign-in.
 - **RetroAchievements**: signed in, with that account connected to your GameNode profile, the app asks GameNode for the

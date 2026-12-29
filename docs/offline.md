@@ -76,15 +76,27 @@ one.
 | The connection | `packages/engine/connection.blood` |
 | Ratings | `packages/engine/rating.blood` |
 | Tables `waiting_entry_changes`, `waiting_entry_collections`, `waiting_ratings` | `packages/store/schema.blood` |
+| The chosen pictures | `packages/engine/pictures.blood`, `packages/engine/pictureswork.blood`, `packages/library/pictures.blood` |
 | What an answer of the server means | `packages/account/api.blood` |
 | What the screens see: `Snapshot.connection`, `DetailView.waiting`, `RatingView.waiting` | `packages/contract` |
 
 Favorites, play time and matches had their own saved queues before; they now follow the same connection.
 
+## The pictures that the user chose
+
+A chosen cover or artwork and its file are on the computer, so they show without a connection, and nothing of them waits to be sent.
+
+- The window "Game pictures" opens without a connection too. The default, the current choice and a picture from the computer still
+  work; the other options need GameNode, and "Try again" asks once more.
+- A new picture replaces the old one only when its file is there. A download that fails keeps the former choice.
+- When the file of a choice is gone, for example after a copy of the database was restored, the default shows and the choice stays. A picture
+  of IGDB is downloaded again when GameNode answers. A picture from the computer comes back only when the user chooses it again.
+
 ## What still needs a connection
 
 - Signing in, and connecting a store.
 - Matching a game for the first time.
+- Seeing the other covers and artworks of a game.
 - Making a collection: its id comes from the server.
 - Sending captures, which can be large and which the user starts by hand.
 - Undoing an addition that GameNode already has.

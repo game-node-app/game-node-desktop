@@ -215,6 +215,10 @@ Use what `gn.uikit` has before you create something new.
 - **The cloud** is a group of its own, apart from the copies on this computer, and the provider is a row in it with its name.
   Texts say "the cloud" and name the provider only where it matters: its sign-in, its space, a connection that fails.
 - **Settings** apply at once, except text fields, which show "Unsaved changes" with Discard and Save.
+- **Game pictures** (`views/pictures.blood`) is a `modal` of 880×640 px without a footer, because a choice applies at once. Covers are 3:4 with
+  their name below; artworks are 16:9, and only the default, the picture of the user and a current choice have a tag inside. The selected
+  picture has the brand border and a check. A picture that downloads has a veil, and the former one stays selected until the end.
+- **A grid of choices** is one stop for Tab; the arrow keys, Home and End move inside it. Mark the other tiles with `View.skip_tab`.
 - **Covers** decode in a worker. A missing cover shows a placeholder with the title, and the layout does not
   move when the picture arrives.
 

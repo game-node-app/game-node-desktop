@@ -2,7 +2,7 @@
 namespace gn.heroic
 
 layer gn.plugin_sdk.Store.Heroic: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, std.sys.Fs } {
-    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { let c = gn.plugin_sdk.Link.context(); scan(c.roots, c.home)? }
+    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { let c = gn.plugin_sdk.Link.context(); scan(c.roots, c.home, last)? }
     fn session(credential: str) -> gn.plugin.Session fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "session") }
     fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [] }
     fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [] }

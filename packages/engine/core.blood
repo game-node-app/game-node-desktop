@@ -436,7 +436,8 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
             if provider == MANUAL { local_scan(mut c, op); return }
             if provider == EMULATED { emulated_scan(mut c, op); return }
             let last: Map<str, Map<str, str>> = Map.new()
-            for x in c.m.entries.values_view() { if x.provider == provider && x.installed { last.insert(x.store_id.clone(), x.fields.clone()) } }
+            let local = match c.m.provider(provider) { .Some(p) => !p.has_catalog, .None => false }
+            for x in c.m.entries.values_view() { if x.provider == provider && (x.installed || (local && x.owned)) { last.insert(x.store_id.clone(), x.fields.clone()) } }
             let .Some(start) = store_start(c, provider) else { c.m.event(.Scanned { op, provider: provider.clone(), records: [], error: .Some("no plugin") }); return }
             c.jobs.push(.Scan { op, store: provider.clone(), start, last })
         }

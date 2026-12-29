@@ -280,6 +280,46 @@ test "a scan leaves out the ids that the store excludes" {
     assert m.scan_progress.any(|p| p.provider == "shelf" && p.found == Option.Some(1u64))
 }
 
+fn t_heroic_record(id: str, name: str, dir: str, installed: bool, owned: bool, runner: str, category: str, uid: str, prefix: str) -> Record {
+    let r = Record { id: id.clone(), name: .Some(name.clone()), install_dir: dir.clone(), installed, owned }
+    r.fields.insert("runner", runner.clone())
+    r.fields.insert("category", category.clone())
+    r.fields.insert("uid", uid.clone())
+    r.fields.insert("local_only", "true")
+    if !prefix.is_empty() { r.fields.insert("wine_prefix", prefix.clone()) }
+    r
+}
+
+test "a Heroic partial scan keeps the entries of a failed store and still updates and removes healthy ones" {
+    let m = Machine { now: 1_700_000_000, access: .Verified }
+    m.set_providers([ProviderRef { id: "heroic", name: "Heroic", category_field: .Some("category"), uid_field: .Some("uid") }])
+    m.set_account("ana")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    m.event(.Scanned { op: m.scan_op, provider: "heroic", records: [
+        t_heroic_record("Oak", "Oak Tale", "/games/Oak", true, true, "legendary", "1001", "oak-space", "/old/Oak")
+        t_heroic_record("Fir", "Fir", "", false, true, "legendary", "1001", "fir-space", "")
+        t_heroic_record("1207", "Elm", "/games/Elm", true, true, "gog", "5", "1207", "")
+        t_heroic_record("1300", "Ash", "", false, true, "gog", "5", "1300", "")
+    ], error: .None })
+    m.apply(.Scan)
+    m.event(.Scanned { op: m.scan_op, provider: "heroic", records: [
+        t_heroic_record("1207", "Elm New", "/new/Elm", true, true, "gog", "5", "1207", "/new/ElmPrefix")
+        t_heroic_record("Pine", "Pine", "/games/Pine", true, true, "legendary", "1001", "pine-space", "")
+    ], keep: ["Oak".clone(), "Fir".clone()], error: .None })
+    let oak = m.entries.lookup("heroic:Oak") ?? assert false
+    assert oak.installed && oak.owned && oak.name == Option.Some("Oak Tale") && oak.install_dir == "/games/Oak"
+    assert oak.fields.lookup("runner") == Option.Some("legendary") && oak.fields.lookup("category") == Option.Some("1001") && oak.fields.lookup("uid") == Option.Some("oak-space")
+    assert oak.fields.lookup("local_only") == Option.Some("true") && oak.fields.lookup("wine_prefix") == Option.Some("/old/Oak")
+    let fir = m.entries.lookup("heroic:Fir") ?? assert false
+    assert !fir.installed && fir.owned && fir.name == Option.Some("Fir") && fir.fields.lookup("uid") == Option.Some("fir-space")
+    let elm = m.entries.lookup("heroic:1207") ?? assert false
+    assert elm.installed && elm.owned && elm.name == Option.Some("Elm New") && elm.install_dir == "/new/Elm" && elm.fields.lookup("wine_prefix") == Option.Some("/new/ElmPrefix")
+    let ash = m.entries.lookup("heroic:1300") ?? assert false
+    assert !ash.installed && !ash.owned
+    let pine = m.entries.lookup("heroic:Pine") ?? assert false
+    assert pine.installed && pine.owned && pine.name == Option.Some("Pine")
+}
+
 test "a scan does not decide about the games of an account" {
     let m = t_library(1u64)
     m.event(.CatalogSynced { op: 0u64, provider: "steam", owned: .Skipped, shared: .Skipped })

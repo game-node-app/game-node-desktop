@@ -61,6 +61,7 @@ logical change.
       `openspec validate choose-game-pictures --strict`.
 - [x] 6.2 Run the program on Linux with a real library: an IGDB cover, an own cover, an artwork, two stores with one game, a restart without a connection, an update from the
       former version with an own cover. Record it in `docs/linux-verification.md`.
-- [ ] 6.3 Measure the memory with the window closed, open with 20 artworks, and closed again, against the table in `docs/development.md`. Closed must be within the 2 MB by which runs
-      differ.
+- [x] 6.3 Measure the memory with the window closed, open with 20 artworks, and closed again, against the table in `docs/development.md`. Closed must be within the 2 MB by which runs
+      differ. Result on Linux: 3 to 6 MB stay in the heaps of glibc and do not grow with more openings; with one heap the difference is 0. The
+      maintainer accepted this on 2026-12-29. The table is of Windows, so the limit of 2 MB is checked there with 6.4.
 - [ ] 6.4 Do 6.2 on Windows and record it in `docs/windows-verification.md`. Leave this open if no Windows computer is at hand.

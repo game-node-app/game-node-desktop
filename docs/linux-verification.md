@@ -404,3 +404,20 @@ The C code of `gn.os` in a small test program that asks every 2 seconds, on priv
 - The keyring test of `gn.os` with a made-up keyring that is open: a saved secret went to it, and the old copy in the private file was gone.
 
 Not verified: the automatic login of a real desktop session with an installed build, and other real keyrings.
+
+## Blood 0.0.26 and its `ui` package — 2026-12-29
+
+The staged release (`scripts/gnb stage --release`) and `gn.demo` on CachyOS with an AMD GPU:
+
+- `scripts/gnb check-all` (39 packages), `scripts/gnb test-all` (34 packages, 1,280 tests), `scripts/gnb plugin-test` (22 checks),
+  and `scripts/gnb texts|icons|emulators --check` passed.
+- `gn.demo --shot` (Home, Library, Insights, Settings), `--card`, `--card-summary` and silent `--headless-render`
+  (without the removed `UI_HEADLESS_STILL` patch) rendered cleanly.
+- The staged `gamenode` ran in a virtual KWin (`kwin_wayland`) with temporary home and data folders and closed server addresses:
+  all six Linux store plugins (`manual`, `heroic`, `epic`, `steam`, `lutris`, `packagekit`) answered, and live fractional scale
+  changes (`100 -> 125 -> 200 -> 150 %`) completed with no Wayland protocol errors.
+
+Found and corrected: `scripts/blood-clang` added linker flags on Blood 0.0.26's `-v` compiler probe, which disabled compiler caches.
+`blood-clang` now forwards probe calls directly to Clang.
+
+Not verified: an X11 window, interactive pointer and keyboard input in a live Linux window, and an installed AppImage/deb/rpm.

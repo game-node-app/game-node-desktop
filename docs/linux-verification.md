@@ -390,14 +390,14 @@ not known.
 Not verified: a signed-in account, two different stores with one game, a real file dialog, the keyboard in a live window, Portuguese in the live window (only in
 `gn.demo`), Wayland, and Windows.
 
-## KWallet that starts late — 2026-12-29
+## Keyring that starts late — 2026-12-29
 
-The C code of `gn.os` in a small test program, on private buses with temporary folders. Not the app itself.
+The C code of `gn.os` in a small test program that asks every 2 seconds, on private buses with temporary folders. Not the app itself.
 
-- `ksecretd` 6.33.0, not started: the code before the change said that there is no Secret Service. Now it finds the service.
-- A made-up locked keyring that came 1 second late and got its password 3 seconds after the question: the secret was read.
-- With the time limit shortened to 5 seconds and an answer after 8: the code before gave up, and the secret is read now.
-- A closed window, a keyring that ended and a cancelled read end the wait. KWallet switched off, or without its Secret Service:
-  the first read takes 3 seconds and the second none.
+- `ksecretd` 6.33.0, which another program started after 3 seconds, by two of its names: no service at first, then the service was found.
+- A made-up locked keyring that came after 3 seconds and got its password 3 seconds after the question: the secret was read.
+- With the time limit shortened to 5 seconds and an answer after 8: the secret was read, and a deletion gave up after 5.
+- A closed window and a keyring that ended end the wait. A service that has the name and never answers is an error, not a missing
+  service, also when a secret is saved.
 
-Not verified: the automatic login of a real Plasma session with an installed build.
+Not verified: the automatic login of a real desktop session with an installed build, and other real keyrings.

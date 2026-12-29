@@ -132,6 +132,106 @@ test "cloud restore: another prefix, user and game folder" {
     }
 }
 
+test "cloud restore: an existing prefix folder and file keep their letter case" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let pfx = "$dir/pfx"
+            let docs = "$pfx/drive_c/users/steamuser/Documents/My Games/Portal"
+            let source = "C:/Users/ana/OneDrive/Documentos/My Games/Portal"
+            ct_put("$docs/saves/Old.SAV", "old")
+            ct_put("$docs/saves/nested/deep/keep.sav", "keep")
+            ct_put("$pfx/user.reg", "keep")
+            ct_put("$dir/Portal/portal.exe", "exe")
+            let (r, bytes) = rt_version(rt_windows(), [
+                ("$source/Saves/old.sav", "updated")
+                ("$source/Saves/Nested/Deep/keep.sav", "keep")
+                ("$source/Saves/Nested/Deep/extra.sav", "deep")
+                ("$source/Saves/Brand New/new.sav", "new")
+            ], "")?
+            let (plan, done) = rt_run(rt_ask(dir, program, pfx, RT_RULE, r.clone()), bytes, .None)?
+            assert plan.problem is .None && plan.targets.len() == 4u64
+            assert plan.targets.contains("$docs/saves/Old.SAV")
+            assert plan.targets.contains("$docs/saves/nested/deep/extra.sav")
+            assert plan.targets.contains("$docs/saves/Brand New/new.sav")
+            assert done.problem is .None && done.wrote
+            assert ct_read("$docs/saves/Old.SAV") == "updated"
+            assert ct_read("$docs/saves/nested/deep/keep.sav") == "keep"
+            assert ct_read("$docs/saves/nested/deep/extra.sav") == "deep"
+            assert ct_read("$docs/saves/Brand New/new.sav") == "new"
+            assert !(std.sys.Fs.exists("$docs/Saves") ?? false)
+            assert done.inspect.content == r.content.mark()
+        } }
+    }
+}
+
+test "cloud restore: two folders or files with the same name in other case stop the restore" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Indoors } {
+            let base = gn.os.Desk.folder(temp.path())?
+            let source = "C:/Users/ana/OneDrive/Documentos/My Games/Portal"
+            let dir1 = "$base/folders"
+            let pfx1 = "$dir1/pfx"
+            let docs1 = "$pfx1/drive_c/users/steamuser/Documents/My Games/Portal"
+            ct_put("$docs1/Saves/old.sav", "upper")
+            ct_put("$docs1/saves/old.sav", "lower")
+            ct_put("$docs1/other/keep.sav", "before")
+            let (r1, bytes1) = rt_version(rt_windows(), [("$source/Saves/old.sav", "new"), ("$source/other/keep.sav", "after")], "")?
+            let before1 = rt_saves(dir1)
+            let (plan1, done1) = rt_run(rt_ask(dir1, program, pfx1, RT_RULE, r1), bytes1, .None)?
+            assert plan1.problem == .Some(.BadName) && done1.problem == .Some(.BadName) && !done1.wrote
+            assert plan1.detail.contains("Saves, saves") && done1.detail.contains("Saves, saves")
+            assert before1 == rt_saves(dir1) && ct_read("$docs1/other/keep.sav") == "before"
+
+            let dir2 = "$base/files"
+            let pfx2 = "$dir2/pfx"
+            let docs2 = "$pfx2/drive_c/users/steamuser/Documents/My Games/Portal"
+            ct_put("$docs2/Dup/Save.sav", "upper")
+            ct_put("$docs2/Dup/save.sav", "lower")
+            let (r2, bytes2) = rt_version(rt_windows(), [("$source/Dup/Save.sav", "new")], "")?
+            let before2 = rt_saves(dir2)
+            let (plan2, done2) = rt_run(rt_ask(dir2, program, pfx2, RT_RULE, r2), bytes2, .None)?
+            assert plan2.problem == .Some(.BadName) && done2.problem == .Some(.BadName) && !done2.wrote
+            assert plan2.detail.contains("Dup") && plan2.detail.contains("Save.sav, save.sav") && done2.detail.contains("Save.sav, save.sav")
+            assert before2 == rt_saves(dir2) && ct_read("$docs2/Dup/Save.sav") == "upper" && ct_read("$docs2/Dup/save.sav") == "lower"
+        } }
+    }
+}
+
+test "cloud restore: native Linux paths keep their letter case" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let home = "$dir/home"
+            let store = "$home/.local/share/Portal"
+            let rule = "files:\n  \"<home>/.local/share/Portal\": {}\n"
+            let places = gn.cloud.Places { system: .Linux, user: home.clone(), game: "$dir/Portal" }
+            ct_put("$store/Saves/Old.sav", "upper")
+            ct_put("$store/saves/keep.sav", "lower")
+            ct_put("$dir/Portal/portal", "exe")
+            let (r, bytes) = rt_version(places, [("$store/Saves/old.sav", "new-upper"), ("$store/saves/new.sav", "new-lower")], "")?
+            let (plan, done) = rt_run(rt_ask(dir, program, "", rule, r), bytes, .None)?
+            assert plan.problem is .None && plan.targets.len() == 2u64
+            assert plan.targets.contains("$store/Saves/old.sav") && plan.targets.contains("$store/saves/new.sav")
+            assert done.problem is .None && done.wrote
+            assert ct_read("$store/Saves/old.sav") == "new-upper" && ct_read("$store/Saves/Old.sav") == "upper"
+            assert ct_read("$store/saves/new.sav") == "new-lower" && ct_read("$store/saves/keep.sav") == "lower"
+        } }
+    }
+}
+
 test "cloud restore: what is not safe changes nothing" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""

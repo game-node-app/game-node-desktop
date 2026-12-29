@@ -37,7 +37,7 @@ pub enum CloudProblem {
     NoPrefix
     /// A file of the version has no safe place on this computer. `detail` is the path.
     NoPlace
-    /// Windows does not allow the name of a file of the version. `detail` is the name.
+    /// Windows does not allow the name of a file of the version, or two entries differ only by letter case. `detail` is the name.
     BadName
     GameRunning
     /// The saves are other ones than those that the user saw before the answer. Nothing was replaced.

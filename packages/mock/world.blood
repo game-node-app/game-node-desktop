@@ -28,6 +28,10 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
     if proton_library(w.s.library) { w.s.linux = true }
     w.snap.now = now
     w.snap.info = gn.contract.AppInfo { version: "0.1.0", build_date: "2026-11-15", os_version: if w.s.linux { "Linux" } else { "Windows 11" }, arch: "x86_64", system_pt_br: w.s.pt_br, windows: !w.s.linux, log_directory: "C:\\Users\\ana\\AppData\\Local\\GameNode\\logs", data_directory: "C:\\Users\\ana\\AppData\\Local\\GameNode" }
+    w.snap.displays = [
+        gn.contract.DisplayInfo { id: "DP-1", name: "LG OLED", width: 3440u32, height: 1440u32, primary: true }
+        gn.contract.DisplayInfo { id: "HDMI-1", name: "Living Room TV", width: 1920u32, height: 1080u32, x: 3440i32, primary: false }
+    ]
     w.snap.storage = if w.s.linux { .SecretService } else { .WindowsCredentialManager }
     w.snap.local.discovery_last_checked_at = .Some(now - 720)
     if w.s.library == "variants" { w.snap.local = local_games(now) }
@@ -376,6 +380,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         }
         .CloseAchievements => { w.snap.achievements = .None }
         .Pictures(x) => pictures(mut w, x)
+        .Browse(x) => browse_mock(mut w, x)
         .SetPluginEnabled { plugin_id, enabled } => { for p in mut w.snap.plugins { if p.plugin_id == plugin_id { p.enabled = enabled; p.running = enabled } } }
         .RestartPlugin(id) => { for p in mut w.snap.plugins { if p.plugin_id == id { p.running = true } } }
         .Plugin(i) => plugin(mut w, i)
@@ -506,6 +511,55 @@ fn preference(mut w: World, p: gn.contract.AppPreferencePatch) {
         .UpdateChannel(v) => { w.snap.preferences.update_channel = v.clone() }
         .ToolDefaultChannel(v) => { w.snap.preferences.tool_default_channel = v.clone() }
         .SharedExcluded(ids) => { w.snap.preferences.shared_excluded = ids.clone(); w.m.shared_excluded = ids.clone(); w.m.rows_stale = true }
+        .BigPictureOnStart(v) => { w.snap.preferences.big_picture_on_start = v }
+        .BigPictureOnGamepad(v) => { w.snap.preferences.big_picture_on_gamepad = v }
+        .BigPictureDisplay(v) => { w.snap.preferences.big_picture_display = v.clone() }
+        .BigPictureTextSize(v) => { w.snap.preferences.big_picture_text_size = v }
+        .BigPictureGlyphs(v) => { w.snap.preferences.big_picture_glyphs = v }
+        .BigPictureRumble(v) => { w.snap.preferences.big_picture_rumble = v }
+        .BigPictureMargin(v) => { w.snap.preferences.big_picture_margin = std.num.min<u64>(v, 10u64) }
+        .BigPictureReduceMotion(v) => { w.snap.preferences.big_picture_reduce_motion = v }
+    }
+}
+
+fn browse_mock(mut w: World, i: gn.contract.BrowseInput) {
+    match i {
+        .Open { purpose, path } => {
+            let dir = if path.is_empty() { "/mnt/jogos/Celeste" } else { path.clone() }
+            w.snap.browser = .Some(gn.contract.BrowserView {
+                purpose: purpose.clone()
+                path: dir.clone()
+                parent: .Some("/mnt/jogos")
+                places: [
+                    gn.contract.BrowsePlace { label: "Home", path: "/home/ana", icon: "home" }
+                    gn.contract.BrowsePlace { label: "Jogos", path: "/mnt/jogos", icon: "folder" }
+                    gn.contract.BrowsePlace { label: "Downloads", path: "/home/ana/Downloads", icon: "download" }
+                    gn.contract.BrowsePlace { label: "/", path: "/", icon: "database" }
+                ]
+                entries: [
+                    gn.contract.BrowseEntry { name: "Content", path: "$dir/Content", kind: .Folder, items: .Some(41u64) }
+                    gn.contract.BrowseEntry { name: "Saves", path: "$dir/Saves", kind: .Folder, items: .Some(3u64) }
+                    gn.contract.BrowseEntry { name: "Celeste.exe", path: "$dir/Celeste.exe", kind: .Executable, size: 5_033_164u64, likely_game: true }
+                    gn.contract.BrowseEntry { name: "Celeste.exe.config", path: "$dir/Celeste.exe.config", kind: .File, size: 1024u64 }
+                    gn.contract.BrowseEntry { name: "unins000.exe", path: "$dir/unins000.exe", kind: .Executable, size: 3_250_585u64, uninstaller: true }
+                ]
+            })
+        }
+        .Go(path) => {
+            if w.snap.browser is .Some(b) {
+                let next = b.clone()
+                next.path = path.clone()
+                w.snap.browser = .Some(move next)
+            }
+        }
+        .ToggleProgramsOnly => {
+            if w.snap.browser is .Some(b) {
+                let next = b.clone()
+                next.programs_only = !next.programs_only
+                w.snap.browser = .Some(move next)
+            }
+        }
+        .Choose(_) | .Close => { w.snap.browser = .None }
     }
 }
 

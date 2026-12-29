@@ -34,3 +34,14 @@ test "the shim reads a bounded file without following a link" {
         }
     }
 }
+
+test "gamepad poll and displays parse cleanly" {
+    provide { Native } {
+        let _ = poll_gamepad()
+        let _ = list_displays()
+    }
+    let parsed = parse_displays("DP-1\tLG OLED\t3440\t1440\t0\t0\t1\nHDMI-1\tTV\t1920\t1080\t3440\t0\t0\n")
+    assert parsed.len() == 2u64
+    assert parsed[0].id == "DP-1" && parsed[0].name == "LG OLED" && parsed[0].width == 3440u32 && parsed[0].height == 1440u32 && parsed[0].primary
+    assert parsed[1].id == "HDMI-1" && parsed[1].x == 3440i32 && !parsed[1].primary
+}

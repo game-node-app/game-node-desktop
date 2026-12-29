@@ -1,0 +1,252 @@
+/// Controller-friendly file and folder browser for Big Picture mode.
+///
+/// The UI never reads the filesystem directly; this module runs directory listings on a worker
+/// and routes the user's final choice back into the existing local-game, emulation, or picture flows.
+namespace gn.engine
+
+pub struct Browser {
+    pub op: u64 = 0
+    pub purpose: Option<gn.contract.BrowsePurpose> = .None
+    pub path: str = ""
+    pub parent: Option<str> = .None
+    pub places: Vec<gn.contract.BrowsePlace> = []
+    pub entries: Vec<gn.contract.BrowseEntry> = []
+    pub programs_only: bool = false
+    pub loading: bool = false
+    pub error: Option<str> = .None
+}
+
+pub enum BrowseJob {
+    List { op: u64, path: str, home: str, windows: bool, purpose: gn.contract.BrowsePurpose }
+    Choose { purpose: gn.contract.BrowsePurpose, path: str, windows: bool, known_emulation: Vec<str>, covers: str, picture_no: u64 }
+}
+
+pub enum BrowseEvent {
+    Listed { op: u64, path: str, parent: Option<str>, places: Vec<gn.contract.BrowsePlace>, entries: Vec<gn.contract.BrowseEntry>, error: Option<str> }
+}
+
+fn browse_view(b: Browser) -> Option<gn.contract.BrowserView> {
+    let .Some(purpose) = b.purpose.clone() else { return .None }
+    let entries: Vec<gn.contract.BrowseEntry> = if b.programs_only && !purpose.picks_folder() {
+        b.entries.filter(|e| e.kind is .Folder | .Executable | .Image)
+    } else {
+        b.entries.clone()
+    }
+    .Some(gn.contract.BrowserView {
+        purpose
+        path: b.path.clone()
+        parent: b.parent.clone()
+        places: b.places.clone()
+        entries
+        programs_only: b.programs_only
+        loading: b.loading
+        error: b.error.clone()
+    })
+}
+
+fn browse_input(mut c: Core, i: gn.contract.BrowseInput) {
+    match i {
+        .Open { purpose, path } => {
+            c.browser.op += 1u64
+            let start = if !path.is_empty() { path.clone() } else if !c.setup.home.is_empty() { c.setup.home.clone() } else if c.setup.windows { "C:\\" } else { "/" }
+            c.browser.purpose = .Some(purpose.clone())
+            c.browser.path = start.clone()
+            c.browser.programs_only = false
+            c.browser.loading = true
+            c.browser.error = .None
+            c.jobs.push(.Browse(.List { op: c.browser.op, path: start, home: c.setup.home.clone(), windows: c.setup.windows, purpose: purpose.clone() }))
+        }
+        .Go(path) => {
+            let .Some(purpose) = c.browser.purpose.clone() else { return }
+            c.browser.op += 1u64
+            c.browser.path = path.clone()
+            c.browser.loading = true
+            c.browser.error = .None
+            c.jobs.push(.Browse(.List { op: c.browser.op, path: path.clone(), home: c.setup.home.clone(), windows: c.setup.windows, purpose }))
+        }
+        .ToggleProgramsOnly => { c.browser.programs_only = !c.browser.programs_only }
+        .Choose(path) => {
+            let .Some(purpose) = c.browser.purpose.clone() else { return }
+            c.browser.purpose = .None
+            c.browser.loading = false
+            c.browser.entries = []
+            let known = [f.path.clone() for f in c.emulation.folders if !f.removed]
+            c.jobs.push(.Browse(.Choose { purpose, path: path.clone(), windows: c.setup.windows, known_emulation: known, covers: c.setup.paths.covers_dir(), picture_no: c.pictures.no }))
+        }
+        .Close => {
+            c.browser.op += 1u64
+            c.browser.purpose = .None
+            c.browser.loading = false
+            c.browser.entries = []
+            c.browser.error = .None
+        }
+    }
+}
+
+fn browse_event(mut c: Core, e: BrowseEvent) {
+    match e {
+        .Listed { op, path, parent, places, entries, error } => {
+            if op != c.browser.op || c.browser.purpose is .None { return }
+            c.browser.path = path.clone()
+            c.browser.parent = parent.clone()
+            c.browser.places = places.clone()
+            c.browser.entries = entries.clone()
+            c.browser.loading = false
+            c.browser.error = error.clone()
+        }
+    }
+}
+
+fn cmp_str(a: str, b: str) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+fn browse_lower(s: str) -> str { gn.text.lower(s) }
+
+fn is_exec_name(name: str, windows: bool) -> bool {
+    let low = browse_lower(name)
+    if low.ends_with(".exe") || low.ends_with(".appimage") || low.ends_with(".sh") || low.ends_with(".x86_64") || low.ends_with(".bin") { return true }
+    if !windows && !low.contains(".") && !low.is_empty() { return true }
+    false
+}
+
+fn is_image_name(name: str) -> bool {
+    let low = browse_lower(name)
+    low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".jpeg") || low.ends_with(".webp")
+}
+
+fn is_uninstaller_name(name: str) -> bool {
+    let low = browse_lower(name)
+    low.starts_with("unins") || low.contains("uninstall") || low.contains("crashhandler") || low.contains("crashreport") || low.contains("redist") || low.contains("vcredist") || low.contains("dxsetup") || low.contains("unitycrash")
+}
+
+fn browse_places(home: str, windows: bool) -> Vec<gn.contract.BrowsePlace> needs { gn.os.Native, std.sys.Fs } {
+    let out: Vec<gn.contract.BrowsePlace> = []
+    if !home.is_empty() && (std.sys.Fs.exists(home) ?? false) {
+        out.push(gn.contract.BrowsePlace { label: "Home", path: home.clone(), icon: "home" })
+        for sub in [("Games", "Games"), ("Jogos", "Jogos"), ("Downloads", "Downloads"), ("Pictures", "Pictures")] {
+            let p = gn.os.join(home, sub.1)
+            if std.sys.Fs.exists(p) ?? false { out.push(gn.contract.BrowsePlace { label: sub.0.clone(), path: p, icon: if sub.1 == "Downloads" { "download" } else { "folder" } }) }
+        }
+    }
+    if windows {
+        let mask = gn.os.Native.fixed_drives()
+        for n in 0..26u32 {
+            if ((mask >> n) & 1u32) == 0u32 { continue }
+            let ch = std.text.from_utf8([(65u32 + n).to_u8()]) ?? "C"
+            let root = "$ch:\\"
+            out.push(gn.contract.BrowsePlace { label: "$ch:", path: root, icon: "database" })
+        }
+    } else {
+        out.push(gn.contract.BrowsePlace { label: "/", path: "/", icon: "database" })
+        for root in ["/mnt", "/media", "/run/media"] {
+            if std.sys.Fs.exists(root) ?? false {
+                let kids = std.sys.Fs.list(root) ?? []
+                for k in kids {
+                    if k.kind is .Dir {
+                        let p = "$root/${k.name}"
+                        out.push(gn.contract.BrowsePlace { label: k.name.clone(), path: p, icon: "package" })
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn browse_parent(path: str, windows: bool) -> Option<str> {
+    if path.is_empty() || path == "/" { return .None }
+    if windows && path.len() <= 3u64 && path.ends_with(":\\") { return .None }
+    let trimmed = path.clone()
+    while trimmed.len() > 1u64 && (trimmed.ends_with("/") || trimmed.ends_with("\\")) {
+        if windows && trimmed.len() <= 3u64 && trimmed.ends_with(":\\") { return .None }
+        trimmed = trimmed[0..trimmed.len() - 1u64].clone()
+    }
+    let sep = if windows { "\\" } else { "/" }
+    let last: Option<u64> = .None
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if b == '/' || b == '\\' { last = .Some(i) }
+    }
+    let .Some(at) = last else { return .None }
+    if at == 0u64 { return .Some(sep) }
+    if windows && at == 2u64 && trimmed.byte(1u64) == ':' { return .Some("${trimmed[0..2u64]}\\") }
+    .Some(trimmed[0..at].clone())
+}
+
+fn browse_job(j: BrowseJob) needs { Inbox, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random } {
+    match j {
+        .List { op, path, home, windows, purpose } => {
+            let places = browse_places(home, windows)
+            let parent = browse_parent(path, windows)
+            let entries: Vec<gn.contract.BrowseEntry> = []
+            let error: Option<str> = .None
+            let raw = try { std.sys.Fs.list(path)? } catch { _ => { error = .Some("unreadable"); [] } }
+            let want_images = purpose is .Picture { .. }
+            let want_folders = purpose.picks_folder()
+            let folder_name = browse_lower(gn.contract.leaf_of(path))
+            let dirs: Vec<gn.contract.BrowseEntry> = []
+            let files: Vec<gn.contract.BrowseEntry> = []
+            for d in raw {
+                if d.name.starts_with(".") { continue }
+                let full = gn.os.join(path, d.name)
+                if d.kind is .Dir {
+                    let count: Option<u64> = try { .Some(std.sys.Fs.list(full)?.len()) } catch { _ => .None }
+                    dirs.push(gn.contract.BrowseEntry { name: d.name.clone(), path: full, kind: .Folder, items: count })
+                } else if !want_folders {
+                    let size = try { std.sys.Fs.stat(full)?.len } catch { _ => 0u64 }
+                    if want_images {
+                        if is_image_name(d.name) { files.push(gn.contract.BrowseEntry { name: d.name.clone(), path: full, kind: .Image, size }) }
+                    } else {
+                        let exe = is_exec_name(d.name, windows)
+                        let uninst = exe && is_uninstaller_name(d.name)
+                        let stem = browse_lower(d.name).replace(".exe", "").replace(".appimage", "").replace(".sh", "")
+                        let likely = exe && !uninst && (!folder_name.is_empty() && (stem == folder_name || folder_name.contains(stem) || stem.contains(folder_name)))
+                        files.push(gn.contract.BrowseEntry { name: d.name.clone(), path: full, kind: if exe { .Executable } else { .File }, size, likely_game: likely, uninstaller: uninst })
+                    }
+                }
+            }
+            dirs.sort_by(|a, b| cmp_str(browse_lower(a.name), browse_lower(b.name)))
+            files.sort_by(|a, b| {
+                if a.likely_game != b.likely_game { return if a.likely_game { .Less } else { .Greater } }
+                let ae = a.kind is .Executable | .Image
+                let be = b.kind is .Executable | .Image
+                if ae != be { return if ae { .Less } else { .Greater } }
+                cmp_str(browse_lower(a.name), browse_lower(b.name))
+            })
+            for d in move dirs { entries.push(move d) }
+            for f in move files { entries.push(move f) }
+            Inbox.put(.Browse(.Listed { op, path: path.clone(), parent, places, entries, error }))
+        }
+        .Choose { purpose, path, windows, known_emulation, covers, picture_no } => {
+            match purpose {
+                .Executable => {
+                    let game: Option<gn.store.LocalGame> = .None
+                    let error = ""
+                    match program(path.clone()) { .Some(f) => { game = .Some(new_game_on(f, windows)) }, .None => { error = bad_target() } }
+                    tell(.Picked { replace: "", game, error })
+                }
+                .Relocate(id) => {
+                    let game: Option<gn.store.LocalGame> = .None
+                    let error = ""
+                    match program(path.clone()) { .Some(f) => { game = .Some(new_game_on(f, windows)) }, .None => { error = bad_target() } }
+                    tell(.Picked { replace: id.clone(), game, error })
+                }
+                .WatchFolder => {
+                    let error = ""
+                    let p = path.clone()
+                    match real_folder(p) { .Some(real) => { p = real }, .None => { p = ""; error = bad_target() } }
+                    tell(.WatchPicked { id: random_text(16u64), path: p, error })
+                }
+                .EmulatorFolder => {
+                    let .Some(root) = real_folder(path.clone()) else { show(.FolderPicked { offers: [], problem: .Some(.BadFolder) }); return }
+                    let (offers, problem) = offers_for(root, known_emulation.clone())
+                    show(.FolderPicked { offers, problem })
+                }
+                .Picture { kind, .. } => {
+                    let file = keep_own(path.clone(), covers.clone(), kind)
+                    tell_pictures(.Picked { no: picture_no, kind, file: file.clone(), error: if file.is_empty() { .Some(.BadFile) } else { .None } })
+                }
+                .PrefixProgram(_) => {}
+            }
+        }
+    }
+}

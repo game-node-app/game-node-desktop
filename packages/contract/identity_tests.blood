@@ -16,7 +16,7 @@ test "window geometry round trips a stored payload" {
 test "app preferences store every camelCase field" {
     let preferences = AppPreferences.default()
     let json = std.json.encode(preferences)
-    let expected = "{\"startWithWindows\":true,\"startMinimized\":true,\"closeToTray\":true,\"sessionRecap\":true,\"locale\":\"system\",\"showStatusBar\":true,\"startScope\":\"home\",\"discoveryOnStart\":true,\"discoveryRealtime\":true,\"toolAutoCheck\":true,\"updateAutoCheck\":true,\"updateChannel\":\"stable\",\"toolDefaultChannel\":\"stable\",\"sharedExcluded\":[]}"
+    let expected = "{\"startWithWindows\":true,\"startMinimized\":true,\"closeToTray\":true,\"sessionRecap\":true,\"locale\":\"system\",\"showStatusBar\":true,\"startScope\":\"home\",\"discoveryOnStart\":true,\"discoveryRealtime\":true,\"toolAutoCheck\":true,\"updateAutoCheck\":true,\"updateChannel\":\"stable\",\"toolDefaultChannel\":\"stable\",\"sharedExcluded\":[],\"bigPictureOnStart\":false,\"bigPictureOnGamepad\":false,\"bigPictureDisplay\":\"\",\"bigPictureTextSize\":\"default\",\"bigPictureGlyphs\":\"auto\",\"bigPictureRumble\":true,\"bigPictureMargin\":0,\"bigPictureReduceMotion\":false}"
     assert json == expected
 }
 
@@ -30,7 +30,7 @@ test "shared excluded keeps the sorted set invariant" {
     let preferences = AppPreferences.with_shared_excluded(move AppPreferences.default(), move ["steam", "gog", "steam"])
     assert preferences.shared_excluded == ["gog", "steam"]
     let json = std.json.encode(AppPreferences { shared_excluded: ["gog", "steam"], ..AppPreferences.default() })
-    assert json.ends_with("\"sharedExcluded\":[\"gog\",\"steam\"]}")
+    assert json.contains("\"sharedExcluded\":[\"gog\",\"steam\"]")
 }
 
 test "settings store window and preferences together" {

@@ -170,6 +170,14 @@ pub struct AppPreferences {
     pub tool_default_channel: ToolChannel = .Stable,
     /// Provider ids whose shared-only entries are left out; empty includes every store.
     pub shared_excluded: Vec<str> = [],
+    pub big_picture_on_start: bool = false,
+    pub big_picture_on_gamepad: bool = false,
+    pub big_picture_display: str = "",
+    pub big_picture_text_size: BigPictureTextSize = .Default,
+    pub big_picture_glyphs: GamepadGlyphs = .Auto,
+    pub big_picture_rumble: bool = true,
+    pub big_picture_margin: u64 = 0,
+    pub big_picture_reduce_motion: bool = false,
 }
 
 pub fn AppPreferences.default() -> AppPreferences { AppPreferences {} }
@@ -205,6 +213,14 @@ pub enum AppPreferencePatch {
     UpdateChannel(UpdateChannel),
     ToolDefaultChannel(ToolChannel),
     SharedExcluded(Vec<str>),
+    BigPictureOnStart(bool),
+    BigPictureOnGamepad(bool),
+    BigPictureDisplay(str),
+    BigPictureTextSize(BigPictureTextSize),
+    BigPictureGlyphs(GamepadGlyphs),
+    BigPictureRumble(bool),
+    BigPictureMargin(u64),
+    BigPictureReduceMotion(bool),
 }
 
 /// The window rectangle the host restores, plus the stored preference copy.

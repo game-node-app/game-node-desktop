@@ -1,0 +1,138 @@
+namespace gn.contract
+
+// Big Picture mode preferences, controller state, displays and the controller file browser.
+
+/// Text scaling inside Big Picture mode.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum BigPictureTextSize {
+    Default,
+    Large,
+    ExtraLarge,
+}
+
+pub fn BigPictureTextSize.default() -> BigPictureTextSize { .Default }
+
+/// Which button symbols Big Picture shows. `Auto` follows the connected controller, or keyboard when none is connected.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum GamepadGlyphs {
+    Auto,
+    Xbox,
+    PlayStation,
+    Nintendo,
+    Keyboard,
+}
+
+pub fn GamepadGlyphs.default() -> GamepadGlyphs { .Auto }
+
+/// The detected controller family.
+@derive(Copy, Eq, Show)
+pub enum GamepadKind {
+    None,
+    Xbox,
+    PlayStation,
+    Nintendo,
+}
+
+/// Logical gamepad inputs mapped uniformly from Linux evdev and Windows XInput.
+@derive(Copy, Eq, Show)
+pub enum GamepadButton {
+    A,
+    B,
+    X,
+    Y,
+    Up,
+    Down,
+    Left,
+    Right,
+    LB,
+    RB,
+    LT,
+    RT,
+    Menu,
+    View,
+    Guide,
+}
+
+/// Current controller connection state for the Big Picture header and disconnect notice.
+@derive(Eq)
+pub struct GamepadStatus {
+    pub connected: bool = false
+    pub kind: GamepadKind = .None
+    pub name: str = ""
+    /// Battery percentage `0..=100`, or `.None` when wired or unknown.
+    pub battery: Option<u64> = .None
+    pub wired: bool = false
+}
+
+/// One monitor reported by the OS, for the "Display" setting in Big Picture.
+@derive(Eq)
+pub struct DisplayInfo {
+    pub id: str
+    pub name: str
+    pub width: u32
+    pub height: u32
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub primary: bool = false
+}
+
+/// Why the in-app Big Picture file browser is open.
+@derive(Eq, Show)
+pub enum BrowsePurpose {
+    Executable
+    WatchFolder
+    EmulatorFolder
+    Relocate(str)
+    PrefixProgram(str)
+    Picture { key: str, kind: PictureKind }
+}
+
+/// Whether `purpose` picks a folder rather than a file.
+@budget(max_heap_allocs: 0)
+pub fn BrowsePurpose.picks_folder(p: BrowsePurpose) -> bool {
+    p is .WatchFolder | .EmulatorFolder
+}
+
+@derive(Copy, Eq, Show)
+pub enum BrowseEntryKind { Folder, Executable, Image, File }
+
+@derive(Eq)
+pub struct BrowseEntry {
+    pub name: str
+    pub path: str
+    pub kind: BrowseEntryKind = .File
+    pub size: u64 = 0
+    /// Number of entries inside a folder, when known.
+    pub items: Option<u64> = .None
+    pub likely_game: bool = false
+    pub uninstaller: bool = false
+}
+
+@derive(Eq)
+pub struct BrowsePlace {
+    pub label: str
+    pub path: str
+    pub icon: str = "folder"
+}
+
+@derive(Eq)
+pub struct BrowserView {
+    pub purpose: BrowsePurpose
+    pub path: str = ""
+    pub parent: Option<str> = .None
+    pub places: Vec<BrowsePlace> = []
+    pub entries: Vec<BrowseEntry> = []
+    pub programs_only: bool = false
+    pub loading: bool = false
+    pub error: Option<str> = .None
+}
+
+pub enum BrowseInput {
+    Open { purpose: BrowsePurpose, path: str }
+    Go(str)
+    ToggleProgramsOnly
+    Choose(str)
+    Close
+}

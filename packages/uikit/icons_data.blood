@@ -86,6 +86,7 @@ pub enum IconName {
     SortDescending,
     Sparkles,
     Square,
+    Stack2,
     Star,
     StarFilled,
     Swords,
@@ -130,7 +131,7 @@ pub struct IconTri {
     pub sharp: u32
 }
 
-const ICON_METAS: [IconMeta; 94] = [
+const ICON_METAS: [IconMeta; 95] = [
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 0, stroke_count: 9, tri_first: 0, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 9, stroke_count: 3, tri_first: 0, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 12, stroke_count: 3, tri_first: 0, tri_count: 0 }
@@ -213,21 +214,22 @@ const ICON_METAS: [IconMeta; 94] = [
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 213, stroke_count: 5, tri_first: 243, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 218, stroke_count: 1, tri_first: 243, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 219, stroke_count: 1, tri_first: 243, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 220, stroke_count: 1, tri_first: 243, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 221, stroke_count: 0, tri_first: 243, tri_count: 151 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 221, stroke_count: 4, tri_first: 394, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 225, stroke_count: 3, tri_first: 394, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 228, stroke_count: 1, tri_first: 394, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 229, stroke_count: 5, tri_first: 394, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 234, stroke_count: 6, tri_first: 394, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 240, stroke_count: 2, tri_first: 394, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 242, stroke_count: 6, tri_first: 394, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 248, stroke_count: 5, tri_first: 394, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 253, stroke_count: 5, tri_first: 394, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 258, stroke_count: 2, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 220, stroke_count: 3, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 223, stroke_count: 1, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 224, stroke_count: 0, tri_first: 243, tri_count: 151 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 224, stroke_count: 4, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 228, stroke_count: 3, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 231, stroke_count: 1, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 232, stroke_count: 5, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 237, stroke_count: 6, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 243, stroke_count: 2, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 245, stroke_count: 6, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 251, stroke_count: 5, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 256, stroke_count: 5, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 261, stroke_count: 2, tri_first: 394, tri_count: 0 }
 ]
 
-const ICON_STROKES: [IconStrokePart; 260] = [
+const ICON_STROKES: [IconStrokePart; 263] = [
     IconStrokePart { d: "M 12.0 6.0 C 12.0 7.105 12.895 8.0 14.0 8.0 C 15.105 8.0 16.0 7.105 16.0 6.0 C 16.0 4.895 15.105 4.0 14.0 4.0 C 12.895 4.0 12.0 4.895 12.0 6.0", color: 0u32 }
     IconStrokePart { d: "M 4.0 6.0 L 12.0 6.0", color: 0u32 }
     IconStrokePart { d: "M 16.0 6.0 L 20.0 6.0", color: 0u32 }
@@ -448,6 +450,9 @@ const ICON_STROKES: [IconStrokePart; 260] = [
     IconStrokePart { d: "M 18.0 6.0 L 18.0 18.0", color: 0u32 }
     IconStrokePart { d: "M 16.0 18.0 C 17.105 18.0 18.0 18.895 18.0 20.0 C 18.0 18.895 18.895 18.0 20.0 18.0 C 18.895 18.0 18.0 17.105 18.0 16.0 C 18.0 17.105 17.105 18.0 16.0 18.0 M 16.0 6.0 C 17.105 6.0 18.0 6.895 18.0 8.0 C 18.0 6.895 18.895 6.0 20.0 6.0 C 18.895 6.0 18.0 5.105 18.0 4.0 C 18.0 5.105 17.105 6.0 16.0 6.0 M 9.0 18.0 C 9.0 14.686 11.686 12.0 15.0 12.0 C 11.686 12.0 9.0 9.314 9.0 6.0 C 9.0 9.314 6.314 12.0 3.0 12.0 C 6.314 12.0 9.0 14.686 9.0 18.0", color: 0u32 }
     IconStrokePart { d: "M 3.0 5.0 C 3.0 3.895 3.895 3.0 5.0 3.0 L 19.0 3.0 C 20.105 3.0 21.0 3.895 21.0 5.0 L 21.0 19.0 C 21.0 20.105 20.105 21.0 19.0 21.0 L 5.0 21.0 C 3.895 21.0 3.0 20.105 3.0 19.0 L 3.0 5.0", color: 0u32 }
+    IconStrokePart { d: "M 12.0 4.0 L 4.0 8.0 L 12.0 12.0 L 20.0 8.0 L 12.0 4.0", color: 0u32 }
+    IconStrokePart { d: "M 4.0 12.0 L 12.0 16.0 L 20.0 12.0", color: 0u32 }
+    IconStrokePart { d: "M 4.0 16.0 L 12.0 20.0 L 20.0 16.0", color: 0u32 }
     IconStrokePart { d: "M 12.0 17.75 L 5.828 20.995 L 7.007 14.122 L 2.007 9.255 L 8.907 8.255 L 11.993 2.002 L 15.079 8.255 L 21.979 9.255 L 16.979 14.122 L 18.158 20.995 L 12.0 17.75", color: 0u32 }
     IconStrokePart { d: "M 21.0 3.0 L 21.0 8.0 L 10.0 17.0 L 6.0 21.0 L 3.0 18.0 L 7.0 14.0 L 16.0 3.0 L 21.0 3.0", color: 0u32 }
     IconStrokePart { d: "M 5.0 13.0 L 11.0 19.0", color: 0u32 }
@@ -971,18 +976,19 @@ pub fn IconName.index(name: IconName) -> u64 {
         IconName.SortDescending => 79u64
         IconName.Sparkles => 80u64
         IconName.Square => 81u64
-        IconName.Star => 82u64
-        IconName.StarFilled => 83u64
-        IconName.Swords => 84u64
-        IconName.Terminal2 => 85u64
-        IconName.Tool => 86u64
-        IconName.Trash => 87u64
-        IconName.Trophy => 88u64
-        IconName.User => 89u64
-        IconName.UsersGroup => 90u64
-        IconName.WifiOff => 91u64
-        IconName.World => 92u64
-        IconName.X => 93u64
+        IconName.Stack2 => 82u64
+        IconName.Star => 83u64
+        IconName.StarFilled => 84u64
+        IconName.Swords => 85u64
+        IconName.Terminal2 => 86u64
+        IconName.Tool => 87u64
+        IconName.Trash => 88u64
+        IconName.Trophy => 89u64
+        IconName.User => 90u64
+        IconName.UsersGroup => 91u64
+        IconName.WifiOff => 92u64
+        IconName.World => 93u64
+        IconName.X => 94u64
     }
 }
 
@@ -1070,6 +1076,7 @@ pub fn IconName.label(name: IconName) -> str {
         IconName.SortDescending => "sort-descending"
         IconName.Sparkles => "sparkles"
         IconName.Square => "square"
+        IconName.Stack2 => "stack-2"
         IconName.Star => "star"
         IconName.StarFilled => "star-filled"
         IconName.Swords => "swords"
@@ -1170,6 +1177,7 @@ pub fn IconName.named(label: str) -> Option<IconName> {
         "sort-descending" => .Some(.SortDescending)
         "sparkles" => .Some(.Sparkles)
         "square" => .Some(.Square)
+        "stack-2" => .Some(.Stack2)
         "star" => .Some(.Star)
         "star-filled" => .Some(.StarFilled)
         "swords" => .Some(.Swords)

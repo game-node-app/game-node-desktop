@@ -1346,6 +1346,71 @@ test "the window of the tools shows the launch options that the store needs, and
     assert w.a.out.any(|c| c is .CopyText(t) && t == "NAME=1 %run%")
 }
 
+/// Two tools: `any` has Nightly releases and names of its own, `trial` is experimental and leaves a folder.
+fn two_tools_rig(change: |mut gn.contract.ToolModalView| -> ()) -> Rig {
+    let s = signed_snapshot()
+    s.info.windows = false
+    let have = gn.contract.GameToolView { tool_id: "any", name: "Any Tool", version: "1.0" }
+    let m = gn.contract.ToolModalView { entry_key: "shop:1", title: "A", active_tool_id: "any", selected_proxy: "one", tools: [have], available_versions: [gn.contract.ToolRelease { tool_id: "any", version: "1.0" }], selected_version: .Some("1.0") }
+    change(mut m)
+    s.tools = gn.contract.ToolsView {
+        catalog: [gn.contract.ToolCatalogItem { id: "any", name: "Any Tool", nightly: true, proxies: ["one", "two"] }, gn.contract.ToolCatalogItem { id: "trial", name: "Trial Tool", experimental: true, proxies: ["three"], kept_folder: "Trial" }]
+        modal: .Some(move m)
+    }
+    rig(system_app(move s))
+}
+
+const TOOL_BODY: str = "tools/at/win/c/body/b"
+
+fn sent_tool(r: Rig) -> Vec<gn.contract.ToolInput> { let out: Vec<gn.contract.ToolInput> = []; for c in r.a.out { if c is .Tool(x) { out.push(x.clone()) } }; out }
+
+test "the window lists the tools with their state and lets the user select one" {
+    let r = two_tools_rig(|mut m| {})
+    assert r.has("$TOOL_BODY/tools/any") && r.has("$TOOL_BODY/tools/trial/x") && !r.has("$TOOL_BODY/tools/any/x")
+    assert r.has("$TOOL_BODY/pick/c") && !r.has("$TOOL_BODY/notes/try") && !r.has("$TOOL_BODY/notes/keeps")
+    r.click("$TOOL_BODY/tools/trial")
+    assert sent_tool(r).any(|x| x is .SelectTool(id) && id == "trial")
+    // While work runs, the list is off.
+    let busy = two_tools_rig(|mut m| { m.operation = .Some(.Uninstalling) })
+    busy.click("$TOOL_BODY/tools/trial")
+    assert sent_tool(busy).is_empty()
+    // A game that cannot take tools any more has only its own, to remove them.
+    let closed = two_tools_rig(|mut m| { m.only_installed = true })
+    assert closed.has("$TOOL_BODY/tools/any") && !closed.has("$TOOL_BODY/tools/trial")
+    closed.click("tools/at/win/c/foot/ok")
+    assert sent_tool(closed).is_empty()
+    closed.click("tools/at/win/c/foot/un")
+    assert sent_tool(closed).any(|x| x is .Uninstall)
+}
+
+test "a tool without Nightly has no channel, and the window says what stays and what to try" {
+    let r = two_tools_rig(|mut m| { m.active_tool_id = "trial"; m.selected_proxy = "three" })
+    assert !r.has("$TOOL_BODY/pick/c") && r.has("$TOOL_BODY/pick/v") && r.has("$TOOL_BODY/pick/p")
+    assert r.has("$TOOL_BODY/notes/try") && r.has("$TOOL_BODY/notes/keeps")
+}
+
+test "the menu of DLL names has the names of the selected tool" {
+    for (id, count) in [("any", 2u64), ("trial", 1u64)] {
+        let r = two_tools_rig(|mut m| { m.active_tool_id = id.clone() })
+        r.send_msg(.Open { menu: .Select("tool-proxy"), at: ui.Rect { x: 300.0, y: 200.0, w: 200.0, h: 30.0 } })
+        assert menu_rows(r, "pick") == count
+    }
+}
+
+test "a DLL name of another tool stops the installation and names that tool" {
+    let r = two_tools_rig(|mut m| { m.name_taken = "Trial Tool" })
+    assert r.has("$TOOL_BODY/taken")
+    r.click("tools/at/win/c/foot/ok")
+    assert sent_tool(r).is_empty()
+    let free = two_tools_rig(|mut m| {})
+    assert !free.has("$TOOL_BODY/taken")
+    free.click("tools/at/win/c/foot/ok")
+    assert sent_tool(free).any(|x| x is .Update)
+    // The worker can find it too, for a folder that the window does not know.
+    let late = two_tools_rig(|mut m| { m.operation = .Some(.Failed { message: "", code: .NameInUse, other: "Trial Tool" }) })
+    assert late.has("$TOOL_BODY/fail")
+}
+
 test "a removal of a tool that failed can be tried again" {
     let r = linux_tool_rig(.Uninstalling)
     r.click("tools/at/win/c/foot/un")
@@ -1377,6 +1442,18 @@ test "the Tools page shows the tools and the cache on Linux too" {
     let pane = "$WIN/body/b/pane/p0"
     let r = tools_page_rig(0u64)
     assert r.has("$pane/all") && r.has("$pane/cache")
+}
+
+test "the Tools page lists each tool and marks the experimental one" {
+    let s = signed_snapshot()
+    s.tools = gn.contract.ToolsView { catalog: [gn.contract.ToolCatalogItem { id: "any", name: "Any Tool" }, gn.contract.ToolCatalogItem { id: "trial", name: "Trial Tool", experimental: true }] }
+    let a = App {}
+    a.show(move s)
+    a.dialogs.push(.Settings)
+    a.topic = .Tools
+    let r = rig(move a)
+    let all = "$WIN/body/b/pane/p0/all"
+    assert r.has("$all/any/r/t/n/t") && !r.has("$all/any/r/t/n/x") && r.has("$all/trial/r/t/n/x")
 }
 
 fn found_topics(mut a: App, text: str) -> Vec<Topic> {

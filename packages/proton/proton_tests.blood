@@ -288,6 +288,10 @@ test "the library of a tool comes before the one of Wine, and the user has the l
     assert value_of(s.environment(), "WINEDLLOVERRIDES") == Option.Some("winmm=n,b")
     let user = gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "WINEDLLOVERRIDES", value: "version=n,b" }], ..gn.contract.ProtonOptions {} }
     let both = Start { options: user, ..s.clone() }.environment().filter(|v| v.0 == "WINEDLLOVERRIDES")
+    let own = gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "TOOL_ON", value: "0" }], ..gn.contract.ProtonOptions {} }
+    let wants = Start { tool_variables: [("TOOL_ON", "1"), ("TOOL_TWO", "2")], ..s.clone() }
+    assert value_of(wants.environment(), "TOOL_ON") == Option.Some("1") && value_of(wants.environment(), "TOOL_TWO") == Option.Some("2")
+    assert Start { options: own, ..wants }.environment().filter(|v| v.0 == "TOOL_ON") == [("TOOL_ON", "0")]
     // A later value wins at the start.
     assert both.len() == 2u64 && both[1].1 == "version=n,b;winmm=n,b"
 }

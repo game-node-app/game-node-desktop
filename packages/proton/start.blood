@@ -19,6 +19,8 @@ pub struct Start {
     pub gamemode_run: str
     /// Libraries beside the game, without `.dll`, that Wine must take before its own.
     pub libraries: Vec<str> = []
+    /// What the tools of the game need; a variable of the user with the same name wins.
+    pub tool_variables: Vec<(str, str)> = []
 }
 
 /// The names in a value of `WINEDLLOVERRIDES`, such as `dxgi,winmm=n,b;version=b`.
@@ -53,9 +55,10 @@ pub fn Start.line(s: Start) -> Vec<str> {
     out
 }
 
-/// The variables of the user first, then ours, then the log options. A later value of a name wins.
+/// The variables of the tools and of the user first, then ours, then the log options. A later value of a name wins.
 pub fn Start.environment(s: Start) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
+    for t in s.tool_variables { if !s.options.variables.any(|v| v.name == t.0) { out.push(t.clone()) } }
     for v in s.options.variables.clone() { out.push((v.name.clone(), v.value.clone())) }
     if !s.libraries.is_empty() {
         let mine = ""

@@ -223,8 +223,19 @@ fn releases() -> Vec<gn.contract.ToolRelease> {
         gn.contract.ToolRelease { tool_id: "optiscaler", version: "0.7.9", tag_name: "v0.7.9", published_at: "2026-05-01", asset_name: "OptiScaler.7z", size_bytes: 39_845_888u64, sha256: .Some("sha-0.7.9"), cached_path: .Some("/cache/optiscaler-0.7.9.7z") }
         gn.contract.ToolRelease { tool_id: "optiscaler", version: "0.7.2", tag_name: "v0.7.2", published_at: "2026-04-01", asset_name: "OptiScaler.7z", size_bytes: 36_000_000u64, cached_path: .Some("/cache/optiscaler-0.7.2.7z") }
         gn.contract.ToolRelease { tool_id: "optiscaler", channel: .Nightly, version: "0.8.0-pre1", tag_name: "nightly-2026-06-01", published_at: "2026-06-01", asset_name: "OptiScaler-nightly.7z", size_bytes: 41_000_000u64, sha256: .Some("sha-nightly"), cached_path: .Some("/cache/optiscaler-nightly.7z") }
+        gn.contract.ToolRelease { tool_id: "mfg-unlocker", version: "1.8.2", tag_name: "v1.8.2", published_at: "2026-12-27", asset_name: "MFGUnlocker-v1.8.2.zip", size_bytes: 7_198_261u64, sha256: .Some("sha-1.8.2") }
+        gn.contract.ToolRelease { tool_id: "mfg-unlocker", version: "1.8.1", tag_name: "v1.8.1", published_at: "2026-12-22", asset_name: "MFGUnlocker-v1.8.1.zip", size_bytes: 6_731_253u64, sha256: .Some("sha-1.8.1") }
     ]
 }
+
+fn tool_catalog() -> Vec<gn.contract.ToolCatalogItem> {
+    [
+        gn.contract.ToolCatalogItem { id: "optiscaler", name: "OptiScaler", kind: .Upscaler, license: "GPL-3.0", source_url: "https://github.com/optiscaler/OptiScaler", config_file: "OptiScaler.ini", proxies: ["dxgi", "winmm", "version", "dbghelp", "d3d12", "wininet", "winhttp"], nightly: true }
+        gn.contract.ToolCatalogItem { id: "mfg-unlocker", name: "MFG Unlocker", kind: .FrameGeneration, license: "MIT", source_url: "https://github.com/dashdogy/MFG-Unlocker", proxies: ["version", "winmm", "dinput8", "winhttp", "dxgi", "d3d12", "d3d11", "xinput9_1_0", "dsound"], experimental: true, kept_folder: "MFG-Unlocker" }
+    ]
+}
+
+fn installed_mfg() -> gn.contract.GameToolView { gn.contract.GameToolView { tool_id: "mfg-unlocker", name: "MFG Unlocker", version: "1.8.2", proxy_dll: .Some("version.dll"), target_exe: "bin/x64/Game.exe", kind: .FrameGeneration } }
 
 fn installed_tool() -> gn.contract.GameToolView { gn.contract.GameToolView { tool_id: "optiscaler", name: "OptiScaler", version: "0.7.9", proxy_dll: .Some("dxgi.dll"), target_exe: "bin/x64/Launcher.exe", kind: .Upscaler } }
 

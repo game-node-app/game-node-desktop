@@ -203,7 +203,9 @@ test "the catalog of tools tells the interface what each tool is" {
     let c = Core.new(setup("/nowhere"), 1000)
     c.publish()
     let list = c.snap.tools.catalog.clone()
-    assert list.len() == 1u64 && list[0].kind is .Upscaler && list[0].config_file == "OptiScaler.ini"
+    assert [t.id.clone() for t in list] == ["optiscaler", "mfg-unlocker"]
+    assert list[0].kind is .Upscaler && list[0].config_file == "OptiScaler.ini" && list[0].nightly && !list[0].experimental && list[0].proxies == ["dxgi", "winmm", "version", "dbghelp", "d3d12", "wininet", "winhttp"]
+    assert list[1].kind is .FrameGeneration && list[1].config_file.is_empty() && !list[1].nightly && list[1].experimental && list[1].kept_folder == "MFG-Unlocker"
 }
 
 fn show_again(mut c: Core) { if c.tools.modal.clone() is .Some(open) { let m = open.clone(); m.selected_version = .None; show_versions(c, mut m); c.tools.modal = .Some(m) } }
@@ -255,8 +257,12 @@ fn launch_options_for(mut c: Core, proxy: str) -> str {
 }
 
 test "a store game says what its launch options need on Linux" {
-    assert launch_options("", "winmm") == "WINEDLLOVERRIDES=\"winmm=n,b\""
-    assert launch_options("{variables} %run%", "winmm") == "WINEDLLOVERRIDES=\"winmm=n,b\" %run%"
+    let one = ToolNeeds { libraries: ["winmm"] }
+    assert launch_options("", one) == "WINEDLLOVERRIDES=\"winmm=n,b\""
+    assert launch_options("{variables} %run%", one) == "WINEDLLOVERRIDES=\"winmm=n,b\" %run%"
+    assert launch_options("{variables} %run%", ToolNeeds {}).is_empty() && launch_options("{variables} %run%", ToolNeeds { libraries: ["dxgi"] }).is_empty()
+    assert launch_options("{variables} %run%", ToolNeeds { libraries: ["dxgi"], variables: [("A", "1")] }) == "A=1 %run%"
+    assert launch_options("{variables} %run%", ToolNeeds { libraries: ["version", "dxgi", "winmm"], variables: [("A", "1")] }) == "A=1 WINEDLLOVERRIDES=\"version,winmm=n,b\" %run%"
     let c = Core.new(setup("/nowhere"), 1000)
     open_at(mut c, "/games/x")
     // Proton asks for these two itself.
@@ -317,7 +323,7 @@ test "a tool waits for a game that runs in Wine, and takes a file of the game wh
             let now = picture_of(game)
             assert now.contains("DXGI.dll=main one") && now.contains("optiscaler.ini=my own")
             assert !now.any(|x| x.starts_with("dxgi.dll") || x.starts_with("OptiScaler.ini"))
-            assert tool_libraries(paths, "shop:77") == ["dxgi"] && tool_libraries(paths, "shop:7").is_empty()
+            assert tool_needs(records(paths), "shop:77", .None).libraries == ["dxgi"] && tool_needs(records(paths), "shop:7", .None) == ToolNeeds {}
             take_back(records(paths)[0], game, paths)?
             assert picture_of(game) == before
         }

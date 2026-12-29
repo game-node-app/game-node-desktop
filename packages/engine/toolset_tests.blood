@@ -1,0 +1,277 @@
+/// Several tools in one game, and what is special to a tool.
+namespace gn.engine
+
+fn release_text(tag: str, name: str, sum: str) -> str { "{\"tag_name\":\"$tag\",\"assets\":[{\"name\":\"SHA256SUMS.txt\",\"browser_download_url\":\"https://github.com/s\",\"size\":1},{\"name\":\"$name\",\"browser_download_url\":\"https://github.com/a\",\"size\":5,\"digest\":\"sha256:$sum\"}]}" }
+
+test "a release or a file that the tool does not want is left out" {
+    let .Some(mfg) = tool_named("mfg-unlocker") else { assert false; return }
+    let sum = "77e3ed76bed04e1fb32bacb5a72799ff172f3da22ed5231c0cf3e84fe6761662"
+    let list = read_releases(mfg, .Stable, "[${release_text("v1.8.2", "MFGUnlocker-v1.8.2.zip", sum)},${release_text("v1.4.2", "RTXMFG-v1.4.2.zip", sum)},${release_text("v1.2.1", "Universal-RTX-40-MFG-Unlock-v1.2.1.zip", sum)}]") ?? []
+    assert list.len() == 1u64 && list[0].version == "1.8.2" && list[0].tool_id == "mfg-unlocker" && list[0].sha256 == Option.Some(sum.clone())
+
+    let entries: Vec<gn.os.Packed> = [gn.os.Packed { path: "MFGUnlocker.dll" }, gn.os.Packed { path: "Only for games without DLSS", folder: true }, gn.os.Packed { path: "Only for games without DLSS/RTXMFG-Streamline/sl.interposer.dll" }]
+    assert plan_install(mfg, entries, "bin/Game.exe", "version")? == [ToolMove { from: "MFGUnlocker.dll", to: "bin/version.dll" }]
+    // Each tool has names of its own.
+    assert (try { let _ = plan_install(mfg, entries, "Game.exe", "wininet")?; false } catch { ToolError { code, .. } => code is .BadProxy })
+    assert mfg.proxies == ["version", "winmm", "dinput8", "winhttp", "dxgi", "d3d12", "d3d11", "xinput9_1_0", "dsound"]
+    assert mfg.wide_only && mfg.experimental && mfg.nightly.is_empty() && mfg.variables == [("PROTON_NVIDIA_NVCUDA", "1")]
+}
+
+test "the titles that the guide of the mod names have anti-cheat" {
+    for t in ["Battlefield™ 6", "Forza Horizon 6", "Gears of War: E-Day", "Grand Theft Auto V Enhanced", "Zenless Zone Zero"] { assert anticheat(false, t, []).detected == [.Blocklisted] }
+    for t in ["Grand Theft Auto VI", "Grand Theft Auto V Legacy", "Forza Horizon 5", "Gears of War: Reloaded"] { assert anticheat(false, t, []).detected.is_empty() }
+}
+
+/// Puts a zip where the download would be, and gives its release.
+fn lay_package(data: str, tool: str, version: str, files: Vec<(str, str)>) -> gn.contract.ToolRelease needs { std.sys.Fs } fails { std.sys.IoError } {
+    let a = zip.Archive.new()
+    for f in files { let _ = try { a.put(f.0, std.bytes.of_str(f.1), .Deflated)?; true } catch { _ => false } }
+    let bytes = a.to_bytes()
+    let name = if tool == "mfg-unlocker" { "MFGUnlocker-v$version.zip" } else { "o.zip" }
+    let dir = "$data/tools/cache/$tool/stable/$version"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write("$dir/$name", bytes)?
+    gn.contract.ToolRelease { tool_id: tool.clone(), version: version.clone(), asset_name: name, download_url: "https://example.org/o.zip", sha256: .Some(std.enc.hex_str(std.crypto.sha256(bytes))) }
+}
+
+/// The form of the package v1.8.2.
+fn mfg_files(text: str) -> Vec<(str, str)> { [("MFGUnlocker.dll", text.clone()), ("Only for games without DLSS/RTXMFG-Streamline/sl.interposer.dll", "interposer"), ("Only for games without DLSS/RTXMFG-Streamline/LICENSE-Streamline.txt", "license")] }
+fn opti_files(text: str) -> Vec<(str, str)> { [("OptiScaler.dll", text.clone()), ("OptiScaler.ini", "[a]"), ("extra/core.dll", "core $text")] }
+
+fn narrow_program(path: str) needs { std.sys.Fs } {
+    fake_program(path)
+    let _ = try { let d = std.sys.Fs.read(path)?; d[68] = 0x4cu8; d[69] = 0x01u8; d[88] = 0x0bu8; d[89] = 0x01u8; std.sys.Fs.write(path, d)?; true } catch { _ => false }
+}
+
+fn install_error(w: ToolWish, temp: str) -> Option<ToolError> needs { gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } { try { install(w, temp)?; .None } catch { e => .Some(e) } }
+
+fn remove_tool(p: gn.os.DataPaths, entry: str, tool: str) -> () needs { gn.os.Desk, std.sys.Fs } fails { ToolError } {
+    for r in records(p) { if r.entry == entry && r.tool == tool { take_back(r, r.root, p)? } }
+}
+
+test "two tools share a game and give the folder back in any order" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-tool-two")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), gn.net.Http.Lab(lab) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let (game, data, work) = ("$dir/Game", "$dir/data", "$dir/work")
+            fake_program("$game/bin/Game.exe")
+            put("$game/bin/dxgi.dll", "from the game", false)
+            put("$game/bin/version.dll", "a file of a mod", false)
+            let before = picture_of(game)
+            let p = gn.os.DataPaths.at(data)
+            let opti = ToolWish { entry: "shop:77", title: "Game", root: game.clone(), target: "bin/Game.exe", proxy: "dxgi", release: lay_package(data, "optiscaler", "1.0", opti_files("opti one"))?, paths: p.clone() }
+            let mfg = ToolWish { proxy: "version", release: lay_package(data, "mfg-unlocker", "1.8.2", mfg_files("mfg one"))?, ..opti.clone() }
+            let opti_two = ToolWish { release: lay_package(data, "optiscaler", "2.0", opti_files("opti two"))?, ..opti.clone() }
+            let mfg_two = ToolWish { release: lay_package(data, "mfg-unlocker", "1.9.0", mfg_files("mfg two"))?, ..mfg.clone() }
+
+            // Only the library is placed, not the folder for games without DLSS.
+            install(mfg, work)?
+            assert picture_of("$game/bin") == ["Game.exe", "dxgi.dll=from the game", "version.dll=mfg one"]
+            remove_tool(p, "shop:77", "mfg-unlocker")?
+            assert picture_of(game) == before
+
+            for first in ["optiscaler", "mfg-unlocker"] {
+                install(opti, work)?
+                install(mfg, work)?
+                install(opti_two, work)?
+                install(mfg_two, work)?
+                let both = picture_of("$game/bin")
+                assert both.contains("dxgi.dll=opti two") && both.contains("version.dll=mfg two") && both.contains("extra/core.dll=core opti two")
+                // The game makes this folder while it runs; it stays, because it has the settings of the user.
+                put("$game/bin/MFG-Unlocker/settings.ini", "mine", false)
+                let last = if first == "optiscaler" { "mfg-unlocker" } else { "optiscaler" }
+                remove_tool(p, "shop:77", first)?
+                let left = picture_of("$game/bin")
+                assert left.contains(if first == "optiscaler" { "version.dll=mfg two" } else { "dxgi.dll=opti two" })
+                assert left.contains(if first == "optiscaler" { "dxgi.dll=from the game" } else { "version.dll=a file of a mod" })
+                remove_tool(p, "shop:77", last)?
+                assert picture_of("$game/bin").contains("MFG-Unlocker/settings.ini=mine")
+                std.sys.Fs.remove_tree("$game/bin/MFG-Unlocker")?
+                assert picture_of(game) == before && records(p).is_empty()
+            }
+
+            // A folder that two tools use goes with the last one.
+            let shared = ToolWish { entry: "shop:78", proxy: "winmm", release: lay_package(data, "mfg-unlocker", "2.0", [("MFGUnlocker.dll", "m"), ("extra/more.dll", "more")])?, ..mfg.clone() }
+            install(opti, work)?
+            install(shared, work)?
+            remove_tool(p, "shop:77", "optiscaler")?
+            assert picture_of("$game/bin").contains("extra/more.dll=more")
+            remove_tool(p, "shop:78", "mfg-unlocker")?
+            assert picture_of(game) == before
+        }
+    }
+}
+
+test "a file in a game folder belongs to one tool" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-tool-name")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), gn.net.Http.Lab(lab) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let (game, data, work) = ("$dir/Game", "$dir/data", "$dir/work")
+            fake_program("$game/bin/Game.exe")
+            // The game has the name in another case, and the first tool takes it.
+            put("$game/bin/WinMM.dll", "from the game", false)
+            let before = picture_of(game)
+            let p = gn.os.DataPaths.at(data)
+            let opti = ToolWish { entry: "shop:77", title: "Game", root: game.clone(), target: "bin/Game.exe", proxy: "winmm", release: lay_package(data, "optiscaler", "1.0", opti_files("opti"))?, paths: p.clone() }
+            let mfg = ToolWish { release: lay_package(data, "mfg-unlocker", "1.8.2", mfg_files("mfg"))?, ..opti.clone() }
+            install(opti, work)?
+            let (folder, kept) = (picture_of(game), records(p))
+            // The same entry, and another entry of the library that has the folder below or the same one.
+            for w in [mfg.clone(), ToolWish { entry: "manual:g1", ..mfg.clone() }, ToolWish { entry: "manual:g1", root: "$game/bin", target: "Game.exe", ..mfg.clone() }, ToolWish { entry: "manual:g1", ..opti.clone() }] {
+                assert install_error(w, work) is .Some(e) && e.code is .NameInUse && e.other == "OptiScaler"
+                assert picture_of(game) == folder && records(p) == kept
+            }
+            // The same record is an update, and an update cannot take the name of another tool.
+            install(opti, work)?
+            install(ToolWish { proxy: "version", ..mfg.clone() }, work)?
+            let two = picture_of(game)
+            assert install_error(mfg, work) is .Some(e) && e.code is .NameInUse
+            assert picture_of(game) == two
+            // The engine sees it in the records before the work.
+            assert tool_at(records(p), "shop:77", "mfg-unlocker", place_id(game, "BIN/winmm.dll")) == "OptiScaler"
+            assert tool_at(records(p), "shop:77", "optiscaler", place_id(game, "bin/winmm.dll")).is_empty()
+            remove_tool(p, "shop:77", "optiscaler")?
+            remove_tool(p, "shop:77", "mfg-unlocker")?
+            assert picture_of(game) == before
+        }
+    }
+}
+
+test "limits, warnings and security software leave the folder as it was" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-tool-limits")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), gn.net.Http.Lab(lab) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let (game, data, work) = ("$dir/Game", "$dir/data", "$dir/work")
+            fake_program("$game/Game.exe")
+            narrow_program("$game/Old.exe")
+            put("$game/version.dll", "from the game", false)
+            let p = gn.os.DataPaths.at(data)
+            let opti = ToolWish { entry: "shop:77", title: "Game", root: game.clone(), target: "Old.exe", proxy: "dxgi", release: lay_package(data, "optiscaler", "1.0", opti_files("opti"))?, paths: p.clone() }
+            let mfg = ToolWish { proxy: "version", release: lay_package(data, "mfg-unlocker", "1.8.2", mfg_files("mfg"))?, ..opti.clone() }
+            let before = picture_of(game)
+            assert install_error(mfg, work) is .Some(e) && e.code is .Only64Bit
+            assert picture_of(game) == before && records(p).is_empty()
+            install(opti, work)?
+            remove_tool(p, "shop:77", "optiscaler")?
+
+            // The library is gone, or is another file, when the install looks at it.
+            std.sys.Fs.make_dir_all("$dir/kept")?
+            put("$dir/new.dll", "the tool", false)
+            let sum = sha_of("$dir/new.dll")?
+            for (main, wanted) in [("$game/gone.dll", sum.clone()), ("$game/version.dll", "another sum")] {
+                let why = try { deploy(game, [("$dir/new.dll", "$game/version.dll"), ("$dir/new.dll", "$game/extra.dll")], [], "$dir/kept", main, wanted)?; Option<ToolError>.None } catch { e => .Some(e) }
+                assert why is .Some(e) && e.code is .LibraryBlocked
+                assert picture_of(game) == before
+            }
+
+            // The same question for each tool, and each goes on after it.
+            put("$game/EasyAntiCheat/x.sys", "", false)
+            for w in [ToolWish { target: "Game.exe", ..opti.clone() }, ToolWish { target: "Game.exe", ..mfg.clone() }] {
+                let guarded = picture_of(game)
+                assert install_error(w, work) is .Some(e) && e.code is .AntiCheatUnconfirmed
+                assert picture_of(game) == guarded
+                install(ToolWish { confirmed: true, ..w.clone() }, work)?
+            }
+            assert records(p).len() == 2u64
+        }
+    }
+}
+
+fn mfg_release(version: str) -> gn.contract.ToolRelease { gn.contract.ToolRelease { tool_id: "mfg-unlocker", version: version.clone() } }
+
+test "a selection shows its own tool and forgets what was said about another" {
+    let c = Core.new(setup("/nowhere"), 1000)
+    c.settings.preferences.tool_default_channel = .Nightly
+    c.tools.releases.insert("optiscaler/nightly", [gn.contract.ToolRelease { tool_id: "optiscaler", channel: .Nightly, version: "9" }])
+    c.tools.releases.insert("mfg-unlocker/stable", [mfg_release("1.8.2"), mfg_release("1.8.1")])
+    open_at(mut c, "/games/x")
+    assert c.tools.modal is .Some(m) && m.active_tool_id == "optiscaler" && m.selected_channel is .Nightly && m.selected_proxy == "dxgi" && m.selected_version == Option.Some("9")
+    let guarded = gn.contract.AntiCheatReport { detected: [.BattlEye] }
+    c.handle(.Tool(.Inspected { seq: c.tools.seq, found: .Some(gn.contract.TargetInspection { entry_key: "shop:77", install_dir: "/games/x", selected_exe: .Some("bin/a.exe"), anticheat: guarded }) }))
+    for i in [gn.contract.ToolInput.SelectTarget("bin/b.exe"), .ConfirmAntiCheat(true), .SetResetConfig(true)] { c.handle(.Command(.Tool(i.clone()))) }
+    if c.tools.modal.clone() is .Some(open) { let m = open.clone(); tool_failed(mut m, .NoVersion, ""); c.tools.modal = .Some(m) }
+    c.handle(.Command(.Tool(.SelectTool("mfg-unlocker"))))
+    let .Some(m) = c.tools.modal.clone() else { assert false; return }
+    // There is no Nightly, so Stable is used; the program belongs to the game and stays.
+    assert m.active_tool_id == "mfg-unlocker" && m.selected_channel is .Stable && m.selected_proxy == "version" && m.selected_version == Option.Some("1.8.2")
+    assert !m.anticheat_confirmed && !m.reset_config && m.operation is .None
+    assert m.inspection is .Some(n) && n.selected_exe == Option.Some("bin/b.exe")
+    // The confirmation is asked again.
+    c.handle(.Command(.Tool(.Install)))
+    assert c.tools.modal is .Some(x) && failure(x) == .Some(.AntiCheatUnconfirmed)
+    c.handle(.Command(.Tool(.SelectChannel(.Nightly))))
+    c.handle(.Command(.Tool(.SelectProxy("wininet"))))
+    assert c.tools.modal is .Some(x) && x.selected_channel is .Stable && x.selected_proxy == "version"
+    assert !c.jobs.any(|j| j is .Tool(.Fetch { tool, channel }) && tool == "mfg-unlocker" && channel is .Nightly)
+    // While work runs, the tool stays.
+    c.handle(.Command(.Tool(.ConfirmAntiCheat(true))))
+    c.handle(.Command(.Tool(.Install)))
+    c.handle(.Command(.Tool(.SelectTool("optiscaler"))))
+    assert c.tools.modal is .Some(x) && x.active_tool_id == "mfg-unlocker" && x.operation is .Some(o) && o is .Installing { .. }
+}
+
+test "the window opens on an installed tool, and says when another one has the name" {
+    let c = Core.new(setup("/nowhere"), 1000)
+    c.settings.preferences.tool_default_channel = .Nightly
+    c.tools.records = [ToolRecord { entry: "shop:77", tool: "mfg-unlocker", version: "1.8.1", proxy: "winmm", root: "/games/x", target: "bin/a.exe", phase: .Installed, files: [ToolFile { path: "bin/winmm.dll" }] }]
+    open_at(mut c, "/games/x")
+    assert c.tools.modal is .Some(m) && m.active_tool_id == "mfg-unlocker" && m.selected_channel is .Stable && m.selected_proxy == "winmm"
+    // The versions come after the window opened; the installed one is selected.
+    c.handle(.Tool(.Fetched { tool: "mfg-unlocker", channel: .Stable, releases: .Some([mfg_release("1.8.2"), mfg_release("1.8.1")]) }))
+    assert c.tools.modal is .Some(m) && m.selected_version == Option.Some("1.8.1")
+    c.handle(.Tool(.Inspected { seq: c.tools.seq, found: .Some(gn.contract.TargetInspection { entry_key: "shop:77", install_dir: "/games/x", selected_exe: .Some("Bin/a.exe") }) }))
+    c.publish()
+    assert c.snap.tools.modal is .Some(m) && m.name_taken.is_empty() && !m.only_installed
+    c.handle(.Command(.Tool(.SelectTool("optiscaler"))))
+    c.handle(.Command(.Tool(.SelectProxy("winmm"))))
+    c.publish()
+    assert c.snap.tools.modal is .Some(m) && m.name_taken == "MFG Unlocker"
+    c.handle(.Command(.Tool(.Install)))
+    assert c.tools.modal is .Some(m) && m.operation is .Some(o) && o is .Failed { code, other, .. } && code is .NameInUse && other == "MFG Unlocker"
+    c.handle(.Command(.Tool(.SelectProxy("dxgi"))))
+    c.publish()
+    assert c.snap.tools.modal is .Some(m) && m.name_taken.is_empty()
+    // A game that cannot take tools any more shows only what is there.
+    let native = gn.library.Entry { key: "shop:77", provider: "shop", store_id: "77", installed: true, install_dir: "/games/x" }
+    native.fields.insert("execution", "native")
+    c.m.entries.insert("shop:77", native)
+    c.handle(.Command(.Tool(.Close)))
+    c.handle(.Command(.Tool(.Open("shop:77"))))
+    c.handle(.Command(.Tool(.SelectTool("optiscaler"))))
+    c.publish()
+    assert c.snap.tools.modal is .Some(m) && m.only_installed && m.active_tool_id == "mfg-unlocker"
+}
+
+test "the launch options have what every tool of the game needs" {
+    let c = Core.new(setup("/nowhere"), 1000)
+    let opti = ToolRecord { entry: "shop:77", tool: "optiscaler", version: "1.0", proxy: "winmm", root: "/games/x", phase: .Installed }
+    c.tools.records = [ToolRecord { entry: "shop:1", ..opti.clone() }]
+    open_at(mut c, "/games/x")
+    c.handle(.Command(.Tool(.SelectTool("mfg-unlocker"))))
+    assert launch_options_for(mut c, "version") == "PROTON_NVIDIA_NVCUDA=1 WINEDLLOVERRIDES=\"version=n,b\""
+    // Proton asks for these itself; the others need the variable.
+    for p in ["dxgi", "d3d12", "d3d11", "dinput8"] { assert launch_options_for(mut c, p) == "PROTON_NVIDIA_NVCUDA=1" }
+    for p in ["winmm", "winhttp", "xinput9_1_0", "dsound"] { assert launch_options_for(mut c, p) == "PROTON_NVIDIA_NVCUDA=1 WINEDLLOVERRIDES=\"$p=n,b\"" }
+    c.tools.records.push(opti.clone())
+    assert launch_options_for(mut c, "version") == "PROTON_NVIDIA_NVCUDA=1 WINEDLLOVERRIDES=\"winmm,version=n,b\""
+    // The name in the window takes the place of the installed one of the same tool.
+    c.handle(.Command(.Tool(.SelectTool("optiscaler"))))
+    assert launch_options_for(mut c, "version") == "WINEDLLOVERRIDES=\"version=n,b\"" && launch_options_for(mut c, "dxgi").is_empty()
+    c.tools.records.push(ToolRecord { tool: "mfg-unlocker", proxy: "dxgi", ..opti.clone() })
+    assert launch_options_for(mut c, "winmm") == "PROTON_NVIDIA_NVCUDA=1 WINEDLLOVERRIDES=\"winmm=n,b\""
+}

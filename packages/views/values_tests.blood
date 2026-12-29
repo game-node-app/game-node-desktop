@@ -185,13 +185,13 @@ test "the problems of local games and their saves have a text, without the detai
     assert a.toasts.any(|t| t.id == "local" && t.title == "The game is running. Close it and try again.")
 }
 
-const TOOL_ERRORS: [gn.contract.ToolErrorCode; 17] = [.PickerUnsupported, .PickerFailed, .TargetOutsideInstallDir, .TargetExeNotFound, .InstallDirNotFound, .GameRunning, .ProcessesUnknown, .AntiCheatUnconfirmed, .NoTarget, .NoVersion, .UnknownTool, .BadProxy, .DownloadFailed, .ChecksumMismatch, .BadPackage, .BackupDamaged, .DiskFailed]
+const TOOL_ERRORS: [gn.contract.ToolErrorCode; 20] = [.PickerUnsupported, .PickerFailed, .TargetOutsideInstallDir, .TargetExeNotFound, .InstallDirNotFound, .GameRunning, .ProcessesUnknown, .AntiCheatUnconfirmed, .NoTarget, .NoVersion, .UnknownTool, .BadProxy, .DownloadFailed, .ChecksumMismatch, .BadPackage, .BackupDamaged, .DiskFailed, .NameInUse, .Only64Bit, .LibraryBlocked]
 
 test "the errors, the progress and the anti-cheat signs of a tool are in the user's language" {
     let a = app()
     for l in [gn.i18n.Locale.En, gn.i18n.Locale.PtBr] {
         a.loc = l
-        for x in TOOL_ERRORS { let text = tool_error(a, x); assert !text.is_empty() && !text.starts_with("tools.") }
+        for x in TOOL_ERRORS { let text = tool_error(a, x, "Any"); assert !text.is_empty() && !text.starts_with("tools.") }
     }
     let t = gn.contract.ToolModalView { entry_key: "shop:1", title: "A", operation: .Some(.Updating { percent: .Some(40u64), tool: "Any Tool", version: "2.0" }) }
     assert tool_busy(a, t) == "Atualizando Any Tool para 2.0… (40%)"
@@ -205,8 +205,8 @@ test "the errors, the progress and the anti-cheat signs of a tool are in the use
 
 test "the kind of a tool gives its picture and description" {
     let a = app()
-    assert tool_icon(.Upscaler) == .Bolt && tool_icon(.Other) == .Tool
-    assert tool_about(a, .Upscaler).starts_with("Upscaler") && tool_about(a, .Other).is_empty()
+    assert tool_icon(.Upscaler) == .Bolt && tool_icon(.FrameGeneration) == .Stack2 && tool_icon(.Other) == .Tool
+    assert tool_about(a, .Upscaler).starts_with("Upscaler") && tool_about(a, .FrameGeneration).contains("Not for online games") && tool_about(a, .Other).is_empty()
 }
 
 fn section_of(a: App, l: gn.contract.LibraryView, id: str) -> Option<Section> { for s in move sections(a, l) { if s.id == id { return .Some(move s) } }; .None }

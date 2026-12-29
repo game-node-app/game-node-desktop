@@ -320,6 +320,26 @@ test "a Heroic partial scan keeps the entries of a failed store and still update
     assert pine.installed && pine.owned && pine.name == Option.Some("Pine")
 }
 
+test "a kept entry is not replaced by a record, and an excluded id is not kept" {
+    let m = Machine { now: 1_700_000_000, access: .Verified }
+    m.set_providers([ProviderRef { id: "heroic", name: "Heroic", category_field: .Some("category"), uid_field: .Some("uid") }])
+    m.set_account("ana")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    m.event(.Scanned { op: m.scan_op, provider: "heroic", records: [
+        t_heroic_record("Oak", "Oak Tale", "/games/Oak", true, true, "legendary", "1001", "oak-space", "/old/Oak")
+        t_heroic_record("Banned", "Banned", "/games/Banned", true, true, "legendary", "1001", "banned-space", "")
+    ], error: .None })
+    m.apply(.Scan)
+    m.set_providers([ProviderRef { id: "heroic", name: "Heroic", category_field: .Some("category"), uid_field: .Some("uid"), exclude_ids: ["Banned".clone()] }])
+    m.event(.Scanned { op: m.scan_op, provider: "heroic", records: [
+        t_heroic_record("Oak", "Replaced", "", false, true, "legendary", "1001", "oak-space", "")
+    ], keep: ["Oak".clone(), "Banned".clone()], error: .None })
+    let oak = m.entries.lookup("heroic:Oak") ?? assert false
+    assert oak.installed && oak.owned && oak.name == Option.Some("Oak Tale") && oak.install_dir == "/games/Oak" && oak.fields.lookup("wine_prefix") == Option.Some("/old/Oak")
+    let banned = m.entries.lookup("heroic:Banned") ?? assert false
+    assert !banned.installed && !banned.owned
+}
+
 test "a scan does not decide about the games of an account" {
     let m = t_library(1u64)
     m.event(.CatalogSynced { op: 0u64, provider: "steam", owned: .Skipped, shared: .Skipped })

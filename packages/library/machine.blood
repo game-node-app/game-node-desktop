@@ -574,6 +574,7 @@ fn scanned(mut m: Machine, op: u64, provider: str, found: Vec<Record>, keep: Vec
     // The manifest names ids that are no games, such as the package of a launcher.
     let skip: Vec<str> = match m.provider(provider) { .Some(p) => p.exclude_ids.clone(), .None => [] }
     let records = found.filter(|r| !skip.contains(r.id.trim()))
+    let keep = keep.filter(|id| !skip.contains(id.trim()))
     let scan = scan_of(m, provider)
     match error {
         .Some(e) => {
@@ -617,6 +618,7 @@ fn merge_scan(mut m: Machine, provider: str, records: Vec<Record>, keep: Vec<str
         if e.target is .Some(t) { e.target = .Some(Target { available: false, reported_at: now, ..t.clone() }) }
     })
     for r in records {
+        if protected.contains(r.id.trim()) { continue }
         let has = local && r.owned
         if !r.installed && !has { continue }
         let key = entry_key(provider, r.id)

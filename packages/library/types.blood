@@ -209,7 +209,7 @@ pub enum Event {
     CacheLoaded { op: u64, cache: Cache }
     ScanStarted { op: u64, provider: str }
     Located { op: u64, provider: str, install_root: Option<str>, library_folders: Option<u64> }
-    Scanned { op: u64, provider: str, records: Vec<Record>, error: Option<str> }
+    Scanned { op: u64, provider: str, records: Vec<Record>, keep: Vec<str> = [], error: Option<str> }
     CatalogSynced { op: u64, provider: str, owned: CatalogResult, shared: CatalogResult }
     CatalogCleared(str)
     /// `wait` as in `LookedUp`.

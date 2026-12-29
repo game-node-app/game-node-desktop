@@ -131,8 +131,9 @@ pub struct Record {
 /// `scan`. `last` has the fields of the games that the last scan found.
 @derive(std.Json)
 pub struct ScanAsk { pub last: Map<str, Map<str, str>> = Map.new() }
+/// `keep` names games of a source that this scan could not read: their stored entries stay as they were.
 @derive(std.Json)
-pub struct ScanAnswer { pub records: Vec<Record> = [], pub root: Option<str> = .None, pub folders: Option<u64> = .None }
+pub struct ScanAnswer { pub records: Vec<Record> = [], pub root: Option<str> = .None, pub folders: Option<u64> = .None, pub keep: Vec<str> = [] }
 
 /// `session`. `credential` is what the sign-in window gave, or what the last session asked to keep.
 @derive(std.Json)

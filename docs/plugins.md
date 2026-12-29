@@ -83,12 +83,15 @@ The first message is the event `start`. Its `params`:
 
 | Method | `params` | `result` |
 |---|---|---|
-| `scan` | `last`: the `fields` of the games found before, by id | `records`, `root`, `folders` |
+| `scan` | `last`: the `fields` of the games found before, by id | `records`, `root`, `folders`, `keep` |
 | `session` | `credential`: from the sign-in window or the last session | `id`, `name`, `token`, `credential` |
 | `owned`, `shared` | `session` | `games`: `id`, `name`, `fields` |
 | `counters` | `session` or null | `counters`: `id`, `seconds`, `last_played` |
 | `achievements` | `session`, `id`, `locale` | `known`, `achievements` |
 | `sign_out` | `session` | |
+
+A scan that could read only a part of its sources may name in `keep` the ids of the games that it could not read. The app leaves
+the stored entries of those ids unchanged, while the records that came keep their usual effect. Without `keep`, the app acts as before.
 
 Only `scan` is open to all; the others need permissions that only plugins of the app can have. The app asks a
 store for its installed games only while the plugin has the permission `library.discovery`. Without it, the store

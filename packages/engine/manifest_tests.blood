@@ -98,6 +98,7 @@ test "vodka.exe in a GTA V folder is not matched to Vodka by itself" {
 test "windows paths and the manifest keep a strong match" {
     for (path, root) in [
         ("C:\\Celeste.exe", "C:\\")
+        ("C:\\Д\\Celeste.exe", "C:\\Д")
         ("D:\\My Games\\Celeste.exe", "D:\\My Games")
         ("C:\\Games\\Celeste\\x64\\Celeste.exe", "C:\\Games\\Celeste\\x64")
     ] {

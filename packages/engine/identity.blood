@@ -59,7 +59,7 @@ fn folder_names_other(title: str, folder: str) -> bool {
     if generic.contains(gn.text.lower(folder)) { return false }
     let a = std.text.replace(gn.text.words(title), " ", "")
     let b = std.text.replace(gn.text.words(folder), " ", "")
-    if a.is_empty() || b.len() < 2u64 { return false }
+    if a.is_empty() || gn.text.count(b) < 2u64 { return false }
     !a.contains(b) && !b.contains(a)
 }
 

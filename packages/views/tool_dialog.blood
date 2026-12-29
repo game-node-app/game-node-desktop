@@ -1,14 +1,6 @@
 /// The tools of one game: install, update and remove them.
 namespace gn.views
 
-fn tool_path(root: str, exe: str) -> str {
-    if root.is_empty() { return exe.clone() }
-    let bar = if root.contains("\\") { "\\" } else { "/" }
-    let rest = std.text.join(gn.contract.slashes(exe).split("/").filter(|p| !p.is_empty()), bar)
-    let base = gn.contract.cut_slashes(gn.contract.slashes(root)).replace("/", bar)
-    if rest.is_empty() { "" } else { "$base$bar$rest" }
-}
-
 fn tool_error(a: App, code: gn.contract.ToolErrorCode, other: str) -> str {
     if code is .NameInUse { return a.tp("tools.errorNameInUse", [("tool", other.clone())]) }
     a.t(match code {
@@ -58,14 +50,6 @@ fn picked_release(t: gn.contract.ToolModalView) -> Option<gn.contract.ToolReleas
 fn tool_release_label(a: App, t: gn.contract.ToolModalView, n: u64) -> str {
     let v = t.available_versions[n].version.clone()
     if n == 0u64 { a.tp("tools.versionRecommended", [("version", v)]) } else { v }
-}
-
-fn target_row(a: App, mut v: ui.View<Msg>, n: u64, c: gn.contract.TargetCandidate, on: bool) {
-    v.row_ix(n, ui.Box { h: .Fixed { pt: 28.0 }, gap: 10.0, align: .Center, style: v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.COLOR_RAISED) } else { ui.Color.clear() }), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(10.0, 0.0) }) }, |mut v| {
-        v.on_click(.Do(.Tool(.SelectTarget(c.relative_exe.clone()))))
-        gn.uikit.radio_mark(mut v, "r", on)
-        gn.uikit.txt_fill(mut v, "t", if c.role is .Launcher { a.tp("tools.candidateLauncher", [("file", c.relative_exe.clone())]) } else { c.relative_exe.clone() }, gn.uikit.Ink { size: 12.0, color: if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT } })
-    })
 }
 
 fn guard_card(a: App, mut v: ui.View<Msg>, r: gn.contract.AntiCheatReport, agreed: bool, w: f32) {
@@ -121,101 +105,170 @@ fn tool_in_game(t: gn.contract.ToolModalView, id: str) -> Option<gn.contract.Gam
     .None
 }
 
-/// One tool that the user can select, with its state in this game.
-fn tool_row(a: App, mut v: ui.View<Msg>, x: gn.contract.ToolCatalogItem, have: Option<gn.contract.GameToolView>, on: bool, off: bool) {
-    let style = v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.COLOR_RAISED) } else { ui.Color.clear() }), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(10.0, 0.0), opacity: if off { gn.uikit.DIM } else { 1.0 } })
-    v.row(x.id, ui.Box { h: .Fixed { pt: 36.0 }, gap: 10.0, align: .Center, style }, |mut v| {
-        if !off { v.on_click(.Do(.Tool(.SelectTool(x.id.clone())))) }
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, x.name)
-        gn.uikit.radio_mark(mut v, "r", on)
-        gn.uikit.txt(mut v, "t", x.name, gn.uikit.Ink { size: 13.0, weight: if on { .SemiBold } else { .Regular }, color: if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT } })
-        if x.experimental { gn.uikit.pill(mut v, "x", a.t("tools.experimental"), .Warning) }
-        gn.uikit.flex(mut v, "f")
-        if have is .Some(h) { gn.uikit.txt(mut v, "s", a.tp("tools.installedWithVersion", [("version", h.version.clone())]), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_SUCCESS }) }
-        else { gn.uikit.txt(mut v, "s", a.t("tools.notInstalled"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+/// What the main button of a tool does: its text, whether it is the next thing to do, and the version to take first.
+struct ToolStep { label: str, main: bool = true, version: str = "" }
+
+fn tool_step(a: App, t: gn.contract.ToolModalView, info: gn.contract.ToolCatalogItem, have: Option<gn.contract.GameToolView>, exe: str) -> ToolStep {
+    let .Some(x) = have else { return ToolStep { label: a.tp("tools.installTool", [("tool", info.name.clone())]) } }
+    let picked = t.selected_version.clone() ?? x.version.clone()
+    let same_channel = t.selected_channel == x.channel
+    let newest = if t.available_versions.is_empty() { x.version.clone() } else { t.available_versions[0].version.clone() }
+    if picked != x.version || !same_channel {
+        return ToolStep { label: a.tp(if same_channel && picked == newest { "tools.updateTo" } else { "tools.changeTo" }, [("version", picked)]) }
+    }
+    let name = match x.proxy_dll { .Some(d) => d.replace(".dll", ""), .None => t.selected_proxy.clone() }
+    let moved = !x.target_exe.is_empty() && !exe.is_empty() && gn.contract.slashes(x.target_exe) != gn.contract.slashes(exe)
+    if name != t.selected_proxy || moved { return ToolStep { label: a.t("tools.applyChanges") } }
+    if newest != x.version { return ToolStep { label: a.tp("tools.updateTo", [("version", newest.clone())]), version: newest } }
+    ToolStep { label: a.t("tools.reinstall"), main: false }
+}
+
+/// The program that the tool goes beside.
+fn tool_program(t: gn.contract.ToolModalView) -> str {
+    let .Some(n) = t.inspection else { return "" }
+    if n.selected_exe is .Some(e) { e.clone() } else if n.candidates.is_empty() { "" } else { n.candidates[0].relative_exe.clone() }
+}
+
+/// The programs of the game, and the way to choose another one.
+fn target_menu(a: App, t: gn.contract.ToolModalView) -> Vec<gn.uikit.MenuItem<Msg>> {
+    let items: Vec<gn.uikit.MenuItem<Msg>> = []
+    let now = tool_program(t)
+    let list = if t.inspection is .Some(n) { n.candidates.clone() } else { [] }
+    if !now.is_empty() && !list.any(|c| c.relative_exe == now) { items.push(choice_item(now, true, .Do(.Tool(.SelectTarget(now.clone()))))) }
+    for c in list { items.push(choice_item(if c.role is .Launcher { a.tp("tools.candidateLauncher", [("file", c.relative_exe.clone())]) } else { c.relative_exe.clone() }, c.relative_exe == now, .Do(.Tool(.SelectTarget(c.relative_exe.clone()))))) }
+    if !items.is_empty() { items.push(gn.uikit.divider()) }
+    items.push(gn.uikit.item(a.t("tools.browse"), .Folder, .Do(.Tool(.PickTarget))))
+    items
+}
+
+/// The top of a card: what the tool is and its state in this game. It opens the card.
+fn tool_head(a: App, mut v: ui.View<Msg>, t: gn.contract.ToolModalView, x: gn.contract.ToolCatalogItem, open: bool, off: bool, w: f32) {
+    let have = tool_in_game(t, x.id)
+    let newer = open && have is .Some(h) && t.selected_channel == h.channel && !t.available_versions.is_empty() && t.available_versions[0].version != h.version
+    let (label, tone): (str, gn.uikit.Tone) = if have is .Some(h) { if newer { (a.t("tools.updateAvailable"), .Warning) } else { (a.tp("tools.installedWithVersion", [("version", h.version.clone())]), .Success) } } else { (a.t("tools.notInstalled"), .Neutral) }
+    let side = gn.uikit.measure(mut v, label, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 16.0 + 8.0 + 28.0
+    let room = w - 32.0 - 40.0 - 24.0 - side
+    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: if open || off { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)) }, pad: ui.Insets.all(16.0), opacity: if off && !open { gn.uikit.DIM } else { 1.0 } })
+    v.row("h", ui.Box { h: .Hug, gap: 12.0, align: .Center, style }, |mut v| {
+        // The open card keeps the focus that opened it.
+        if open { v.on_click(.None) } else if !off { v.on_click(.Do(.Tool(.SelectTool(x.id.clone())))) }
+        v.describe(if open { ui.EXPANDED } else if off { ui.DISABLED } else { 0u8 }, x.name)
+        icon_box(mut v, "i", tool_icon(x.kind), open)
+        v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 3.0 }, |mut v| {
+            v.row("n", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.txt(mut v, "t", x.name, gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                if x.experimental { gn.uikit.pill(mut v, "x", a.t("tools.experimental"), .Warning) }
+            })
+            let about = tool_about(a, x.kind)
+            if !about.is_empty() { gn.uikit.para(mut v, "d", about, room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 }) }
+        })
+        v.row("e", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.pill(mut v, "p", label, tone)
+            v.row("o", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }, |mut v| {
+                gn.uikit.icon(mut v, "i", if open { .ChevronDown } else { .ChevronRight }, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+            })
+        })
     })
 }
 
-fn tool_dialog(a: App, mut v: ui.View<Msg>, t: gn.contract.ToolModalView) {
-    let info = shown_tool(a, t)
-    let have = tool_in_game(t, t.active_tool_id)
+/// What most people never change: version, DLL name, program and settings file.
+fn tool_options(a: App, mut v: ui.View<Msg>, t: gn.contract.ToolModalView, info: gn.contract.ToolCatalogItem, exe: str, off: bool, w: f32) {
+    let half = (w - 12.0) / 2.0
+    let ink = gn.uikit.Ink { size: 12.0, weight: .SemiBold }
+    let cw = gn.uikit.measure(mut v, a.t("tools.stable"), ink) + gn.uikit.measure(mut v, a.t("tools.nightly"), ink) + 36.0
+    let vw = w - 34.0 - 12.0 - (if info.nightly { cw + 12.0 } else { 0.0 })
+    v.row("pick", ui.Box { h: .Hug, gap: 12.0, align: .End }, |mut v| {
+        if info.nightly { gn.uikit.field(mut v, "c", a.t("tools.channel"), "", false, cw, |mut v| { gn.uikit.segments(mut v, "s", [gn.uikit.Segment { label: a.t("tools.stable") }, gn.uikit.Segment { label: a.t("tools.nightly") }], if t.selected_channel is .Stable { 0u64 } else { 1u64 }, 6.0, true, |n| Msg.Do(.Tool(.SelectChannel(if n == 0u64 { .Stable } else { .Nightly })))) }) }
+        let now = a.t("tools.select")
+        for n in 0..t.available_versions.len() { if t.selected_version is .Some(x) && x == t.available_versions[n].version { now = tool_release_label(a, t, n) } }
+        gn.uikit.field(mut v, "v", a.t("tools.version"), "", false, vw, |mut v| { picker(a, mut v, "s", "tool-version", now, off || t.available_versions.is_empty(), false, vw) })
+        gn.uikit.icon_button(mut v, "r", .Refresh, a.t("tools.refreshVersions"), gn.uikit.IconBtn { kind: .Outlined, size: 34.0 }, .Do(.Tool(.RefreshVersions)))
+    })
+    v.row("place", ui.Box { h: .Hug, gap: 12.0, align: .End }, |mut v| {
+        gn.uikit.field(mut v, "p", a.t("tools.proxyDllName"), "", false, half, |mut v| { picker(a, mut v, "s", "tool-proxy", "${t.selected_proxy}.dll", off, false, half) })
+        gn.uikit.field(mut v, "e", a.t("tools.targetExecutable"), "", false, half, |mut v| { picker(a, mut v, "s", "tool-target", if exe.is_empty() { a.t("tools.noExecutableSelected") } else { exe.clone() }, off || t.install_dir.is_empty(), false, half) })
+    })
+    gn.uikit.para(mut v, "try", a.t("tools.tryNextName"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+    if !info.config_file.is_empty() { gn.uikit.checkbox(mut v, "reset", a.tp("tools.resetConfigToDefaultsOnUpdate", [("file", info.config_file.clone())]), if t.reset_config { .On } else { .Off }, off, .Do(.Tool(.SetResetConfig(!t.reset_config)))) }
+}
+
+/// The part of the open card below its top: warnings, the actions of this tool and its options.
+fn tool_body(a: App, mut v: ui.View<Msg>, t: gn.contract.ToolModalView, info: gn.contract.ToolCatalogItem, w: f32) {
+    let have = tool_in_game(t, info.id)
     let installed = have is .Some(x) && x.state is .Installed | .Updating
     // A removal that failed leaves its record, and the engine takes it again.
     let removable = installed || have is .Some(y) && y.state is .Uninstalling
     let busy = tool_busy(a, t)
+    let off = !busy.is_empty()
     let guard = if t.inspection is .Some(n) { n.anticheat.clone() } else { gn.contract.AntiCheatReport {} }
-    let blocked = !guard.detected.is_empty() && !t.anticheat_confirmed
-    let list = if t.inspection is .Some(n) { n.candidates.clone() } else { [] }
-    let exe = if t.inspection is .Some(n) && n.selected_exe is .Some(e) { e.clone() } else if list.is_empty() { "" } else { list[0].relative_exe.clone() }
-    let (label, tone): (str, gn.uikit.Tone) = if have is .Some(x) { if !t.available_versions.is_empty() && t.available_versions[0].version != x.version { (a.t("tools.updateAvailable"), .Warning) } else { (a.tp("tools.installedWithVersion", [("version", x.version.clone())]), .Success) } } else { (a.t("tools.notInstalled"), .Neutral) }
+    let exe = tool_program(t)
     let provider = gn.contract.provider_of(t.entry_key)
-    let close: Msg = .Do(.Tool(.Close))
-    let spec = gn.uikit.ModalSpec { title: a.t("tools.gameTools"), subtitle: "${t.title} · ${provider_name(a, provider)}", w: 600.0, h: 680.0, at: a.float("tools"), footer: true, close_label: a.t("tools.close") }
-    let m = gn.uikit.modal(mut v, "tools", spec, close, |e| drag("tools", e))
-    let w = m.w - 40.0
-    v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
-        v.col("tools", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
-            for x in a.snap.tools.catalog {
-                let there = tool_in_game(t, x.id)
-                if t.only_installed && there is .None { continue }
-                tool_row(a, mut v, x, there, x.id == t.active_tool_id, !busy.is_empty())
+    let quiet = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
+    if !guard.detected.is_empty() && !t.only_installed { guard_card(a, mut v, guard, t.anticheat_confirmed, w) }
+    if installed && !t.launch_options.is_empty() {
+        gn.uikit.field(mut v, "opts", a.t("tools.launchOptions"), a.tp("tools.launchOptionsHelp", [("store", provider_name(a, provider))]), false, w, |mut v| {
+            box_and_button(mut v, .Terminal2, t.launch_options, .Fill, false, a.t("settings.about.copy"), false, .Do(.CopyText(t.launch_options.clone())))
+        })
+    }
+    if !info.kept_folder.is_empty() { gn.uikit.para(mut v, "keeps", a.tp("tools.keptFolder", [("folder", info.kept_folder.clone())]), w, quiet) }
+    if !t.name_taken.is_empty() { strip(mut v, "taken", .Warning, false, a.tp("tools.errorNameInUse", [("tool", t.name_taken.clone())]), w, 12.0) }
+    if t.available_versions.is_empty() && !t.only_installed { gn.uikit.para(mut v, "nov", a.t("tools.noVersionsLoadedClickRefreshVersionsTo"), w, quiet) }
+    if t.operation is .Some(op) && op is .Failed { code, other, .. } { if !(code is .NameInUse) || t.name_taken.is_empty() { strip(mut v, "fail", .Danger, false, tool_error(a, code, other), w, 12.0) } }
+    let blocked = !guard.detected.is_empty() && !t.anticheat_confirmed
+    v.row("act", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+        // Progress takes the place of the note, so that nothing moves.
+        if off {
+            gn.uikit.spin_icon(mut v, "i", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND))
+            gn.uikit.txt_fill(mut v, "busy", busy, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+        } else if picked_release(t) is .Some(r) && !installed && !t.only_installed { gn.uikit.txt_fill(mut v, "n", "${r.version} · ${download_note(a, r)}", quiet) } else { gn.uikit.flex(mut v, "x") }
+        if removable { gn.uikit.button(mut v, "un", a.t("tools.uninstall"), gn.uikit.Btn { h: 32.0, disabled: off }, .Do(.Tool(.Uninstall))) }
+        if t.only_installed { return }
+        if t.available_versions.is_empty() { gn.uikit.button(mut v, "again", a.t("tools.refreshVersions"), gn.uikit.Btn { h: 32.0, icon: .Some(.Refresh), disabled: off }, .Do(.Tool(.RefreshVersions))); return }
+        let next = tool_step(a, t, info, if installed { have.clone() } else { .None }, exe)
+        let go: Msg = .Do(.Tool(if installed { .Update } else { .Install }))
+        let msg: Msg = if next.version.is_empty() { move go } else { .All([.Do(.Tool(.SelectVersion(next.version.clone()))), move go]) }
+        gn.uikit.button(mut v, "ok", next.label, gn.uikit.Btn { kind: if next.main { .Primary } else { .Secondary }, h: 32.0, icon: if next.main { .Some(.Download) } else { .None }, disabled: off || blocked || !t.name_taken.is_empty() }, move msg)
+    })
+    if !t.only_installed {
+        // Below the actions, so that they stay in place. Open by itself when the next step is in it.
+        let name = "tool-options:${info.id}"
+        let said = a.value(name)
+        let open = said == "1" || said.is_empty() && (!t.name_taken.is_empty() || t.inspection is .Some(_) && exe.is_empty())
+        v.row("more", ui.Box { h: .Fixed { pt: 28.0 }, gap: 12.0, align: .Center }, |mut v| {
+            unfold(mut v, "u", a.t("tools.options"), open, false, .Set { name, value: if open { "0" } else { "1" } })
+            let parts: Vec<str> = ["${t.selected_proxy}.dll"]
+            if !exe.is_empty() { parts.push(gn.contract.leaf_of(exe)) }
+            if open { gn.uikit.flex(mut v, "f") } else { gn.uikit.txt_fill(mut v, "s", std.text.join(parts, " · "), quiet) }
+            if !info.source_url.is_empty() {
+                if !info.license.is_empty() { gn.uikit.txt(mut v, "l", info.license, quiet) }
+                gn.uikit.icon_button(mut v, "o", .ExternalLink, a.t("tools.source"), gn.uikit.IconBtn {}, .Do(.OpenToolSource(info.id.clone())))
             }
         })
-        let pw = gn.uikit.measure(mut v, label, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 16.0
-        inset(mut v, "tool", w, Inset { icon: tool_icon(info.kind), boxed: true, title: info.name.clone(), after: info.license.clone(), text: tool_about(a, info.kind), side: pw + 36.0 }, |mut v| {
-            gn.uikit.pill(mut v, "p", label, tone)
-            if !info.source_url.is_empty() { gn.uikit.icon_button(mut v, "s", .ExternalLink, a.t("tools.source"), gn.uikit.IconBtn {}, .Do(.OpenToolSource(info.id.clone()))) }
-        })
-        if !guard.detected.is_empty() { guard_card(a, mut v, guard, t.anticheat_confirmed, w) }
-        let cw = gn.uikit.measure(mut v, a.t("tools.stable"), gn.uikit.Ink { size: 12.0, weight: .SemiBold }) + gn.uikit.measure(mut v, a.t("tools.nightly"), gn.uikit.Ink { size: 12.0, weight: .SemiBold }) + 36.0
-        let each = if info.nightly { (w - cw - 34.0 - 36.0) / 2.0 } else { (w - 34.0 - 24.0) / 2.0 }
-        v.row("pick", ui.Box { h: .Hug, gap: 12.0, align: .End }, |mut v| {
-            if info.nightly { gn.uikit.field(mut v, "c", a.t("tools.channel"), "", false, cw, |mut v| { gn.uikit.segments(mut v, "s", [gn.uikit.Segment { label: a.t("tools.stable") }, gn.uikit.Segment { label: a.t("tools.nightly") }], if t.selected_channel is .Stable { 0u64 } else { 1u64 }, 6.0, true, |n| Msg.Do(.Tool(.SelectChannel(if n == 0u64 { .Stable } else { .Nightly })))) }) }
-            let now = a.t("tools.select")
-            for n in 0..t.available_versions.len() { if t.selected_version is .Some(x) && x == t.available_versions[n].version { now = tool_release_label(a, t, n) } }
-            gn.uikit.field(mut v, "v", a.t("tools.version"), "", false, each, |mut v| { picker(a, mut v, "s", "tool-version", now, t.available_versions.is_empty(), false, each) })
-            gn.uikit.field(mut v, "p", a.t("tools.proxyDllName"), "", false, each, |mut v| { picker(a, mut v, "s", "tool-proxy", "${t.selected_proxy}.dll", false, false, each) })
-            gn.uikit.icon_button(mut v, "r", .Refresh, a.t("tools.refreshVersions"), gn.uikit.IconBtn { kind: .Outlined, size: 34.0 }, .Do(.Tool(.RefreshVersions)))
-        })
-        if t.available_versions.is_empty() { gn.uikit.para(mut v, "nov", a.t("tools.noVersionsLoadedClickRefreshVersionsTo"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
-        if !t.name_taken.is_empty() { strip(mut v, "taken", .Warning, false, a.tp("tools.errorNameInUse", [("tool", t.name_taken.clone())]), w, 12.0) }
-        if info.experimental || !info.kept_folder.is_empty() {
-            let ink = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
-            v.col("notes", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
-                if info.experimental { gn.uikit.para(mut v, "try", a.t("tools.tryNextName"), w, ink) }
-                if !info.kept_folder.is_empty() { gn.uikit.para(mut v, "keeps", a.tp("tools.keptFolder", [("folder", info.kept_folder.clone())]), w, ink) }
+        if open { tool_options(a, mut v, t, info, exe, off, w) }
+    }
+}
+
+/// One card for each tool. One is open: it has everything about its tool, also the actions.
+fn tool_dialog(a: App, mut v: ui.View<Msg>, t: gn.contract.ToolModalView) {
+    let busy = tool_working(t)
+    let close: Msg = .Do(.Tool(.Close))
+    let spec = gn.uikit.ModalSpec { title: a.t("tools.gameTools"), subtitle: "${t.title} · ${provider_name(a, gn.contract.provider_of(t.entry_key))}", w: 640.0, h: 600.0, at: a.float("tools"), close_label: a.t("tools.close") }
+    let m = gn.uikit.modal(mut v, "tools", spec, close, |e| drag("tools", e))
+    let w = m.w - 40.0
+    v.scroll("b", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        for x in a.snap.tools.catalog {
+            if t.only_installed && tool_in_game(t, x.id) is .None { continue }
+            let open = x.id == t.active_tool_id
+            let border = if open { gn.uikit.COLOR_BORDER_STRONG } else { gn.uikit.COLOR_BORDER_SUBTLE }
+            let style = v.style(ui.Style { clip_children: true, pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(border))) })
+            v.col(x.id, ui.Box { w: .Fixed { pt: w }, h: .Hug, style }, |mut v| {
+                tool_head(a, mut v, t, x, open, busy, w - 2.0)
+                if open {
+                    gn.uikit.hr(mut v, "l")
+                    v.col("b", ui.Box { h: .Hug, gap: 14.0, pad: ui.Insets.all(16.0) }, |mut v| { tool_body(a, mut v, t, x, w - 34.0) })
+                }
             })
         }
-        if !t.launch_options.is_empty() {
-            gn.uikit.field(mut v, "opts", a.t("tools.launchOptions"), a.tp("tools.launchOptionsHelp", [("store", provider_name(a, provider))]), false, w, |mut v| {
-                box_and_button(mut v, .Terminal2, t.launch_options, .Fill, false, a.t("settings.about.copy"), false, .Do(.CopyText(t.launch_options.clone())))
-            })
-        }
-        let path = if exe.is_empty() { "" } else { tool_path(t.install_dir, exe) }
-        gn.uikit.field(mut v, "exe", a.t("tools.targetExecutable"), "", false, w, |mut v| {
-            box_and_button(mut v, .FileText, if path.is_empty() { a.t("tools.noExecutableSelected") } else { path.clone() }, .Fill, path.is_empty(), a.t("tools.browse"), t.install_dir.is_empty() || !busy.is_empty(), .Do(.Tool(.PickTarget)))
-        })
-        if !list.is_empty() {
-            v.col("cand", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
-                gn.uikit.txt_fill(mut v, "l", a.t("tools.detectedCandidateExecutablesSelectToOverride"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
-                v.col("r", ui.Box { h: .Hug, gap: 2.0 }, |mut v| { for n in 0..list.len() { target_row(a, mut v, n, list[n], list[n].relative_exe == exe) } })
-            })
-        }
-        if !info.config_file.is_empty() { gn.uikit.checkbox(mut v, "reset", a.tp("tools.resetConfigToDefaultsOnUpdate", [("file", info.config_file.clone())]), if t.reset_config { .On } else { .Off }, false, .Do(.Tool(.SetResetConfig(!t.reset_config)))) }
-        if t.operation is .Some(op) && op is .Failed { code, other, .. } { if !(code is .NameInUse) || t.name_taken.is_empty() { strip(mut v, "fail", .Danger, false, tool_error(a, code, other), w, 12.0) } }
-        if !busy.is_empty() { strip(mut v, "busy", .Brand, true, busy, w, 12.0) }
     })
-    let off = !busy.is_empty()
-    let removing = t.operation is .Some(op) && op is .Uninstalling
-    let going = t.operation is .Some(op) && op is .Installing { .. } | .Updating { .. }
-    gn.uikit.modal_end(mut v, move m, |e| drag("tools", e), |mut v| {
-        if removable { gn.uikit.button(mut v, "un", a.t(if removing { "tools.uninstalling" } else { "tools.uninstall" }), gn.uikit.Btn { kind: .Danger, h: 32.0, disabled: off }, .Do(.Tool(.Uninstall))) }
-        if picked_release(t) is .Some(r) {
-            gn.uikit.icon(mut v, "i", .Download, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
-            gn.uikit.txt_fill(mut v, "n", download_note(a, r), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
-        } else { gn.uikit.flex(mut v, "x") }
-        gn.uikit.button(mut v, "c", a.t("tools.cancel"), gn.uikit.Btn { h: 32.0 }, close.clone())
-        let text = if installed { if going { a.t("tools.updating") } else { a.tp("tools.updateTool", [("tool", info.name.clone())]) } } else if going { a.t("tools.installing") } else { a.tp("tools.installTool", [("tool", info.name.clone())]) }
-        gn.uikit.button(mut v, "ok", text, gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Download), disabled: off || blocked || !t.name_taken.is_empty() || t.only_installed }, .Do(.Tool(if installed { .Update } else { .Install })))
-    })
+    gn.uikit.modal_end(mut v, move m, |e| drag("tools", e), |mut v| {})
 }

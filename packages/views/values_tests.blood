@@ -112,17 +112,6 @@ test "the name of a list has a kind and what it is for" {
     assert menu_parts("target:C:/x") == ("target", "C:/x")
 }
 
-test "the path of a tool keeps the style of the game folder" {
-    let a = app()
-    a.set_text("exe", "bin/x.exe")
-    assert tool_path("/games/x", a.text("exe")) == "/games/x/bin/x.exe"
-    assert tool_path("C:\\Games\\X\\", "bin/x.exe") == "C:\\Games\\X\\bin\\x.exe"
-    assert tool_path("/games/x/", "bin\\x.exe") == "/games/x/bin/x.exe"
-    assert tool_path("/", "x.exe") == "/x.exe"
-    assert tool_path("", "bin/x.exe") == "bin/x.exe"
-    assert tool_path("/games/x", "") == ""
-}
-
 test "the found folder of a game matches whatever its slashes and case are" {
     let a = app()
     a.snap.local.candidates = [gn.contract.Candidate { fingerprint: "f", root: "C:/Games/Brasa", title: "", targets: ["brasa.exe", "setup.exe"] }]
@@ -206,7 +195,7 @@ test "the errors, the progress and the anti-cheat signs of a tool are in the use
 test "the kind of a tool gives its picture and description" {
     let a = app()
     assert tool_icon(.Upscaler) == .Bolt && tool_icon(.FrameGeneration) == .Stack2 && tool_icon(.Other) == .Tool
-    assert tool_about(a, .Upscaler).starts_with("Upscaler") && tool_about(a, .FrameGeneration).contains("Not for online games") && tool_about(a, .Other).is_empty()
+    assert tool_about(a, .Upscaler).contains("upscaling") && tool_about(a, .FrameGeneration).contains("Not for online games") && tool_about(a, .Other).is_empty()
 }
 
 fn section_of(a: App, l: gn.contract.LibraryView, id: str) -> Option<Section> { for s in move sections(a, l) { if s.id == id { return .Some(move s) } }; .None }

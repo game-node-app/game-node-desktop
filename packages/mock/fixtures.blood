@@ -237,7 +237,7 @@ fn tool_catalog() -> Vec<gn.contract.ToolCatalogItem> {
 
 fn installed_mfg() -> gn.contract.GameToolView { gn.contract.GameToolView { tool_id: "mfg-unlocker", name: "MFG Unlocker", version: "1.8.2", proxy_dll: .Some("version.dll"), target_exe: "bin/x64/Game.exe", kind: .FrameGeneration } }
 
-fn installed_tool() -> gn.contract.GameToolView { gn.contract.GameToolView { tool_id: "optiscaler", name: "OptiScaler", version: "0.7.9", proxy_dll: .Some("dxgi.dll"), target_exe: "bin/x64/Launcher.exe", kind: .Upscaler } }
+fn installed_tool() -> gn.contract.GameToolView { gn.contract.GameToolView { tool_id: "optiscaler", name: "OptiScaler", version: "0.7.9", proxy_dll: .Some("dxgi.dll"), target_exe: "bin/x64/Game.exe", kind: .Upscaler } }
 
 fn achievements(now: i64) -> Vec<gn.contract.AchievementRecord> {
     let out: Vec<gn.contract.AchievementRecord> = []

@@ -49,6 +49,8 @@ pub enum ProtonJob {
     PickFolder { title: str }
     PickPrefix { id: str, title: str }
     OpenPrefix { path: str }
+    /// The prefix of a store game. The app does not make it.
+    OpenStorePrefix { raw: str }
     RunProgram { key: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk, title: str }
     RunTool { key: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk, tool: gn.contract.ProtonTool }
 }
@@ -340,7 +342,8 @@ fn launch_proton(seq: u64, mark: str, game: gn.store.LocalGame, chosen: Option<s
     } catch { _ => false }
     if !ok { tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(.ProtonFailed), detail: "the log folder cannot be made".clone(), log: "".clone() }); return }
     let gamemode = if g.r.proton.gamemode && has_program(ask.path.clone(), "gamemoderun") { "gamemoderun".clone() } else { "" }
-    let start = gn.proton.Start { umu, program: g.r.executable.clone(), args: g.r.arguments.clone(), game: g.r.id.clone(), mark: mark.clone(), prefix, version, options: g.r.proton.clone(), log_dir: logs, gamemode_run: gamemode, libraries: tool_libraries(gn.os.DataPaths.at(ask.data), key) }
+    let needs = tool_needs(records(gn.os.DataPaths.at(ask.data)), key, .None)
+    let start = gn.proton.Start { umu, program: g.r.executable.clone(), args: g.r.arguments.clone(), game: g.r.id.clone(), mark: mark.clone(), prefix, version, options: g.r.proton.clone(), log_dir: logs, gamemode_run: gamemode, libraries: needs.libraries, tool_variables: needs.variables }
     let spawned = try { let _ = gn.os.Desk.spawn_with(g.r.working_directory.clone(), start.line(), start.environment(), log.clone())?; true } catch { _ => false }
     if !spawned { tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(.ProtonFailed), detail: "the program could not start".clone(), log: "".clone() }); return }
     tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .None, detail: "".clone(), log: log.clone() })
@@ -395,6 +398,11 @@ pub fn proton_job(j: ProtonJob) needs { Inbox, gn.os.Desk, gn.os.Native, std.sys
                 is_dir
             } catch { _ => false }
             if !ok { tell_proton(.Problem { problem: .Some(.PrefixUnusable), detail: "" }); return }
+            let _ = try { gn.os.Desk.open(path)?; true } catch { _ => false }
+        }
+        .OpenStorePrefix { raw } => {
+            let path = store_prefix(raw)
+            if path.is_empty() { tell_proton(.Problem { problem: .Some(.PrefixUnusable), detail: "" }); return }
             let _ = try { gn.os.Desk.open(path)?; true } catch { _ => false }
         }
         .RunProgram { key, game, chosen, ask, title } => {

@@ -4,6 +4,8 @@ namespace gn.views
 /// The folder of an emulated game is not where something was installed.
 fn folder_label(r: gn.contract.Row) -> str { if r.console.is_empty() { "Library::Open install folder" } else { "Library::Open the folder of the game" } }
 
+fn prefix_item(a: App, key: str) -> gn.uikit.MenuItem<Msg> { gn.uikit.item(a.t("Library::Open Wine/Proton prefix"), .FolderOpen, .Do(.Proton(.OpenPrefix(key.clone())))) }
+
 /// Where the item `n` of an open menu starts, to line up its submenu.
 fn sub_msg(mut v: ui.View<Msg>, items: [gn.uikit.MenuItem<Msg>], head: f32, at: ui.Rect, width: f32, total: f32, menu: Menu) -> Msg {
     let (x, y) = gn.uikit.place(mut v, at, width, total, false, 0.0)
@@ -41,10 +43,12 @@ pub fn game_menu(a: App, mut v: ui.View<Msg>) {
     let known: Vec<str> = [x.key.clone() for x in rows if x.gamenode is .Some(_)]
     let not_yet = a.t("Library::Add to GameNode first")
     let dir = if l.detail is .Some(d) && d.row.key == r.key { d.install_dir.clone() } else { "" }
+    let prefix = if l.detail is .Some(d) && d.row.key == r.key { d.prefix.clone() } else { "" }
     if !many {
         items.push(gn.uikit.MenuItem { label: a.t("Library::Play"), icon: .Some(.PlayerPlay), keys: if act.play.ok() { "Enter" } else { "" }, disabled: !act.play.ok(), note: why_not_play(a, r, act.play), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Play })) })
         if !r.installed && act.install != gn.contract.Availability.Disabled(.NoInstallRule) { items.push(gn.uikit.MenuItem { label: a.t("Library::Install"), icon: .Some(.Download), disabled: !act.install.ok(), note: why_not(a, act.install), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Install })) }) }
         if r.installed && !dir.is_empty() { items.push(gn.uikit.item(a.t(folder_label(r)), .FolderOpen, .Do(.OpenFolder(r.key.clone())))) }
+        if !prefix.is_empty() { items.push(prefix_item(a, r.key)) }
         if r.installed && act.uninstall != gn.contract.Availability.Disabled(.NoUninstallRule) { items.push(gn.uikit.MenuItem { label: a.t("Library::Uninstall in the store…"), icon: .Some(.Trash), disabled: !act.uninstall.ok(), note: why_not(a, act.uninstall), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Uninstall })) }) }
         items.push(gn.uikit.divider())
     }
@@ -111,6 +115,7 @@ pub fn more_menu(a: App, mut v: ui.View<Msg>) {
     if running && gn.contract.is_manual_key(r.key) { items.push(gn.uikit.item(a.t("Detail::Stop custom launch"), .PlayerStop, .Do(.StopGame(r.key.clone())))) }
     if act.install != gn.contract.Availability.Disabled(.NoInstallRule) { items.push(gn.uikit.MenuItem { label: a.t("Library::Install"), icon: .Some(.Download), disabled: !act.install.ok(), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Install })) }) }
     if r.installed && !d.install_dir.is_empty() { items.push(gn.uikit.item(a.t(folder_label(r)), .FolderOpen, .Do(.OpenFolder(r.key.clone())))) }
+    if !d.prefix.is_empty() { items.push(prefix_item(a, r.key)) }
     if r.installed && act.uninstall != gn.contract.Availability.Disabled(.NoUninstallRule) { items.push(gn.uikit.MenuItem { label: a.t("Library::Uninstall in the store…"), icon: .Some(.Trash), disabled: !act.uninstall.ok(), note: why_not(a, act.uninstall), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Uninstall })) }) }
     items.push(gn.uikit.divider())
     if r.status.game_id() is .Some(id) {

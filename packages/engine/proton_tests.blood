@@ -201,6 +201,7 @@ test "Play starts a Windows game with the chosen version, options, umu and log, 
             settle_all(mut c, lab)
             assert c.snap.local.registrations.len() == 1u64 && c.snap.local.registrations[0].gameplay.is_empty() && c.snap.local.registrations[0].launchers.is_empty()
             write_record(c.setup.paths, ToolRecord { entry: "manual:g1", tool: "optiscaler", version: "1.0", proxy: "winmm", phase: .Installed })?
+            write_record(c.setup.paths, ToolRecord { entry: "manual:g1", tool: "mfg-unlocker", version: "1.8.2", proxy: "version", phase: .Installed })?
             c.handle(.Command(.Launch { key: "manual:g1", kind: .Play }))
             settle_all(mut c, lab)
             let line = std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone())
@@ -212,7 +213,9 @@ test "Play starts a Windows game with the chosen version, options, umu and log, 
             assert p_env(env.clone(), gn.proton.PREFIX_MARK) == Option.Some(gn.proton.prefix_mark("$dir/data/prefixes/g1"))
             assert p_env(env.clone(), "PROTONPATH") == Option.Some("$dir/versions/GE-Proton11-20-x86_64")
             assert p_env(env.clone(), "DXVK_HUD") == Option.Some("fps")
-            assert p_env(env.clone(), "WINEDLLOVERRIDES") == Option.Some("winmm=n,b")
+            let libraries = p_env(env.clone(), "WINEDLLOVERRIDES") ?? ""
+            assert libraries == "winmm,version=n,b" || libraries == "version,winmm=n,b"
+            assert p_env(env.clone(), "PROTON_NVIDIA_NVCUDA") == Option.Some("1")
             assert p_env(env.clone(), "MANGOHUD") == Option.Some("1")
             assert p_env(env.clone(), "PROTON_LOG") == Option.Some("1")
             assert p_env(env.clone(), "PROTON_LOG_DIR") == Option.Some("$dir/data/logs/proton")
@@ -600,6 +603,23 @@ test "other programs in the prefix use its version and mark, and bad tools are r
             settle_all(mut c, lab)
             assert std.sync.Shared.with_mutex(lab, |mut l| l.opened.clone()).contains("$dir/data/prefixes/g1")
             assert (std.sys.Fs.stat("$dir/data/prefixes/g1")?.kind is .Dir)
+            // The details name the prefix of a Windows game, and of a store game that has one.
+            assert prefix_shown(c, "manual:g1") == "$dir/data/prefixes/g1" && prefix_shown(c, "manual:none").is_empty()
+            let fields: Map<str, str> = Map.new()
+            fields.insert("wine_prefix", "$dir/store/pfx".clone())
+            c.m.entries.insert("heroic:7", gn.library.Entry { key: "heroic:7", provider: "heroic", store_id: "7", name: .Some("Seven"), install_dir: "$dir/seven", fields: move fields, installed: true })
+            assert prefix_shown(c, "heroic:7") == "$dir/store/pfx"
+            // The app does not make the prefix of a store.
+            c.handle(.Command(.Proton(.OpenPrefix("heroic:7".clone()))))
+            settle_all(mut c, lab)
+            assert c.proton.problem == Option.Some(gn.contract.ProtonProblem.PrefixUnusable) && !(std.sys.Fs.exists("$dir/store/pfx")?)
+            std.sys.Fs.make_dir_all("$dir/store/pfx/drive_c")?
+            c.handle(.Command(.Proton(.OpenPrefix("heroic:7".clone()))))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened.clone()).any(|p| p.ends_with("/store/pfx"))
+            c.setup.windows = true
+            assert prefix_shown(c, "manual:g1").is_empty() && prefix_shown(c, "heroic:7").is_empty()
+            c.setup.windows = false
             c.handle(.Command(.Proton(.OpenLog("manual:g1".clone()))))
             settle_all(mut c, lab)
             assert std.sync.Shared.with_mutex(lab, |mut l| l.opened.clone()).contains("$dir/data/logs/proton/g1.log")

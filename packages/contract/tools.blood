@@ -4,16 +4,14 @@ namespace gn.contract
 
 /// What a tool does. The interface has a picture and a description for each kind.
 @derive(Copy, Eq, Show)
-pub enum ToolKind { Other, Upscaler }
+pub enum ToolKind { Other, Upscaler, FrameGeneration }
 
 @derive(Copy, Eq, Show)
 pub enum ToolInstallState { Installing, Installed, Updating, Uninstalling }
 
 /// Whether Wine takes its own library in place of a file with this name beside the game, until `WINEDLLOVERRIDES` says
-/// otherwise. Proton itself asks for the file beside the game for `dxgi` and `d3d12`.
-pub fn needs_override(proxy: str) -> bool { proxy != "dxgi" && proxy != "d3d12" }
-
-pub const PROXY_DLLS: [str; 7] = ["dxgi", "winmm", "version", "dbghelp", "d3d12", "wininet", "winhttp"]
+/// otherwise. Proton itself asks for the file beside the game for these four (measured, see docs/proton.md).
+pub fn needs_override(proxy: str) -> bool { proxy != "dxgi" && proxy != "d3d12" && proxy != "d3d11" && proxy != "dinput8" }
 
 @derive(Eq)
 pub struct GameToolView {
@@ -91,6 +89,12 @@ pub enum ToolErrorCode {
     /// A copy of a file of the game is not as it was, so the tool cannot go.
     BackupDamaged
     DiskFailed
+    /// Another tool installed a file with this name in this folder.
+    NameInUse
+    /// The tool cannot run in a 32-bit program.
+    Only64Bit
+    /// The library was gone or changed right after it was placed.
+    LibraryBlocked
 }
 
 @derive(Eq)
@@ -99,8 +103,9 @@ pub enum ToolOperation {
     Installing { percent: Option<u64>, tool: str, version: str }
     Updating { percent: Option<u64>, tool: str, version: str }
     Uninstalling
-    /// The interface explains `code`; `message` is a detail for the log.
-    Failed { message: str, code: ToolErrorCode }
+    /// The interface explains `code`; `message` is a detail for the log. `other` is the name of the tool that has the
+    /// file, for `NameInUse`.
+    Failed { message: str, code: ToolErrorCode, other: str }
 }
 
 @derive(Eq)
@@ -114,11 +119,16 @@ pub struct ToolModalView {
     pub selected_channel: ToolChannel = .Stable
     pub available_versions: Vec<ToolRelease> = []
     pub selected_version: Option<str> = .None
-    pub selected_proxy: str = "dxgi"
+    /// The name for the main library, without `.dll`; the engine takes it from the tool.
+    pub selected_proxy: str = ""
+    /// The name of another tool that has the selected DLL name beside the selected program; empty when it is free.
+    pub name_taken: str = ""
+    /// This game cannot take tools any more: only the installed ones are shown, to remove them.
+    pub only_installed: bool = false
     pub anticheat_confirmed: bool = false
     pub reset_config: bool = false
     pub operation: Option<ToolOperation> = .None
-    /// What the user must put in the launch options of the store, so that Wine loads the tool. Empty when nothing is needed.
+    /// What the user must put in the launch options of the store, so that its tools work with Wine. Empty when nothing is needed.
     pub launch_options: str = ""
 }
 
@@ -131,6 +141,13 @@ pub struct ToolCatalogItem {
     pub source_url: str = ""
     /// The settings file that an install can put back to its first state; empty when there is none.
     pub config_file: str = ""
+    /// The names that the main library can take, without `.dll`; the first is the default.
+    pub proxies: Vec<str> = []
+    /// Whether the tool has Nightly releases; without them there is no choice of channel.
+    pub nightly: bool = false
+    pub experimental: bool = false
+    /// A folder with settings that the game makes while it runs with the tool. It stays after a removal.
+    pub kept_folder: str = ""
 }
 
 @derive(Eq)

@@ -78,7 +78,7 @@ runs:
         fi
 
         # Build package map (dir -> name) and reverse dependency map (dep -> space-separated dependents).
-        declare -A dir_to_pkg pkg_to_dir rdeps
+        declare -A dir_to_pkg=() pkg_to_dir=() rdeps=()
         for pb in packages/*/package.blood examples/plugins/*/package.blood; do
           [[ -f $pb ]] || continue
           dir=${pb%/package.blood}
@@ -91,7 +91,7 @@ runs:
           done < <(grep -E 'Dep[[:space:]]*\{' "$pb" | grep -v 'source:[[:space:]]*\.Blood' | sed -nE 's/.*name:[[:space:]]*"([^"]+)".*/\1/p')
         done
 
-        declare -A affected_src affected_test
+        declare -A affected_src=() affected_test=()
         windows_extra=false
 
         for path in "${changed[@]}"; do
@@ -138,7 +138,7 @@ runs:
         done
 
         # Compute transitive reverse dependency closure for source changes.
-        declare -A affected_all
+        declare -A affected_all=()
         queue=()
         for p in "${!affected_src[@]}"; do
           affected_all["$p"]=1
@@ -156,7 +156,7 @@ runs:
           done
         done
         # Test-only edits affect their own package's test shard and `check`, not downstream binaries.
-        declare -A affected_tests_or_src
+        declare -A affected_tests_or_src=()
         for p in "${!affected_all[@]}"; do affected_tests_or_src["$p"]=1; done
         for p in "${!affected_test[@]}"; do affected_tests_or_src["$p"]=1; done
 
@@ -203,6 +203,9 @@ runs:
           windows=true
         fi
 
-        echo "Affected source closure: ${!affected_all[*]:-(none)}"
-        echo "Affected test-only packages: ${!affected_test[*]:-(none)}"
+        # "${!map[*]:-x}" is an indirect expansion, not the keys with a default.
+        names="${!affected_all[*]}"
+        echo "Affected source closure: ${names:-(none)}"
+        names="${!affected_test[*]}"
+        echo "Affected test-only packages: ${names:-(none)}"
         emit "$check" "$test_engine" "$test_views" "$test_store" "$test_core" "$test_net_plugins" "$plugins" "$windows"

@@ -400,7 +400,10 @@ fn tool_line(a: App, mut v: ui.View<Msg>, x: gn.contract.ToolCatalogItem, w: f32
             let side = gn.uikit.measure(mut v, state, gn.uikit.Ink { size: 12.0, weight: .Medium }) + (if games.is_empty() { 17.0 } else { 47.0 + btn_w(mut v, open, false) }) + 14.0
             let room = w - 32.0 - 54.0 - side
             v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 3.0 }, |mut v| {
-                gn.uikit.txt_fill(mut v, "n", x.name, gn.uikit.Ink { size: 15.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                v.row("n", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                    gn.uikit.txt(mut v, "t", x.name, gn.uikit.Ink { size: 15.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                    if x.experimental { gn.uikit.pill(mut v, "x", a.t("tools.experimental"), .Warning) }
+                })
                 gn.uikit.para(mut v, "s", tool_about(a, x.kind), std.num.min<f32>(400.0, room), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
                 v.row("l", ui.Box { w: .Hug, h: .Hug }, |mut v| {
                     if !x.source_url.is_empty() { v.on_click(.Do(.OpenToolSource(x.id.clone()))) }

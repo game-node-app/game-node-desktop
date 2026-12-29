@@ -319,6 +319,17 @@ test "a keyring that cannot make its default collection keeps nothing, also not 
     }
 }
 
+/// The same with KWallet, which the bus knows only by another name, so nothing has started it yet:
+///
+///     XDG_CONFIG_HOME=$T/c XDG_DATA_HOME=$T/d QT_QPA_PLATFORM=offscreen GN_TEST_KEYRING=kwallet \
+///         dbus-run-session -- scripts/gnb test gn.os -k KWallet
+test "KWallet that did not start yet is not a missing keyring" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() || !private_keyring("kwallet") { return }
+        assert has_secret_storage()
+    }
+}
+
 test "the arguments of a program come back as they were given" {
     provide { Native, std.sys.Host, std.tasks.PoolTasks } {
         if std.os.windows() { return }

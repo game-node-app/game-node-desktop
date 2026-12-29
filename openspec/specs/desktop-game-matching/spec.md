@@ -137,22 +137,30 @@ For a signed-in user or a guest, matching SHALL send the store ids of the visibl
 - **THEN** its title and these ids are sent, with or without an account
 
 ### Requirement: Infer a title before asking for a match
-For DRM-free entries, the application SHALL attempt title inference from executable product metadata, meaningful executable names and installation context, enriched by manifest evidence when available. Generic engine, launcher and maintenance names SHALL not establish an identity. It SHALL retain the detected title separately from the catalog title and allow the user to edit it.
+For DRM-free entries, the application SHALL attempt title inference from executable product metadata, meaningful executable names and installation context, enriched by manifest evidence when available. Generic engine, launcher and maintenance names SHALL not establish an identity. A program name without agreeing product, description or manifest evidence SHALL NOT establish a strong identity when the installation folder is meaningful, is not a generic container or platform folder (such as `Games`, `bin` or `x64`) and is unrelated to the program name (after `words` without spaces, neither contains the other); a folder name with fewer than two letters or digits after `words` (or none), a related folder, or agreeing product, description or manifest evidence SHALL keep the program name strong. It SHALL retain the detected title separately from the catalog title and allow the user to edit it.
 
 #### Scenario: Product metadata identifies the game
 - **WHEN** `game.exe` has a meaningful product title supported by its installation context
 - **THEN** that title is used for the first catalog lookup without asking the user to type it
 
 #### Scenario: Useful executable name
-- **WHEN** `Celeste.exe` has no useful product metadata
-- **THEN** its meaningful filename is tried as title evidence and the entry remains playable during lookup
+- **WHEN** `Celeste.exe` has no useful product metadata and its folder agrees with the name or is a generic container or platform folder
+- **THEN** its meaningful filename is tried as strong title evidence and the entry remains playable during lookup
+
+#### Scenario: Folder names another game
+- **WHEN** `vodka.exe` has no useful product metadata and its folder is `GTA V`, which is meaningful, is not a generic container or platform folder and is unrelated to the name
+- **THEN** the program name is not strong evidence, the entry gets suggestions and no automatic match, and the manifest can still confirm the game
 
 #### Scenario: Generic binary name
 - **WHEN** a binary is named `Game-Win64-Shipping.exe` and its folder gives no reliable game identity
 - **THEN** the name does not cause a speculative automatic match and manual search remains available
 
 ### Requirement: Automatic local-evidence matches are conservative
-The first DRM-free matching pass SHALL automatically select a unique GameNode identity only when an evidenced external id maps uniquely, or a meaningful evidenced title matches uniquely after conservative normalization. It SHALL preserve sequel numbers and edition distinctions. Conflicting signals, ambiguous results, fuzzy-only similarity and incomplete lookup results SHALL remain unmatched suggestions.
+The first DRM-free matching pass SHALL automatically select a unique GameNode identity only when an evidenced external id maps uniquely, or a meaningful evidenced title matches uniquely after conservative normalization. A program name alone without agreeing product, description or manifest evidence SHALL NOT match automatically when the installation folder names another game as described in "Infer a title before asking for a match". It SHALL preserve sequel numbers and edition distinctions. Conflicting signals, ambiguous results, fuzzy-only similarity and incomplete lookup results SHALL remain unmatched suggestions.
+
+#### Scenario: Program name disagrees with its folder
+- **WHEN** `vodka.exe` without product metadata is in a folder named `GTA V` and a completed search returns one exact title match for `Vodka`
+- **THEN** the entry is not matched automatically, while the same program in a folder named `Vodka` or `Games` is matched automatically
 
 #### Scenario: Manifest external identity
 - **WHEN** a strongly identified manifest game has a Steam id that GameNode maps to one game

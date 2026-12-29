@@ -86,6 +86,7 @@ pub fn scrollbar(mut v: ui.View<Msg>, list: str, at: f32, view: f32, total: f32)
         v.col("t", ui.Box { w: .Fixed { pt: 10.0 }, h: .Hug, pad: ui.Insets { left: 2.0, top: y, right: 2.0, bottom: 0.0, specified: true } }, |mut v| {
             v.rect("h", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SCROLLBAR, gn.uikit.SCROLLBAR_THUMB_ALPHA)), hover_bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SCROLLBAR, gn.uikit.SCROLLBAR_HOVER_ALPHA)), radius: gn.uikit.radius_round(6.0), cursor: .Some(.Default) }) })
             v.on_drag(|e| .Some(.DragBar { list: list.clone(), kind: e.kind, by: e.dy, ratio }))
+            v.skip_tab()
         })
     })
 }
@@ -96,6 +97,8 @@ pub fn wheel(mut v: ui.View<Msg>, name: str, view: f32, total: f32) {
         .Wheel { dy, .. } => .Send(.Wheel { list: name.clone(), dy: dy, view, total })
         _ => .Pass
     })
+    // The wheel makes the node a control, but the keyboard has nothing to do there.
+    v.skip_tab()
 }
 
 /// The bar under a table that is wider than its place.
@@ -108,6 +111,7 @@ pub fn scrollbar_x(mut v: ui.View<Msg>, list: str, at: f32, view: f32, total: f3
         v.row("t", ui.Box { w: .Hug, h: .Fixed { pt: 10.0 }, pad: ui.Insets { left: x, top: 2.0, right: 0.0, bottom: 2.0, specified: true } }, |mut v| {
             v.rect("h", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SCROLLBAR, gn.uikit.SCROLLBAR_THUMB_ALPHA)), hover_bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SCROLLBAR, gn.uikit.SCROLLBAR_HOVER_ALPHA)), radius: gn.uikit.radius_round(6.0), cursor: .Some(.Default) }) })
             v.on_drag(|e| .Some(.DragBar { list: list.clone(), kind: e.kind, by: e.dx, ratio }))
+            v.skip_tab()
         })
     })
 }

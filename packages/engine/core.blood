@@ -195,6 +195,8 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
             let waits = false
             if e is .Loaded { op, found } { if found is .NoKeyring { waits = session_waits(mut c, op) } else { keyring_came(mut c) } }
             if !waits { c.auth.event(e) }
+            // A keyring can come after the first look, and the session went to where it is now.
+            if e is .Stored { .. } && c.setup.storage is .SecretService { c.jobs.push(.FindStorage) }
             if e is .Checked { result, .. } { link_checked(mut c, result, restoring) }
             c.dirty = true
         }

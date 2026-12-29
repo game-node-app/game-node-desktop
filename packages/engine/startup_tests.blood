@@ -151,6 +151,10 @@ test "a keyring that starts late is waited for, with the library in view" {
             settle_all(mut c, lab)
             assert whose(c) == ana && c.m.access is .Verified && state_of(c) is .Connected
             assert c.snap.storage is .SecretService
+            // After a sign-in is saved, the app looks again where it went. The job is not run: it would ask the real keyring.
+            c.handle(.Auth(.Stored { op: 0u64, ok: true }))
+            assert c.jobs.any(|j| j is .FindStorage)
+            c.jobs = []
         }
     }
 }

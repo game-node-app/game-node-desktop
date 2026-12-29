@@ -7,7 +7,6 @@
 #include <gio/gio.h>
 #include <gio/gunixfdlist.h>
 #include <poll.h>
-#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,14 +34,11 @@ static GVariant *secrets_call(GDBusConnection *bus, const char *path, const char
                                        NULL, error);
 }
 
-static GVariant *bus_call(GDBusConnection *bus, const char *method, GVariant *args, const char *reply) {
-    return g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method,
-                                       args, G_VARIANT_TYPE(reply), G_DBUS_CALL_FLAGS_NONE, CALL_MS, NULL, NULL);
-}
-
 /* The program that is the Secret Service now; NULL when there is none. The caller frees it. */
 static char *secrets_owner(GDBusConnection *bus) {
-    GVariant *r = bus_call(bus, "GetNameOwner", g_variant_new("(s)", SECRETS), "(s)");
+    GVariant *r = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                              "GetNameOwner", g_variant_new("(s)", SECRETS), G_VARIANT_TYPE("(s)"),
+                                              G_DBUS_CALL_FLAGS_NONE, CALL_MS, NULL, NULL);
     if (r == NULL) return NULL;
     char *owner = NULL;
     g_variant_get(r, "(s)", &owner);
@@ -50,56 +46,18 @@ static char *secrets_owner(GDBusConnection *bus) {
     return owner;
 }
 
-static int secrets_running(GDBusConnection *bus) {
-    char *owner = secrets_owner(bus);
-    g_free(owner);
-    return owner != NULL;
-}
-
-static int can_activate(GDBusConnection *bus, const char *name) {
-    GVariant *r = bus_call(bus, "ListActivatableNames", NULL, "(as)");
-    if (r == NULL) return 0;
-    const char **names = NULL;
-    g_variant_get(r, "(^a&s)", &names);
-    int found = g_strv_contains(names, name);
-    g_free(names);
-    g_variant_unref(r);
-    return found;
-}
-
-/* KWallet is the Secret Service of Plasma, but the bus can start it only by this other name. */
-#define KWALLET "org.kde.secretservicecompat"
-#define KWALLET_MS 3000
-
-/* Whether there is a Secret Service. At the start of a Plasma session this program can come before KWallet, and then a
- * saved sign-in would look as if it was never there. So KWallet gets some time to come by itself: the one that the
- * sign-in to the computer starts knows the password. After that the bus starts it. Only the first call waits: where
- * KWallet is switched off, the others know it. */
-static int secrets_ready(GDBusConnection *bus) {
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    static int waited = 0;
-    if (secrets_running(bus)) return 1;
-    /* The bus starts the services that it knows by the usual name. */
-    if (can_activate(bus, SECRETS)) return 1;
-    pthread_mutex_lock(&lock);
-    int ready = secrets_running(bus);
-    if (!ready && !waited && can_activate(bus, KWALLET)) {
-        gint64 end = g_get_monotonic_time() + KWALLET_MS * 1000;
-        while (!(ready = secrets_running(bus)) && !gnos_work_cancelled() && g_get_monotonic_time() < end) g_usleep(50000);
-        if (!ready && !gnos_work_cancelled()) {
-            GVariant *r = bus_call(bus, "StartServiceByName", g_variant_new("(su)", KWALLET, 0), "(u)");
-            if (r != NULL) g_variant_unref(r);
-            ready = secrets_running(bus);
-        }
+/* What a failed call means. Without a Secret Service a secret can go to a file, and the service can still come. One that
+ * is there and is slow or has a problem is something else. The error comes first: the service can appear right after it. */
+static int32_t secrets_error(GDBusConnection *bus, GError *error) {
+    int absent = g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN) ||
+                 g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NAME_HAS_NO_OWNER);
+    if (!absent) {
+        char *owner = secrets_owner(bus);
+        absent = owner == NULL;
+        g_free(owner);
     }
-    if (!gnos_work_cancelled()) waited = 1;
-    pthread_mutex_unlock(&lock);
-    return ready;
+    return absent ? GNOS_ERR_UNSUPPORTED : GNOS_ERR_FAILED;
 }
-
-/* What a failed call means. Only without a Secret Service may a secret go to a file, so one that is there and is slow
- * or has a problem is something else. */
-static int32_t secrets_error(GDBusConnection *bus) { return secrets_running(bus) ? GNOS_ERR_FAILED : GNOS_ERR_UNSUPPORTED; }
 
 typedef struct {
     int done;
@@ -171,14 +129,12 @@ static int unlock(GDBusConnection *bus, const char *path, int patient) {
 
 /* The path of the item with these attributes; the caller frees it. */
 static char *find_item(GDBusConnection *bus, const char *service, const char *key, int patient, int32_t *status) {
-    if (!secrets_ready(bus)) {
-        *status = GNOS_ERR_UNSUPPORTED;
-        return NULL;
-    }
+    GError *error = NULL;
     GVariant *r = secrets_call(bus, SECRETS_PATH, SERVICE, "SearchItems",
-                               g_variant_new("(@a{ss})", attributes(service, key)), "(aoao)", NULL);
+                               g_variant_new("(@a{ss})", attributes(service, key)), "(aoao)", &error);
     if (r == NULL) {
-        *status = secrets_error(bus);
+        *status = secrets_error(bus, error);
+        g_clear_error(&error);
         return NULL;
     }
     GVariant *open = g_variant_get_child_value(r, 0);
@@ -204,9 +160,9 @@ static char *find_item(GDBusConnection *bus, const char *service, const char *ke
     return path;
 }
 
-static char *open_session(GDBusConnection *bus) {
+static char *open_session(GDBusConnection *bus, GError **error) {
     GVariant *r = secrets_call(bus, SECRETS_PATH, SERVICE, "OpenSession",
-                               g_variant_new("(sv)", "plain", g_variant_new_string("")), "(vo)", NULL);
+                               g_variant_new("(sv)", "plain", g_variant_new_string("")), "(vo)", error);
     if (r == NULL) return NULL;
     char *path = NULL;
     g_variant_get(r, "(vo)", NULL, &path);
@@ -219,7 +175,7 @@ static int32_t secret_get(GDBusConnection *bus, const char *service, const char 
     char *item = find_item(bus, service, key, 1, &status);
     if (item == NULL) return status;
     status = GNOS_ERR_FAILED;
-    char *session = open_session(bus);
+    char *session = open_session(bus, NULL);
     if (session != NULL) {
         GVariant *r = secrets_call(bus, item, "org.freedesktop.Secret.Item", "GetSecret", g_variant_new("(o)", session),
                                    "((oayays))", NULL);
@@ -284,9 +240,13 @@ static char *default_collection(GDBusConnection *bus, int32_t *status) {
 }
 
 static int32_t secret_set(GDBusConnection *bus, const char *service, const char *key, const char *value) {
-    if (!secrets_ready(bus)) return GNOS_ERR_UNSUPPORTED;
-    char *session = open_session(bus);
-    if (session == NULL) return secrets_error(bus);
+    GError *error = NULL;
+    char *session = open_session(bus, &error);
+    if (session == NULL) {
+        int32_t why = secrets_error(bus, error);
+        g_clear_error(&error);
+        return why;
+    }
     int32_t found = GNOS_OK;
     char *collection = default_collection(bus, &found);
     if (collection == NULL) {

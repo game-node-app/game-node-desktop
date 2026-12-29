@@ -1,5 +1,5 @@
-/// A keyring that is not there yet. A program such as KeePassXC can start after this one, and until then a saved
-/// sign-in looks as if it was never there. So the core asks again for a while, but only for a sign-in that it expects:
+/// A keyring that is not there yet. It can start after this program, and until then a saved sign-in looks
+/// as if it was never there. So the core asks again for a while, but only for a sign-in that it expects:
 /// without a last account, nobody waits.
 namespace gn.engine
 

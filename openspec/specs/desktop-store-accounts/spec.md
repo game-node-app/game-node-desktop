@@ -108,6 +108,11 @@ reuse it instead of checking again.
 - **WHEN** the application starts and the keyring did not give the credential yet
 - **THEN** a store with a known account shows as checking, and its catalogue sync starts after the credential is read and checked
 
+#### Scenario: Keyring starts late
+- **WHEN** the application starts, a store has a known account, and no keyring runs yet
+- **THEN** the store shows as checking and the application asks for the credential again for up to one minute
+- **AND** without a keyring after that minute, the store shows as not connected and the user can sign in again
+
 #### Scenario: Sign-in before the credential is read
 - **WHEN** the user signs in to a store before the keyring gave the old credential
 - **THEN** the new sign-in stays, and the old credential is used only when the window closes without a sign-in

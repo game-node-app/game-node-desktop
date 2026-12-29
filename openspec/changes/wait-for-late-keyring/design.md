@@ -22,13 +22,23 @@ Rejected:
 Saving and deleting keep the limit of two minutes, because the end of the program waits for them. Reading ends when the user
 answers or closes the window, or when the program behind the keyring changes or ends.
 
+The secrets have one queue, so a change can stand behind such a read, and a sign-out can read by itself. At its end, the program
+calls `Desk.secrets_hurry`: from then on a read also has the two minutes, counted from its question. The reads that no change
+needs are not waited for at all.
+
 ### D3. No service and no answer are different
 
 The error of the bus says whether the service is missing. For other errors, the app looks whether the service has an owner. Only
-without one may a secret go to the private file.
+without one may a secret go to the private file. When the keyring takes a secret, its old copy in that file is deleted.
+
+### D4. The place of sign-ins is asked, not concluded
+
+A secret that was read after a wait can be from the private file. So the app looks where sign-ins go, and Settings never names the
+keyring for a file that is not encrypted.
 
 ## Risks
 
 - A keyring that nothing starts within the minute: the sign-in page shows and the last account is forgotten, as after a keyring
   without a session. A start with the keyring restores it.
+- A sign-out while no keyring runs leaves the session in the keyring, and the app says so. The next start can restore it.
 - A sign-in that is saved while no keyring runs goes to the private file, as before.

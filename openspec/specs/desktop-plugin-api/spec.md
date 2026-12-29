@@ -82,7 +82,11 @@ permission of their manifest.
 
 #### Scenario: Scan
 - **WHEN** the application asks `scan` with the `fields` of the games found before, by id
-- **THEN** the answer holds `records`, and may hold `root` and `folders` of the store
+- **THEN** the answer holds `records`, and may hold `root` and `folders` of the store and `keep` of games whose stored entries stay unchanged
+
+#### Scenario: Partial scan
+- **WHEN** a scan could read only a part of its sources and names the unread games in `keep`
+- **THEN** the application leaves the stored entries of those ids unchanged and applies the records of the rest
 
 #### Scenario: Session
 - **WHEN** the application asks `session` with a credential

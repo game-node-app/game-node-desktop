@@ -888,7 +888,7 @@ pub fn Core.publish(mut c: Core) {
             let next = move v
             for p in mut next.providers { p.can_install = c.m.provider(p.id) is .Some(x) && x.can_install; p.can_uninstall = c.m.provider(p.id) is .Some(y) && y.can_uninstall }
             next.detail = match move std.mem.take(mut next.detail) {
-                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_offered(c, d.row.key), achievements: ach_summary(c, d.row.key), rating: rating_view(c, d.row), emulated: emulated_detail(c, d.row.key), ..d })
+                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_offered(c, d.row.key), achievements: ach_summary(c, d.row.key), rating: rating_view(c, d.row), emulated: emulated_detail(c, d.row.key), prefix: prefix_shown(c, d.row.key), ..d })
                 .None => .None
             }
             if next.home.last is .Some(g) { next.home.last_session = last_session(c, g.key) }

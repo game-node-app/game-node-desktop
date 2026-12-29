@@ -486,6 +486,8 @@
   "Library::{} is not registered to open {}:// links on this desktop.": ["{} is not registered to open {}:// links on this desktop.","{} não está registrado para abrir links {}:// neste desktop."],
   "Library::Open in {provider}": ["Open in {provider}","Abrir na {provider}"],
   "Library::Open install folder": ["Open install folder","Abrir pasta de instalação"],
+  "Library::Open Wine/Proton prefix": ["Open Wine/Proton prefix","Abrir prefixo Wine/Proton"],
+  "Detail::Wine/Proton prefix": ["Wine/Proton prefix","Prefixo Wine/Proton"],
   "Library::Opening the game page in its store…": ["Opening the game page in its store…","Abrindo a página do jogo na loja…"],
   "Library::Opening the store to uninstall…": ["Opening the store to uninstall…","Abrindo a loja para desinstalar…"],
   "Library::Planned": ["Planned","Na lista"],

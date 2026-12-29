@@ -122,7 +122,11 @@ fn proton_input(mut c: Core, i: gn.contract.ProtonInput) {
         }
         .OpenPrefix(key) => {
             let id = if gn.contract.is_manual_key(key.clone()) { gn.contract.store_id_of(key.clone()) } else { key.clone() };
-            let .Some(g) = game_of(c, id) else { return };
+            let .Some(g) = game_of(c, id) else {
+                let raw = store_wine(c, key.clone())
+                if !raw.is_empty() { c.jobs.push(.Proton(.OpenStorePrefix { raw })) }
+                return
+            };
             let path = prefix_of(c.setup.paths.data_dir(), g.r.clone())
             c.jobs.push(.Proton(.OpenPrefix { path }))
         }
@@ -142,6 +146,15 @@ fn proton_input(mut c: Core, i: gn.contract.ProtonInput) {
         .DismissProblem => { c.proton.problem = .None; c.proton.detail = "" }
         _ => get_input(mut c, i)
     }
+}
+
+/// The prefix that the details of a game show and `OpenPrefix` opens, or "" when the game has none.
+fn prefix_shown(c: Core, key: str) -> str {
+    if c.setup.windows { return "" }
+    if !gn.contract.is_manual_key(key) { return store_wine(c, key.clone()) }
+    let .Some(g) = game_of(c, gn.contract.store_id_of(key)) else { return "" }
+    if g.r.removed || !gn.contract.runs_with_proton(g.r.executable.clone(), false) { return "" }
+    prefix_of(c.setup.paths.data_dir(), g.r.clone())
 }
 
 /// Whether a game or another program runs in the prefix of this registration, as far as the engine knows.

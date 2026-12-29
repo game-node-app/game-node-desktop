@@ -1331,6 +1331,38 @@ test "game tools are offered for Windows programs, or when a tool is there" {
     assert more > 0u64 && more + 1u64 == more_tool
 }
 
+/// The rows of both menus, and whether the details offer the prefix. A click there asks for the prefix of the game.
+fn prefix_places(prefix: str) -> (u64, u64, bool) {
+    let s = system_snapshot(false)
+    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", installed: true }
+    if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { rows: [row.clone()], selected: ["shop:1"], detail: .Some(gn.contract.DetailView { row: row.clone(), install_dir: "/games/first", prefix: prefix.clone() }), ..l.clone() }) }
+    let a = system_app(move s)
+    a.page = .Library
+    let r = rig(move a)
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.draws()
+    let fact = "shell/body/detail/in/one/body/pc/rows/prefix"
+    let pane = r.has(fact)
+    if pane {
+        r.a.out = []
+        r.click(fact)
+        assert r.a.out.any(|c| c is .Proton(.OpenPrefix(k)) && k == "shop:1")
+    }
+    r.send_msg(.Open { menu: .Game, at: ui.Rect { x: 300.0, y: 200.0, w: 30.0, h: 30.0 } })
+    let game = menu_rows(r, "game-menu")
+    r.send_msg(.CloseMenu)
+    r.send_msg(.Open { menu: .More, at: ui.Rect { x: 900.0, y: 200.0, w: 30.0, h: 30.0 } })
+    (game, menu_rows(r, "more-menu"), pane)
+}
+
+test "the prefix is offered in the details and in both menus only for a game that has one" {
+    let (game, more, none) = prefix_places("")
+    let (game_with, more_with, there) = prefix_places("/prefixes/first/pfx")
+    assert !none && there
+    assert game > 0u64 && game + 1u64 == game_with
+    assert more > 0u64 && more + 1u64 == more_with
+}
+
 fn linux_tool_rig(state: gn.contract.ToolInstallState = .Installed, options: str = "") -> Rig {
     let s = signed_snapshot()
     s.info.windows = false

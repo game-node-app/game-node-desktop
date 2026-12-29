@@ -24,6 +24,8 @@ umu-launcher 1.4.4 comes with the app (GPL-3.0; `licenses/umu-GPL-3.0.txt`). It 
 *Game settings* has the version of one game, and in its parts *Proton* and *Advanced* the prefix folder, variables, MangoHud, GameMode, the detailed
 log, and the tools that run in the prefix: another `.exe`, `.msi` or `.bat`, the settings of Wine, and components of winetricks by name.
 
+The details and the menus of a game open its prefix in the file manager. This also works for a store game whose plugin gives `wine_prefix`.
+
 **A game that comes as an installer**: add the installer, play it, then use *Locate executable* and choose the installed game inside the
 prefix. The game keeps its prefix.
 

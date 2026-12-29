@@ -60,7 +60,9 @@ entry cannot be written, or another program keeps the address, the waiting windo
 sign-in goes on. A keyring without a default collection is asked to make one when a sign-in is saved; the keyring then asks the user
 for its password, and reading a sign-in never makes a collection. A locked keyring asks for its password when a sign-in in it is read
 at the start, or changed. The app does not wait for that: the secrets have a task of their own (`keep_task`), the library of the last account shows,
-and the app can close.
+and the app can close. At the start of a Plasma session the app can come before KWallet, which the bus does not start by the name
+`org.freedesktop.secrets`. The app then waits up to 3 seconds for it and starts it by its other name (`secrets_ready` in
+`packages/os/shim/linux/desktop.c`). Reading a sign-in waits for the password as long as the keyring runs.
 
 ### Install the Windows build from WSL
 

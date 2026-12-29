@@ -96,12 +96,20 @@ This adds to `add-game-tools-on-linux`, whose delta says that `dxgi` shows no la
 
 ### D6. The window
 
-A list of tools is above the present card: one row for each tool, with a radio mark, its name, `Experimental` when it is, and its state. It is a list and not a segment control, because each tool has a state and the list will grow.
-The window opens on an installed tool, or else on the first one. A game that cannot take tools any more shows only its installed tools.
+The window has one card for each tool, and one card is open. The top of a card has the name, `Experimental` when it is, what the tool does, and its state. The open card has everything about its tool: warnings, actions and options.
+The window opens on an installed tool, or else on the first one. A game that cannot take tools any more shows only its installed tools, to remove them.
 
-The anti-cheat warning is directly under the card of the tool, because the longer window would hide it below the visible part.
+- *No radio marks.* A radio mark says that a game takes one tool, but it can have several.
+- *The actions are in the card.* A footer of the window with *Uninstall* and *Update* does not say which tool it changes. The window closes with its X or Escape.
+- *The button says what it does:* Install, Update to a version, Change to a version, Apply changes, or Reinstall. Reinstall is not a primary button, because nothing is left to do. With a newer version, one click updates.
+- *Options* has the channel, version, DLL name, program and reset. It is closed at first, with the DLL name and program beside its title, because the defaults are right for most people. It opens by itself for a name conflict or a missing program. It is below the actions, so that they do not move.
+- *The launch options* are shown when the open tool is installed, because that is when the user needs them.
 
-A new selection sets the channel, name and version from the record of that tool or from its defaults, and clears the confirmation, the reset option and an old error. The chosen program stays, because it belongs to the game.
+*Rejected:* a list above one form. It showed the name and state twice, and put the technical fields before the action. *Rejected:* a list at the side. Two tools do not need it, and the smallest window has little room.
+
+The anti-cheat warning is directly under the top of the open card.
+
+A new selection sets the channel, name and version from the record of that tool or from its defaults, and clears the confirmation, the reset option and an old error. An installed tool shows the program that it is beside, so that an update does not move it; for another tool the chosen program stays.
 While work runs, the list is off.
 
 The default channel Nightly falls back to Stable for a tool without Nightly.

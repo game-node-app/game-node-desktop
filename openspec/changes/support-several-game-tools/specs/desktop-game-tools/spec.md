@@ -59,7 +59,7 @@ Before installing any tool into a game, the application SHALL inspect the game's
 ## ADDED Requirements
 
 ### Requirement: Choose between the tools of a game
-Game tools SHALL list every supported tool with its state in this game, and SHALL let the user select the one to install, update or remove. It SHALL open on an installed tool, or else on the first one. A selection SHALL use the version, channel and DLL name of that tool, and SHALL clear a confirmation given for another tool.
+Game tools SHALL show one card for each supported tool with its state in this game. One card SHALL be open, with the actions and options of its tool. It SHALL be the one of an installed tool, or else the first one. A selection SHALL use the version, channel, DLL name and program of that tool when it is installed, or else its defaults, and SHALL clear a confirmation given for another tool.
 
 #### Scenario: Select another tool
 - **WHEN** the user confirmed the anti-cheat warning for OptiScaler and then selects another tool
@@ -67,7 +67,19 @@ Game tools SHALL list every supported tool with its state in this game, and SHAL
 
 #### Scenario: Open a game that has a tool
 - **WHEN** only MFG Unlocker is installed in the game and the user opens Game tools
-- **THEN** MFG Unlocker is selected with its installed version and DLL name
+- **THEN** the card of MFG Unlocker is open, with its installed version, DLL name and program
+
+#### Scenario: The options
+- **WHEN** the user opens Game tools and nothing needs a choice
+- **THEN** the channel, version, DLL name and program are in closed options, and the tool can be installed without them
+
+#### Scenario: A choice is needed
+- **WHEN** the DLL name is taken by another tool, or no program was found
+- **THEN** the options are open, and the window gives the reason
+
+#### Scenario: A newer version
+- **WHEN** a newer version than the installed one is known for its channel
+- **THEN** the main action updates to that version, and names it
 
 #### Scenario: Work in progress
 - **WHEN** an install, update or removal runs
@@ -115,11 +127,11 @@ On Linux, the application SHALL start a DRM-free game with the libraries and var
 - **THEN** the game starts with `version=n,b` in `WINEDLLOVERRIDES` and with `PROTON_NVIDIA_NVCUDA=1`
 
 #### Scenario: MFG Unlocker in a store game
-- **WHEN** the user selects MFG Unlocker with `version.dll` for a Steam game
+- **WHEN** MFG Unlocker is installed as `version.dll` in a Steam game and its card is open
 - **THEN** the window shows `PROTON_NVIDIA_NVCUDA=1 WINEDLLOVERRIDES="version=n,b" %command%` with a button that copies it
 
 #### Scenario: A name that Proton takes itself
-- **WHEN** the user selects MFG Unlocker with `dxgi.dll` for a Steam game
+- **WHEN** MFG Unlocker is installed as `dxgi.dll` in a Steam game and its card is open
 - **THEN** the window shows `PROTON_NVIDIA_NVCUDA=1 %command%`
 
 #### Scenario: The user set the variable

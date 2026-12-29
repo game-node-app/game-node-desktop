@@ -33,6 +33,7 @@
 - [x] 5.3 Add the texts in English and Portuguese, and the kind and icon for frame generation; `scripts/gnb texts --check` and `scripts/gnb icons --check` pass
 - [x] 5.4 Add MFG Unlocker, two tools in one game and a name conflict to `gn.mock`; look at each state in `gn.demo` at the smallest window size
 - [x] 5.5 Update `README.md`, `README.pt-BR.md`, `docs/development.md` and `docs/privacy.md`, and add a note in `.changeset` with `release: minor`
+- [x] 5.6 Show one card for each tool, with its actions and closed options in it, and keep the program of an installed tool; tests in `gn.views` and `gn.engine`
 
 ## 6. Integration checks
 

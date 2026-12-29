@@ -112,6 +112,7 @@ pub struct Core {
     /// Why the browser may not come back to this sign-in.
     scheme_trouble: Option<gn.contract.HandlerTrouble> = .None
     view_op: u64 = 0
+    keyring: KeyringWait = KeyringWait {}
 }
 
 pub fn Core.new(move setup: Setup, now: i64) -> Core {
@@ -191,7 +192,9 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         }
         .Auth(e) => {
             let restoring = c.auth.restoring()
-            c.auth.event(e)
+            let waits = false
+            if e is .Loaded { op, found } { if found is .NoKeyring { waits = session_waits(mut c, op) } else { keyring_came(mut c) } }
+            if !waits { c.auth.event(e) }
             if e is .Checked { result, .. } { link_checked(mut c, result, restoring) }
             c.dirty = true
         }
@@ -278,6 +281,7 @@ pub fn Core.tick(mut c: Core) {
     let notice = c.auth.notice is .Some(_)
     c.auth.tick()
     if notice != (c.auth.notice is .Some(_)) { c.dirty = true }
+    keyring_tick(mut c)
     link_tick(mut c)
     c.m.send_waiting()
     play_tick(mut c)

@@ -11,7 +11,8 @@ pub enum SessionError { Rejected, Unreachable }
 pub enum SignInFailure { BrowserLaunch, ServerUnavailable }
 
 pub enum Checked { Ok(gn.contract.User), Err(SessionError) }
-pub enum Loaded { None, Found(SessionCredential), Unreadable }
+/// `NoKeyring`: nothing that keeps secrets runs, and nothing is saved elsewhere.
+pub enum Loaded { None, NoKeyring, Found(SessionCredential), Unreadable }
 
 pub enum AuthEffect {
     LoadCredential(u64)
@@ -194,7 +195,7 @@ pub fn Auth.event(mut a: Auth, ev: AuthEvent) {
         .Loaded { op, found } => {
             if !(a.state is .Starting) || op != a.op { return }
             match found {
-                .None => { a.state = .SignedOut }
+                .None | .NoKeyring => { a.state = .SignedOut }
                 .Unreadable => drop_to_signed_out(mut a, .CredentialUnreadable)
                 .Found(credential) => {
                     a.credential = .Some(credential.clone())

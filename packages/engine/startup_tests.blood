@@ -117,6 +117,115 @@ test "a keyring that stays locked is told, and hides the account" {
     }
 }
 
+/// Whether the keyring runs.
+fn t_keyring(lab: std.sync.Shared<std.sync.Mutex<Lab>>, runs: bool) { std.sync.Shared.with_mutex(lab, |mut l| { l.no_keyring = !runs }) }
+
+test "a keyring that starts late is waited for, with the library in view" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-late")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let ana = at_home(dir.path(), lab).m.account.clone()
+            t_keyring(lab, false)
+            let c = Core.new(setup(dir.path()), 5000)
+            settle_all(mut c, lab)
+            assert whose(c) == ana && c.snap.auth is .SignedIn(_) && c.m.access is .Unverified && state_of(c) is .Checking
+            // It asks again, but not all the time.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.sent = [] })
+            c.now = 5001
+            c.tick()
+            settle_all(mut c, lab)
+            assert !std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|s| s.starts_with("secret ")))
+            c.now = 5030
+            c.tick()
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|s| s.starts_with("secret ")).len()) == 2u64
+            assert whose(c) == ana && c.snap.auth is .SignedIn(_)
+            c.setup.storage = .SecretService
+            c.handle(.Storage(.PrivateFile))
+            t_keyring(lab, true)
+            c.now = 5032
+            c.tick()
+            settle_all(mut c, lab)
+            assert whose(c) == ana && c.m.access is .Verified && state_of(c) is .Connected
+            assert c.snap.storage is .SecretService
+        }
+    }
+}
+
+test "a keyring that never comes ends in the sign-in page after a minute, and a guest does not wait" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-late")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let ana = at_home(dir.path(), lab).m.account.clone()
+            t_keyring(lab, false)
+            let c = Core.new(setup(dir.path()), 5000)
+            settle_all(mut c, lab)
+            c.now = 5059
+            c.tick()
+            settle_all(mut c, lab)
+            assert whose(c) == ana
+            c.now = 5061
+            c.tick()
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedOut && whose(c) == gn.store.GUEST && state_of(c) is .NotConnected
+            assert t_secret(lab, "session") is .Some(_) && gn.store.load_start()?.user is .None
+            let d = Core.new(setup(dir.path()), 6000)
+            settle_all(mut d, lab)
+            assert d.snap.auth is .SignedOut && whose(d) == gn.store.GUEST
+        }
+    }
+}
+
+test "a sign-out while the keyring is not there does not say that the session is deleted" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-late")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let ana = at_home(dir.path(), lab).m.account.clone()
+            t_keyring(lab, false)
+            let c = Core.new(setup(dir.path()), 5000)
+            settle_all(mut c, lab)
+            c.handle(.Command(.Auth(.SignOut)))
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedOut && whose(c) != ana && c.snap.notice is .Some(.CredentialDeleteFailed)
+            // The wait ended with the sign-out.
+            t_keyring(lab, true)
+            c.now = 5010
+            c.tick()
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedOut
+        }
+    }
+}
+
+fn t_access(mut w: CloudWorker, now: i64) -> str needs { gn.drive.Cloud, gn.os.Desk, std.sys.Fs } {
+    try { let _ = cloud_access(mut w, now)?; "ok" } catch { e => match e.problem { .Offline => "offline", .SignedOut => "signed out", _ => "other" } }
+}
+
+test "the cloud waits for a late keyring before it says that the sign-in is over" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-late")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            provide { gn.drive.Cloud.Google(gn.drive.Client {}) } {
+                t_keyring(lab, false)
+                let w = CloudWorker { client: gn.drive.Client {}, paths: gn.os.DataPaths.at(dir.path()) }
+                assert t_access(mut w, 100) == "offline" && t_access(mut w, 159) == "offline" && t_access(mut w, 160) == "signed out"
+            }
+        }
+    }
+}
+
 test "a store sign-in before the keyring answers wins, and a closed window changes nothing" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("gn-early")?

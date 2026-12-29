@@ -45,6 +45,7 @@ pub struct Packed { pub path: str, pub size: u64 = 0, pub folder: bool = false }
 pub struct BadPackage { pub why: str }
 
 pub shareable service Desk {
+    /// `Unsupported`: no keyring runs, and the private file does not have it. A keyring can still come.
     fn secret_get(name: str) -> str fails { DeskError }
     fn secret_set(name: str, value: str) -> () fails { DeskError }
     /// A secret that is not there counts as deleted.
@@ -206,15 +207,16 @@ fn write_private(dir: str, name: str, value: str) -> () needs { Native, std.sys.
 /// `service` names this program in the store of the system.
 pub layer Desk.Live(private_dir: str, service: str): Desk needs { Native, std.tasks.Tasks, std.sys.Fs } {
     fn secret_get(name: str) -> str fails { DeskError } {
+        let away = false
         let got = try { work_text(1i32, [service.clone(), name.clone()])? } catch {
-            DeskError.Unsupported => ""
+            DeskError.Unsupported => { away = true; "" }
             DeskError.NotFound => ""
             _ => fail DeskError.Failed
         }
         if !got.is_empty() || std.os.windows() { if got.is_empty() { fail DeskError.NotFound }; return got }
         let path = fallback_path(private_dir, name)
         let kept = try { std.sys.Fs.read_text(path)? } catch { _ => "" }
-        if kept.is_empty() { fail DeskError.NotFound }
+        if kept.is_empty() { if away { fail DeskError.Unsupported }; fail DeskError.NotFound }
         kept
     }
     fn secret_set(name: str, value: str) -> () fails { DeskError } {

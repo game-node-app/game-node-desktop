@@ -4,7 +4,7 @@ namespace gn.engine
 const SESSION_SECRET: str = "session"
 
 fn secret(name: str) -> SecretLoad needs { gn.os.Desk } {
-    try { let t = gn.os.Desk.secret_get(name)?; if t.is_empty() { SecretLoad.None } else { .Found(t) } } catch { gn.os.DeskError.NotFound => SecretLoad.None, _ => .Unreadable }
+    try { let t = gn.os.Desk.secret_get(name)?; if t.is_empty() { SecretLoad.None } else { .Found(t) } } catch { gn.os.DeskError.NotFound => SecretLoad.None, gn.os.DeskError.Unsupported => .NoKeyring, _ => .Unreadable }
 }
 
 fn set_secret(name: str, value: str) -> bool needs { gn.os.Desk } { try { gn.os.Desk.secret_set(name, value)?; true } catch { _ => false } }
@@ -66,7 +66,7 @@ fn reads_secret(job: StoreJob) -> bool { job is .LoadSession(_) | .LoadSecret(_)
 pub fn run_secret(job: StoreJob) -> Option<StoreJob> needs { Inbox, gn.os.Desk, gn.net.Http } {
     match job {
         .LoadSession(op) => {
-            let found: gn.account.Loaded = match secret(SESSION_SECRET) { .None => .None, .Unreadable => .Unreadable, .Found(t) => match gn.account.SessionCredential.new(t.clone()) { .Some(k) => .Found(k), .None => .None } }
+            let found: gn.account.Loaded = match secret(SESSION_SECRET) { .None => .None, .NoKeyring => .NoKeyring, .Unreadable => .Unreadable, .Found(t) => match gn.account.SessionCredential.new(t.clone()) { .Some(k) => .Found(k), .None => .None } }
             Inbox.put(.Auth(.Loaded { op, found }))
         }
         .LoadSecret(store) => Inbox.put(.Secret { store: store.clone(), found: secret("$SECRET_PREFIX$store") })
@@ -76,8 +76,10 @@ pub fn run_secret(job: StoreJob) -> Option<StoreJob> needs { Inbox, gn.os.Desk, 
             let to = api.clone()
             let known = remote
             // A sign-out before the core knew the session: the server must hear of it too.
-            if !known { if secret(SESSION_SECRET) is .Found(t) { to.token = t.clone(); known = true } }
-            let deleted = drop_secret(SESSION_SECRET)
+            let away = false
+            if !known { match secret(SESSION_SECRET) { .Found(t) => { to.token = t.clone(); known = true }, .NoKeyring => { away = true }, _ => {} } }
+            // Without its keyring the session is still saved, and nobody can say that it is gone.
+            let deleted = drop_secret(SESSION_SECRET) && !away
             Inbox.put(.Auth(.SignedOut { op, confirmed: !known || to.sign_out(), deleted }))
         }
         .SaveSecret { store, gen, value } => Inbox.put(.Store(.Saved { store: store.clone(), gen, ok: set_secret("$SECRET_PREFIX$store", value) }))

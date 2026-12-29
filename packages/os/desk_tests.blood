@@ -146,11 +146,11 @@ test "a session without a keyring keeps secrets in a private file" {
         defer dir.close()?
         provide { Desk.Live(dir.join("private")?, "GameNode Desktop tests") } {
             if std.os.windows() || (std.os.env("DBUS_SESSION_BUS_ADDRESS") ?? "") != "none:" { return }
-            assert (try { let _ = Desk.secret_get("token")?; false } catch { DeskError.NotFound => true, _ => false })
+            assert (try { let _ = Desk.secret_get("token")?; false } catch { DeskError.Unsupported => true, _ => false })
             Desk.secret_set("token", "a.b")?
             assert Desk.secret_get("token")? == "a.b"
             Desk.secret_delete("token")?
-            assert (try { let _ = Desk.secret_get("token")?; false } catch { DeskError.NotFound => true, _ => false })
+            assert (try { let _ = Desk.secret_get("token")?; false } catch { DeskError.Unsupported => true, _ => false })
         }
     }
 }

@@ -2,7 +2,8 @@
 namespace gn.engine
 
 pub enum SessionResult { Ok(StoreSession), Err(gn.contract.CatalogError) }
-pub enum SecretLoad { None, Found(str), Unreadable }
+/// `NoKeyring`: nothing that keeps secrets runs, and nothing is saved elsewhere.
+pub enum SecretLoad { None, NoKeyring, Found(str), Unreadable }
 
 pub enum StoreEvent {
     Checked { store: str, gen: u64, result: SessionResult }

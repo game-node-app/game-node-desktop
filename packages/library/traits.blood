@@ -25,14 +25,14 @@ fn show_traits(mut m: Machine, ids: Vec<u64>) {
     m.query_stale = true
 }
 
-/// Puts a new cover in every row of the game, also in the copies of other stores. A cover that the user chose for an
-/// entry stays. No order, filter or count depends on a cover, so the query stays as well.
+/// Puts a new cover in every row of the game, also in the copies of other stores. A cover that the user chose
+/// stays. No order, filter or count depends on a cover, so the query stays as well.
 fn show_cover(mut m: Machine, game_id: u64, file: Option<str>) {
     if m.rows_stale { return }
     for n in 0..m.rows.len() {
         if m.rows[n].status.game_id() != Option.Some(game_id) { continue }
         m.rows[n].game_cover_file = file.clone()
-        if !m.covers.contains(m.rows[n].key) { m.rows[n].cover_file = file.clone() }
+        if chosen_cover(m, m.rows[n].key, .Some(game_id)) is .None { m.rows[n].cover_file = file.clone() }
     }
 }
 

@@ -1,0 +1,33 @@
+/// The covers and artworks that the user chose. They belong to the computer, so a sign-in changes nothing here.
+namespace gn.store
+
+@derive(sql.Row)
+struct GamePictureRow { game_id: u64, kind: str, image_id: Option<str>, file: str }
+@derive(sql.Row)
+struct EntryPictureRow { entry_key: str, kind: str, image_id: Option<str>, file: str }
+
+fn save_picture(tx: sql.Tx, x: gn.library.ChosenPicture) needs { sql.Db } fails { sql.Error } {
+    let p = x.picture.clone()
+    match x.owner {
+        .Game(id) => run(tx, sql"INSERT INTO chosen_game_pictures (game_id, kind, image_id, file) VALUES (${id}, ${word(x.kind)}, ${p.image_id}, ${p.file}) ON CONFLICT (game_id, kind) DO UPDATE SET image_id = excluded.image_id, file = excluded.file")?
+        .Entry(key) => run(tx, sql"INSERT INTO chosen_entry_pictures (entry_key, kind, image_id, file) VALUES (${key}, ${word(x.kind)}, ${p.image_id}, ${p.file}) ON CONFLICT (entry_key, kind) DO UPDATE SET image_id = excluded.image_id, file = excluded.file")?
+    }
+}
+
+fn drop_picture(tx: sql.Tx, owner: gn.library.PictureOwner, kind: gn.contract.PictureKind) needs { sql.Db } fails { sql.Error } {
+    match owner {
+        .Game(id) => run(tx, sql"DELETE FROM chosen_game_pictures WHERE game_id = ${id} AND kind = ${word(kind)}")?
+        .Entry(key) => run(tx, sql"DELETE FROM chosen_entry_pictures WHERE entry_key = ${key} AND kind = ${word(kind)}")?
+    }
+}
+
+fn load_pictures(tx: sql.Tx) -> Vec<gn.library.ChosenPicture> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<gn.library.ChosenPicture> = []
+    for r in tx.query_as<GamePictureRow>(sql"SELECT * FROM chosen_game_pictures ORDER BY game_id, kind")? {
+        out.push(gn.library.ChosenPicture { owner: .Game(r.game_id), kind: unword<gn.contract.PictureKind>(r.kind)?, picture: gn.library.Picture { file: r.file.clone(), image_id: r.image_id.clone() } })
+    }
+    for r in tx.query_as<EntryPictureRow>(sql"SELECT * FROM chosen_entry_pictures ORDER BY entry_key, kind")? {
+        out.push(gn.library.ChosenPicture { owner: .Entry(r.entry_key.clone()), kind: unword<gn.contract.PictureKind>(r.kind)?, picture: gn.library.Picture { file: r.file.clone(), image_id: r.image_id.clone() } })
+    }
+    out
+}

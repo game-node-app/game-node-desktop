@@ -1,0 +1,375 @@
+/// The covers and artworks that the user chose, and the window where the user chooses them. `gn.library` knows which
+/// of them an entry shows; the work on files and on the network is in `pictureswork.blood`.
+namespace gn.engine
+
+/// Seconds until a missing picture is asked for again.
+const LOST_WAIT: i64 = 600
+/// Missing pictures that are asked for in one second.
+const LOST_AT_ONCE: u64 = 4
+/// Small pictures that are on their way together. The others wait here, so that a closed window asks for no more.
+const SMALL_AT_ONCE: u64 = 6
+
+/// One half of the open window.
+struct PicturesHalf {
+    options: Vec<gn.contract.PictureOption> = []
+    load: gn.contract.PictureLoad = .Ready
+    /// The user looked at this half, so its small pictures are wanted.
+    seen: bool = false
+    /// The first option whose small picture was not asked for, and how many are on their way.
+    next: u64 = 0
+    coming: u64 = 0
+    /// The picture of the user. It stays until the window closes, also when another one is in use.
+    own: str = ""
+    /// The picture of IGDB that was in use when the window opened.
+    was: Option<gn.library.Picture> = .None
+    /// Counts the choices: only the answer to the last one applies.
+    tries: u64 = 0
+    fetching: Option<gn.contract.PictureChoice> = .None
+    error: Option<gn.contract.PictureError> = .None
+}
+
+pub struct Pictures {
+    rows: Vec<gn.library.ChosenPicture> = []
+    /// The choices were read. Without them nobody knows which files are in use, and no file is deleted.
+    read: bool = false
+    /// The files of choices that are not on this computer, and when to ask for them again.
+    lost: Map<str, i64> = Map.new()
+    /// The number of the opening. It goes up with each one, also after a restart.
+    no: u64 = 0
+    /// The entry of the open window; empty while it is closed.
+    key: str = ""
+    game: Option<u64> = .None
+    /// The cover, then the artwork.
+    halves: Vec<PicturesHalf> = []
+    /// The default artwork is on its way.
+    default_waits: bool = false
+    /// Files that lost their choice while the window was open.
+    loose: Vec<str> = []
+}
+
+fn half_no(kind: gn.contract.PictureKind) -> u64 { if kind is .Cover { 0u64 } else { 1u64 } }
+fn pictures_open(c: Core) -> bool { !c.pictures.key.is_empty() }
+
+// --- the choices -------------------------------------------------------------------------------
+
+fn pictures_boot(mut c: Core, saved: Option<Vec<gn.library.ChosenPicture>>) {
+    c.pictures.no = std.num.max(c.now, 0).to_u64()
+    let covers = c.setup.paths.covers_dir()
+    let used: Option<Vec<str>> = .None
+    if saved is .Some(rows) {
+        c.pictures.read = true
+        c.pictures.rows = rows.clone()
+        for r in rows { c.m.set_picture(r.owner, r.kind, .Some(r.picture.file.clone())) }
+        let files = [r.picture.file.clone() for r in rows]
+        if !files.is_empty() { c.jobs.push(.Pictures(.Look { covers: covers.clone(), files: files.clone() })) }
+        used = .Some(files)
+    }
+    c.jobs.push(.Pictures(.Clean { covers, used, before: c.now }))
+}
+
+/// The game of an entry. An entry that is not here has none.
+fn game_of_entry(c: Core, key: str) -> Option<u64> { match c.m.entries.get_view(key) { .Some(e) => c.m.match_status(e).game_id(), .None => .None } }
+
+fn picture_row(c: Core, owner: gn.library.PictureOwner, kind: gn.contract.PictureKind) -> Option<gn.library.Picture> {
+    for r in c.pictures.rows { if r.kind == kind && r.owner == owner { return .Some(r.picture.clone()) } }
+    .None
+}
+
+/// The choice that counts for an entry, also when its file is missing.
+fn chosen_of(c: Core, key: str, game: Option<u64>, kind: gn.contract.PictureKind) -> Option<gn.library.Picture> {
+    if picture_row(c, .Entry(key.clone()), kind) is .Some(p) { return .Some(p) }
+    match game { .Some(id) => picture_row(c, .Game(id), kind), .None => .None }
+}
+
+fn take_choice(mut c: Core, owner: gn.library.PictureOwner, kind: gn.contract.PictureKind, mut changes: Vec<gn.store.Change>) {
+    let .Some(old) = picture_row(c, owner, kind) else { return }
+    c.pictures.rows.retain(|r| !(r.kind == kind && r.owner == owner))
+    c.m.set_picture(owner, kind, .None)
+    c.pictures.loose.push(old.file.clone())
+    changes.push(.NoChosenPicture { owner: owner.clone(), kind })
+}
+
+fn put_choice(mut c: Core, owner: gn.library.PictureOwner, kind: gn.contract.PictureKind, p: gn.library.Picture, mut changes: Vec<gn.store.Change>) {
+    take_choice(mut c, owner, kind, mut changes)
+    let row = gn.library.ChosenPicture { owner: owner.clone(), kind, picture: p.clone() }
+    c.pictures.rows.push(row.clone())
+    let _ = c.pictures.lost.remove(p.file)
+    c.m.set_picture(owner, kind, .Some(p.file.clone()))
+    changes.push(.ChosenPicture(row))
+}
+
+/// Uses a picture for an entry, or the default with `.None`. A matched entry speaks for its game: the choices of all
+/// its entries go, because an old one would hide the new one.
+fn choose_picture(mut c: Core, key: str, game: Option<u64>, kind: gn.contract.PictureKind, picture: Option<gn.library.Picture>) {
+    let changes: Vec<gn.store.Change> = []
+    if game is .Some(_) {
+        for r in c.pictures.rows.clone() {
+            if r.kind == kind && r.owner is .Entry(k) && game_of_entry(c, k) == game { take_choice(mut c, r.owner, kind, mut changes) }
+        }
+    }
+    let owner: gn.library.PictureOwner = match game { .Some(id) => .Game(id), .None => .Entry(key.clone()) }
+    match picture { .Some(p) => put_choice(mut c, owner, kind, p, mut changes), .None => take_choice(mut c, owner, kind, mut changes) }
+    if !changes.is_empty() { c.writes.push(.Write(move changes)) }
+    drop_loose(mut c)
+}
+
+/// The cover that a plugin gave to one entry.
+fn plugin_cover(mut c: Core, key: str, file: str) {
+    let changes: Vec<gn.store.Change> = []
+    put_choice(mut c, .Entry(key.clone()), .Cover, gn.library.Picture { file: file.clone() }, mut changes)
+    c.writes.push(.Write(move changes))
+    drop_loose(mut c)
+}
+
+/// A file that only a choice can need. The defaults have other names.
+fn is_choice_file(name: str) -> bool { ["pick-", "art-pick-", "own-", "art-own-", "local-"].any(|p| name.starts_with(p)) && !contains_any(name, ["/", "\\", ":", ".."]) }
+
+/// Deletes the files that lost their choice, unless another choice names them. While the window is open the user
+/// may take one again.
+fn drop_loose(mut c: Core) {
+    if pictures_open(c) { return }
+    let loose = std.mem.take(mut c.pictures.loose)
+    if !c.pictures.read { return }
+    let gone: Vec<str> = []
+    for f in loose { if is_choice_file(f) && !gone.contains(f) && !c.pictures.rows.any(|r| r.picture.file == f) { gone.push(f.clone()) } }
+    if !gone.is_empty() { c.jobs.push(.Pictures(.Drop { covers: c.setup.paths.covers_dir(), files: gone })) }
+}
+
+// --- files that are missing --------------------------------------------------------------------
+
+fn pictures_lost(mut c: Core, files: Vec<str>) {
+    for f in files {
+        for r in c.pictures.rows.clone() {
+            if r.picture.file != f { continue }
+            c.pictures.lost.insert(f.clone(), 0)
+            c.m.set_picture(r.owner, r.kind, .None)
+        }
+    }
+    pictures_tick(mut c)
+}
+
+fn picture_back(mut c: Core, file: str) {
+    let _ = c.pictures.lost.remove(file)
+    for r in c.pictures.rows.clone() { if r.picture.file == file { c.m.set_picture(r.owner, r.kind, .Some(file.clone())) } }
+    c.pictures.loose.push(file.clone())
+    drop_loose(mut c)
+}
+
+/// Asks again for the pictures of IGDB that are missing. A picture of the user cannot come back.
+fn pictures_tick(mut c: Core) {
+    if c.pictures.lost.is_empty() || !gn.library.reachable(c.m) { return }
+    let asked: u64 = 0
+    for r in c.pictures.rows.clone() {
+        if asked >= LOST_AT_ONCE { return }
+        let .Some(at) = c.pictures.lost.lookup(r.picture.file) else { continue }
+        let .Some(id) = r.picture.image_id.clone() else { continue }
+        if at > c.now { continue }
+        c.pictures.lost.insert(r.picture.file.clone(), c.now + LOST_WAIT)
+        c.jobs.push(.Pictures(.Again { covers: c.setup.paths.covers_dir(), kind: r.kind, image_id: id, file: r.picture.file.clone() }))
+        asked += 1u64
+    }
+}
+
+// --- the window --------------------------------------------------------------------------------
+
+fn pictures_input(mut c: Core, i: gn.contract.PicturesInput) {
+    if i is .Open(key) {
+        if key == c.pictures.key { return }
+        pictures_close(mut c)
+        if c.m.row(key) is .Some(_) { open_pictures(mut c, key, ["", ""]) }
+        return
+    }
+    if !pictures_open(c) { return }
+    match i {
+        .Open(_) => {}
+        .Close => pictures_close(mut c)
+        .Retry => {
+            link_soon(mut c)
+            for kind in gn.contract.PICTURE_KINDS { if c.pictures.halves[half_no(kind)].load is .Failed { ask_options(mut c, kind) } }
+            ask_default(mut c)
+        }
+        .Show(kind) => { c.pictures.halves[half_no(kind)].seen = true; ask_small(mut c) }
+        .Choose { kind, choice } => choose(mut c, kind, choice)
+        .PickFile(kind) => {
+            c.pictures.halves[half_no(kind)].error = .None
+            c.jobs.push(.Pictures(.PickFile { no: c.pictures.no, kind, covers: c.setup.paths.covers_dir(), title: host_texts(c).pick_picture, word: host_texts(c).kind_cover }))
+        }
+    }
+}
+
+/// `own` are the pictures of the user that the window shows already.
+fn open_pictures(mut c: Core, key: str, own: Vec<str>) {
+    let game = game_of_entry(c, key)
+    c.pictures.no += 1u64
+    c.pictures.key = key.clone()
+    c.pictures.game = game
+    c.pictures.halves = []
+    c.pictures.default_waits = false
+    for kind in gn.contract.PICTURE_KINDS {
+        let half = PicturesHalf { own: own[half_no(kind)].clone() }
+        if chosen_of(c, key, game, kind) is .Some(p) && !c.pictures.lost.contains(p.file) { if p.image_id is .Some(_) { half.was = .Some(p) } else { half.own = p.file.clone() } }
+        c.pictures.halves.push(move half)
+    }
+    // A game without a match has nothing to ask for, and without a connection the window says so at once.
+    for kind in gn.contract.PICTURE_KINDS {
+        if game is .None { break }
+        if c.link.offline { c.pictures.halves[half_no(kind)].load = .Failed } else { ask_options(mut c, kind) }
+    }
+    if !c.link.offline { ask_default(mut c) }
+}
+
+fn pictures_close(mut c: Core) {
+    if !pictures_open(c) { return }
+    c.pictures.key = ""
+    for h in c.pictures.halves { if !h.own.is_empty() { c.pictures.loose.push(h.own.clone()) } }
+    c.pictures.halves = []
+    c.pictures.default_waits = false
+    c.snap.pictures = .None
+    clear_small(mut c)
+    drop_loose(mut c)
+}
+
+/// Deletes the small pictures of all openings before the one that shows now.
+fn clear_small(mut c: Core) { c.jobs.push(.Pictures(.Clear { covers: c.setup.paths.covers_dir(), below: if pictures_open(c) { c.pictures.no } else { c.pictures.no + 1u64 } })) }
+
+fn ask_options(mut c: Core, kind: gn.contract.PictureKind) {
+    let .Some(game_id) = c.pictures.game else { return }
+    c.pictures.halves[half_no(kind)].load = .Loading
+    c.jobs.push(.Pictures(.List { no: c.pictures.no, api: api_of(c), game_id, kind }))
+}
+
+/// The default artwork is on this computer only for games that were on the screen.
+fn ask_default(mut c: Core) {
+    let .Some(game_id) = c.pictures.game else { return }
+    if c.m.artwork_known.contains(game_id) || c.pictures.default_waits { return }
+    c.pictures.default_waits = true
+    c.jobs.push(.Pictures(.Default { no: c.pictures.no, api: api_of(c), covers: c.setup.paths.covers_dir(), game_id }))
+}
+
+fn ask_small(mut c: Core) {
+    for kind in gn.contract.PICTURE_KINDS {
+        let n = half_no(kind)
+        if !c.pictures.halves[n].seen { continue }
+        while c.pictures.halves[n].coming < SMALL_AT_ONCE && c.pictures.halves[n].next < c.pictures.halves[n].options.len() {
+            let id = c.pictures.halves[n].options[c.pictures.halves[n].next].image_id.clone()
+            c.pictures.halves[n].next += 1u64
+            c.pictures.halves[n].coming += 1u64
+            c.jobs.push(.Pictures(.Small { no: c.pictures.no, covers: c.setup.paths.covers_dir(), kind, image_id: id }))
+        }
+    }
+}
+
+/// What the window marks: the choice whose file is here, or the default.
+fn choice_now(c: Core, kind: gn.contract.PictureKind) -> gn.contract.PictureChoice {
+    let .Some(p) = chosen_of(c, c.pictures.key, c.pictures.game, kind) else { return .Default }
+    if c.pictures.lost.contains(p.file) { return .Default }
+    match p.image_id { .Some(id) => .Igdb(id), .None => .Own }
+}
+
+fn choose(mut c: Core, kind: gn.contract.PictureKind, choice: gn.contract.PictureChoice) {
+    let n = half_no(kind)
+    let key = c.pictures.key.clone()
+    let game = c.pictures.game
+    if c.pictures.halves[n].fetching == .Some(choice.clone()) { return }
+    let known: Option<gn.library.Picture> = .None
+    match choice {
+        .Default => {}
+        .Own => { if c.pictures.halves[n].own.is_empty() { return }; known = .Some(gn.library.Picture { file: c.pictures.halves[n].own.clone() }) }
+        .Igdb(id) => {
+            if c.pictures.halves[n].was is .Some(p) && p.image_id == .Some(id.clone()) { known = .Some(p.clone()) }
+            else if !c.pictures.halves[n].options.any(|o| o.image_id == id) { return }
+        }
+    }
+    // Every choice makes the answer to the one before it worthless.
+    c.pictures.halves[n].tries += 1u64
+    c.pictures.halves[n].fetching = .None
+    c.pictures.halves[n].error = .None
+    if choice is .Default { choose_picture(mut c, key, game, kind, .None); return }
+    if choice == choice_now(c, kind) { return }
+    if known is .Some(p) { choose_picture(mut c, key, game, kind, .Some(p)); return }
+    if choice is .Igdb(id) {
+        c.pictures.halves[n].fetching = .Some(choice.clone())
+        let small = ""
+        for o in c.pictures.halves[n].options { if o.image_id == id && kind is .Cover { small = o.file.clone() ?? "" } }
+        c.jobs.push(.Pictures(.Fetch { no: c.pictures.no, attempt: c.pictures.halves[n].tries, covers: c.setup.paths.covers_dir(), kind, image_id: id.clone(), small }))
+    }
+}
+
+/// The entry of the window can get another match, or go away.
+fn pictures_follow(mut c: Core) {
+    if !pictures_open(c) { return }
+    let key = c.pictures.key.clone()
+    if !c.m.entries.contains(key) { pictures_close(mut c); return }
+    if game_of_entry(c, key) == c.pictures.game { return }
+    let seen = [h.seen for h in c.pictures.halves]
+    open_pictures(mut c, key, [h.own.clone() for h in c.pictures.halves])
+    for n in 0..seen.len() { c.pictures.halves[n].seen = seen[n] }
+    clear_small(mut c)
+}
+
+fn pictures_event(mut c: Core, e: PictureEvent) {
+    match e {
+        .Listed { no, kind, options } => {
+            if !pictures_open(c) || no != c.pictures.no { return }
+            let n = half_no(kind)
+            match options {
+                .Some(list) => { c.pictures.halves[n].options = list.clone(); c.pictures.halves[n].next = 0u64; c.pictures.halves[n].load = .Ready; ask_small(mut c) }
+                .None => { c.pictures.halves[n].load = .Failed }
+            }
+        }
+        // The artwork is good for every place that shows the game, also after the window closed.
+        .DefaultDone { no, game_id, found, ok } => { if ok { c.m.artwork_found(game_id, found) }; if no == c.pictures.no { c.pictures.default_waits = false } }
+        .SmallDone { no, kind, image_id, file } => {
+            if !pictures_open(c) || no != c.pictures.no { if !file.is_empty() { clear_small(mut c) }; return }
+            let n = half_no(kind)
+            c.pictures.halves[n].coming -= 1u64
+            for o in mut c.pictures.halves[n].options { if o.image_id == image_id { if file.is_empty() { o.failed = true } else { o.file = .Some(file.clone()) } } }
+            ask_small(mut c)
+        }
+        .Fetched { no, attempt, kind, image_id, file } => {
+            let n = half_no(kind)
+            if !pictures_open(c) || no != c.pictures.no || attempt != c.pictures.halves[n].tries { if !file.is_empty() { c.pictures.loose.push(file.clone()); drop_loose(mut c) }; return }
+            c.pictures.halves[n].fetching = .None
+            if file.is_empty() { c.pictures.halves[n].error = .Some(.FetchFailed); return }
+            choose_picture(mut c, c.pictures.key.clone(), c.pictures.game, kind, .Some(gn.library.Picture { file: file.clone(), image_id: .Some(image_id.clone()) }))
+        }
+        .Picked { no, kind, file, error } => {
+            if !pictures_open(c) || no != c.pictures.no { if !file.is_empty() { c.pictures.loose.push(file.clone()); drop_loose(mut c) }; return }
+            let n = half_no(kind)
+            c.pictures.halves[n].error = error
+            if file.is_empty() { return }
+            c.pictures.halves[n].tries += 1u64
+            c.pictures.halves[n].fetching = .None
+            if !c.pictures.halves[n].own.is_empty() { c.pictures.loose.push(c.pictures.halves[n].own.clone()) }
+            c.pictures.halves[n].own = file.clone()
+            choose_picture(mut c, c.pictures.key.clone(), c.pictures.game, kind, .Some(gn.library.Picture { file: file.clone() }))
+        }
+        .Lost(files) => pictures_lost(mut c, files)
+        .Back(file) => picture_back(mut c, file)
+    }
+}
+
+fn pictures_publish(mut c: Core) {
+    c.snap.pictures = .None
+    if !pictures_open(c) || !c.watched { return }
+    let .Some(row) = c.m.row(c.pictures.key) else { return }
+    let parts: Vec<gn.contract.PicturePart> = []
+    for kind in gn.contract.PICTURE_KINDS {
+        let h = c.pictures.halves[half_no(kind)].clone()
+        let chosen = choice_now(c, kind)
+        let part = gn.contract.PicturePart { load: h.load, chosen: chosen.clone(), fetching: h.fetching.clone(), error: h.error }
+        if c.pictures.game is .Some(id) {
+            if kind is .Artwork { part.default_file = c.m.default_artwork(id); part.default_waits = c.pictures.default_waits && !c.m.artwork_known.contains(id) }
+            else { if c.m.games.get_view(id) is .Some(g) { part.default_file = g.cover_file.clone() }; part.default_waits = part.default_file is .None && c.m.cover_running.contains(id) }
+        }
+        // A plugin can give a cover while the window is open.
+        let own = h.own.clone()
+        if chosen is .Own && chosen_of(c, c.pictures.key, c.pictures.game, kind) is .Some(p) { own = p.file.clone() }
+        if !own.is_empty() { part.own_file = .Some(own) }
+        // While the options load nobody knows yet whether the picture is one of them.
+        if h.was is .Some(p) && !(h.load is .Loading) && p.image_id is .Some(id) && !h.options.any(|o| o.image_id == id) { part.current = .Some(gn.contract.PictureOption { image_id: id.clone(), file: .Some(p.file.clone()) }) }
+        part.options = h.options.clone()
+        parts.push(move part)
+    }
+    c.snap.pictures = .Some(gn.contract.PicturesView { entry_key: row.key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), matched: c.pictures.game is .Some(_), cover: parts[0].clone(), artwork: parts[1].clone() })
+}

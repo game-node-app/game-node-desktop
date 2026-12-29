@@ -30,7 +30,7 @@ fn is_prompt(j: Job) -> bool {
 }
 
 /// Pictures from servers that are not GameNode. The user can work without them, so nothing else waits for them.
-fn gets_pictures(j: Job) -> bool { j is .Icons { .. } | .Lib { effect: .FetchCover { .. }, .. } }
+fn gets_pictures(j: Job) -> bool { j is .Icons { .. } | .Lib { effect: .FetchCover { .. }, .. } | .Pictures(.Small { .. }) | .Pictures(.Again { .. }) }
 
 fn hand_out(mut c: Core, prompt: std.sync.Channel<Job>, quick: std.sync.Channel<Job>, pictures: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) {
     if take_lines(mut c) is .Some(j) { c.writes.push(move j) }

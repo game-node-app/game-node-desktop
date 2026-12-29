@@ -76,7 +76,7 @@ fn one(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.D
     let r = d.row
     v.stack("hero", ui.Box { h: .Fixed { pt: 196.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), clip_children: true }) }, |mut v| {
         let done = false
-        if d.has_artwork && r.status.game_id() is .Some(id) { done = cover_fit(a, mut v, "art", "art:$id", 1.7777778, w, 196.0) }
+        if d.artwork_file is .Some(f) { done = cover_fit(a, mut v, "art", wide(f), 1.7777778, w, 196.0) }
         if !done && r.cover_file is .Some(f) { done = cover_fit(a, mut v, "cov", f, 0.75, w, 196.0) }
         if !done { cover(a, mut v, "blank", .None, r.title, w, 196.0, 0.0, false, false) }
         v.rect("fade", ui.Box { h: .Fixed { pt: 196.0 }, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: gn.uikit.rgba(gn.uikit.COLOR_SHADE, 0.2), to: gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), vertical: true, rim_alpha: 0.0 }) }) })
@@ -91,7 +91,11 @@ fn one(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.D
                 if shared is .Some(s) && r.shared && !r.owned { gn.uikit.pill(mut v, "s", a.t("Library::Shared through {label}").replace("{label}", s), .Brand, .Some(.UsersGroup)) }
             })
         })
-        v.row("x", ui.Box { h: .Hug, justify: .End, pad: ui.Insets.all(12.0) }, |mut v| { gn.uikit.icon_button(mut v, "b", .X, a.t("Detail::Close details"), gn.uikit.IconBtn { kind: .Overlay }, .Lib(.SetDetailOpen(false))) })
+        v.row("x", ui.Box { h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets.all(12.0) }, |mut v| {
+            gn.uikit.icon_button(mut v, "p", .Photo, a.t("pictures.open"), gn.uikit.IconBtn { kind: .Overlay }, .Show(.Pictures(r.key.clone())))
+            tip(mut v, a.t("pictures.open"))
+            gn.uikit.icon_button(mut v, "b", .X, a.t("Detail::Close details"), gn.uikit.IconBtn { kind: .Overlay }, .Lib(.SetDetailOpen(false)))
+        })
     })
     let room = w - 32.0
     v.scroll("body", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets.all(16.0) }, |mut v| {

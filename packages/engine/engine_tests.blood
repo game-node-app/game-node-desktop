@@ -1,7 +1,7 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { game_dir: str = "/games/Portal", more_games: Vec<(str, str, str)> = [], shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], spawned_env: Vec<Vec<(str, str)>> = [], spawned_logs: Vec<str> = [], spawned_dirs: Vec<str> = [], stopped_marks: Vec<(str, str)> = [], spawn_fails: bool = false, secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false, login_late: bool = false, limits: Vec<u64> = [], asked: Vec<str> = [], asked_args: Vec<Vec<str>> = [], helper_mode: str = "", save_file: str = "", mime: str = "", mime_missing: bool = false, pid: u32 = 1, search: str = "", hashes: Map<str, str> = Map.new(), progress: Map<str, (u32, str)> = Map.new(), arguments: Map<u32, Vec<str>> = Map.new(), asked_arguments: Vec<u32> = [], locked: bool = false, waits: bool = false, holds: bool = false, held: Vec<StoreJob> = [] }
+struct Lab { covers: str = "[]", artworks: str = "[]", no_picture: Vec<str> = [], no_options: bool = false, game_dir: str = "/games/Portal", more_games: Vec<(str, str, str)> = [], shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], spawned_env: Vec<Vec<(str, str)>> = [], spawned_logs: Vec<str> = [], spawned_dirs: Vec<str> = [], stopped_marks: Vec<(str, str)> = [], spawn_fails: bool = false, secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false, login_late: bool = false, limits: Vec<u64> = [], asked: Vec<str> = [], asked_args: Vec<Vec<str>> = [], helper_mode: str = "", save_file: str = "", mime: str = "", mime_missing: bool = false, pid: u32 = 1, search: str = "", hashes: Map<str, str> = Map.new(), progress: Map<str, (u32, str)> = Map.new(), arguments: Map<u32, Vec<str>> = Map.new(), asked_arguments: Vec<u32> = [], locked: bool = false, waits: bool = false, holds: bool = false, held: Vec<StoreJob> = [] }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -31,6 +31,11 @@ layer gn.net.Http.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.net.Http {
         else if path.contains("auth/get-session") { out = "{\"user\":{\"id\":\"u1\",\"name\":\"Ana\"}}" }
         else if path.contains("game/external") { out = "{\"data\":[{\"uid\":\"10\",\"gameId\":7,\"game\":{\"name\":\"Portal\",\"firstReleaseDate\":\"2007-10-10\",\"cover\":{\"url\":\"//images.igdb.com/igdb/image/upload/t_thumb/co1.jpg\"}}}]}" }
         else if path.contains("search/games") { out = "{\"data\":{\"items\":[{\"id\":7,\"name\":\"Portal\",\"firstReleaseDate\":\"2007-10-10\"}],\"hasNextPage\":false}}"; let mine = std.sync.Shared.with_mutex(lab, |mut l| l.search.clone()); if !mine.is_empty() { out = mine } }
+        else if path.contains("game/cover/") || path.contains("game/repository/") {
+            let (covers, artworks, broken) = std.sync.Shared.with_mutex(lab, |mut l| (l.covers.clone(), l.artworks.clone(), l.no_options))
+            if broken { return gn.net.Response { status: 503u32 } }
+            out = if path.contains("game/cover/") { covers } else { "{\"id\":7,\"artworks\":$artworks}" }
+        }
         else if path.contains("game/repository") { out = "[{\"id\":7,\"name\":\"Portal\",\"genres\":[{\"id\":31}],\"themes\":[{\"id\":1}]}]" }
         else if path.contains("playtime/ttb") { out = "[{\"gameId\":7,\"main\":10800}]" }
         else if path.contains("collections/library") { out = "[]" }
@@ -40,6 +45,7 @@ layer gn.net.Http.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.net.Http {
         else if path.contains("collections-entries") { out = "{\"data\":${std.sync.Shared.with_mutex(lab, |mut l| l.entries.clone())}}" }
         else if path.contains("/reviews") { out = std.sync.Shared.with_mutex(lab, |mut l| l.review.clone()) }
         else if path.contains("media.shop.example") || path.contains("media.retroachievements.org") { return gn.net.Response { status: 200u32, headers: [("content-type", "image/jpeg")], body: [0xffu8, 0xd8u8, 0xffu8, 0u8] } }
+        else if path.contains("igdb") && std.sync.Shared.with_mutex(lab, |mut l| l.no_picture.any(|p| path.contains(p))) { return gn.net.Response { status: 404u32 } }
         else if path.contains("igdb") { return gn.net.Response { status: 200u32, body: [0xffu8, 0xd8u8, 0xffu8, 0u8] } }
         gn.net.Response { status: 200u32, body: std.bytes.of_str(out) }
     }

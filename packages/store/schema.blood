@@ -1242,6 +1242,28 @@ const INSIGHTS_SEEN: str = """
     ALTER TABLE app_state ADD COLUMN insights_seen INTEGER NOT NULL DEFAULT 0 CHECK (insights_seen IN (0, 1));
     """
 
+const PICTURES: str = """
+    -- The cover and the artwork that the user chose, for a game of the catalog or for an entry without a match. They
+    -- belong to this computer, not to an account. `image_id` is the picture at IGDB, and NULL for one of the user.
+    CREATE TABLE chosen_game_pictures (
+        game_id INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('Cover', 'Artwork')),
+        image_id TEXT,
+        file TEXT NOT NULL CHECK (file <> ''),
+        PRIMARY KEY (game_id, kind)
+    ) STRICT;
+    CREATE TABLE chosen_entry_pictures (
+        entry_key TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('Cover', 'Artwork')),
+        image_id TEXT,
+        file TEXT NOT NULL CHECK (file <> ''),
+        PRIMARY KEY (entry_key, kind)
+    ) STRICT;
+    INSERT INTO chosen_entry_pictures (entry_key, kind, file) SELECT 'manual:' || id, 'Cover', custom_cover FROM local_games WHERE custom_cover <> '';
+    -- The column stays without use: many tables refer to `local_games`, so that a new table for it is a risk.
+    UPDATE local_games SET custom_cover = NULL;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
@@ -1258,9 +1280,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 19, name: "saves in the cloud", up: CLOUD.clone() }
         sql.Migration { version: 20, name: "facts about play", up: PLAY_FACTS.clone() }
         sql.Migration { version: 21, name: "insights seen", up: INSIGHTS_SEEN.clone() }
+        sql.Migration { version: 22, name: "chosen pictures", up: PICTURES.clone() }
     ]
 }
-const NEWEST: i64 = 21
+const NEWEST: i64 = 22
 
 /// Consolidated schema at version `NEWEST` for brand-new empty databases.
 /// Avoids replaying all 16 historical migrations (including table drop/rebuild cycles) on fresh databases
@@ -1734,6 +1757,7 @@ const FRESH_SCHEMA: str = """
         available INTEGER NOT NULL CHECK (available IN (0, 1)),
         removed INTEGER NOT NULL CHECK (removed IN (0, 1)),
         may_be_found_again INTEGER NOT NULL CHECK (may_be_found_again IN (0, 1)),
+        -- Not in use since version 22. The covers are in `chosen_entry_pictures`.
         custom_cover TEXT,
         took_over_entry_key TEXT,
         size_bytes INTEGER CHECK (size_bytes >= 0),
@@ -2179,6 +2203,22 @@ const FRESH_SCHEMA: str = """
         entry_key TEXT NOT NULL,
         title TEXT NOT NULL CHECK (title <> ''),
         PRIMARY KEY (account_id, entry_key)
+    ) STRICT;
+
+    CREATE TABLE chosen_game_pictures (
+        game_id INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('Cover', 'Artwork')),
+        image_id TEXT,
+        file TEXT NOT NULL CHECK (file <> ''),
+        PRIMARY KEY (game_id, kind)
+    ) STRICT;
+
+    CREATE TABLE chosen_entry_pictures (
+        entry_key TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('Cover', 'Artwork')),
+        image_id TEXT,
+        file TEXT NOT NULL CHECK (file <> ''),
+        PRIMARY KEY (entry_key, kind)
     ) STRICT;
     """
 

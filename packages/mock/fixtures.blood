@@ -44,6 +44,8 @@ pub struct Scenario {
     pub insights: str = ""
     /// What the cloud shows; see `cloud_fixture`. Empty: this build has no cloud client.
     pub cloud: str = ""
+    /// What the window "Game pictures" shows: loading, failed, none, errors or states. Empty: it has pictures.
+    pub pictures: str = ""
 }
 
 fn cover(n: u64) -> str { "mock-${n % 12u64}.jpg" }

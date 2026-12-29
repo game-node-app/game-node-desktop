@@ -97,8 +97,6 @@ pub enum LocalInput {
     PickSaves { installation: str, folder: bool }
     SetSaveLocation { installation: str, path: str }
     ChooseSaveProfile { installation: str, title: str }
-    /// Forgets the cover that `Command.PickCover` prepared and that was not saved.
-    DiscardCover(str)
     SaveBackupSettings(BackupSettings)
     PickBackupDestination
     SetSaveProfile { profile: str, automatic: Option<bool>, retention: Option<u64> }
@@ -203,6 +201,7 @@ pub enum Command {
     Summary(SummaryInput)
     Insights(InsightsInput)
     Share(ShareInput)
+    Pictures(PicturesInput)
     SetPlaytimeSource(PlaytimeSource)
     SetSyncEnabled(bool)
     MarkSyncExplained
@@ -223,8 +222,6 @@ pub enum Command {
     RefreshAchievements(str)
     CloseAchievements
     OpenAchievementPage(str)
-    PickCover(str)
-    ResetCover(str)
     SetPluginEnabled { plugin_id: str, enabled: bool }
     RestartPlugin(str)
     Plugin(PluginInput)

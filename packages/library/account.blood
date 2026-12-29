@@ -112,8 +112,9 @@ fn target_info(m: Machine, t: gn.contract.AddTarget) -> (str, u64) {
 }
 
 fn target_cover(m: Machine, t: gn.contract.AddTarget) -> Option<str> {
-    if t is .Row(key) { if m.covers.lookup(key) is .Some(c) { return .Some(c.clone()) } }
-    match m.games.get_view(target_info(m, t).1) { .Some(g) => g.cover_file.clone(), .None => .None }
+    let id = target_info(m, t).1
+    if chosen_cover(m, if t is .Row(key) { key.clone() } else { "" }, if id == 0u64 { .None } else { .Some(id) }) is .Some(c) { return .Some(c) }
+    match m.games.get_view(id) { .Some(g) => g.cover_file.clone(), .None => .None }
 }
 
 // --- the dialog --------------------------------------------------------------------------------

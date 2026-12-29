@@ -1,0 +1,208 @@
+/// The window "Game pictures": the keyboard, the names of the pictures, what the loader is asked for, and the ways in.
+namespace gn.views
+
+const PIC_KEY: str = "shop:1"
+const PIC_IN: str = "pictures/at/win/c/body/body/l/in"
+
+fn pic_row(n: u64) -> gn.contract.Row { gn.contract.Row { key: "shop:$n", title: "Game $n", provider: "shop", provider_name: "Shop" } }
+
+/// `count` options of each part, all with their small picture.
+fn pic_view(count: u64) -> gn.contract.PicturesView {
+    let options: Vec<gn.contract.PictureOption> = [gn.contract.PictureOption { image_id: "i$n", kind: .Some(.Alternative), file: .Some("options/7/i$n.jpg") } for n in 0u64..count]
+    let part = gn.contract.PicturePart { default_file: .Some("1.jpg"), options: move options }
+    gn.contract.PicturesView { entry_key: PIC_KEY.clone(), title: "Game 1", provider_name: "Shop", matched: true, cover: part.clone(), artwork: move part }
+}
+
+fn pic_snapshot(view: Option<gn.contract.PicturesView>) -> gn.contract.Snapshot {
+    let row = pic_row(1u64)
+    let l = gn.contract.LibraryView { rows: [row.clone(), pic_row(2u64)], selected: [PIC_KEY.clone()], detail: .Some(gn.contract.DetailView { row: move row }) }
+    l.layout.detail_open = true
+    gn.contract.Snapshot { library: .Some(move l), pictures: view.clone(), ..signed_snapshot() }
+}
+
+/// The library with the window open, as the engine answers it.
+fn pic_rig(view: gn.contract.PicturesView) -> Rig {
+    let a = App { page: .Library, opened: true }
+    a.show(pic_snapshot(.None))
+    let r = rig(move a)
+    r.focus("$PIC_HERO/p")
+    r.key(.Enter)
+    r.a.show(pic_snapshot(.Some(view.clone())))
+    r.again()
+    r
+}
+
+const PIC_HERO: str = "shell/body/detail/in/one/hero/x"
+fn pic_at(key: str) -> str { "$PIC_IN/$key/p" }
+fn offers(r: Rig, menu: str) -> bool {
+    for n in 0u64..menu_rows(r, menu) { if r.w.a11y.speak(place("$menu/at/m").index(n)).contains("Change pictures") { return true } }
+    false
+}
+fn asked_options(a: App) -> Vec<str> { [w.path.clone() for w in a.wanted() if w.path.starts_with("options/")] }
+fn settings_with(cover: str) -> gn.contract.Snapshot { gn.contract.Snapshot { library: .Some(gn.contract.LibraryView { rows: [gn.contract.Row { key: EDITED.clone(), title: "Portal", provider: "manual", cover_file: .Some(cover.clone()) }] }), ..editing(portal(), 0u64, .None) } }
+fn chosen_now(r: Rig) -> Option<gn.contract.PictureChoice> {
+    let out: Option<gn.contract.PictureChoice> = .None
+    for c in r.a.out { if c is .Pictures(.Choose { choice, .. }) { out = .Some(choice.clone()) } }
+    out
+}
+
+test "the button over the artwork opens the pictures, and Escape gives it the focus back" {
+    let r = pic_rig(pic_view(8u64))
+    assert r.a.showing(.Pictures(PIC_KEY)) && r.has("pictures/at/win/c/head/x")
+    assert r.a.out.any(|c| c is .Pictures(.Open(k)) && k == PIC_KEY) && r.a.out.any(|c| c is .Pictures(.Show(.Cover)))
+    r.key(.Escape)
+    assert r.a.dialogs.is_empty() && r.on("$PIC_HERO/p")
+    pictures_watch(mut r.a)
+    assert r.a.out.any(|c| c is .Pictures(.Close))
+}
+
+test "the arrow keys, Home and End move in the grid, and Enter chooses and keeps the focus" {
+    // A default and eight options, five in a line.
+    let r = pic_rig(pic_view(8u64))
+    r.focus(pic_at("default"))
+    for (key, to) in [(ui.KeyIn.Right, "o-i0"), (.Down, "o-i5"), (.Up, "o-i0"), (.End, "o-i7"), (.Left, "o-i6"), (.Home, "default"), (.Left, "default"), (.Up, "default"), (.Right, "o-i0"), (.Right, "o-i1"), (.Right, "o-i2"), (.Right, "o-i3")] {
+        r.key(key)
+        assert r.on(pic_at(to))
+    }
+    // The line below is shorter.
+    r.key(.Down)
+    assert r.on(pic_at("o-i7"))
+    r.key(.Left)
+    r.a.out = []
+    r.key(.Enter)
+    assert chosen_now(r) == .Some(.Igdb("i6")) && r.on(pic_at("o-i6"))
+}
+
+test "a picture that the keyboard reaches is inside the view" {
+    let r = pic_rig(pic_view(60u64))
+    r.focus(pic_at("default"))
+    r.key(.End)
+    assert r.on(pic_at("o-i59")) && r.a.scroll("pictures") > 1000.0
+    let (.Some(p), .Some(b)) = (r.w.rect_of(place(pic_at("o-i59"))), r.w.rect_of(place("pictures/at/win/c/body/body"))) else { assert false; return }
+    assert p.y >= b.y && p.y + p.h <= b.y + b.h
+    r.key(.Home)
+    assert r.a.scroll("pictures") == 0.0
+}
+
+test "the grid is one stop for Tab, also after the arrow keys" {
+    let r = pic_rig(pic_view(8u64))
+    r.focus("pictures/at/win/c/body/bar/pick")
+    r.key(.Tab)
+    assert r.on(pic_at("default"))
+    r.key(.Right)
+    r.key(.Right)
+    r.key(.Tab)
+    // The corner that resizes the window comes next, not another picture.
+    assert !r.w.focused().is_none() && !["default", "o-i0", "o-i1", "o-i2", "o-i3", "o-i7"].any(|k| r.on(pic_at(k)))
+    r.key(.Tab, ui.Mods { shift: true })
+    assert r.on(pic_at("o-i1"))
+}
+
+test "a picture says its name and whether it is selected" {
+    let v = pic_view(3u64)
+    v.artwork.chosen = .Igdb("i1")
+    v.cover.options[0].label = "Complete Edition"
+    let r = pic_rig(v)
+    assert r.w.a11y.speak(place(pic_at("o-i0"))).contains("Complete Edition")
+    assert r.w.a11y.speak(place(pic_at("o-i1"))).contains("Alternative")
+    r.send_msg(.Set { name: "pictures-part", value: "artwork" })
+    let words = r.w.a11y.speak(place(pic_at("o-i1")))
+    assert words.contains("Artwork 2") && words.contains("selected")
+    assert !r.w.a11y.speak(place(pic_at("o-i0"))).contains("selected")
+}
+
+test "the loader is asked only for the pictures near the view, and for none after the close" {
+    let r = pic_rig(pic_view(60u64))
+    let top = asked_options(r.a)
+    assert top.contains("options/7/i0.jpg") && top.len() >= 9u64 && top.len() <= 20u64
+    r.a.scrolls.insert("pictures", 100_000.0)
+    r.focus(pic_at("default"))
+    r.key(.End)
+    let low = asked_options(r.a)
+    assert low.contains("options/7/i59.jpg") && !low.contains("options/7/i0.jpg") && low.len() <= 20u64
+    // Every picture on the screen is among them.
+    let .Some(b) = r.w.rect_of(place("pictures/at/win/c/body/body")) else { assert false; return }
+    for n in 0u64..60u64 { if r.w.rect_of(place(pic_at("o-i$n"))) is .Some(p) && p.y + p.h > b.y && p.y < b.y + b.h { assert low.contains("options/7/i$n.jpg") } }
+    r.send_msg(.Set { name: "pictures-part", value: "artwork" })
+    assert !r.a.wanted().any(|w| w.path.starts_with("options/") && !w.file.starts_with("o:"))
+    r.key(.Escape)
+    assert asked_options(r.a).is_empty()
+}
+
+test "a game without a match offers the match window over the pictures" {
+    let v = pic_view(0u64)
+    v.matched = false
+    let r = pic_rig(v)
+    r.a.out = []
+    r.click("$PIC_IN/notes/match/a/b")
+    assert r.a.out.any(|c| c is .Library(.OpenMatch)) && r.a.showing(.Pictures(PIC_KEY))
+    let s = pic_snapshot(.Some(v))
+    if s.library is .Some(l) { let next = l.clone(); next.match_dialog = .Some(gn.contract.MatchDialogView { entry_key: PIC_KEY.clone(), detected_name: "Game 1", provider_name: "Shop" }); s.library = .Some(move next) }
+    r.a.show(s)
+    r.again()
+    assert r.has("match-dialog/at/win/c/head/x")
+    // Escape is for the window on top.
+    r.a.out = []
+    r.key(.Escape)
+    assert r.a.showing(.Pictures(PIC_KEY)) && r.a.out.any(|c| c is .Library(.CloseMatch))
+}
+
+test "a failure offers another try, and a part that loads takes no focus in its empty places" {
+    let v = pic_view(0u64)
+    v.cover.load = .Failed
+    v.artwork.load = .Loading
+    let r = pic_rig(v)
+    r.a.out = []
+    r.click("$PIC_IN/notes/load/a/b")
+    assert r.a.out.any(|c| c is .Pictures(.Retry))
+    r.send_msg(.Set { name: "pictures-part", value: "artwork" })
+    r.focus(pic_at("default"))
+    r.key(.Right)
+    assert r.on(pic_at("default"))
+}
+
+test "the pictures of a game that is gone close, but not those of a hidden app" {
+    let r = pic_rig(pic_view(2u64))
+    r.a.hidden = true
+    r.a.show(pic_snapshot(.None))
+    assert r.a.showing(.Pictures(PIC_KEY))
+    r.a.hidden = false
+    r.a.show(pic_snapshot(.Some(pic_view(2u64))))
+    r.a.show(pic_snapshot(.None))
+    assert r.a.dialogs.is_empty()
+}
+
+test "both menus offer the pictures of one game, and the menu of several games does not" {
+    let r = pic_rig(pic_view(0u64))
+    r.key(.Escape)
+    r.send_msg(.Open { menu: .Game, at: ui.Rect { x: 300.0, y: 100.0, w: 0.0, h: 0.0 } })
+    assert offers(r, "game-menu")
+    r.send_msg(.Open { menu: .More, at: ui.Rect { x: 900.0, y: 100.0, w: 0.0, h: 0.0 } })
+    assert offers(r, "more-menu")
+    let s = pic_snapshot(.None)
+    if s.library is .Some(l) { let next = l.clone(); next.selected = ["shop:1", "shop:2"]; s.library = .Some(move next) }
+    r.a.show(s)
+    r.send_msg(.CloseMenu)
+    r.send_msg(.Open { menu: .Game, at: ui.Rect { x: 300.0, y: 100.0, w: 0.0, h: 0.0 } })
+    assert r.has("game-menu/at/m") && !offers(r, "game-menu")
+}
+
+test "a cover that is chosen from the game settings stays when they are cancelled" {
+    let a = App {}
+    a.show(settings_with("1.jpg"))
+    let r = rig(move a)
+    r.send_msg(.Show(.LocalEditor(EDITED)))
+    r.a.set_text("ed-title", "Typed")
+    r.again()
+    r.click("editor/at/win/c/body/b/pane/p/who/r/f/p")
+    assert r.a.showing(.Pictures(EDITED))
+    // The choice comes back from the engine while both windows are open.
+    r.a.show(settings_with("own-1.png"))
+    r.again()
+    r.key(.Escape)
+    assert !r.a.showing(.Pictures(EDITED)) && r.a.showing(.LocalEditor(EDITED)) && r.a.text("ed-title") == "Typed"
+    assert editor_cover(r.a, EDITED) == .Some("own-1.png")
+    r.a.out = []
+    r.click("editor/at/win/c/foot/c")
+    assert !r.a.showing(.LocalEditor(EDITED)) && r.a.out.is_empty()
+}

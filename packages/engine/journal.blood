@@ -93,6 +93,13 @@ fn journal(mut c: Core, msg: Msg) {
         .Copied(ok) => { if !ok { warn(mut c, "could not copy a text to the clipboard") } }
         .SettingFailed(_) => warn(mut c, "could not save the settings")
         .Local(e) => local_line(mut c, e)
+        .Pictures(e) => match e {
+            .Listed { kind, options, .. } => { if options is .None { warn(mut c, "the $kind options were not read from GameNode") } }
+            .Fetched { file, .. } => { if file.is_empty() { warn(mut c, "a chosen picture did not come") } }
+            .Picked { error, .. } => { if error is .Some(x) { warn(mut c, "picture not accepted: $x") } }
+            .Lost(files) => warn(mut c, "${files.len()} chosen pictures are missing on this computer")
+            _ => {}
+        }
         .Tool(e) => match e {
             .Fetched { tool, releases, .. } => { if releases is .None { warn(mut c, "could not read the $tool releases") } }
             .Done { error, .. } => { if error is .Some(x) { warn(mut c, "game tool operation failed: ${x.code}: ${x.text}") } }
@@ -133,7 +140,6 @@ fn local_line(mut c: Core, e: LocalEvent) {
         .History { error, .. } => ("backup list not read", error.clone())
         .Plan { error, .. } => ("restore not prepared", error.clone())
         .Restored { error, .. } => ("restore failed", error.clone())
-        .CoverPicked { error, .. } => ("cover not accepted", if error is .Some(x) { "$x" } else { "" })
         _ => { return }
     }
     if !why.is_empty() { warn(mut c, "$what: $why") }

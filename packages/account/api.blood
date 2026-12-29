@@ -193,6 +193,58 @@ pub fn Api.artwork(api: Api, game_id: u64) -> Vec<u8> needs { gn.net.Http } fail
     picture(url)
 }
 
+/// At most this many pictures of a part are offered.
+const MAX_OPTIONS: u64 = 60
+const LEAST_ARTWORK: u64 = 800
+
+fn cover_rows(body: [u8]) -> Vec<gn.contract.PictureOption> fails { std.json.Bad } {
+    let out: Vec<gn.contract.PictureOption> = []
+    let at = std.json.Cursor.new(body)
+    while at.next_elem()? is .Some(x) {
+        let .Some(image) = x.opt_field("image")? else { continue }
+        let id = image.opt_str("imageId")? ?? ""
+        if out.len() >= MAX_OPTIONS || !gn.library.good_image_id(id) || out.any(|o| o.image_id == id) { continue }
+        let kind: gn.contract.CoverKind = match x.opt_str("kind")? ?? "" { "localized" => .Localized, "edition" => .Edition, "historical" => .Historical, _ => .Alternative }
+        out.push(gn.contract.PictureOption { image_id: id, kind: .Some(kind), label: first_chars((x.opt_str("label")? ?? "").trim(), 200u64) })
+    }
+    out
+}
+
+/// The other covers of a game. The answer is the same for everybody: the cover that the user has at GameNode is not asked for.
+pub fn Api.cover_options(api: Api, game_id: u64) -> Vec<gn.contract.PictureOption> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    let body = ask(api, "GET", "game/cover/$game_id/options", "", true)?
+    if body.is_empty() { return [] }
+    try { cover_rows(body)? } catch { _ => fail gn.contract.ApiError.Failed }
+}
+
+struct WideArtwork { id: str, clear: bool, area: u64 }
+
+/// The wide artworks, those without transparency first and then the larger ones, without the default one.
+fn artwork_rows(body: [u8]) -> Vec<gn.contract.PictureOption> fails { std.json.Bad } {
+    let found: Vec<WideArtwork> = []
+    let default = best_artwork(body)?
+    let .Some(list) = std.json.Cursor.new(body).opt_field("artworks")? else { return [] }
+    let at = list
+    while at.next_elem()? is .Some(x) {
+        let id = x.opt_str("imageId")? ?? ""
+        let w = x.opt_u64("width")? ?? 0u64
+        let h = x.opt_u64("height")? ?? 0u64
+        if !gn.library.good_image_id(id) || w <= h || w < LEAST_ARTWORK || found.any(|f| f.id == id) || default.ends_with("/$id.jpg") { continue }
+        found.push(WideArtwork { id, clear: x.opt_bool("alphaChannel")? ?? false, area: w * h })
+    }
+    found.sort_by(|a, b| if a.clear != b.clear { if a.clear { .Greater } else { .Less } } else { b.area.cmp(a.area) })
+    let out: Vec<gn.contract.PictureOption> = []
+    for f in found { if out.len() < MAX_OPTIONS { out.push(gn.contract.PictureOption { image_id: f.id.clone() }) } }
+    out
+}
+
+/// The other artworks of a game.
+pub fn Api.artworks(api: Api, game_id: u64) -> Vec<gn.contract.PictureOption> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    let body = ask(api, "POST", "game/repository/$game_id", "{\"relations\":{\"artworks\":true}}", true)?
+    if body.is_empty() { return [] }
+    try { artwork_rows(body)? } catch { _ => fail gn.contract.ApiError.Failed }
+}
+
 // The moods of the game picker of the site, as numbers of genres and themes. An app and a site that disagree
 // about "relax" would look broken, so keep them the same as `PICKER_MOOD_IDS` of the server.
 const RELAX: [u64; 5] = [9u64, 13u64, 2u64, 7u64, 35u64]

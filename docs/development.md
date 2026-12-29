@@ -178,6 +178,9 @@ rules, and how to add a new kind of change.
 window: `gn.demo --library emulated --go settings:emulators --shot page.png`. With this library, `--go game-import:playlists` opens
 an import, `--no-progress` is an account without RetroAchievements, and `--go saves:emulated:tidal` shows saves that games share.
 
+`--go pictures:<key>` opens the window "Game pictures" and `--go pictures:<key>:artwork` its second part. `--pictures
+loading|failed|none|errors|states` shows its states, and `--library variants --go pictures:manual:drift` a game without a match.
+
 ## The pictures of a session, a month and a year
 
 "Copy image" in the recap starts the program a second time with `--recap-image` and the texts. That process draws
@@ -275,6 +278,20 @@ two without it for 10,000 sessions; two and one for 100,000:
 
 On the Linux computer above, `/proc/PID/smaps_rollup` gave 53–57 MB in the tray 37 s after the window with 100,000 sessions, with and
 without the page. Two runs at the same time share pages, so these values are only for a comparison with each other.
+
+The window "Game pictures" on the same Linux computer, staged build of 2026-12-29 in a virtual screen, 1440×1000, a library of 1,363 games. Private memory from
+`/proc/PID/smaps_rollup`; the start value differed by 9 MB between runs, so read only the differences in one run:
+
+| State | Difference to before the window |
+|---|---|
+| Open, 18 artworks | +4 to +6 MB |
+| Closed, after 5 s | +3 to +5 MB |
+| Closed after ten openings, 12 s later | +6 MB, no growth after the first one |
+| The same with one heap (`MALLOC_ARENA_MAX=1`) | 0 MB |
+| While an own JPEG of 3840×2160 is read | about +63 MB for less than half a second |
+
+So the window keeps nothing itself, and what stays are the heaps that glibc has for each thread. Before the loader freed the small pictures at the close
+(`Loader.options_gone`), 23 MB stayed. Windows was not measured.
 
 What keeps it low: workers, picture readers and the database exist only while there is work; the library view
 is dropped while no window shows it (`Command.Watch`); achievement lists are read on demand; at most 96

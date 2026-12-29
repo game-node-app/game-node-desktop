@@ -1,0 +1,78 @@
+/// The window "Game pictures" over made-up pictures. A choice is there at once.
+namespace gn.mock
+
+const MOCK_LABELS: [(gn.contract.CoverKind, str); 6] = [(.Edition, "Complete Edition"), (.Localized, "Japan"), (.Edition, "Collector's Edition"), (.Alternative, ""), (.Alternative, ""), (.Historical, "")]
+
+fn mock_part(w: World, key: str, kind: gn.contract.PictureKind) -> gn.contract.PicturePart {
+    let covers = kind is .Cover
+    let game: Option<u64> = match w.m.entries.get_view(key) { .Some(e) => w.m.match_status(e).game_id(), .None => .None }
+    let part = gn.contract.PicturePart { default_file: if game is .None { .None } else if covers { w.m.cover_of(key) } else if w.s.pictures == "none" { .None } else { .Some(cover(3u64)) } }
+    if game is .None { return part }
+    match w.s.pictures {
+        "loading" => { part.load = .Loading }
+        "failed" => { part.load = .Failed }
+        "errors" => { part.load = .Failed; part.error = .Some(if covers { .BadFile } else { .FetchFailed }) }
+        "none" => {}
+        _ => {
+            for n in 0..if covers { 6u64 } else { 14u64 } {
+                part.options.push(gn.contract.PictureOption { image_id: "m$n", kind: if covers { .Some(MOCK_LABELS[n].0) } else { .None }, label: if covers { MOCK_LABELS[n].1.clone() } else { "" }, file: .Some(cover(n + 4u64)) })
+            }
+            if w.s.pictures == "states" {
+                part.own_file = .Some(cover(2u64))
+                part.chosen = .Own
+                part.fetching = .Some(.Igdb("m1"))
+                part.options[2].file = .None
+                part.options[3].file = .None
+                part.options[3].failed = true
+            }
+        }
+    }
+    part
+}
+
+fn mock_choice(mut w: World, kind: gn.contract.PictureKind, choice: gn.contract.PictureChoice) {
+    let .Some(p) = w.snap.pictures else { return }
+    let part = p.part(kind)
+    let file: Option<str> = match choice {
+        .Default => .None
+        .Own => part.own_file.clone()
+        .Igdb(id) => { let f: Option<str> = .None; for o in part.options { if o.image_id == id { f = o.file.clone() } }; f }
+    }
+    // The first cover of an entry is a choice too in this world, so that it goes back to that one.
+    let shown = if choice is .Default && kind is .Cover { part.default_file.clone() } else { file }
+    w.m.set_picture(.Entry(p.entry_key.clone()), kind, shown)
+    part.chosen = choice.clone()
+    part.fetching = .None
+    part.error = .None
+    put_part(mut w, kind, move part)
+}
+
+fn put_part(mut w: World, kind: gn.contract.PictureKind, move part: gn.contract.PicturePart) {
+    let .Some(p) = w.snap.pictures else { return }
+    let next = p.clone()
+    if kind is .Cover { next.cover = move part } else { next.artwork = move part }
+    w.snap.pictures = .Some(move next)
+}
+
+fn pictures(mut w: World, x: gn.contract.PicturesInput) {
+    match x {
+        .Open(key) => {
+            let .Some(row) = w.m.row(key) else { return }
+            w.snap.pictures = .Some(gn.contract.PicturesView { entry_key: key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), matched: row.status.game_id() is .Some(_), cover: mock_part(w, key, .Cover), artwork: mock_part(w, key, .Artwork) })
+        }
+        .Close => { w.snap.pictures = .None }
+        .Show(_) => {}
+        .Retry => {
+            w.s.pictures = ""
+            if w.snap.pictures is .Some(p) { let key = p.entry_key.clone(); for kind in gn.contract.PICTURE_KINDS { let part = mock_part(w, key, kind); put_part(mut w, kind, move part) } }
+        }
+        .Choose { kind, choice } => mock_choice(mut w, kind, choice)
+        .PickFile(kind) => {
+            let .Some(p) = w.snap.pictures else { return }
+            let part = p.part(kind)
+            part.own_file = .Some(cover(11u64))
+            put_part(mut w, kind, move part)
+            mock_choice(mut w, kind, .Own)
+        }
+    }
+}

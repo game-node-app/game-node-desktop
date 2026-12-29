@@ -1,0 +1,416 @@
+namespace gn.engine
+
+const P_COVERS: str = "[{\"id\":1,\"kind\":\"edition\",\"label\":\"Gold\",\"image\":{\"imageId\":\"co11\"}},{\"id\":2,\"kind\":\"localized\",\"label\":null,\"image\":{\"imageId\":\"co12\"}}]"
+const P_ARTWORKS: str = "[{\"imageId\":\"ar1\",\"url\":\"//images.igdb.com/igdb/image/upload/t_thumb/ar1.jpg\",\"width\":3840,\"height\":2160},{\"imageId\":\"ar2\",\"url\":\"//images.igdb.com/igdb/image/upload/t_thumb/ar2.jpg\",\"width\":1920,\"height\":1080}]"
+const SHOP_KEY: str = "shop:10"
+
+fn p_send(mut c: Core, move i: gn.contract.PicturesInput) { c.handle(.Command(.Pictures(move i))) }
+fn p_choose(mut c: Core, kind: gn.contract.PictureKind, move choice: gn.contract.PictureChoice) { p_send(mut c, .Choose { kind, choice: move choice }) }
+fn p_cover(c: Core) -> gn.contract.PicturePart { match c.snap.pictures { .Some(v) => v.cover.clone(), .None => gn.contract.PicturePart { load: .Failed } } }
+fn p_artwork(c: Core) -> gn.contract.PicturePart { match c.snap.pictures { .Some(v) => v.artwork.clone(), .None => gn.contract.PicturePart { load: .Failed } } }
+fn p_shown(c: Core, key: str) -> str { if row(c, key) is .Some(r) { r.cover_file.clone() ?? "" } else { "no row" } }
+fn p_asked(lab: std.sync.Shared<std.sync.Mutex<Lab>>, what: str) -> u64 { std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|s| s.contains(what)).len()) }
+/// The files in the covers directory, with those of `options`.
+fn p_files(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in (std.sys.Fs.list("$dir/covers") ?? []) {
+        if e.kind is .File { out.push(e.name.clone()) } else { for d in (std.sys.Fs.list("$dir/covers/${e.name}") ?? []) { for f in (std.sys.Fs.list("$dir/covers/${e.name}/${d.name}") ?? []) { out.push("${e.name}/${f.name}") } } }
+    }
+    out.sort()
+    out
+}
+fn p_png(tail: u8) -> Vec<u8> { let b: Vec<u8> = [0x89u8, 'P', 'N', 'G']; for _ in 0..20u64 { b.push(tail) }; b }
+fn p_lab() -> Lab { Lab { covers: P_COVERS, artworks: P_ARTWORKS } }
+
+test "the window lists the pictures, and a choice shows at once and after a restart" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-pictures")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(p_lab())
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path().clone()
+            let c = Core.new(setup(dir), 1000)
+            settle_all(mut c, lab)
+            assert c.snap.pictures is .None && p_shown(c, SHOP_KEY) == "7.jpg" && p_asked(lab, "/options") == 0u64
+
+            // The first page asked for the artwork already; here nobody did.
+            c.m.artwork_known = Map.new()
+            // It opens at once, and the options come later.
+            p_send(mut c, .Open(SHOP_KEY))
+            c.publish()
+            assert p_cover(c).load is .Loading && p_artwork(c).load is .Loading && p_cover(c).default_file == .Some("7.jpg") && p_artwork(c).default_waits
+            settle_all(mut c, lab)
+            assert c.snap.pictures is .Some(v) && v.matched && v.title == "Portal" && v.provider_name == "Shop"
+            assert [o.image_id.clone() for o in p_cover(c).options] == ["co11", "co12"] && p_cover(c).options[0].label == "Gold"
+            // The largest artwork is the default.
+            assert [o.image_id.clone() for o in p_artwork(c).options] == ["ar2"] && p_artwork(c).default_file == .Some("art-7.jpg") && !p_artwork(c).default_waits
+            // Small pictures come only for the part that shows.
+            assert p_cover(c).options[0].file is .None && p_asked(lab, "co11") == 0u64
+            p_send(mut c, .Show(.Cover))
+            settle_all(mut c, lab)
+            assert p_cover(c).options.all(|o| o.file is .Some(_)) && p_asked(lab, "ar2") == 0u64
+
+            p_choose(mut c, .Cover, .Igdb("co11"))
+            c.publish()
+            assert p_cover(c).chosen is .Default && p_cover(c).fetching == .Some(.Igdb("co11")) && p_shown(c, SHOP_KEY) == "7.jpg"
+            settle_all(mut c, lab)
+            assert p_cover(c).chosen == .Igdb("co11") && p_cover(c).fetching is .None && p_shown(c, SHOP_KEY) == "pick-co11.jpg"
+            // The small picture has the size of the cover, so there is no second request.
+            assert p_asked(lab, "co11") == 1u64
+            p_choose(mut c, .Artwork, .Igdb("ar2"))
+            settle_all(mut c, lab)
+            assert p_artwork(c).chosen == .Igdb("ar2") && p_asked(lab, "t_screenshot_big/ar2.jpg") == 1u64
+            assert c.m.artwork_of(SHOP_KEY, .Some(7u64)) == .Some("art-pick-ar2.jpg")
+
+            p_send(mut c, .Close)
+            settle_all(mut c, lab)
+            assert c.snap.pictures is .None && p_files(dir) == ["7.jpg", "art-7.jpg", "art-pick-ar2.jpg", "pick-co11.jpg"]
+
+            // The next start has no connection.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_network = true })
+            let d = Core.new(setup(dir), 2000)
+            settle_all(mut d, lab)
+            assert p_shown(d, SHOP_KEY) == "pick-co11.jpg" && d.m.artwork_of(SHOP_KEY, .Some(7u64)) == .Some("art-pick-ar2.jpg")
+            // A picture that is not in the list shows as the current choice.
+            p_send(mut d, .Open(SHOP_KEY))
+            settle_all(mut d, lab)
+            assert p_cover(d).load is .Failed && p_cover(d).chosen == .Igdb("co11") && p_cover(d).current is .Some(o) && o.file == .Some("pick-co11.jpg")
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_network = false })
+            p_send(mut d, .Retry)
+            settle_all(mut d, lab)
+            assert p_cover(d).load is .Ready && p_cover(d).current is .None && p_cover(d).options.len() == 2u64
+
+            // The default of one part leaves the other one.
+            p_choose(mut d, .Cover, .Default)
+            settle_all(mut d, lab)
+            assert p_cover(d).chosen is .Default && p_shown(d, SHOP_KEY) == "7.jpg" && p_artwork(d).chosen == .Igdb("ar2")
+            p_send(mut d, .Close)
+            settle_all(mut d, lab)
+            assert p_files(dir) == ["7.jpg", "art-7.jpg", "art-pick-ar2.jpg"]
+        }
+    }
+}
+
+test "late answers of a closed window and of an older choice change nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-pictures-late")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(p_lab())
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path().clone()
+            let c = Core.new(setup(dir), 1000)
+            settle_all(mut c, lab)
+            p_send(mut c, .Open(SHOP_KEY))
+            let first = c.pictures.no
+            p_send(mut c, .Close)
+            // Another game opens before the answers for the first one are here.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.more_games = [("11", "Other", "/games/Other")] })
+            c.m.request_scan()
+            settle_all(mut c, lab)
+            p_send(mut c, .Open("shop:11"))
+            c.handle(.Pictures(.Listed { no: first, kind: .Cover, options: .Some([gn.contract.PictureOption { image_id: "co11" }]) }))
+            settle_all(mut c, lab)
+            assert c.snap.pictures is .Some(v) && v.entry_key == "shop:11" && !v.matched && v.cover.options.is_empty()
+            p_send(mut c, .Open(SHOP_KEY))
+            p_send(mut c, .Show(.Cover))
+            settle_all(mut c, lab)
+
+            // Two choices in a row; the second answer comes first.
+            p_choose(mut c, .Cover, .Igdb("co11"))
+            p_choose(mut c, .Cover, .Igdb("co12"))
+            let jobs = std.mem.take(mut c.jobs).filter(|j| j is .Pictures(.Fetch { .. }))
+            assert jobs.len() == 2u64
+            run_job(jobs[1].clone())
+            run_job(jobs[0].clone())
+            settle_all(mut c, lab)
+            assert p_shown(c, SHOP_KEY) == "pick-co12.jpg" && p_cover(c).chosen == .Igdb("co12") && p_cover(c).fetching is .None
+            // Going back to the picture in use stops the one that is on its way.
+            p_choose(mut c, .Cover, .Igdb("co11"))
+            p_choose(mut c, .Cover, .Igdb("co12"))
+            settle_all(mut c, lab)
+            assert p_shown(c, SHOP_KEY) == "pick-co12.jpg" && p_cover(c).fetching is .None
+
+            // A choice whose answer comes after the window closed is not used, and leaves no file.
+            p_choose(mut c, .Cover, .Igdb("co11"))
+            let late = std.mem.take(mut c.jobs)
+            p_send(mut c, .Close)
+            settle_all(mut c, lab)
+            for j in late { run_job(j.clone()) }
+            settle_all(mut c, lab)
+            assert p_shown(c, SHOP_KEY) == "pick-co12.jpg" && p_files(dir) == ["7.jpg", "art-7.jpg", "pick-co12.jpg"]
+
+            // A small picture that comes after the close goes away too.
+            let old = c.pictures.no
+            run_job(.Pictures(.Small { no: old, covers: "$dir/covers", kind: .Cover, image_id: "co11" }))
+            settle_all(mut c, lab)
+            assert !p_files(dir).any(|f| f.starts_with("options/"))
+        }
+    }
+}
+
+test "a picture that does not come keeps the one before it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-pictures-fail")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(p_lab())
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(temp.path()), 1000)
+            settle_all(mut c, lab)
+            p_send(mut c, .Open(SHOP_KEY))
+            p_send(mut c, .Show(.Cover))
+            settle_all(mut c, lab)
+            p_choose(mut c, .Cover, .Igdb("co12"))
+            settle_all(mut c, lab)
+            p_send(mut c, .Close)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_picture = ["co11"] })
+            p_send(mut c, .Open(SHOP_KEY))
+            p_send(mut c, .Show(.Cover))
+            settle_all(mut c, lab)
+            // One small picture failed, and the option can still be chosen.
+            assert p_cover(c).options[0].failed && p_cover(c).options[1].file is .Some(_)
+            p_choose(mut c, .Cover, .Igdb("co11"))
+            settle_all(mut c, lab)
+            assert p_cover(c).error == .Some(.FetchFailed) && p_cover(c).chosen == .Igdb("co12") && p_shown(c, SHOP_KEY) == "pick-co12.jpg" && p_artwork(c).error is .None
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_picture = [] })
+            p_choose(mut c, .Cover, .Igdb("co11"))
+            settle_all(mut c, lab)
+            assert p_cover(c).error is .None && p_shown(c, SHOP_KEY) == "pick-co11.jpg"
+            // An option that nobody offered is not asked for.
+            p_choose(mut c, .Cover, .Igdb("../../x"))
+            assert !c.jobs.any(|j| j is .Pictures(_))
+        }
+    }
+}
+
+test "a picture of the user is copied, stays until the window closes, and needs no match" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-pictures-own")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(p_lab())
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path().clone()
+            std.sync.Shared.with_mutex(lab, |mut l| { l.more_games = [("11", "Other", "/games/Other")] })
+            let c = Core.new(setup(dir), 1000)
+            settle_all(mut c, lab)
+            std.sys.Fs.write("$dir/a.png", p_png(1u8))?
+            std.sys.Fs.write("$dir/b.png", p_png(2u8))?
+            std.sys.Fs.write("$dir/text.png", std.bytes.of_str("this is a text and not a picture"))?
+            let one = own_name(.Cover, p_png(1u8), "png")
+            let two = own_name(.Cover, p_png(2u8), "png")
+            assert one.len() == 24u64 && one.starts_with("own-") && one != two && own_name(.Artwork, p_png(1u8), "png") == "art-$one"
+
+            // Without a match nothing is asked for.
+            let before = std.sync.Shared.with_mutex(lab, |mut l| l.sent.len())
+            p_send(mut c, .Open("shop:11"))
+            p_send(mut c, .Show(.Cover))
+            settle_all(mut c, lab)
+            assert c.snap.pictures is .Some(v) && !v.matched && v.cover.load is .Ready && v.artwork.load is .Ready
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.len()) == before
+            // A dialog without a file, then a file that is no picture.
+            p_send(mut c, .PickFile(.Cover))
+            settle_all(mut c, lab)
+            assert p_cover(c).error is .None && p_cover(c).own_file is .None
+            std.sync.Shared.with_mutex(lab, |mut l| { l.picked = "$dir/text.png" })
+            p_send(mut c, .PickFile(.Cover))
+            settle_all(mut c, lab)
+            assert p_cover(c).error == .Some(.BadFile) && p_cover(c).chosen is .Default && p_artwork(c).error is .None
+            std.sync.Shared.with_mutex(lab, |mut l| { l.picked = "$dir/a.png" })
+            p_send(mut c, .PickFile(.Cover))
+            settle_all(mut c, lab)
+            assert p_cover(c).error is .None && p_cover(c).chosen is .Own && p_cover(c).own_file == .Some(one.clone()) && p_shown(c, "shop:11") == one && p_shown(c, SHOP_KEY) == "7.jpg"
+            p_send(mut c, .PickFile(.Artwork))
+            settle_all(mut c, lab)
+            assert c.m.artwork_of("shop:11", .None) == .Some("art-$one")
+            // The original goes away, and the default does not lose the own picture before the close.
+            std.sys.Fs.remove("$dir/a.png")?
+            p_choose(mut c, .Cover, .Default)
+            settle_all(mut c, lab)
+            assert p_shown(c, "shop:11").is_empty() && p_cover(c).own_file == .Some(one.clone()) && p_files(dir).contains(one)
+            p_choose(mut c, .Cover, .Own)
+            settle_all(mut c, lab)
+            assert p_shown(c, "shop:11") == one
+            // The second picture replaces the first one.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.picked = "$dir/b.png" })
+            p_send(mut c, .PickFile(.Cover))
+            settle_all(mut c, lab)
+            p_send(mut c, .Close)
+            settle_all(mut c, lab)
+            assert p_shown(c, "shop:11") == two && p_files(dir).contains(two) && !p_files(dir).contains(one) && p_files(dir).contains("art-$one")
+
+            // A match comes while the window is open: the options load, and the own picture stays.
+            p_send(mut c, .Open("shop:11"))
+            gn.library.choose(mut c.m, "shop:11", .Some(7u64), false)
+            c.handle(.Note("the match changed"))
+            settle_all(mut c, lab)
+            assert c.snap.pictures is .Some(v) && v.matched && v.cover.options.len() == 2u64 && v.cover.chosen is .Own && v.cover.default_file == .Some("7.jpg")
+            // A choice for the game shows for both entries, and the own picture of the entry does not hide it.
+            p_choose(mut c, .Cover, .Igdb("co12"))
+            settle_all(mut c, lab)
+            assert p_shown(c, SHOP_KEY) == "pick-co12.jpg" && c.m.cover_of(SHOP_KEY) == .Some("pick-co12.jpg") && c.m.cover_of("shop:11") == .Some("pick-co12.jpg") && p_cover(c).own_file == .Some(two.clone())
+            p_send(mut c, .Close)
+            settle_all(mut c, lab)
+            assert !p_files(dir).contains(two)
+        }
+    }
+}
+
+test "a file that is too large or cannot be read is not kept" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-pictures-size")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let big = Vec.filled<u8>(MAX_OWN + 1u64, 0u8)
+        for n in 0..4u64 { big[n] = p_png(0u8)[n] }
+        std.sys.Fs.write("$dir/big.png", big)?
+        assert keep_own("$dir/big.png", "$dir/covers", .Cover).is_empty() && keep_own("$dir/none.png", "$dir/covers", .Cover).is_empty()
+        assert picture_end([0xffu8, 0xd8u8, 0xffu8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]) == "jpg"
+        assert picture_end(std.bytes.of_str("RIFF1234WEBPVP8 ")) == "webp" && picture_end(std.bytes.of_str("RIFF1234WAVEfmt ")).is_empty()
+        assert !(std.sys.Fs.exists("$dir/covers") ?? true)
+    }
+}
+
+test "a file that two games use stays, and without the choices no file goes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-pictures-clean")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(p_lab())
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path().clone()
+            std.sync.Shared.with_mutex(lab, |mut l| { l.more_games = [("11", "Other", "/games/Other")] })
+            let c = Core.new(setup(dir), 1000)
+            settle_all(mut c, lab)
+            std.sys.Fs.write("$dir/a.png", p_png(1u8))?
+            std.sync.Shared.with_mutex(lab, |mut l| { l.picked = "$dir/a.png" })
+            let one = own_name(.Cover, p_png(1u8), "png")
+            for key in ["shop:11", SHOP_KEY] { p_send(mut c, .Open(key.clone())); p_send(mut c, .PickFile(.Cover)); settle_all(mut c, lab) }
+            p_choose(mut c, .Cover, .Default)
+            p_send(mut c, .Close)
+            settle_all(mut c, lab)
+            assert p_shown(c, "shop:11") == one && p_files(dir).contains(one)
+
+            // What an ended app left behind goes at the start. These files are older than the start.
+            for f in ["pick-zz.jpg", "art-pick-zz.jpg", "own-1111111111111111.png", "art-own-1111111111111111.png", "local-g-1.png", "9.jpg"] { std.sys.Fs.write("$dir/covers/$f", p_png(3u8))? }
+            std.sys.Fs.make_dir_all("$dir/covers/options/5")?
+            std.sys.Fs.write("$dir/covers/options/5/co1.jpg", p_png(3u8))?
+            let later = std.sys.Clock.wall().ns / 1_000_000_000 + 100
+            run_job(.Pictures(.Clean { covers: "$dir/covers", used: .None, before: later }))
+            assert p_files(dir).contains("pick-zz.jpg") && p_files(dir).contains("own-1111111111111111.png") && !p_files(dir).any(|f| f.starts_with("options/"))
+            // A file that this run wrote stays.
+            run_job(.Pictures(.Clean { covers: "$dir/covers", used: .Some([]), before: 1 }))
+            assert p_files(dir).contains("pick-zz.jpg")
+            let d = Core.new(setup(dir), later)
+            settle_all(mut d, lab)
+            assert p_files(dir) == ["7.jpg", "9.jpg", "art-7.jpg", "local-g-1.png", one.clone()]
+
+            // The data could not be read: no choice is known, and no file goes.
+            let e = Core.new(setup(dir), later)
+            e.writes.clear()
+            e.handle(.Boot(Boot {}))
+            assert !e.pictures.read && e.jobs.any(|j| j is .Pictures(.Clean { used: .None, .. }))
+            e.pictures.loose.push(one.clone())
+            drop_loose(mut e)
+            assert !e.jobs.any(|j| j is .Pictures(.Drop { .. }))
+        }
+    }
+}
+
+test "a missing picture of IGDB comes back, and one of the user keeps its place" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-pictures-lost")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(p_lab())
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path().clone()
+            let c = Core.new(setup(dir), 1000)
+            settle_all(mut c, lab)
+            std.sys.Fs.write("$dir/a.png", p_png(1u8))?
+            std.sync.Shared.with_mutex(lab, |mut l| { l.picked = "$dir/a.png" })
+            p_send(mut c, .Open(SHOP_KEY))
+            p_send(mut c, .PickFile(.Artwork))
+            settle_all(mut c, lab)
+            p_choose(mut c, .Cover, .Igdb("co11"))
+            settle_all(mut c, lab)
+            p_send(mut c, .Close)
+            settle_all(mut c, lab)
+            let own = own_name(.Artwork, p_png(1u8), "png")
+            std.sys.Fs.remove("$dir/covers/pick-co11.jpg")?
+            std.sys.Fs.remove("$dir/covers/$own")?
+
+            // Without a connection nothing is lost.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_network = true })
+            let d = Core.new(setup(dir), 2000)
+            settle_all(mut d, lab)
+            assert p_shown(d, SHOP_KEY) == "7.jpg" && d.pictures.rows.len() == 2u64 && d.m.artwork_of(SHOP_KEY, .Some(7u64)) != .Some(own.clone())
+            p_send(mut d, .Open(SHOP_KEY))
+            settle_all(mut d, lab)
+            assert p_cover(d).chosen is .Default && p_artwork(d).chosen is .Default && p_artwork(d).own_file is .None
+
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_network = false })
+            let e = Core.new(setup(dir), 3000)
+            settle_all(mut e, lab)
+            e.now = 3000 + LOST_WAIT + 1
+            e.tick()
+            settle_all(mut e, lab)
+            assert p_shown(e, SHOP_KEY) == "pick-co11.jpg" && p_files(dir).contains("pick-co11.jpg")
+            assert e.pictures.rows.len() == 2u64 && e.pictures.lost.contains(own) && e.m.artwork_of(SHOP_KEY, .Some(7u64)) != .Some(own)
+        }
+    }
+}
+
+test "GameNode never hears of a choice" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-pictures-private")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(p_lab())
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(temp.path()), 1000)
+            settle_all(mut c, lab)
+            c.nonce = "n1"
+            c.handle(.Command(.Auth(.StartSignIn(.Google))))
+            settle_all(mut c, lab)
+            c.handle(.Outside("app.gamenode://home?desktop_attempt=n1&cookie=better-auth.session_token%3Dtok.sig%3B%20Path%3D%2F"))
+            settle_all(mut c, lab)
+            c.handle(.Command(.MarkSyncExplained))
+            c.handle(.Command(.SetSyncEnabled(true)))
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedIn(_)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.sent.clear() })
+            p_send(mut c, .Open(SHOP_KEY))
+            p_send(mut c, .Show(.Cover))
+            p_send(mut c, .Show(.Artwork))
+            settle_all(mut c, lab)
+            p_choose(mut c, .Cover, .Igdb("co11"))
+            p_choose(mut c, .Artwork, .Igdb("ar2"))
+            settle_all(mut c, lab)
+            assert p_shown(c, SHOP_KEY) == "pick-co11.jpg"
+            p_choose(mut c, .Cover, .Default)
+            c.handle(.Command(.SyncNow))
+            settle_all(mut c, lab)
+            p_send(mut c, .Close)
+            settle_all(mut c, lab)
+            // Only the two lists are asked from GameNode, and the pictures from IGDB.
+            let sent = std.sync.Shared.with_mutex(lab, |mut l| l.sent.clone())
+            assert sent.any(|s| s.contains("/game/cover/7/options")) && sent.any(|s| s.contains("https://images.igdb.com/"))
+            for s in sent { assert !s.contains("/mine") && !s.contains("personalizeCovers") && !s.contains("pick-") && (!s.contains("/game/cover/") || s.starts_with("GET ")) }
+        }
+    }
+}
+
+test "the wall of the sign-in page has no picture of the user" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-pictures-wall")?
+        defer temp.close()?
+        for f in ["7.jpg", "pick-co1.jpg", "own-1111111111111111.png", "local-g-1.png", "art-7.jpg", "art-own-1111111111111111.png", ".x.jpg"] { std.sys.Fs.write("${temp.path()}/$f", p_png(1u8))? }
+        std.sys.Fs.make_dir_all("${temp.path()}/options/5")?
+        let wall = mural(temp.path())
+        wall.sort()
+        assert wall == ["7.jpg", "pick-co1.jpg"]
+    }
+}

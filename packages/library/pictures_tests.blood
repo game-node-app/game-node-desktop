@@ -1,0 +1,79 @@
+namespace gn.library
+
+fn t_shows(mut m: Machine, key: str) -> str {
+    let _ = t_view(mut m)
+    t_covers(m, key).0
+}
+fn t_rematch(mut m: Machine, key: str, game: Option<u64>) {
+    m.chosen.insert(key.clone(), Chosen { entry_key: key.clone(), game_id: game, chosen_at: 2 })
+    m.rows_stale = true
+}
+
+test "the choice of the entry goes before the one of the game and the default" {
+    let m = t_answers(24u64)
+    // Entries 0 and 12 are one game in one store, and 1 and 13 are copies in two stores.
+    m.event(.CoverDone { game_id: 101u64, file: .Some("101.jpg") })
+    assert t_shows(mut m, "epic:1") == "101.jpg" && m.cover_of("epic:1") == .Some("101.jpg")
+    m.set_picture(.Game(101u64), .Cover, .Some("pick-a.jpg"))
+    assert t_shows(mut m, "epic:1") == "pick-a.jpg" && t_shows(mut m, "epic:13") == "pick-a.jpg"
+    m.set_picture(.Entry("epic:1"), .Cover, .Some("own-1.png"))
+    assert t_shows(mut m, "epic:1") == "own-1.png" && t_shows(mut m, "epic:13") == "pick-a.jpg" && m.cover_of("epic:1") == .Some("own-1.png")
+    // A later answer about the default changes neither of them.
+    m.event(.CoverDone { game_id: 101u64, file: .Some("new.jpg") })
+    assert t_shows(mut m, "epic:1") == "own-1.png" && t_shows(mut m, "epic:13") == "pick-a.jpg"
+    m.set_picture(.Entry("epic:1"), .Cover, .None)
+    m.set_picture(.Game(101u64), .Cover, .None)
+    assert t_shows(mut m, "epic:1") == "new.jpg"
+}
+
+test "an entry that comes later shows the choice of its game" {
+    let m = t_answers(24u64)
+    m.set_picture(.Game(101u64), .Cover, .Some("pick-a.jpg"))
+    m.entries.insert("gog:new", Entry { key: "gog:new", provider: "gog", store_id: "new", installed: true })
+    t_rematch(mut m, "gog:new", .Some(101u64))
+    assert t_shows(mut m, "gog:new") == "pick-a.jpg"
+}
+
+test "a picture of an entry stays after a match, and that of a game goes with another match" {
+    let m = t_answers(24u64)
+    t_rematch(mut m, "epic:1", .None)
+    m.set_picture(.Entry("epic:1"), .Cover, .Some("own-1.png"))
+    t_rematch(mut m, "epic:1", .Some(101u64))
+    assert t_shows(mut m, "epic:1") == "own-1.png"
+    m.set_picture(.Entry("epic:1"), .Cover, .None)
+    m.set_picture(.Game(101u64), .Cover, .Some("pick-a.jpg"))
+    m.event(.CoverDone { game_id: 105u64, file: .Some("105.jpg") })
+    t_rematch(mut m, "epic:1", .Some(105u64))
+    assert t_shows(mut m, "epic:1") == "105.jpg"
+    t_rematch(mut m, "epic:1", .Some(101u64))
+    assert t_shows(mut m, "epic:1") == "pick-a.jpg"
+}
+
+test "the artwork is the chosen one, the default or none, and a chosen one asks for no default" {
+    let m = t_answers(24u64)
+    m.apply(.SetDetailOpen(true))
+    m.set_picture(.Game(101u64), .Artwork, .Some("art-pick-x.jpg"))
+    m.fx.clear()
+    m.apply(.Select { key: "epic:1", mode: .Replace })
+    assert t_view(mut m).detail is .Some(d) && d.artwork_file == .Some("art-pick-x.jpg")
+    assert !m.fx.any(|f| f is .FetchArtwork { .. })
+    // Without the choice the default is wanted.
+    m.set_picture(.Game(101u64), .Artwork, .None)
+    assert t_view(mut m).detail is .Some(d) && d.artwork_file is .None
+    let asked: u64 = 0
+    for f in m.fx.clone() { if f is .FetchArtwork { op, game_id } { asked = game_id; m.event(.ArtworkDone { op, game_id, found: true, ok: true }) } }
+    assert asked == 101u64 && t_view(mut m).detail is .Some(d) && d.artwork_file == .Some("art-101.jpg")
+    // An entry without a match can have an own one.
+    t_rematch(mut m, "epic:1", .None)
+    assert t_view(mut m).detail is .Some(d) && d.artwork_file is .None
+    m.set_picture(.Entry("epic:1"), .Artwork, .Some("art-own-1.png"))
+    assert t_view(mut m).detail is .Some(d) && d.artwork_file == .Some("art-own-1.png")
+}
+
+test "another account sees the same choices" {
+    let m = t_answers(24u64)
+    m.set_picture(.Entry("epic:1"), .Cover, .Some("own-1.png"))
+    m.set_picture(.Game(101u64), .Artwork, .Some("art-pick-x.jpg"))
+    m.set_account("bia")
+    assert m.cover_of("epic:1") == .Some("own-1.png") && m.artwork_of("epic:1", .Some(101u64)) == .Some("art-pick-x.jpg")
+}

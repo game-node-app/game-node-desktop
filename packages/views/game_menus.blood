@@ -56,6 +56,7 @@ pub fn game_menu(a: App, mut v: ui.View<Msg>) {
     if !many {
         if r.gamenode is .Some(_) && r.status.game_id() is .Some(id) { items.push(gn.uikit.item(a.t("Library::Edit on GameNode…"), .Link, .Do(.OpenWeb(.Game(id))))) } else { items.push(move add) }
         items.push(gn.uikit.MenuItem { label: a.t(if act.change_match { "Library::Change match…" } else { "Library::Match…" }), icon: .Some(.Link), disabled: !act.match_game.ok(), note: why_not(a, act.match_game), msg: .Some(.Lib(.OpenMatch)) })
+        items.push(gn.uikit.item(a.t("pictures.open"), .Photo, .Show(.Pictures(r.key.clone()))))
         if !matched.is_empty() { items.push(gn.uikit.MenuItem { label: a.t(if r.is_favorite { "Library::Remove from favorites" } else { "Library::Add to favorites" }), icon: .Some(if r.is_favorite { .StarFilled } else { .Star }), tint: if r.is_favorite { gn.uikit.COLOR_WARNING } else { 0u32 }, keys: "F", msg: .Some(.Lib(.SetFavorites { keys: [r.key.clone()], favorite: !r.is_favorite })) }) }
     } else {
         items.push(move add)
@@ -122,6 +123,7 @@ pub fn more_menu(a: App, mut v: ui.View<Msg>) {
         else { items.push(gn.uikit.MenuItem { label: a.t("Library::Add to GameNode…"), icon: .Some(.Bookmark), disabled: !act.add_to_gamenode.ok(), note: why_not(a, act.add_to_gamenode), msg: .Some(.Lib(.OpenAdd)) }) }
     }
     items.push(gn.uikit.MenuItem { label: a.t(if act.change_match { "Library::Change match…" } else { "Library::Match…" }), icon: .Some(.Link), disabled: !act.match_game.ok(), note: why_not(a, act.match_game), msg: .Some(.Lib(.OpenMatch)) })
+    items.push(gn.uikit.item(a.t("pictures.open"), .Photo, .Show(.Pictures(r.key.clone()))))
     items.push(gn.uikit.divider())
     items.push(gn.uikit.MenuItem { label: a.t(if r.is_favorite { "Library::Remove from favorites" } else { "Library::Add to favorites" }), icon: .Some(if r.is_favorite { .StarFilled } else { .Star }), disabled: !(r.status is .Matched { .. }), msg: .Some(.Lib(.SetFavorites { keys: [r.key.clone()], favorite: !r.is_favorite })) })
     items.push(gn.uikit.item(a.t(if r.hidden { "Library::Show in library" } else { "Library::Hide from library" }), if r.hidden { .Eye } else { .EyeOff }, .Lib(.SetHidden { keys: [r.key.clone()], hidden: !r.hidden })))

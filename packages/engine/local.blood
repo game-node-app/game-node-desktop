@@ -23,7 +23,6 @@ pub enum LocalEvent {
     Reviewed { games: Vec<(str, gn.store.LocalGame)>, error: str }
     Looked(Vec<(str, bool)>)
     WatchPicked { id: str, path: str, error: str }
-    CoverPicked { id: str, epoch: u64, file: str, error: Option<gn.contract.CoverError> }
     Learned { id: str, revision: u64, programs: Vec<str> }
     Inferred { id: str, revision: u64, account: str, game: Option<gn.library.Game> }
     /// `failed`: the catalog could not answer, which is no answer.
@@ -72,9 +71,6 @@ pub struct Local {
     busy: bool = false
     /// The game that waits for the answer about a store entry.
     draft: Option<gn.store.LocalGame> = .None
-    // Covers the user picked and did not save.
-    covers: Map<str, str> = Map.new()
-    epochs: Map<str, u64> = Map.new()
     // Folder checks.
     checking: Vec<str> = []
     scanning: bool = false
@@ -118,7 +114,6 @@ fn put_game(mut c: Core, change: gn.store.LocalGame) {
     if known is .Some(n) { if c.local.games[n].r.root != g.r.root { g.size_bytes = .None; g.sized_at = .None } }
     if known is .Some(n) { c.local.games[n] = g.clone() } else { c.local.games.push(g.clone()) }
     c.writes.push(.Write([.LocalGame(g.clone())]))
-    c.m.set_cover(g.key(), if g.r.removed { .None } else { g.r.custom_cover })
 }
 
 fn put_watch(mut c: Core, w: gn.store.Watch) {
@@ -187,7 +182,6 @@ fn local_shown(mut c: Core) {
     c.local.titles = Map.new()
     for g in c.local.games.clone() {
         if g.r.removed { continue }
-        c.m.set_cover(g.key(), g.r.custom_cover)
         if c.local.inferred.lookup(g.r.id) is .Some(i) { if i.revision == g.r.revision { c.m.set_inferred(g.key(), i.game) } }
     }
     enrich(mut c)
@@ -230,7 +224,6 @@ fn local_input(mut c: Core, i: gn.contract.LocalInput) {
         .ReviewCandidates { add, picks, allow_rediscovery } => review(mut c, add, picks, allow_rediscovery)
         .ResolveClaim { keep_both } => resolve_claim(mut c, keep_both)
         .CancelClaim => { c.snap.local.pending_claim = .None; c.local.draft = .None }
-        .DiscardCover(key) => discard_cover(mut c, gn.contract.store_id_of(key))
         _ => saves_input(mut c, i)
     }
 }
@@ -251,9 +244,9 @@ fn candidate_is(x: gn.contract.Candidate, g: gn.store.LocalGame) -> bool {
 }
 
 /// What a new registration of a known game keeps of the old one: the id, and so its play time and its saves; the
-/// next revision; the custom cover; and the store entry whose play it took over.
+/// next revision; and the store entry whose play it took over.
 fn kept_from(old: gn.store.LocalGame, new: gn.store.LocalGame) -> gn.store.LocalGame {
-    gn.store.LocalGame { r: gn.contract.Registration { id: old.r.id.clone(), revision: old.r.revision + 1u64, custom_cover: old.r.custom_cover.clone(), proton: old.r.proton.clone(), ..new.r.clone() }, transferred: old.transferred.clone(), ..new.clone() }
+    gn.store.LocalGame { r: gn.contract.Registration { id: old.r.id.clone(), revision: old.r.revision + 1u64, proton: old.r.proton.clone(), ..new.r.clone() }, transferred: old.transferred.clone(), ..new.clone() }
 }
 
 /// A game that comes back is the old one.
@@ -301,19 +294,11 @@ fn claim_of(c: Core, g: gn.store.LocalGame) -> Option<gn.contract.PendingClaim> 
         let seconds: Option<i64> = .None
         if c.m.playtime.get_view(e.key) is .Some(p) && p.seconds is .Some(s) { seconds = .Some(s - p.elsewhere) }
         return .Some(gn.contract.PendingClaim {
-            store_key: e.key.clone(), store_title: match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }, store_provider: e.provider.clone(), store_cover: cover_of(c, e.key), store_seconds: seconds
-            local_title: g.r.title.clone(), local_root: g.r.root.clone(), local_cover: g.r.custom_cover.clone()
+            store_key: e.key.clone(), store_title: match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }, store_provider: e.provider.clone(), store_cover: c.m.cover_of(e.key), store_seconds: seconds
+            local_title: g.r.title.clone(), local_root: g.r.root.clone(), local_cover: c.m.cover_of(g.key())
         })
     }
     .None
-}
-
-/// The cover the library shows for an entry.
-fn cover_of(c: Core, key: str) -> Option<str> {
-    if c.m.covers.lookup(key) is .Some(f) { return .Some(f) }
-    let .Some(e) = c.m.entries.lookup(key) else { return .None }
-    let .Some(id) = c.m.match_status(e).game_id() else { return .None }
-    if c.m.games.lookup(id) is .Some(g) { g.cover_file } else { .None }
 }
 
 fn resolve_claim(mut c: Core, transfer: bool) {
@@ -342,7 +327,6 @@ fn save_game(mut c: Core, r: gn.contract.Registration) {
     if !start(mut c) { edit_answer(mut c, bad(.Busy, "another change runs").text); return }
     let .Some(old) = active_game(c, r.id) else { edit_done(mut c, bad_target()); return }
     if old.r.revision != r.revision { edit_done(mut c, changed()); return }
-    if r.custom_cover is .Some(f) { if !own_cover(r.id, f) { edit_done(mut c, bad_target()); return } }
     for v in r.proton.variables {
         if gn.proton.bad_variable(v.name.clone()) { edit_done(mut c, bad(.BadVariable, v.name.clone()).text); return }
     }
@@ -373,11 +357,6 @@ fn checked(mut c: Core, g: gn.store.LocalGame, was: u64, transfer: bool, error: 
     let next = gn.store.LocalGame { r: gn.contract.Registration { revision: was + 1u64, ..g.r.clone() }, ..g.clone() }
     put_game(mut c, next)
     if old.r.proton != g.r.proton || old.r.executable != g.r.executable { c.m.request_scan() }
-    c.local.epochs.insert(g.r.id.clone(), (c.local.epochs.lookup(g.r.id) ?? 0u64) + 1u64)
-    let left: Vec<str> = []
-    if old.r.custom_cover is .Some(f) { left.push(f.clone()) }
-    if c.local.covers.lookup(g.r.id) is .Some(f) { left.push(f); let _ = c.local.covers.remove(g.r.id) }
-    drop_covers(mut c, left)
     edit_done(mut c, "")
 }
 
@@ -400,61 +379,6 @@ fn reset_ignores(mut c: Core) {
     for x in c.local.found.clone() { put_found(mut c, gn.contract.Candidate { ignored: false, likely_non_game: probably_no_game(x), ..x.clone() }) }
     discover(mut c, "")
     finish(mut c, "")
-}
-
-// --- covers ------------------------------------------------------------------------------------
-
-/// The file name of a picked cover: `local-<game>-<16 hex digits>.<kind>`.
-fn cover_prefix(id: str) -> str {
-    let safe = ""
-    for n in 0..std.num.min(id.len(), 48u64) { let b = id.byte(n); safe.push(if std.text.is_ascii_alnum(b) || b == '-' || b == '_' { id[n..n + 1u64] } else { "-" }) }
-    "local-${if safe.is_empty() { "local" } else { safe }}-"
-}
-
-fn own_cover(id: str, file: str) -> bool {
-    let start = cover_prefix(id)
-    if !file.starts_with(start) || contains_any(file, ["/", "\\", ":", ".."]) { return false }
-    let rest = file[start.len()..file.len()].clone()
-    (rest.find(".") ?? 0u64) == 16u64
-}
-
-fn local_pick_cover(mut c: Core, key: str) {
-    let id = gn.contract.store_id_of(key)
-    c.snap.local.cover_error = .None
-    if !gn.contract.is_manual_key(key) || active_game(c, id) is .None { return }
-    c.jobs.push(.Local(.PickCover { id: id.clone(), epoch: c.local.epochs.lookup(id) ?? 0u64, dir: c.setup.paths.covers_dir(), title: host_texts(c).pick_cover, kind: host_texts(c).kind_cover }))
-}
-
-fn local_reset_cover(mut c: Core, key: str) {
-    let .Some(g) = active_game(c, gn.contract.store_id_of(key)) else { return }
-    let .Some(f) = g.r.custom_cover.clone() else { return }
-    put_game(mut c, gn.store.LocalGame { r: gn.contract.Registration { custom_cover: .None, revision: g.r.revision + 1u64, ..g.r.clone() }, ..g.clone() })
-    drop_covers(mut c, [f])
-}
-
-fn cover_picked(mut c: Core, id: str, epoch: u64, file: str, error: Option<gn.contract.CoverError>) {
-    c.snap.local.cover_error = error
-    if file.is_empty() { return }
-    if active_game(c, id) is .None || (c.local.epochs.lookup(id) ?? 0u64) != epoch { drop_covers(mut c, [file.clone()]); return }
-    let before = c.local.covers.lookup(id) ?? ""
-    c.local.covers.insert(id.clone(), file.clone())
-    if !before.is_empty() && before != file { drop_covers(mut c, [before]) }
-}
-
-fn discard_cover(mut c: Core, id: str) {
-    c.local.epochs.insert(id.clone(), (c.local.epochs.lookup(id) ?? 0u64) + 1u64)
-    c.snap.local.cover_error = .None
-    let .Some(f) = c.local.covers.lookup(id) else { return }
-    let _ = c.local.covers.remove(id)
-    drop_covers(mut c, [f])
-}
-
-/// Deletes the cover files that nothing shows any more.
-fn drop_covers(mut c: Core, files: Vec<str>) {
-    let used: Vec<str> = [f.clone() for f in c.local.covers.values_view()]
-    for g in c.local.games { if g.r.custom_cover is .Some(f) { used.push(f.clone()) } }
-    let gone = files.filter(|f| f.starts_with("local-") && !used.contains(f))
-    if !gone.is_empty() { c.jobs.push(.Local(.DropCovers { dir: c.setup.paths.covers_dir(), files: gone })) }
 }
 
 // --- watched folders ---------------------------------------------------------------------------
@@ -759,7 +683,6 @@ fn local_event(mut c: Core, e: LocalEvent) {
         .Reviewed { games, error } => reviewed(mut c, games, error)
         .Looked(list) => looked(mut c, list)
         .WatchPicked { id, path, error } => watch_picked(mut c, id, path, error)
-        .CoverPicked { id, epoch, file, error } => cover_picked(mut c, id, epoch, file, error)
         .Learned { id, revision, programs } => learned(mut c, id, revision, programs)
         .Inferred { id, revision, account, game } => { if active_game(c, id) is .Some(g) { if g.r.revision == revision && c.m.account == account { infer_game(mut c, g, game) } } }
         .Suggested { title, best, failed } => suggested(mut c, title, best, failed)
@@ -786,7 +709,5 @@ fn local_publish(mut c: Core) {
     }
     c.snap.local.candidates = c.local.found.filter(|x| watches.any(|w| w.id == x.watch) && !c.local.games.any(|g| g.r.removed && !g.rediscovery && candidate_is(x, g)))
     c.snap.local.watches = move watches
-    c.snap.local.picked_cover = .None
-    for (id, file) in c.local.covers.entries() { c.snap.local.picked_cover = .Some((gn.contract.manual_key(id), file.clone())) }
     saves_publish(mut c)
 }

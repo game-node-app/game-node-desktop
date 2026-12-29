@@ -88,7 +88,7 @@ fn play_button(a: App, mut v: ui.View<Msg>, g: gn.contract.HomeGame, kind: gn.ui
 fn hero(a: App, mut v: ui.View<Msg>, x: gn.contract.HomeView, g: gn.contract.HomeGame, w: f32) {
     v.stack("hero", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: HERO_H }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.RADIUS_MD, clip_children: true }) }, |mut v| {
         let done = false
-        if g.has_artwork && g.game_id is .Some(id) { done = cover_fit(a, mut v, "art", "art:$id", 1.7777778, w, HERO_H) }
+        if g.artwork_file is .Some(f) { done = cover_fit(a, mut v, "art", wide(f), 1.7777778, w, HERO_H) }
         if !done && g.cover_file is .Some(f) { done = cover_fit(a, mut v, "cov", f, 0.75, w, HERO_H) }
         if !done { cover(a, mut v, "blank", .None, g.title, w, HERO_H, 0.0, false, false) }
         fade(mut v, "side", w, HERO_H, gn.uikit.COLOR_BACKGROUND, 0.92, 0.1, false)
@@ -251,7 +251,7 @@ fn guest_card(a: App, mut v: ui.View<Msg>, w: f32) {
 
 /// The pictures of the page.
 fn home_pictures(a: App, l: gn.contract.LibraryView, mut out: Vec<Want>) {
-    if l.home.last is .Some(g) { big(mut out, g.cover_file); if g.has_artwork && g.game_id is .Some(id) { art(mut out, id) } }
+    if l.home.last is .Some(g) { big(mut out, g.cover_file); art(mut out, g.artwork_file) }
     if l.home.pick is .Some(g) { big(mut out, g.cover_file) }
     for g in l.home.recent { big(mut out, g.cover_file) }
     for s in l.home.sessions { small(mut out, s.cover_file) }

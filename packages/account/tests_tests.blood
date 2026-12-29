@@ -291,3 +291,38 @@ test "the number of the session is never sent" {
     }
     std.sync.Shared.with_mutex(log, |mut l| { assert l.len() == 2u64; for s in l { assert !s.url.contains("48151623") && !s.body.contains("48151623") && !s.headers.contains("48151623") } })
 }
+
+fn t_cover(id: str, kind: str, label: str) -> str { "{\"id\":1,\"kind\":\"$kind\",\"label\":$label,\"image\":{\"id\":2,\"imageId\":\"$id\",\"url\":\"//evil.example/x.jpg\",\"width\":1197,\"height\":1597}}" }
+fn t_art(id: str, w: u64, h: u64, clear: bool) -> str { "{\"id\":3,\"alphaChannel\":$clear,\"imageId\":\"$id\",\"url\":\"//images.igdb.com/igdb/image/upload/t_thumb/$id.jpg\",\"width\":$w,\"height\":$h}" }
+
+test "the covers of a game have their labels and kinds, and a bad picture is left out" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    let many = std.text.join([t_cover("co$n", "edition", "null") for n in 0..70u64], ",")
+    let rows: Vec<str> = [t_cover("co6rde", "edition", "\"Complete Edition\""), t_cover("co1", "localized", "\"Japan\""), t_cover("co2", "historical", "null"), t_cover("co3", "alternative", "null"), t_cover("co4", "new kind", "\" \""), t_cover("../x", "edition", "null"), t_cover("CO5", "edition", "null"), t_cover("co1", "edition", "null"), "{\"id\":9,\"kind\":\"edition\",\"image\":null}"]
+    provide { Fake(std.sync.Shared.share(log), [(200u32, "[${std.text.join(rows, ",")}]"), (200u32, "[$many]"), (404u32, "{}"), (401u32, "{}"), (503u32, ""), (200u32, "{")]) } {
+        let list = api().cover_options(7u64)?
+        assert [o.image_id.clone() for o in list] == ["co6rde", "co1", "co2", "co3", "co4"]
+        assert [o.label.clone() for o in list] == ["Complete Edition", "Japan", "", "", ""]
+        assert list[0].kind == .Some(.Edition) && list[1].kind == .Some(.Localized) && list[2].kind == .Some(.Historical) && list[3].kind == .Some(.Alternative) && list[4].kind == .Some(.Alternative)
+        assert api().cover_options(7u64)?.len() == 60u64
+        assert api().cover_options(7u64)?.is_empty()
+        for want in [gn.contract.ApiError.Rejected, .Unavailable, .Failed] { assert (try { let _ = api().cover_options(7u64)?; false } catch { e => e == want }) }
+    }
+    std.sync.Shared.with_mutex(log, |mut l| { for s in l { assert s.method == "GET" && s.url.ends_with("/v1/game/cover/7/options") } })
+}
+
+test "the artworks are the wide ones, without transparency first, and the default is not among them" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    let rows: Vec<str> = [t_art("ar1", 3000u64, 2194u64, true), t_art("ar2", 1920u64, 1080u64, false), t_art("ar3", 256u64, 256u64, false), t_art("ar4", 1000u64, 2000u64, false), t_art("ar5", 2580u64, 1450u64, false), t_art("ar6", 3840u64, 2160u64, false), t_art("ar7", 799u64, 300u64, false), t_art("ar8", 800u64, 300u64, true), t_art("../a", 900u64, 300u64, false)]
+    let many = std.text.join([t_art("ar$n", 1000u64 + n, 500u64, false) for n in 0..70u64], ",")
+    provide { Fake(std.sync.Shared.share(log), [(200u32, "{\"id\":7,\"artworks\":[${std.text.join(rows, ",")}]}"), (200u32, "{\"artworks\":[$many]}"), (200u32, "{\"id\":7}"), (404u32, "{}"), (401u32, "{}")]) } {
+        // The largest wide one, ar6, is the default.
+        assert [o.image_id.clone() for o in api().artworks(7u64)?] == ["ar5", "ar2", "ar1", "ar8"]
+        assert api().artworks(7u64)?.len() == 60u64
+        assert api().artworks(7u64)?.is_empty() && api().artworks(7u64)?.is_empty()
+        assert (try { let _ = api().artworks(7u64)?; false } catch { e => e is .Rejected })
+    }
+    std.sync.Shared.with_mutex(log, |mut l| { for s in l { assert s.method == "POST" && s.url.ends_with("/v1/game/repository/7") && !s.body.contains("personalizeCovers") } })
+}

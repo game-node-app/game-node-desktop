@@ -147,6 +147,8 @@ pub struct Snapshot {
     pub achievements: Option<AchievementListView> = .None
     /// The last long session, until the user closes its recap.
     pub recap: Option<RecapView> = .None
+    /// Only while the window "Game pictures" is open.
+    pub pictures: Option<PicturesView> = .None
     /// The diary that is open.
     pub diary: Option<DiaryView> = .None
     /// The summary that is open.

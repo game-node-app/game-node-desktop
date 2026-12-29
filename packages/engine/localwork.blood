@@ -15,8 +15,6 @@ pub enum LocalJob {
     Look(Vec<(str, str)>)
     Follow(Vec<str>)
     PickWatch(str)
-    PickCover { id: str, epoch: u64, dir: str, title: str, kind: str }
-    DropCovers { dir: str, files: Vec<str> }
     Learn { game: gn.store.LocalGame, programs: Vec<str> }
     Launch { seq: u64, game: gn.store.LocalGame }
     LaunchProton { seq: u64, mark: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk }
@@ -55,8 +53,6 @@ pub enum LocalJob {
 fn in_lane(j: LocalJob) -> bool { j is .Enrich { .. } | .MakeSave { .. } | .FindSaves { .. } | .RefreshSaves { .. } | .Backup { .. } | .ReadHistory { .. } | .PlanRestore { .. } | .Restore { .. } | .CloudInspect { .. } | .CloudZip { .. } | .CloudFind { .. } | .CloudPlan(_) | .CloudRestore { .. } }
 
 fn tell(move e: LocalEvent) needs { Inbox } { Inbox.put(.Local(move e)) }
-
-const MAX_COVER: u64 = 20_971_520
 
 /// A folder window: the path, empty when the user closed it, and what went wrong.
 fn ask_folder(title: str) -> (str, str) needs { gn.os.Desk } { try { (gn.os.Desk.pick_folder(title)?, "") } catch { gn.os.DeskError.Cancelled => ("", ""), gn.os.DeskError.Unsupported => ("", not_here()), _ => ("", bad(.PickerFailed, "folder picker failed").text) } }
@@ -174,13 +170,6 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
             if !path.is_empty() { match real_folder(path) { .Some(p) => { path = p }, .None => { path = ""; error = bad_target() } } }
             tell(.WatchPicked { id: random_text(16u64), path, error })
         }
-        .PickCover { id, epoch, dir, title, kind } => {
-            let (path, error) = ask_file(title, kind, "*.png;*.jpg;*.jpeg;*.webp")
-            if path.is_empty() { if !error.is_empty() { tell(.CoverPicked { id: id.clone(), epoch, file: "", error: .Some(.PickFailed) }) }; return }
-            let (file, why) = keep_cover(id, path, dir)
-            tell(.CoverPicked { id: id.clone(), epoch, file, error: why })
-        }
-        .DropCovers { dir, files } => { for f in files { let _ = try { std.sys.Fs.remove("$dir/$f")?; true } catch { _ => false } } }
         .Learn { game, programs } => tell(.Learned { id: game.r.id.clone(), revision: game.r.revision, programs: same_game(game, programs) })
         .Launch { seq, game } => {
             let error: Option<gn.contract.LaunchError> = .None
@@ -225,20 +214,6 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
         _ => save_job(j)
     }
     if in_lane(j) { tell(.LaneFree) }
-}
-
-/// Copies a picture into the cover folder under a name that says whose it is.
-fn keep_cover(id: str, path: str, dir: str) -> (str, Option<gn.contract.CoverError>) needs { std.sys.Fs } {
-    let bytes: Vec<u8> = []
-    try { if std.sys.Fs.stat(path)?.len > MAX_COVER { return ("", .Some(.TooLarge)) }; bytes = std.sys.Fs.read(path)? } catch { _ => return ("", .Some(.Unreadable)) }
-    if bytes.len() < 16u64 { return ("", .Some(.Unreadable)) }
-    let kind = if bytes[0] == 0x89u8 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G' { "png" }
-        else if bytes[0] == 0xFFu8 && bytes[1] == 0xD8u8 && bytes[2] == 0xFFu8 { "jpg" }
-        else if bytes[0] == 'R' && bytes[1] == 'I' && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P' { "webp" }
-        else { return ("", .Some(.Unreadable)) }
-    let hash = std.enc.hex_str(std.crypto.sha256(bytes))
-    let name = "${cover_prefix(id)}${hash[0..16u64]}.$kind"
-    if save_picture(dir, name, bytes) { (name, .None) } else { ("", .Some(.Unreadable)) }
 }
 
 /// The programs that say they are the same game as the one the user added.

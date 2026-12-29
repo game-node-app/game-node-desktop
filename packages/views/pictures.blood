@@ -1,0 +1,309 @@
+/// The window "Game pictures": the cover and the artwork of one game. A choice applies at once, so there is nothing to save.
+namespace gn.views
+
+const PIC_LIST: str = "pictures"
+const PIC_PAD: f32 = 20.0
+const PIC_GAP: f32 = 16.0
+/// The room around a picture for the ring of the keyboard: a gap of 2 points, then the ring.
+const PIC_RING: f32 = 4.0
+const PIC_BAR: f32 = 64.0
+/// Below this width the note stands under the bar.
+const PIC_WIDE: f32 = 640.0
+const PIC_NOTE: f32 = 25.0
+/// The gap and the line of text below a cover.
+const PIC_LABEL: f32 = 25.0
+/// The body begins this far below the bar.
+const PIC_TOP: f32 = 4.0
+
+/// One picture of the grid. `file` is below the covers directory.
+struct PicTile {
+    key: str
+    choice: gn.contract.PictureChoice
+    name: str
+    file: Option<str> = .None
+    /// It has a tag also in the part Artwork.
+    tag: bool = false
+    waits: bool = false
+}
+
+/// Where the pictures stand. `top` is the height of the callouts above them.
+struct PicGrid { w: f32, h: f32, cols: u64, one: f32, tall: f32, pitch: f32, top: f32, total: f32 }
+
+fn pictures_kind(a: App) -> gn.contract.PictureKind { if a.value("pictures-part") == "artwork" { .Artwork } else { .Cover } }
+
+/// What the engine knows for the window of this entry; none until its first answer.
+fn pictures_of(a: App, key: str) -> Option<gn.contract.PicturesView> { if a.snap.pictures is .Some(p) && p.entry_key == key { .Some(p.clone()) } else { .None } }
+
+/// Tells the engine which window is open, and which of its parts the user sees.
+fn pictures_watch(mut a: App) {
+    let want = ""
+    for d in a.dialogs { if d is .Pictures(key) { want = key.clone() } }
+    if want != a.pictures_for {
+        a.pictures_for = want.clone()
+        a.pictures_part = .None
+        send(mut a, .Pictures(if want.is_empty() { .Close } else { .Open(want.clone()) }))
+    }
+    if want.is_empty() { return }
+    let kind = pictures_kind(a)
+    if a.pictures_part == .Some(kind) { return }
+    a.pictures_part = .Some(kind)
+    send(mut a, .Pictures(.Show(kind)))
+}
+
+/// The engine closes the window of a game that is gone. A hidden app gets no pictures, and that means nothing.
+fn pictures_changes(mut a: App, s: gn.contract.Snapshot) {
+    if a.hidden || !(s.pictures is .None) { return }
+    let .Some(p) = a.snap.pictures else { return }
+    if p.entry_key != a.pictures_for { return }
+    a.pictures_for = ""
+    a.dialogs.retain(|d| !(d is .Pictures(_)))
+}
+
+// --- what the grid holds ------------------------------------------------------------------------
+
+fn kind_name(a: App, k: gn.contract.CoverKind) -> str { a.t(match k { .Localized => "pictures.kind.localized", .Edition => "pictures.kind.edition", .Alternative => "pictures.kind.alternative", .Historical => "pictures.kind.historical" }) }
+
+fn pic_tiles(a: App, p: gn.contract.PicturePart, kind: gn.contract.PictureKind) -> Vec<PicTile> {
+    let out: Vec<PicTile> = [PicTile { key: "default", choice: .Default, name: a.t("pictures.default"), file: p.default_file.clone(), tag: true, waits: p.default_waits }]
+    if p.own_file is .Some(f) { out.push(PicTile { key: "own", choice: .Own, name: a.t("pictures.own"), file: .Some(f.clone()), tag: true }) }
+    if p.current is .Some(o) { out.push(PicTile { key: "now", choice: .Igdb(o.image_id.clone()), name: a.t("pictures.current"), file: o.file.clone(), tag: true }) }
+    if p.load is .Loading { return out }
+    for n in 0..p.options.len() {
+        let o = p.options[n]
+        let name = if kind is .Artwork { a.tp("pictures.artworkName", [("n", "${n + 1u64}")]) } else if !o.label.is_empty() { o.label.clone() } else { kind_name(a, o.kind ?? .Alternative) }
+        out.push(PicTile { key: "o-${o.image_id}", choice: .Igdb(o.image_id.clone()), name, file: o.file.clone(), waits: !o.failed })
+    }
+    out
+}
+
+/// Tiles without a picture, while the options load.
+fn pic_bones(p: gn.contract.PicturePart, kind: gn.contract.PictureKind) -> u64 { if !(p.load is .Loading) { 0u64 } else if kind is .Cover { 9u64 } else { 5u64 } }
+
+/// `w` and `h` are the room of the body of the window.
+fn pic_grid(kind: gn.contract.PictureKind, w: f32, h: f32, top: f32, count: u64) -> PicGrid {
+    let room = w - PIC_PAD * 2.0
+    let least: f32 = if kind is .Cover { 150.0 } else { 256.0 }
+    let cols = std.num.max<u64>(2u64, std.num.max<f32>(0.0, std.f32.floor((room + PIC_GAP) / (least + PIC_GAP))).to_u64())
+    let one = (room - PIC_GAP * (cols - 1u64).to_f32()) / cols.to_f32()
+    let tall = std.f32.round(if kind is .Cover { one * 4.0 / 3.0 } else { one * 9.0 / 16.0 })
+    let pitch = tall + (if kind is .Cover { PIC_LABEL } else { 0.0 }) + PIC_GAP
+    let lines = (count + cols - 1u64) / cols
+    PicGrid { w, h, cols, one, tall, pitch, top, total: PIC_TOP + top + lines.to_f32() * pitch - PIC_GAP + PIC_PAD }
+}
+
+fn pic_y(g: PicGrid, n: u64) -> f32 { PIC_TOP + g.top + (n / g.cols).to_f32() * g.pitch }
+
+/// The key of a picture of the grid in `App.covers`. An artwork is smaller here than on its page.
+fn pic_image(kind: gn.contract.PictureKind, file: str) -> str { if kind is .Cover { file.clone() } else { "o:$file" } }
+
+/// The pictures near the view, and one line more on each side.
+fn choice_pictures(a: App, key: str, mut out: Vec<Want>) {
+    let .Some(p) = pictures_of(a, key) else { return }
+    let kind = pictures_kind(a)
+    let part = p.part(kind)
+    let tiles = pic_tiles(a, part, kind)
+    let f = a.float("pictures")
+    let w = std.num.min<f32>(if f.w > 0.0 { f.w } else { PIC_W }, a.w - 32.0) - 2.0
+    let h = std.num.min<f32>(if f.h > 0.0 { f.h } else { PIC_H }, a.h - 32.0) - 2.0 - 73.2 - PIC_BAR
+    // The callouts make the pictures stand lower. Without them a line too many is asked for, never one too few.
+    let g = pic_grid(kind, w, h, 0.0, tiles.len())
+    let at = a.scroll(PIC_LIST)
+    let callouts: f32 = if !p.matched || part.load is .Failed || part.error is .Some(_) { 200.0 } else { 0.0 }
+    for n in 0..tiles.len() {
+        let y = pic_y(g, n)
+        if y + g.pitch * 2.0 + callouts < at || y - g.pitch > at + h { continue }
+        let .Some(file) = tiles[n].file else { continue }
+        if kind is .Cover { big(mut out, .Some(file.clone())) } else { out.push(Want { file: pic_image(kind, file), path: file.clone(), w: 512, h: 288 }) }
+    }
+}
+
+// --- the window ---------------------------------------------------------------------------------
+
+const PIC_W: f32 = 880.0
+const PIC_H: f32 = 640.0
+
+struct PicNote { key: str, tone: gn.uikit.Tone, icon: gn.uikit.IconName, title: str, body: str = "", action: str = "", action_icon: gn.uikit.IconName = .Link, msg: Msg = .None }
+
+fn pic_notes(a: App, p: gn.contract.PicturesView, part: gn.contract.PicturePart) -> Vec<PicNote> {
+    let out: Vec<PicNote> = []
+    if !p.matched {
+        // The match window works for the selected game.
+        out.push(PicNote { key: "match", tone: .Neutral, icon: .InfoCircle, title: a.t("pictures.noMatch"), body: a.t("pictures.noMatchHelp"), action: a.t("Library::Match…"), msg: .All([.Lib(.Select { key: p.entry_key.clone(), mode: .Replace }), .Lib(.OpenMatch)]) })
+    }
+    if part.load is .Failed { out.push(PicNote { key: "load", tone: .Warning, icon: .CloudOff, title: a.t("pictures.loadFailed"), body: a.t("pictures.loadFailedHelp"), action: a.t("Detail::Try again"), action_icon: .Refresh, msg: .Do(.Pictures(.Retry)) }) }
+    if part.error is .Some(e) {
+        out.push(match e {
+            .BadFile => PicNote { key: "error", tone: .Danger, icon: .AlertTriangle, title: a.t("pictures.badFile"), body: a.t("pictures.badFileHelp") }
+            .PickFailed => PicNote { key: "error", tone: .Danger, icon: .AlertTriangle, title: a.t("drmFree.coverPickFailed") }
+            .FetchFailed => PicNote { key: "error", tone: .Danger, icon: .AlertTriangle, title: a.t("pictures.fetchFailed") }
+        })
+    }
+    out
+}
+
+const PIC_TITLE: gn.uikit.Ink = gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 19.0 }
+const PIC_BODY: gn.uikit.Ink = gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 19.0 }
+
+/// The width of the text of a callout, and its height with its frame.
+fn pic_note_size(mut v: ui.View<Msg>, n: PicNote, w: f32) -> (f32, f32, f32) {
+    let side = if n.action.is_empty() { 0.0 } else { btn_w(mut v, n.action, true) + 12.0 }
+    let text = w - 26.0 - 24.0 - side
+    let lines = gn.uikit.break_lines(mut v, n.title, text, PIC_TITLE, 0u64).len() + (if n.body.is_empty() { 0u64 } else { gn.uikit.break_lines(mut v, n.body, text, PIC_BODY, 0u64).len() })
+    (text, side, std.num.max<f32>(lines.to_f32() * 19.0, if side > 0.0 { 32.0 } else { 0.0 }) + 26.0)
+}
+
+fn pic_note(mut v: ui.View<Msg>, n: PicNote, w: f32) {
+    let (text, side, h) = pic_note_size(mut v, n, w)
+    let plain = n.tone is .Neutral
+    let color = if plain { gn.uikit.COLOR_TEXT_SECONDARY } else { n.tone.color() }
+    let look = v.style(ui.Style { pad: ui.Insets.all(13.0), ..gn.uikit.surface(if plain { gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND) } else { n.tone.bg() }, gn.uikit.RADIUS_MD, .Some(if plain { gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE) } else { gn.uikit.rgba(color, 0.4) })) })
+    v.row(n.key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 8.0, style: look }, |mut v| {
+        gn.uikit.icon(mut v, "i", n.icon, 16.0, gn.uikit.rgb(color), 2.0)
+        v.col("c", ui.Box { w: .Fixed { pt: text }, h: .Hug }, |mut v| {
+            gn.uikit.para(mut v, "t", n.title, text, PIC_TITLE)
+            if !n.body.is_empty() { gn.uikit.para(mut v, "b", n.body, text, PIC_BODY) }
+        })
+        v.describe_live_polite()
+        if side > 0.0 { v.col("a", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .Center }, |mut v| { act(mut v, "b", n.action, gn.uikit.Btn { icon: .Some(n.action_icon) }, n.msg.clone()) }) }
+    })
+}
+
+fn pictures_dialog(a: App, mut v: ui.View<Msg>, key: str) {
+    // Until the first answer of the engine, the window shows that it loads.
+    let known = pictures_of(a, key)
+    let p = known.clone() ?? gn.contract.PicturesView { entry_key: key.clone(), title: "", matched: true, cover: gn.contract.PicturePart { load: .Loading, default_waits: true }, artwork: gn.contract.PicturePart { load: .Loading, default_waits: true } }
+    let kind = pictures_kind(a)
+    let part = p.part(kind)
+    let spec = gn.uikit.ModalSpec { title: a.t("pictures.title"), subtitle: if p.provider_name.is_empty() { if p.title.is_empty() { " " } else { p.title.clone() } } else { "${p.title} · ${p.provider_name}" }, w: PIC_W, h: PIC_H, at: a.float("pictures"), close_label: a.t("Close") }
+    let m = gn.uikit.modal(mut v, "pictures", spec, Msg.Hide, |e| drag("pictures", e))
+    let wide_bar = m.w >= PIC_WIDE
+    let note = a.t(if kind is .Cover { "pictures.coverNote" } else { "pictures.artworkNote" })
+    let note_ink = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 }
+    let pick = a.t("pictures.pick")
+    v.row("bar", ui.Box { h: .Fixed { pt: PIC_BAR }, gap: 16.0, align: .Center, pad: ui.Insets { left: PIC_PAD, top: 16.0, right: PIC_PAD, bottom: 12.0, specified: true } }, |mut v| {
+        let parts = [gn.uikit.Segment { label: a.t("pictures.cover") }, gn.uikit.Segment { label: a.t("pictures.artwork") }]
+        gn.uikit.segments(mut v, "parts", parts, if kind is .Cover { 0u64 } else { 1u64 }, 12.0, false, |n| .All([.Set { name: "pictures-part", value: if n == 0u64 { "" } else { "artwork" } }, .Set { name: "pictures-at", value: "" }, .Wheel { list: PIC_LIST.clone(), dy: -1000000.0, view: 0.0, total: 0.0 }]))
+        if wide_bar {
+            let room = m.w - PIC_PAD * 2.0 - 150.0 - btn_w(mut v, pick, true) - 32.0
+            v.col("note", ui.Box { w: .Fill, h: .Hug }, |mut v| { gn.uikit.para(mut v, "t", note, room, note_ink, 2u64) })
+        } else { gn.uikit.flex(mut v, "f") }
+        gn.uikit.button(mut v, "pick", pick, gn.uikit.Btn { icon: .Some(.Photo), disabled: known is .None }, .Do(.Pictures(.PickFile(kind))))
+    })
+    if !wide_bar { v.row("note", ui.Box { h: .Fixed { pt: PIC_NOTE }, pad: ui.Insets.xy(PIC_PAD, 0.0) }, |mut v| { gn.uikit.txt_fill(mut v, "t", note, note_ink) }) }
+    let h = m.h - PIC_BAR - (if wide_bar { 0.0 } else { PIC_NOTE })
+    pic_body(a, mut v, p, part, kind, m.w, h)
+    gn.uikit.modal_end(mut v, move m, |e| drag("pictures", e), |mut v| {})
+}
+
+fn pic_body(a: App, mut v: ui.View<Msg>, p: gn.contract.PicturesView, part: gn.contract.PicturePart, kind: gn.contract.PictureKind, w: f32, h: f32) {
+    let notes = pic_notes(a, p, part)
+    let top: f32 = 0.0
+    for n in notes { let (_, _, tall) = pic_note_size(mut v, n, w - PIC_PAD * 2.0); top += tall + PIC_GAP }
+    let tiles = pic_tiles(a, part, kind)
+    let bones = pic_bones(part, kind)
+    let g = pic_grid(kind, w, h, top, tiles.len() + bones)
+    let lonely = p.matched && part.load is .Ready && part.options.is_empty()
+    let total = if lonely { std.num.max<f32>(g.total + 100.0, h) } else { g.total }
+    let at = std.num.clamp<f32>(a.scroll(PIC_LIST), 0.0, std.num.max<f32>(0.0, total - h))
+    v.stack("body", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+        v.list("l", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, ui.ListAt { first: 0, end: 1, anchor: 0, top: 0.0 - at, sticky: .None, count: 1 }, |mut v| {
+            v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: total } }, |mut v| {
+                v.col("notes", ui.Box { w: .Hug, h: .Hug, gap: PIC_GAP, pad: offset(PIC_PAD, PIC_TOP) }, |mut v| { for n in notes { pic_note(mut v, n, w - PIC_PAD * 2.0) } })
+                pic_tiles_draw(a, mut v, p, part, kind, tiles, g, at, total)
+                for n in 0..bones {
+                    let k = tiles.len() + n
+                    v.col_at("bone", n, ui.Box { w: .Hug, h: .Hug, pad: offset(PIC_PAD + (k % g.cols).to_f32() * (g.one + PIC_GAP), pic_y(g, k)) }, |mut v| {
+                        v.rect("b", ui.Box { w: .Fixed { pt: g.one }, h: .Fixed { pt: g.tall }, style: v.style(gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)))) })
+                    })
+                    v.decorative()
+                }
+                if lonely {
+                    v.col("none", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: total }, gap: 14.0, align: .Center, justify: .Center, pad: offset(0.0, g.total) }, |mut v| {
+                        gn.uikit.txt(mut v, "t", a.t(if kind is .Cover { "pictures.noCovers" } else { "pictures.noArtworks" }), gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                        gn.uikit.txt(mut v, "b", a.t("pictures.useOwn"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                    })
+                }
+            })
+        })
+        scrollbar(mut v, PIC_LIST, at, h, total)
+    })
+    wheel(mut v, PIC_LIST, h, total)
+}
+
+/// Brings a picture into the view and gives it the keyboard.
+fn to_pic(place: ui.Id, tiles: Vec<PicTile>, g: PicGrid, at: f32, total: f32, n: u64) -> Msg {
+    let y = pic_y(g, n)
+    // The first line shows the callouts above it too.
+    let from = if n < g.cols { 0.0 } else { y - PIC_RING }
+    let to = y + g.pitch
+    let dy = if from < at { from - at } else if to > at + g.h { to - at - g.h } else { 0.0 }
+    .All([.Set { name: "pictures-at", value: tiles[n].key.clone() }, .Wheel { list: PIC_LIST.clone(), dy, view: g.h, total }, .FocusNode(place.child(tiles[n].key).child("p"))])
+}
+
+/// Every picture has its place in one stack, so that a control keeps its identity when the lines change.
+fn pic_tiles_draw(a: App, mut v: ui.View<Msg>, p: gn.contract.PicturesView, part: gn.contract.PicturePart, kind: gn.contract.PictureKind, tiles: Vec<PicTile>, g: PicGrid, at: f32, total: f32) {
+    // The grid is one stop for Tab: the picture where the arrow keys were, or the one in use.
+    let stop: u64 = 0
+    for n in 0..tiles.len() { if tiles[n].choice == part.chosen { stop = n } }
+    for n in 0..tiles.len() { if tiles[n].key == a.value("pictures-at") { stop = n } }
+    let last = tiles.len() - 1u64
+    let place = v.scope_id()
+    for n in 0..tiles.len() {
+        let t = tiles[n]
+        let on = t.choice == part.chosen
+        let x = PIC_PAD + (n % g.cols).to_f32() * (g.one + PIC_GAP)
+        v.col(t.key, ui.Box { w: .Hug, h: .Hug, gap: 8.0 - PIC_RING, align: .Center, pad: offset(x - PIC_RING, pic_y(g, n) - PIC_RING) }, |mut v| {
+            let id = v.scope_id().child("p")
+            let over = v.is_hovered(id)
+            let ring = v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_MD + PIC_RING, border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)), pad: ui.Insets.all(PIC_RING), cursor: .Some(.Pointer) })
+            v.stack("p", ui.Box { w: .Fixed { pt: g.one + PIC_RING * 2.0 }, h: .Fixed { pt: g.tall + PIC_RING * 2.0 }, style: ring }, |mut v| {
+                v.on_click(.All([.Set { name: "pictures-at", value: t.key.clone() }, .Do(.Pictures(.Choose { kind, choice: t.choice.clone() }))]))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, t.name)
+                if n != stop { v.skip_tab() }
+                if n > 0u64 { v.on_key(.Left, ui.Mods {}, to_pic(place, tiles, g, at, total, n - 1u64)); v.on_key(.Home, ui.Mods {}, to_pic(place, tiles, g, at, total, 0u64)) }
+                if n < last { v.on_key(.Right, ui.Mods {}, to_pic(place, tiles, g, at, total, n + 1u64)); v.on_key(.End, ui.Mods {}, to_pic(place, tiles, g, at, total, last)) }
+                if n >= g.cols { v.on_key(.Up, ui.Mods {}, to_pic(place, tiles, g, at, total, n - g.cols)) }
+                // The last line can be shorter than the one above it.
+                if n / g.cols < last / g.cols { v.on_key(.Down, ui.Mods {}, to_pic(place, tiles, g, at, total, std.num.min<u64>(n + g.cols, last))) }
+                pic_face(a, mut v, p, t, kind, g, on, over, part.fetching == .Some(t.choice.clone()))
+            })
+            if kind is .Cover {
+                tip(mut v, t.name)
+                v.row("n", ui.Box { w: .Fixed { pt: g.one }, h: .Fixed { pt: 17.0 } }, |mut v| { gn.uikit.txt_fill(mut v, "t", t.name, gn.uikit.Ink { size: 12.0, weight: if on { .SemiBold } else { .Regular }, color: if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }, align: .Center, lh: 17.0 }) })
+                v.decorative()
+            }
+        })
+    }
+}
+
+/// The picture with its frame, its tag and what happens to it.
+fn pic_face(a: App, mut v: ui.View<Msg>, p: gn.contract.PicturesView, t: PicTile, kind: gn.contract.PictureKind, g: PicGrid, on: bool, over: bool, fetching: bool) {
+    let (w, h) = (g.one, g.tall)
+    let round = gn.uikit.RADIUS_MD
+    v.stack("f", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: round, clip_children: true }) }, |mut v| {
+        let image: Option<ui.ImageId> = if t.file is .Some(f) { a.covers.lookup(pic_image(kind, f)) } else { .None }
+        if image is .Some(id) { v.image_styled("i", ui.Size { w, h }, id, v.style(ui.Style { radius: round })) }
+        else if t.file is .None && !t.waits {
+            v.col("e", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 8.0, align: .Center, justify: .Center }, |mut v| {
+                let words = if !(t.choice is .Default) { "" } else if kind is .Artwork { a.t("pictures.coverInstead") } else { p.title.clone() }
+                if !(t.choice is .Default) || kind is .Artwork { gn.uikit.icon(mut v, "i", .Photo, 24.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_MUTED), 2.0) }
+                if !words.is_empty() { gn.uikit.para(mut v, "t", words, w - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY, align: .Center }, 3u64) }
+            })
+        }
+        if fetching {
+            v.row("busy", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SHADE, 0.55)), radius: round }) }, |mut v| { gn.uikit.spin_icon(mut v, "i", .Loader2, 24.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY)) })
+        }
+        if kind is .Artwork && t.tag {
+            v.col("tag", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, justify: .End, pad: ui.Insets.all(8.0) }, |mut v| {
+                v.row("b", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SHADE, 0.72)), radius: gn.uikit.RADIUS_SM, pad: ui.Insets.xy(8.0, 0.0) }) }, |mut v| { gn.uikit.txt(mut v, "t", t.name, gn.uikit.Ink { size: 12.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY }) })
+            })
+        }
+        let edge = if on { gn.uikit.COLOR_BRAND } else if over { gn.uikit.COLOR_BORDER_STRONG } else { gn.uikit.COLOR_BORDER_SUBTLE }
+        v.rect("edge", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: round, border_w: if on { 2.0 } else { 1.0 }, border: .Some(gn.uikit.rgb(edge)) }) })
+        if on {
+            v.row("on", ui.Box { w: .Fixed { pt: w }, h: .Hug, justify: .End, pad: ui.Insets.all(8.0) }, |mut v| {
+                v.row("c", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)), radius: 11.0 }) }, |mut v| { gn.uikit.icon(mut v, "i", .Check, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY), 2.5) })
+            })
+        }
+    })
+}

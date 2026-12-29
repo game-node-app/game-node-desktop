@@ -78,6 +78,9 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
         .Achievements { store, account, games } => save_achievements(tx, store, account, games)?
         .DropAchievements { store, account } => { run(tx, sql"DELETE FROM achievement_games WHERE store = ${store} AND store_account_id = ${account}")? }
 
+        .ChosenPicture(x) => save_picture(tx, x)?
+        .NoChosenPicture { owner, kind } => drop_picture(tx, owner, kind)?
+
         .LocalGame(g) => save_local_game(tx, g)?
         .ProtonDefault(path) => { run(tx, sql"INSERT INTO proton_settings (id, default_path) VALUES (1, ${path}) ON CONFLICT (id) DO UPDATE SET default_path = excluded.default_path")? }
         .ProtonFolder(path) => { run(tx, sql"INSERT OR IGNORE INTO proton_folders (path) VALUES (${path})")? }

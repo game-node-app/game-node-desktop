@@ -4,7 +4,9 @@ namespace gn.views
 fn dialogs(a: App, mut v: ui.View<Msg>) {
     // A notification can open the recap over another window, and the recap opens windows of its own.
     let recap = a.snap.recap is .Some(r) && r.open
-    if !recap { game_dialogs(a, mut v) }
+    // "Match…" of the pictures window opens a window over it.
+    let pictures = a.dialogs.any(|d| d is .Pictures(_))
+    if !recap && !pictures { game_dialogs(a, mut v) }
     if a.snap.tools.modal is .Some(t) { tool_dialog(a, mut v, t) }
     if a.snap.execution_editor is .Some(ed) { execution_dialog(a, mut v, ed) }
     if !recap { achievements_over(a, mut v) }
@@ -40,8 +42,10 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
             .ProtonReleases(id) => proton_releases(a, mut v, id)
             .CloudDisconnect => cloud_disconnect_dialog(a, mut v)
             .CloudDelete(owner) => cloud_delete_dialog(a, mut v, owner)
+            .Pictures(key) => pictures_dialog(a, mut v, key)
         }
     }
+    if !recap && pictures { game_dialogs(a, mut v) }
     if a.snap.local.pending_claim is .Some(c) { claim(a, mut v, c) }
     if recap && a.snap.recap is .Some(r) {
         recap_dialog(a, mut v, r)

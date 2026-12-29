@@ -255,3 +255,24 @@ test "a window that wants more pictures than there is room for still gets new on
     }
     Desk.release(move d)
 }
+
+test "the small pictures of a closed window leave the card at once, and the others stay" {
+    let d = Desk.new()
+    let x = Lab {}
+    let options: Vec<gn.views.Want> = [gn.views.Want { file: "o:$n", path: "options/7/i$n.jpg", w: 512u32, h: 288u32 } for n in 0u64..20u64]
+    options.push(gn.views.Want { file: "bad", path: "options/7/bad.jpg", w: 512u32, h: 288u32 })
+    x.want(d, page(0u64))
+    let _ = x.settle(d)
+    x.want(d, options)
+    let _ = x.settle(d)
+    assert x.on_card.len() == PAGE + 20u64
+    // The user moves in the grid: what went by stays for the way back.
+    x.want(d, options.slice(0u64, 5u64))
+    x.turn(d)
+    assert x.on_card.len() == PAGE + 20u64
+    x.want(d, page(0u64))
+    x.turn(d)
+    assert x.on_card.len() == PAGE && x.l.held == PAGE && x.l.slots.len() == PAGE && x.shows(page(0u64))
+    d.close()
+    Desk.release(move d)
+}

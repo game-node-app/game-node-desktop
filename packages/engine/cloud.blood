@@ -185,9 +185,7 @@ fn cld_title(c: Core, owner: str) -> str {
 
 fn cld_cover(c: Core, owner: str) -> Option<str> {
     let ek = cld_entry_key(owner)
-    if cover_of(c, ek.clone()) is .Some(f) { return .Some(f.clone()) }
-    if owner_game(c, owner) is .Some(g) { return g.r.custom_cover.clone() }
-    .None
+    c.m.cover_of(ek)
 }
 
 fn cld_indent(line: str) -> u64 {

@@ -295,22 +295,23 @@ test "a game that took over a store game keeps the link, its cover and its argum
             let c = Core.new(Setup { windows: true, save_tool: SaveTool { helper: "$dir/none", manifest: "$dir/tool/manifest.yaml", data: dir.clone() }, ..setup("$dir/data") }, 1000)
             let id = taken_over(mut c, lab, dir)
             put_watch(mut c, gn.store.Watch { id: "w", path: "$dir/games" })
-            let cover = "${cover_prefix(id)}0123456789abcdef.jpg"
+            let cover = "own-0123456789abcdef.jpg"
+            plugin_cover(mut c, gn.contract.manual_key(id), cover)
             let .Some(g) = game_of(c, id) else { assert false; return }
-            put_game(mut c, gn.store.LocalGame { r: gn.contract.Registration { custom_cover: .Some(cover.clone()), arguments: ["-vr"], ..g.r.clone() }, ..g.clone() })
+            put_game(mut c, gn.store.LocalGame { r: gn.contract.Registration { arguments: ["-vr"], ..g.r.clone() }, ..g.clone() })
             let .Some(other) = program("$dir/games/Portal/PortalVR.exe") else { assert false; return }
 
             // The user locates another program.
             c.handle(.Local(.Picked { replace: id.clone(), game: .Some(new_game(other)), error: "" }))
             assert took(c, id) == "shop:10" && transferred_keys(c) == ["shop:10"]
-            assert game_of(c, id) is .Some(x) && x.r.executable.ends_with("PortalVR.exe") && x.r.custom_cover == .Some(cover.clone()) && x.r.arguments == ["-vr"]
+            assert game_of(c, id) is .Some(x) && x.r.executable.ends_with("PortalVR.exe") && c.m.cover_of(gn.contract.manual_key(id)) == .Some(cover.clone()) && x.r.arguments == ["-vr"]
 
             // The user takes another program of the same found folder.
             let .Some(first) = program("$dir/games/Portal/Portal.exe") else { assert false; return }
             c.local.found.push(gn.contract.Candidate { fingerprint: "fp", watch: "w", root: "$dir/games/Portal", title: "Portal", targets: [first.path.clone()] })
             c.handle(.Local(.Reviewed { games: [("fp", new_game(first))], error: "" }))
             assert took(c, id) == "shop:10" && c.local.games.len() == 1u64
-            assert game_of(c, id) is .Some(x) && x.r.executable.ends_with("Portal.exe") && x.r.custom_cover == .Some(cover.clone()) && x.r.arguments == ["-vr"]
+            assert game_of(c, id) is .Some(x) && x.r.executable.ends_with("Portal.exe") && c.m.cover_of(gn.contract.manual_key(id)) == .Some(cover.clone()) && x.r.arguments == ["-vr"]
 
             // A removed game that the user picks again.
             c.handle(.Command(.Local(.Remove { id: id.clone(), allow_rediscovery: true })))
@@ -320,7 +321,7 @@ test "a game that took over a store game keeps the link, its cover and its argum
             c.publish()
             // It is the same game, and the user already answered for it.
             assert c.snap.local.pending_claim is .None
-            assert took(c, id) == "shop:10" && transferred_keys(c) == ["shop:10"] && game_of(c, id) is .Some(x) && !x.r.removed && x.r.custom_cover == .Some(cover.clone())
+            assert took(c, id) == "shop:10" && transferred_keys(c) == ["shop:10"] && game_of(c, id) is .Some(x) && !x.r.removed && c.m.cover_of(gn.contract.manual_key(id)) == .Some(cover.clone())
 
             // A removed game that a folder check finds again while the store game is not installed.
             c.handle(.Command(.Local(.Remove { id: id.clone(), allow_rediscovery: true })))
@@ -328,7 +329,7 @@ test "a game that took over a store game keeps the link, its cover and its argum
             if c.m.entries.lookup("shop:10") is .Some(e) { c.m.entries.insert("shop:10", gn.library.Entry { installed: false, ..e.clone() }) }
             let x = gn.contract.Candidate { fingerprint: "fp2", watch: "w", root: "$dir/games/Portal", title: "Portal", targets: [first.path.clone()] }
             c.handle(.Local(.Found { reports: [WatchReport { id: "w", path: "$dir/games", offers: [Offer { c: x, game: new_game(first) }] }], everything: true }))
-            assert c.local.games.len() == 1u64 && took(c, id) == "shop:10" && game_of(c, id) is .Some(y) && !y.r.removed && y.r.custom_cover == .Some(cover.clone())
+            assert c.local.games.len() == 1u64 && took(c, id) == "shop:10" && game_of(c, id) is .Some(y) && !y.r.removed && c.m.cover_of(gn.contract.manual_key(id)) == .Some(cover.clone())
         } }
     }
 }

@@ -372,6 +372,8 @@ pub struct Start {
     pub later: str = ""
     pub later_until: i64 = 0
     pub local: LocalDocs = LocalDocs {}
+    /// The pictures that the user chose; `.None` when nobody could read them.
+    pub pictures: Option<Vec<gn.library.ChosenPicture>> = .None
     pub cloud: CloudDocs = CloudDocs {}
     pub emulation: EmulationDocs = EmulationDocs {}
     pub tools: Vec<ToolList> = []
@@ -444,6 +446,10 @@ pub enum Change {
     /// `account` is the one at the store.
     Achievements { store: str, account: str, games: Vec<AchSave> }
     DropAchievements { store: str, account: str }
+
+    /// A picture that the user chose, in the place of the one before.
+    ChosenPicture(gn.library.ChosenPicture)
+    NoChosenPicture { owner: gn.library.PictureOwner, kind: gn.contract.PictureKind }
 
     LocalGame(LocalGame)
     /// The folder of the default Proton version; `.None` is automatic.

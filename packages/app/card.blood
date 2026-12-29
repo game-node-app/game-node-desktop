@@ -73,7 +73,7 @@ pub fn write_screen(assets: str, mut a: gn.views.App, covers: str, w: u32, h: u3
     let kind = ui.app.WindowKind.Standard { initial_size: ui.app.Size.new(w.to_f32(), h.to_f32()), min: .None, frameless: true }
     while turn < CARD_TURNS && r.next(mut a, |_a, mut sh| { sh.window_with(ui.app.MAIN, "GameNode", ui.app.WindowSpec { kind }) }, |_id, a, mut v| gn.views.draw(a, mut v), gn.views.on) {
         turn += 1u64
-        if turn == 1u64 { for n in 0..12u64 { card_picture(mut r, mut a, "mock-$n.jpg", "$covers/mock-$n.jpg", 264u32, 352u32); card_picture(mut r, mut a, "s:mock-$n.jpg", "$covers/mock-$n.jpg", 72u32, 96u32) } }
+        if turn == 1u64 { for n in 0..12u64 { card_picture(mut r, mut a, "mock-$n.jpg", "$covers/mock-$n.jpg", 264u32, 352u32); card_picture(mut r, mut a, "s:mock-$n.jpg", "$covers/mock-$n.jpg", 72u32, 96u32); for (key, w, h) in [("o:", 512u32, 288u32), ("art:", 960u32, 540u32)] { card_picture(mut r, mut a, "${key}mock-$n.jpg", "$covers/mock-$n.jpg", w, h) } } }
         r.invalidate(ui.app.MAIN)
     }
     let .Some(made) = window_image(mut r) else { return false }

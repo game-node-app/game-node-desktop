@@ -1,0 +1,134 @@
+/// The work of `pictures.blood` on the network and in the covers directory.
+///
+/// The names in the covers directory: `<game>.jpg` and `art-<game>.jpg` are defaults, `pick-<image>.jpg` and
+/// `art-pick-<image>.jpg` were chosen from IGDB, `own-<hash>.<kind>` and `art-own-<hash>.<kind>` came from the computer,
+/// `local-…` are own covers of older versions, and `options/<opening>/<image>.jpg` are the small pictures of the window.
+/// A new choice has a new name, because the interface keeps a picture by its name.
+namespace gn.engine
+
+/// The largest picture of the user, in bytes.
+const MAX_OWN: u64 = 20_971_520
+
+pub enum PictureJob {
+    List { no: u64, api: gn.account.Api, game_id: u64, kind: gn.contract.PictureKind }
+    /// Gets the default artwork.
+    Default { no: u64, api: gn.account.Api, covers: str, game_id: u64 }
+    Small { no: u64, covers: str, kind: gn.contract.PictureKind, image_id: str }
+    /// Gets a chosen picture. `small` is a file with the same picture in the same size, or empty.
+    Fetch { no: u64, attempt: u64, covers: str, kind: gn.contract.PictureKind, image_id: str, small: str }
+    PickFile { no: u64, kind: gn.contract.PictureKind, covers: str, title: str, word: str }
+    /// Deletes the small pictures of the openings with a smaller number.
+    Clear { covers: str, below: u64 }
+    Drop { covers: str, files: Vec<str> }
+    /// At the start: deletes all small pictures, and the files of choices that are not in `used`. Files that changed
+    /// after `before` belong to this run.
+    Clean { covers: str, used: Option<Vec<str>>, before: i64 }
+    /// Looks which of the files are missing.
+    Look { covers: str, files: Vec<str> }
+    Again { covers: str, kind: gn.contract.PictureKind, image_id: str, file: str }
+}
+
+pub enum PictureEvent {
+    /// `.None` when the options could not be read.
+    Listed { no: u64, kind: gn.contract.PictureKind, options: Option<Vec<gn.contract.PictureOption>> }
+    DefaultDone { no: u64, game_id: u64, found: bool, ok: bool }
+    /// An empty `file` is a failure.
+    SmallDone { no: u64, kind: gn.contract.PictureKind, image_id: str, file: str }
+    Fetched { no: u64, attempt: u64, kind: gn.contract.PictureKind, image_id: str, file: str }
+    /// Without a file and an error the user chose none.
+    Picked { no: u64, kind: gn.contract.PictureKind, file: str, error: Option<gn.contract.PictureError> }
+    Lost(Vec<str>)
+    Back(str)
+}
+
+fn tell_pictures(move e: PictureEvent) needs { Inbox } { Inbox.put(.Pictures(move e)) }
+
+/// `art-` before a name keeps artworks out of the wall of the sign-in page.
+fn kind_head(kind: gn.contract.PictureKind) -> str { if kind is .Cover { "" } else { "art-" } }
+
+fn picture_job(j: PictureJob) needs { Inbox, gn.net.Http, gn.os.Desk, std.sys.Fs } {
+    match j {
+        .List { no, api, game_id, kind } => {
+            let error: Option<gn.contract.ApiError> = .None
+            let options: Option<Vec<gn.contract.PictureOption>> = try { .Some(if kind is .Cover { api.cover_options(game_id)? } else { api.artworks(game_id)? }) } catch { e => { error = .Some(e); Option<Vec<gn.contract.PictureOption>>.None } }
+            tell_pictures(.Listed { no, kind, options })
+            failed(api, error)
+        }
+        .Default { no, api, covers, game_id } => {
+            let name = gn.library.artwork_file(game_id)
+            if std.sys.Fs.exists("$covers/$name") ?? false { tell_pictures(.DefaultDone { no, game_id, found: true, ok: true }); return }
+            let error: Option<gn.contract.ApiError> = .None
+            let bytes: Vec<u8> = []
+            try { bytes = api.artwork(game_id)? } catch { e => { error = .Some(e) } }
+            tell_pictures(.DefaultDone { no, game_id, found: save_picture(covers, name, bytes), ok: error is .None })
+            failed(api, error)
+        }
+        .Small { no, covers, kind, image_id } => {
+            let name = "$image_id.jpg"
+            let ok = gn.library.good_image_id(image_id) && save_picture("$covers/${gn.contract.PICTURE_OPTIONS}/$no", name, gn.account.picture(gn.library.small_picture_address(kind, image_id)))
+            tell_pictures(.SmallDone { no, kind, image_id: image_id.clone(), file: if ok { "${gn.contract.PICTURE_OPTIONS}/$no/$name" } else { "" } })
+        }
+        .Fetch { no, attempt, covers, kind, image_id, small } => {
+            let name = "${kind_head(kind)}pick-$image_id.jpg"
+            let ok = std.sys.Fs.exists("$covers/$name") ?? false
+            if !ok && !small.is_empty() { ok = save_picture(covers, name, std.sys.Fs.read("$covers/$small") ?? []) }
+            if !ok { ok = fetch_chosen(covers, name, kind, image_id) }
+            tell_pictures(.Fetched { no, attempt, kind, image_id: image_id.clone(), file: if ok { name } else { "" } })
+        }
+        .Again { covers, kind, image_id, file } => { if fetch_chosen(covers, file, kind, image_id) { tell_pictures(.Back(file.clone())) } }
+        .PickFile { no, kind, covers, title, word } => {
+            let path = try { gn.os.Desk.pick_file(title, word, "*.png;*.jpg;*.jpeg;*.webp")? } catch { gn.os.DeskError.Cancelled => return, _ => { tell_pictures(.Picked { no, kind, file: "", error: .Some(.PickFailed) }); return } }
+            if path.is_empty() { return }
+            let file = keep_own(path, covers, kind)
+            tell_pictures(.Picked { no, kind, file: file.clone(), error: if file.is_empty() { .Some(.BadFile) } else { .None } })
+        }
+        .Clear { covers, below } => clear_openings(covers, below)
+        .Drop { covers, files } => { for f in files { let _ = try { std.sys.Fs.remove("$covers/$f")?; true } catch { _ => false } } }
+        .Clean { covers, used, before } => {
+            clear_openings(covers, std.u64.MAX)
+            let .Some(keep) = used else { return }
+            for e in (std.sys.Fs.list(covers) ?? []) {
+                if !(e.kind is .File) || e.name.starts_with("local-") || !is_choice_file(e.name) || keep.contains(e.name) { continue }
+                let _ = try { if std.sys.Fs.stat("$covers/${e.name}")?.modified.ns / 1_000_000_000 < before { std.sys.Fs.remove("$covers/${e.name}")? }; true } catch { _ => false }
+            }
+        }
+        .Look { covers, files } => {
+            let gone: Vec<str> = []
+            for f in files { if !(std.sys.Fs.exists("$covers/$f") ?? true) && !gone.contains(f) { gone.push(f.clone()) } }
+            if !gone.is_empty() { tell_pictures(.Lost(gone)) }
+        }
+    }
+}
+
+fn fetch_chosen(covers: str, name: str, kind: gn.contract.PictureKind, image_id: str) -> bool needs { gn.net.Http, std.sys.Fs } {
+    gn.library.good_image_id(image_id) && save_picture(covers, name, gn.account.picture(gn.library.chosen_picture_address(kind, image_id)))
+}
+
+fn clear_openings(covers: str, below: u64) needs { std.sys.Fs } {
+    for e in (std.sys.Fs.list("$covers/${gn.contract.PICTURE_OPTIONS}") ?? []) {
+        let no = std.num.parse_u64(e.name) ?? 0u64
+        if no < below { let _ = try { std.sys.Fs.remove_tree("$covers/${gn.contract.PICTURE_OPTIONS}/${e.name}")?; true } catch { _ => false } }
+    }
+}
+
+/// The ending for the picture in these bytes; empty when it is of no kind that the app shows.
+fn picture_end(b: Vec<u8>) -> str {
+    if b.len() < 16u64 { return "" }
+    if b[0] == 0x89u8 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' { return "png" }
+    if b[0] == 0xffu8 && b[1] == 0xd8u8 && b[2] == 0xffu8 { return "jpg" }
+    if b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P' { return "webp" }
+    ""
+}
+
+/// The name of a picture of the user.
+fn own_name(kind: gn.contract.PictureKind, bytes: Vec<u8>, end: str) -> str { "${kind_head(kind)}own-${std.enc.hex_str(std.crypto.sha256(bytes))[0..16u64]}.$end" }
+
+/// Copies a picture of the user into the covers directory, and gives its name; empty when it cannot be used.
+fn keep_own(path: str, covers: str, kind: gn.contract.PictureKind) -> str needs { std.sys.Fs } {
+    let bytes: Vec<u8> = []
+    try { if std.sys.Fs.stat(path)?.len > MAX_OWN { return "" }; bytes = std.sys.Fs.read(path)? } catch { _ => return "" }
+    let end = picture_end(bytes)
+    if end.is_empty() { return "" }
+    let name = own_name(kind, bytes, end)
+    if save_picture(covers, name, bytes) { name } else { "" }
+}

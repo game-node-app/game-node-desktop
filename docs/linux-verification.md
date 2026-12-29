@@ -363,3 +363,29 @@ Not verified:
 
 - **Frame generation.** This computer has no NVIDIA card, so nothing here shows that MFG Unlocker makes frames on an RTX 20, 30 or 40.
 - A real game, the launch options in a real Steam client, OptiScaler and MFG Unlocker running together, and other versions of Proton.
+
+## Game pictures — 2026-12-29
+
+The branch `feat/desktop-cover-artwork-selection`, the staged build (`scripts/gnb stage`), on CachyOS with an AMD GPU, in a virtual KWin with Xwayland, 1440×1000
+and a simulated mouse. The app had a private home folder and, where it says so, no network. The data was a copy of a real library of version 21 with 1,361 matched
+Steam entries and their covers, given to the guest, and two made-up DRM-free games. GameNode and IGDB were the real servers.
+
+Verified:
+
+- The app moved the database from version 21 to 22. The own cover of a DRM-free game from the former version still showed, and the integrity check of SQLite was good.
+- Covers and 17 more artworks of Hades showed, those with transparency last. The window closed, and `options/` was empty.
+- A chosen cover showed in the grid, the detail pane and the match row. Two Steam entries and a DRM-free game with the same match showed the same cover.
+- A chosen artwork showed in the detail pane.
+- A PNG as the cover and a JPEG of 3840×2160 as the artwork. The original PNG was then moved away, and the cover showed after a restart. The file of the former
+  artwork was deleted at the close. A cancelled dialog changed nothing, and a text file with the name `bad.png` gave the message and changed nothing.
+- Restart without a network: the chosen pictures showed. The window opened, said that the options could not be loaded, and showed the current choice.
+- A deleted file of a chosen cover: the choice stayed without a network, and the file was downloaded again with one.
+
+The file dialog was a small portal made for this test, which answered with the name of a file.
+
+Twice the picture of the window was more than one second old: once at the first opening without a network, and once after a click on "Artwork". Steam, which a click had
+started in the box, had a window over the app in the first of these runs. It did not happen again in five more runs, also not in pictures that KWin took. The reason is
+not known.
+
+Not verified: a signed-in account, two different stores with one game, a real file dialog, the keyboard in a live window, Portuguese in the live window (only in
+`gn.demo`), Wayland, and Windows.

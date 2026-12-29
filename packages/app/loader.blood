@@ -21,7 +21,7 @@ pub const QUICK_MS: u64 = 16
 /// How many turns in a row wait so briefly without a picture from the readers. A slow disk does not keep the loop busy.
 const QUICK_TURNS: u64 = 60
 
-struct Slot { id: ui.ImageId = ui.ImageId.none(), asked: bool = false, used: u64 = 0, failed_at: i64 = 0 }
+struct Slot { id: ui.ImageId = ui.ImageId.none(), asked: bool = false, used: u64 = 0, failed_at: i64 = 0, option: bool = false }
 
 /// What the readers have to do. The lock is held only to move entries.
 pub struct Todo {
@@ -93,6 +93,10 @@ pub struct Loader {
     /// How many pictures are on the GPU.
     held: u64 = 0
     quick: u64 = 0
+    /// The window "Game pictures" showed small pictures at the last `want`.
+    options: bool = false
+    /// That window closed, and `old` has not freed them yet.
+    options_gone: bool = false
 }
 
 /// Where the file of `want` is; see `gn.views.Want`.
@@ -111,6 +115,7 @@ pub fn Loader.want(mut l: Loader, d: Desk, wants: Vec<gn.views.Want>, signin: st
     l.missing = 0u64
     let next: Vec<Job> = []
     let taken: u64 = 0
+    let options = false
     for want in wants {
         let s = l.slots.lookup(want.file) ?? Slot {}
         if s.used == l.round { continue }
@@ -118,6 +123,8 @@ pub fn Loader.want(mut l: Loader, d: Desk, wants: Vec<gn.views.Want>, signin: st
         if taken == MOST { break }
         taken += 1u64
         s.used = l.round
+        s.option = want.path.starts_with("${gn.contract.PICTURE_OPTIONS}/")
+        if s.option { options = true }
         if s.id.is_none() && !s.asked && (s.failed_at == 0 || now - s.failed_at > PAUSE) {
             s.asked = true
             next.push(Job { file: want.file.clone(), path: place_of(want, signin, covers), w: want.w, h: want.h, capture: want.path.starts_with("=") })
@@ -125,6 +132,8 @@ pub fn Loader.want(mut l: Loader, d: Desk, wants: Vec<gn.views.Want>, signin: st
         if s.asked { l.missing += 1u64 }
         l.slots.insert(want.file.clone(), s)
     }
+    if l.options && !options { l.options_gone = true }
+    l.options = options
     // What went by without a picture needs no place here.
     for j in old { if l.slots.lookup(j.file) is .Some(s) && !s.asked && s.id.is_none() && s.failed_at == 0 { let _ = l.slots.remove(j.file) } }
     if was == 0u64 { l.quick = QUICK_TURNS }
@@ -171,9 +180,17 @@ pub fn Loader.placed(mut l: Loader, file: str, id: ui.ImageId, now: i64) {
     l.slots.insert(file.clone(), s)
 }
 
-/// Forgets the pictures that were not on the screen for the longest time and answers them; the caller frees them.
+/// Forgets the pictures that were not on the screen for the longest time and answers them; the caller frees them. The small
+/// pictures of a closed window go at once, because nothing shows these files again.
 pub fn Loader.old(mut l: Loader) -> Vec<(str, ui.ImageId)> {
     let out: Vec<(str, ui.ImageId)> = []
+    if l.options_gone {
+        l.options_gone = false
+        for (file, s) in l.slots.entries() { if s.option && s.used < l.round { out.push((file.clone(), s.id)) } }
+        for (file, _) in out { let _ = l.slots.remove(file) }
+        out = [(file.clone(), id) for (file, id) in out if !id.is_none()]
+        l.held -= out.len()
+    }
     while l.held > KEEP {
         let oldest = ""
         let id = ui.ImageId.none()

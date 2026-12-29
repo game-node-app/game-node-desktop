@@ -469,7 +469,7 @@ fn saves_event(mut c: Core, e: LocalEvent) {
         .Restored { id, meta, error } => { cloud_check_invalid(mut c, id); if meta is .Some(m) { put_meta(mut c, m) }; finish(mut c, error); load_history(mut c, id) }
         .Usage(u) => {
             let next = u.clone()
-            for g in mut next.games { g.cover_file = cover_of(c, g.entry_key) }
+            for g in mut next.games { g.cover_file = c.m.cover_of(g.entry_key) }
             c.snap.backup_usage = .Some(move next)
         }
         _ => {}

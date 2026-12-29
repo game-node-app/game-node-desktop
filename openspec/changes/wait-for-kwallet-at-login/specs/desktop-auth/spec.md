@@ -19,6 +19,15 @@ On startup the application SHALL restore a persisted session and obtain the sign
 - **THEN** the application waits for KWallet, or starts it, and does not take its absence for a missing session
 - **AND** it restores the session when the user gives the password, however long that takes
 
+#### Scenario: Another keyring starts late
+- **WHEN** the application starts for a signed-in user and no keyring runs yet
+- **THEN** it shows that user and their cached library and asks for the session again for up to one minute
+- **AND** it goes on when the keyring runs, and otherwise opens the guest library with the sign-in page in view
+
+#### Scenario: Sign-out while no keyring runs
+- **WHEN** the user signs out during that wait
+- **THEN** the application signs out and says that the saved session could not be deleted
+
 #### Scenario: Keyring has no session
 - **WHEN** the keyring answers that there is no session, or cannot be read
 - **THEN** the application hides the cached library of the last account and opens the guest library, with the sign-in page in view

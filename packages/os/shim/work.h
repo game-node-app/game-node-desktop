@@ -38,6 +38,9 @@ int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out);
 /* Non-zero when the task waiting for the work asked it to stop. */
 int gnos_work_cancelled(void);
 
+/* Non-zero when the program ends, so nothing may wait for the user without a limit any more. */
+int gnos_secrets_hurried(void);
+
 int32_t gnos_inspect(const char *path, GnosBuffer *out);
 int32_t gnos_folder(const char *path, GnosBuffer *out);
 int32_t gnos_programs(const char *folder, GnosBuffer *out);

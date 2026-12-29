@@ -61,6 +61,10 @@ sign-in goes on. A keyring without a default collection is asked to make one whe
 for its password, and reading a sign-in never makes a collection. A locked keyring asks for its password when a sign-in in it is read
 at the start, or changed. The app does not wait for that: the secrets have a task of their own (`keep_task`), the library of the last account shows,
 and the app can close.
+Reading a sign-in waits for the password as long as the keyring runs, and at most two minutes once the app closes.
+At the start of a session the app can come before the keyring,
+and the bus cannot start every keyring. The engine then asks again for one minute for the sign-ins that it expects
+(`packages/engine/keyring.blood`). The app knows only the standard name `org.freedesktop.secrets`, never a certain keyring.
 
 ### Install the Windows build from WSL
 

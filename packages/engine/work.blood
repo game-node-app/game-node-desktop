@@ -118,7 +118,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
             if trouble is .Some(.Rejected) { failed(api, .Some(.Rejected)) }
         }
         .Restart(exe) => Inbox.put(.Copies(.Restarted(try { let _ = gn.os.Desk.spawn("", [exe.clone(), gn.contract.RESTART.clone()])?; true } catch { _ => false })))
-        .FindStorage => { if !gn.os.has_secret_storage() { Inbox.put(.Storage(.PrivateFile)) } }
+        .FindStorage => { Inbox.put(.Storage(if gn.os.has_secret_storage() { .SecretService } else { .PrivateFile })) }
         .StopGame(pids) => { for p in pids { let _ = try { gn.os.Desk.stop(p)?; true } catch { _ => false } } }
         .Mural(dir) => Inbox.put(.Mural(mural(dir)))
         .Processes(rules) => Inbox.put(.Processes(try { .Some(gn.os.Desk.processes(rules)?) } catch { _ => Option<Vec<gn.os.Process>>.None }))

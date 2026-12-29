@@ -50,9 +50,10 @@ fn secret_read(mut c: Core, store: str, found: SecretLoad) {
     let .Some(n) = account_at(c, store) else { return }
     if !c.stores[n].unread { return }
     if c.stores[n].state is .SigningIn { c.stores[n].late = .Some(found.clone()); return }
+    if found is .NoKeyring { if c.stores[n].saved is .Some(_) && keyring_waits(mut c) { c.keyring.stores.push(store.clone()); return } } else { keyring_came(mut c) }
     c.stores[n].unread = false
     match found {
-        .None => { c.stores[n].state = .NotConnected }
+        .None | .NoKeyring => { c.stores[n].state = .NotConnected }
         .Unreadable => { c.stores[n].state = .CredentialError }
         .Found(text) => { c.stores[n].credential = text.clone(); c.stores[n].state = .Checking; ask_check(mut c, n) }
     }

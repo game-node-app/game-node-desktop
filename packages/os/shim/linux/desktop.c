@@ -34,6 +34,31 @@ static GVariant *secrets_call(GDBusConnection *bus, const char *path, const char
                                        NULL, error);
 }
 
+/* The program that is the Secret Service now; NULL when there is none. The caller frees it. */
+static char *secrets_owner(GDBusConnection *bus) {
+    GVariant *r = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                              "GetNameOwner", g_variant_new("(s)", SECRETS), G_VARIANT_TYPE("(s)"),
+                                              G_DBUS_CALL_FLAGS_NONE, CALL_MS, NULL, NULL);
+    if (r == NULL) return NULL;
+    char *owner = NULL;
+    g_variant_get(r, "(s)", &owner);
+    g_variant_unref(r);
+    return owner;
+}
+
+/* What a failed call means. Without a Secret Service a secret can go to a file, and the service can still come. One that
+ * is there and is slow or has a problem is something else. The error comes first: the service can appear right after it. */
+static int32_t secrets_error(GDBusConnection *bus, GError *error) {
+    int absent = g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN) ||
+                 g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NAME_HAS_NO_OWNER);
+    if (!absent) {
+        char *owner = secrets_owner(bus);
+        absent = owner == NULL;
+        g_free(owner);
+    }
+    return absent ? GNOS_ERR_UNSUPPORTED : GNOS_ERR_FAILED;
+}
+
 typedef struct {
     int done;
     int dismissed;
@@ -50,21 +75,36 @@ static void on_prompt(GDBusConnection *bus, const char *sender, const char *path
     p->done = 1;
 }
 
-/* Runs a prompt of the keyring, for example its unlock window. `/` means there is none. */
-static int run_prompt(GDBusConnection *bus, const char *path) {
+#define PROMPT_MS 120000
+
+/* Runs a prompt of the keyring, for example its unlock window. `/` means there is none. With `patient` it waits for the
+ * user as long as the window can be there: after an automatic login nobody may be at the computer for a long time. The
+ * end of the program takes that patience away, because a change can wait behind this question. */
+static int run_prompt(GDBusConnection *bus, const char *path, int patient) {
     if (strcmp(path, "/") == 0) return 1;
     Prompt p = {0, 1, NULL};
+    char *owner = secrets_owner(bus);
     guint sub = g_dbus_connection_signal_subscribe(bus, SECRETS, "org.freedesktop.Secret.Prompt", "Completed", path,
                                                    NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_prompt, &p, NULL);
     GVariant *r = secrets_call(bus, path, "org.freedesktop.Secret.Prompt", "Prompt", g_variant_new("(s)", ""), NULL, NULL);
     if (r != NULL) {
         g_variant_unref(r);
-        gint64 end = g_get_monotonic_time() + 120 * G_USEC_PER_SEC;
-        while (!p.done && g_get_monotonic_time() < end) {
-            if (!g_main_context_iteration(g_main_context_get_thread_default(), FALSE)) g_usleep(20000);
+        gint64 now = g_get_monotonic_time(), end = now + PROMPT_MS * (gint64)1000, look = now + G_USEC_PER_SEC;
+        while (!p.done && !gnos_work_cancelled() && ((patient && !gnos_secrets_hurried()) || now < end)) {
+            if (g_main_context_iteration(g_main_context_get_thread_default(), FALSE)) continue;
+            g_usleep(20000);
+            now = g_get_monotonic_time();
+            if (now < look) continue;
+            /* The window ends with the program that showed it. */
+            look = now + 2 * G_USEC_PER_SEC;
+            char *present = secrets_owner(bus);
+            int same = g_strcmp0(owner, present) == 0;
+            g_free(present);
+            if (!same) break;
         }
     }
     g_dbus_connection_signal_unsubscribe(bus, sub);
+    g_free(owner);
     if (p.result != NULL) g_variant_unref(p.result);
     return p.done && !p.dismissed;
 }
@@ -77,24 +117,24 @@ static GVariant *attributes(const char *service, const char *key) {
     return g_variant_builder_end(&b);
 }
 
-static int unlock(GDBusConnection *bus, const char *path) {
+static int unlock(GDBusConnection *bus, const char *path, int patient) {
     const char *list[2] = {path, NULL};
     GVariant *r = secrets_call(bus, SECRETS_PATH, SERVICE, "Unlock", g_variant_new("(^ao)", list), "(aoo)", NULL);
     if (r == NULL) return 0;
     const char *prompt = "/";
     g_variant_get(r, "(ao&o)", NULL, &prompt);
-    int ok = run_prompt(bus, prompt);
+    int ok = run_prompt(bus, prompt, patient);
     g_variant_unref(r);
     return ok;
 }
 
 /* The path of the item with these attributes; the caller frees it. */
-static char *find_item(GDBusConnection *bus, const char *service, const char *key, int32_t *status) {
+static char *find_item(GDBusConnection *bus, const char *service, const char *key, int patient, int32_t *status) {
     GError *error = NULL;
     GVariant *r = secrets_call(bus, SECRETS_PATH, SERVICE, "SearchItems",
                                g_variant_new("(@a{ss})", attributes(service, key)), "(aoao)", &error);
     if (r == NULL) {
-        *status = GNOS_ERR_UNSUPPORTED;
+        *status = secrets_error(bus, error);
         g_clear_error(&error);
         return NULL;
     }
@@ -107,7 +147,7 @@ static char *find_item(GDBusConnection *bus, const char *service, const char *ke
         *status = GNOS_OK;
     } else if (g_variant_n_children(locked) > 0) {
         g_variant_get_child(locked, 0, "o", &path);
-        if (unlock(bus, path)) {
+        if (unlock(bus, path, patient)) {
             *status = GNOS_OK;
         } else {
             *status = GNOS_ERR_DENIED;
@@ -121,9 +161,9 @@ static char *find_item(GDBusConnection *bus, const char *service, const char *ke
     return path;
 }
 
-static char *open_session(GDBusConnection *bus) {
+static char *open_session(GDBusConnection *bus, GError **error) {
     GVariant *r = secrets_call(bus, SECRETS_PATH, SERVICE, "OpenSession",
-                               g_variant_new("(sv)", "plain", g_variant_new_string("")), "(vo)", NULL);
+                               g_variant_new("(sv)", "plain", g_variant_new_string("")), "(vo)", error);
     if (r == NULL) return NULL;
     char *path = NULL;
     g_variant_get(r, "(vo)", NULL, &path);
@@ -133,10 +173,10 @@ static char *open_session(GDBusConnection *bus) {
 
 static int32_t secret_get(GDBusConnection *bus, const char *service, const char *key, GnosBuffer *out) {
     int32_t status = GNOS_OK;
-    char *item = find_item(bus, service, key, &status);
+    char *item = find_item(bus, service, key, 1, &status);
     if (item == NULL) return status;
     status = GNOS_ERR_FAILED;
-    char *session = open_session(bus);
+    char *session = open_session(bus, NULL);
     if (session != NULL) {
         GVariant *r = secrets_call(bus, item, "org.freedesktop.Secret.Item", "GetSecret", g_variant_new("(o)", session),
                                    "((oayays))", NULL);
@@ -185,7 +225,7 @@ static char *default_collection(GDBusConnection *bus, int32_t *status) {
     }
     const char *made = "/", *prompt = "/";
     g_variant_get(r, "(&o&o)", &made, &prompt);
-    int ok = strcmp(made, "/") != 0 || run_prompt(bus, prompt);
+    int ok = strcmp(made, "/") != 0 || run_prompt(bus, prompt, 0);
     g_variant_unref(r);
     if (!ok) {
         *status = GNOS_ERR_DENIED;
@@ -201,15 +241,20 @@ static char *default_collection(GDBusConnection *bus, int32_t *status) {
 }
 
 static int32_t secret_set(GDBusConnection *bus, const char *service, const char *key, const char *value) {
-    char *session = open_session(bus);
-    if (session == NULL) return GNOS_ERR_UNSUPPORTED;
+    GError *error = NULL;
+    char *session = open_session(bus, &error);
+    if (session == NULL) {
+        int32_t why = secrets_error(bus, error);
+        g_clear_error(&error);
+        return why;
+    }
     int32_t found = GNOS_OK;
     char *collection = default_collection(bus, &found);
     if (collection == NULL) {
         g_free(session);
         return found;
     }
-    if (!unlock(bus, collection)) {
+    if (!unlock(bus, collection, 0)) {
         g_free(collection);
         g_free(session);
         return GNOS_ERR_DENIED;
@@ -228,7 +273,7 @@ static int32_t secret_set(GDBusConnection *bus, const char *service, const char 
     if (r != NULL) {
         const char *prompt = "/";
         g_variant_get(r, "(&o&o)", NULL, &prompt);
-        if (run_prompt(bus, prompt)) status = GNOS_OK;
+        if (run_prompt(bus, prompt, 0)) status = GNOS_OK;
         g_variant_unref(r);
     }
     g_free(label);
@@ -239,14 +284,14 @@ static int32_t secret_set(GDBusConnection *bus, const char *service, const char 
 
 static int32_t secret_delete(GDBusConnection *bus, const char *service, const char *key) {
     int32_t status = GNOS_OK;
-    char *item = find_item(bus, service, key, &status);
+    char *item = find_item(bus, service, key, 0, &status);
     if (item == NULL) return status == GNOS_ERR_NOT_FOUND ? GNOS_OK : status;
     GVariant *r = secrets_call(bus, item, "org.freedesktop.Secret.Item", "Delete", NULL, "(o)", NULL);
     g_free(item);
     if (r == NULL) return GNOS_ERR_FAILED;
     const char *prompt = "/";
     g_variant_get(r, "(&o)", &prompt);
-    status = run_prompt(bus, prompt) ? GNOS_OK : GNOS_ERR_FAILED;
+    status = run_prompt(bus, prompt, 0) ? GNOS_OK : GNOS_ERR_FAILED;
     g_variant_unref(r);
     return status;
 }

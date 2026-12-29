@@ -389,3 +389,18 @@ not known.
 
 Not verified: a signed-in account, two different stores with one game, a real file dialog, the keyboard in a live window, Portuguese in the live window (only in
 `gn.demo`), Wayland, and Windows.
+
+## Keyring that starts late — 2026-12-29
+
+The C code of `gn.os` in a small test program that asks every 2 seconds, on private buses with temporary folders. Not the app itself.
+
+- `ksecretd` 6.33.0, which another program started after 3 seconds, by two of its names: no service at first, then the service was found.
+- A made-up locked keyring that came after 3 seconds and got its password 3 seconds after the question: the secret was read.
+- With the time limit shortened to 5 seconds and an answer after 8: the secret was read, and a deletion gave up after 5.
+- A closed window and a keyring that ended end the wait. A service that has the name and never answers is an error, not a missing
+  service, also when a secret is saved.
+- With a made-up keyring that never gets its password and the limit shortened to 3 seconds: a read still waited after 5 seconds,
+  ended at once when the program said that it ends, and a new read then ended after 3.
+- The keyring test of `gn.os` with a made-up keyring that is open: a saved secret went to it, and the old copy in the private file was gone.
+
+Not verified: the automatic login of a real desktop session with an installed build, and other real keyrings.

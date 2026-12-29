@@ -1,0 +1,52 @@
+/// A keyring that is not there yet. It can start after this program, and until then a saved sign-in looks
+/// as if it was never there. So the core asks again for a while, but only for a sign-in that it expects:
+/// without a last account, nobody waits.
+namespace gn.engine
+
+/// How long the core waits for a keyring, in seconds, and how often it asks.
+const KEYRING_PATIENCE: i64 = 60
+const KEYRING_STEP: i64 = 2
+
+struct KeyringWait {
+    /// The end of the wait; 0 before the first answer without a keyring.
+    until: i64 = 0
+    next: i64 = 0
+    /// The sign-ins to ask for again: the operation of the session, or 0, and the stores.
+    session: u64 = 0
+    stores: Vec<str> = []
+}
+
+/// No keyring answered. Says whether there is still time to ask again.
+fn keyring_waits(mut c: Core) -> bool {
+    if c.keyring.until == 0 {
+        c.keyring.until = c.now + KEYRING_PATIENCE
+        info(mut c, "no keyring yet; the saved sign-ins wait for it")
+    }
+    if c.now >= c.keyring.until { return false }
+    c.keyring.next = c.now + KEYRING_STEP
+    true
+}
+
+/// The session of the last account waits for the keyring.
+fn session_waits(mut c: Core, op: u64) -> bool {
+    if !(c.auth.view() is .Starting) || c.user is .None || !keyring_waits(mut c) { return false }
+    c.keyring.session = op
+    true
+}
+
+/// A secret was read after a wait. It can be from the keyring that came, or from the private file, so the app looks.
+fn keyring_came(mut c: Core) { if c.keyring.until != 0 && c.snap.storage is .PrivateFile { look_storage(mut c) } }
+
+/// Looks again where sign-ins go: a keyring can come after the first look.
+fn look_storage(mut c: Core) {
+    if c.setup.storage is .SecretService && !c.jobs.any(|j| j is .FindStorage) { c.jobs.push(.FindStorage) }
+}
+
+fn keyring_tick(mut c: Core) {
+    if c.now < c.keyring.next { return }
+    let op = c.keyring.session
+    c.keyring.session = 0u64
+    // The user can sign out during the wait.
+    if op != 0u64 && c.auth.view() is .Starting { c.writes.push(.LoadSession(op)) }
+    for s in std.mem.take(mut c.keyring.stores) { c.writes.push(.LoadSecret(s.clone())) }
+}

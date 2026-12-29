@@ -183,6 +183,8 @@ pub struct CloudWorker {
     /// How long a sign-in waits for the browser, in seconds.
     pub sign_in_limit: i64 = CLOUD_SIGN_IN_LIMIT
     access: Option<gn.drive.Access> = .None
+    /// The end of the wait for a keyring that is not there yet; 0 before the first try.
+    keyring_until: i64 = 0
     pending: Option<PendingUpload> = .None
     /// A refresh token of a sign-in whose account name is not known yet. It is never saved in the keyring until
     /// the name is known, so a restart cannot leave a token without an account.
@@ -227,7 +229,15 @@ fn cloud_access(mut w: CloudWorker, now: i64) -> gn.drive.Access needs { gn.driv
         .None => {
             // A failed delete of the old token blocks every use of it until the app has tried again.
             if cloud_forget_pending(w.clone()) { fail CloudFail { problem: .SignedOut, why: .SignedOut, status: 401 } }
-            try { gn.os.Desk.secret_get(CLOUD_SECRET)? } catch { _ => fail CloudFail { problem: .SignedOut, why: .SignedOut, status: 401 } }
+            try { gn.os.Desk.secret_get(CLOUD_SECRET)? } catch {
+                // It can still come, and until then this is no more than a lost connection: that is tried again.
+                gn.os.DeskError.Unsupported => {
+                    if w.keyring_until == 0 { w.keyring_until = now + KEYRING_PATIENCE }
+                    if now < w.keyring_until { fail CloudFail { problem: .Offline, why: .Offline, status: 0u32 } }
+                    fail CloudFail { problem: .SignedOut, why: .SignedOut, status: 401 }
+                }
+                _ => fail CloudFail { problem: .SignedOut, why: .SignedOut, status: 401 }
+            }
         }
     }
     if refresh.is_empty() { fail CloudFail { problem: .SignedOut, why: .SignedOut, status: 401 } }

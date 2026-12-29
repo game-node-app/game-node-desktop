@@ -36,6 +36,7 @@ The application SHALL persist the session token in Windows Credential Manager on
 #### Scenario: Keyring is available
 - **WHEN** sign-in succeeds with the OS credential service available
 - **THEN** the credential is stored in that service and Settings identifies keyring storage
+- **AND** an older copy of it in the private file is deleted
 
 #### Scenario: Linux has no Secret Service
 - **WHEN** sign-in succeeds on Linux without a Secret Service implementation
@@ -57,6 +58,24 @@ On startup the application SHALL restore a persisted session and obtain the sign
 - **THEN** it shows that user and their cached library at once, sends nothing to GameNode, and goes on when the session is read
 - **AND** saving changes and closing the application do not wait for the keyring
 
+#### Scenario: Keyring starts late
+- **WHEN** the application starts for a signed-in user and no keyring runs yet, as after an automatic login to the computer
+- **THEN** it shows that user and their cached library and asks for the session again for up to one minute, without starting a keyring of its own choice
+- **AND** it goes on when a keyring runs, and otherwise opens the guest library with the sign-in page in view
+
+#### Scenario: Nobody is there to give the password
+- **WHEN** the keyring runs and asks for its password
+- **THEN** the application restores the session when the user gives the password, however long that takes
+
+#### Scenario: Sign-out while no keyring runs
+- **WHEN** the user signs out during the wait for a keyring that does not run
+- **THEN** the application signs out, stops asking, and says that the saved session could not be deleted
+- **AND** a keyring that starts later does not complete that sign-out: the session stays in it, and the next start can restore it
+
+#### Scenario: Closing while the password is not given
+- **WHEN** the user closes the application while a sign-out or a credential to save waits behind the password of the keyring
+- **THEN** each question for the password has a limit of two minutes in all, and the application ends after it
+
 #### Scenario: Keyring has no session
 - **WHEN** the keyring answers that there is no session, or cannot be read
 - **THEN** the application hides the cached library of the last account and opens the guest library, with the sign-in page in view
@@ -66,7 +85,7 @@ On startup the application SHALL restore a persisted session and obtain the sign
 - **THEN** the guest library opens after the keyring told that there is no session
 
 #### Scenario: Sign-out before the session is read
-- **WHEN** the user signs out while the keyring did not answer yet
+- **WHEN** the user signs out while a keyring runs and did not answer yet
 - **THEN** the library of the account is hidden at once, and the session is ended here and at GameNode when the keyring answers
 
 #### Scenario: Session is rejected

@@ -76,6 +76,9 @@ pub shareable extern service Native {
     /// Asks the work thread to stop what it runs; the work frees itself when it ends.
     @target(os = "linux", os = "windows")
     fn work_cancel(id: u64) -> () = "gnos_work_cancel"
+    /// The program ends: a question for the password of the keyring has a time limit from now on.
+    @target(os = "linux", os = "windows")
+    fn secrets_hurry() -> () = "gnos_secrets_hurry"
 
     /// The oldest tray click or message of a second process.
     @target(os = "linux", os = "windows")

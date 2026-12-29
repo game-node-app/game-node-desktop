@@ -258,6 +258,8 @@ pub fn keep_task(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Cha
         }
         // The changes of the secrets come first: some leave a job for the database.
         std.sync.Shared.with(ends, |a| a.store(1u64, .SeqCst))
+        // One of them can wait behind a question for the password that nobody answers.
+        gn.os.Desk.secrets_hurry()
         while std.sync.Shared.with(owed, |a| a.load(.SeqCst)) != 0u64 {
             if std.sync.Shared.with(asking, |a| a.load(.SeqCst)) == 0u64 { guard(asks, jobs, ready, msgs, owed, ends, 0u64) }
             else { try { std.tasks.sleep(std.time.millis(20))? } catch { _ => {} } }

@@ -195,14 +195,13 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
             let waits = false
             if e is .Loaded { op, found } { if found is .NoKeyring { waits = session_waits(mut c, op) } else { keyring_came(mut c) } }
             if !waits { c.auth.event(e) }
-            // A keyring can come after the first look, and the session went to where it is now.
-            if e is .Stored { .. } && c.setup.storage is .SecretService { c.jobs.push(.FindStorage) }
+            if e is .Stored { .. } { look_storage(mut c) }
             if e is .Checked { result, .. } { link_checked(mut c, result, restoring) }
             c.dirty = true
         }
         .NoAnswer => link_doubt(mut c)
         .Probed { op, reached } => link_answer(mut c, op, reached)
-        .Store(e) => { store_event(mut c, e); c.dirty = true }
+        .Store(e) => { if e is .Saved { .. } { look_storage(mut c) }; store_event(mut c, e); c.dirty = true }
         .Launched { seq, error, pid } => launched(mut c, seq, error, pid)
         .LaunchOffered { seq, offer } => launch_offered(mut c, seq, offer)
         .CompatListed { op, result } => compat_listed(mut c, op, result)

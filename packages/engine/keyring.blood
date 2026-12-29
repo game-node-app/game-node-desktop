@@ -34,9 +34,12 @@ fn session_waits(mut c: Core, op: u64) -> bool {
     true
 }
 
-/// A keyring answered after all, so new sign-ins go there and not to the private file.
-fn keyring_came(mut c: Core) {
-    if c.keyring.until != 0 && c.setup.storage is .SecretService { c.snap.storage = .SecretService }
+/// A secret was read after a wait. It can be from the keyring that came, or from the private file, so the app looks.
+fn keyring_came(mut c: Core) { if c.keyring.until != 0 && c.snap.storage is .PrivateFile { look_storage(mut c) } }
+
+/// Looks again where sign-ins go: a keyring can come after the first look.
+fn look_storage(mut c: Core) {
+    if c.setup.storage is .SecretService && !c.jobs.any(|j| j is .FindStorage) { c.jobs.push(.FindStorage) }
 }
 
 fn keyring_tick(mut c: Core) {

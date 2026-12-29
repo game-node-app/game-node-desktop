@@ -84,6 +84,11 @@ int gnos_work_cancelled(void) {
 
 void gnos_work_cancel(uint64_t id);
 
+static _Atomic int secrets_hurry;
+int gnos_secrets_hurried(void) { return atomic_load(&secrets_hurry); }
+void gnos_secrets_hurry(void);
+void gnos_secrets_hurry(void) { atomic_store(&secrets_hurry, 1); }
+
 /* The parts can hold a credential. */
 static void wipe(GnosBuffer *b) {
     volatile uint8_t *at = b->data;

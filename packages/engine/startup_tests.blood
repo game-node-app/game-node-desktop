@@ -151,10 +151,13 @@ test "a keyring that starts late is waited for, with the library in view" {
             settle_all(mut c, lab)
             assert whose(c) == ana && c.m.access is .Verified && state_of(c) is .Connected
             assert c.snap.storage is .SecretService
-            // After a sign-in is saved, the app looks again where it went. The job is not run: it would ask the real keyring.
-            c.handle(.Auth(.Stored { op: 0u64, ok: true }))
-            assert c.jobs.any(|j| j is .FindStorage)
-            c.jobs = []
+            // After a sign-in is saved, the app looks again where it went.
+            for saved in [Msg.Auth(.Stored { op: 0u64, ok: true }), .Store(.Saved { store: "shop", gen: 0u64, ok: true })] {
+                c.handle(.Storage(.PrivateFile))
+                c.handle(saved.clone())
+                settle_all(mut c, lab)
+                assert c.snap.storage is .SecretService
+            }
         }
     }
 }
@@ -337,6 +340,57 @@ test "a keyring that waits for its password holds neither the database nor the e
             std.sync.Channel.release(move jobs)
             std.sync.Channel.release(move msgs)
             std.sync.Channel.release(move kept)
+        }
+    }
+}
+
+test "the end does not wait for an unanswered password, also with a change or a sign-out behind it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for first in [StoreJob.LoadSession(1u64), .SignOut { op: 1u64, api: gn.account.Api {}, remote: false }] {
+            let dir = std.r#test.TempDir.with_prefix("gn-keyring")?
+            defer dir.close()?
+            // Nobody gave the password for longer than the limit.
+            let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { waits: true, long_wait: true })
+            defer std.sync.Shared.release_mutex(move lab)
+            gn.os.DataPaths.at(dir.path()).ensure_data_dir()?
+            let file = gn.os.DataPaths.at(dir.path()).database_file()
+            let (jobs, msgs, kept) = (std.sync.Channel.new<StoreJob>(100u64), messages(), std.sync.Channel.new<bool>(1u64))
+            provide { gn.os.Native, gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } {
+                scope {
+                    let keeper = fork { keep_task(file, jobs, msgs, kept) }
+                    let _ = std.sync.Channel.send(jobs, first.clone())
+                    let _ = std.sync.Channel.send(jobs, .SaveSecret { store: "shop", gen: 1u64, value: "new" })
+                    assert t_until(|| std.sync.Shared.with_mutex(lab, |mut l| l.sent.contains("secret session")))
+                    std.sync.Channel.close(jobs)
+                    let ended = std.sync.Channel.recv_timeout(kept, 10_000_000_000u64) is .Err(.Closed)
+                    std.sync.Shared.with_mutex(lab, |mut l| { l.waits = false })
+                    std.tasks.Task.join_ok(move keeper)
+                    assert ended && t_secret(lab, "store/shop") == .Some("new")
+                }
+            }
+            std.sync.Channel.release(move jobs)
+            std.sync.Channel.release(move msgs)
+            std.sync.Channel.release(move kept)
+        }
+    }
+}
+
+test "a secret from the private file does not say that the keyring runs" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-late")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let _ = at_home(dir.path(), lab)
+            t_keyring(lab, false)
+            let c = Core.new(setup(dir.path()), 5000)
+            settle_all(mut c, lab)
+            c.setup.storage = .SecretService
+            c.handle(.Storage(.PrivateFile))
+            c.handle(.Secret { store: "shop", found: .Found("from the file") })
+            settle_all(mut c, lab)
+            assert c.snap.storage is .PrivateFile
         }
     }
 }

@@ -78,7 +78,8 @@ static void on_prompt(GDBusConnection *bus, const char *sender, const char *path
 #define PROMPT_MS 120000
 
 /* Runs a prompt of the keyring, for example its unlock window. `/` means there is none. With `patient` it waits for the
- * user as long as the window can be there: after an automatic login nobody may be at the computer for a long time. */
+ * user as long as the window can be there: after an automatic login nobody may be at the computer for a long time. The
+ * end of the program takes that patience away, because a change can wait behind this question. */
 static int run_prompt(GDBusConnection *bus, const char *path, int patient) {
     if (strcmp(path, "/") == 0) return 1;
     Prompt p = {0, 1, NULL};
@@ -89,7 +90,7 @@ static int run_prompt(GDBusConnection *bus, const char *path, int patient) {
     if (r != NULL) {
         g_variant_unref(r);
         gint64 now = g_get_monotonic_time(), end = now + PROMPT_MS * (gint64)1000, look = now + G_USEC_PER_SEC;
-        while (!p.done && !gnos_work_cancelled() && (patient || now < end)) {
+        while (!p.done && !gnos_work_cancelled() && ((patient && !gnos_secrets_hurried()) || now < end)) {
             if (g_main_context_iteration(g_main_context_get_thread_default(), FALSE)) continue;
             g_usleep(20000);
             now = g_get_monotonic_time();

@@ -50,6 +50,9 @@ pub shareable service Desk {
     fn secret_set(name: str, value: str) -> () fails { DeskError }
     /// A secret that is not there counts as deleted.
     fn secret_delete(name: str) -> () fails { DeskError }
+    /// The program ends. Reading a secret waits for the password as long as the keyring runs; from now on it does
+    /// so for no more than two minutes in all, as saving and deleting do.
+    fn secrets_hurry() {}
     /// `patterns` is a list such as `*.png;*.jpg`; empty shows every file.
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { DeskError }
     fn pick_folder(title: str) -> str fails { DeskError }
@@ -221,10 +224,13 @@ pub layer Desk.Live(private_dir: str, service: str): Desk needs { Native, std.ta
     }
     fn secret_set(name: str, value: str) -> () fails { DeskError } {
         try { let _ = work(2i32, [service.clone(), name.clone(), value.clone()])? } catch {
-            DeskError.Unsupported => { if std.os.windows() { fail DeskError.Failed }; write_private(private_dir, name, value)? }
+            DeskError.Unsupported => { if std.os.windows() { fail DeskError.Failed }; write_private(private_dir, name, value)?; return }
             _ => fail DeskError.Failed
         }
+        // The keyring has it now. An older one from a time without a keyring must not stay readable in the file.
+        if !std.os.windows() { try { std.sys.Fs.remove(fallback_path(private_dir, name))? } catch { _ => {} } }
     }
+    fn secrets_hurry() { Native.secrets_hurry() }
     fn secret_delete(name: str) -> () fails { DeskError } {
         let path = fallback_path(private_dir, name)
         if !std.os.windows() { try { std.sys.Fs.remove(path)? } catch { _ => {} } }
@@ -355,7 +361,7 @@ pub fn take_image() -> str needs { Native, std.sys.Env } {
 }
 
 /// The system has a safe place for secrets. Without one, `Desk` keeps them in a private file.
-pub fn has_secret_storage() -> bool needs { Native, std.tasks.Tasks } {
-    try { let _ = work_text(1i32, [SECRET_SERVICE.clone(), "probe"])? } catch { DeskError.Unsupported => return false, _ => {} }
+pub fn has_secret_storage() -> bool needs { Desk } {
+    try { let _ = Desk.secret_get("probe")? } catch { DeskError.Unsupported => return false, _ => {} }
     true
 }

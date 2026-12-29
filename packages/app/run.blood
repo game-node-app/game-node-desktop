@@ -9,6 +9,8 @@ pub struct Options {
     pub start: Vec<gn.views.Msg> = []
     /// Starts with no window; the tray or a second start opens it.
     pub hidden: bool = false
+    /// Starts directly in Big Picture mode.
+    pub big_picture: bool = false
     /// The file with the license notices.
     pub notices: str = ""
 }
@@ -40,7 +42,7 @@ fn join(dir: str, file: str) -> str { if dir.is_empty() { file.clone() } else { 
 
 fn second() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
-pub fn run(move o: Options) -> u8 needs { ui.WindowHost, gn.contract.Backend, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } {
+pub fn run(move o: Options) -> u8 needs { ui.WindowHost, gn.contract.Backend, Gamepad, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } {
     let desk = Desk.new()
     let code: u8 = 0
     scope { code = show(o, desk, desk.todo, desk.bell, desk.done) }
@@ -49,7 +51,7 @@ pub fn run(move o: Options) -> u8 needs { ui.WindowHost, gn.contract.Backend, st
 }
 
 /// `todo`, `bell` and `done` are the parts of `desk` for the readers: a task cannot share the whole.
-fn show(o: Options, desk: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bell: std.sync.Channel<bool>, done: std.sync.Channel<Picture>) -> u8 needs { ui.WindowHost, gn.contract.Backend, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+fn show(o: Options, desk: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bell: std.sync.Channel<bool>, done: std.sync.Channel<Picture>) -> u8 needs { ui.WindowHost, gn.contract.Backend, Gamepad, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
     let a = gn.views.App { hidden: o.hidden }
     let loader = Loader {}
     a.show(gn.contract.Backend.snapshot())
@@ -69,14 +71,28 @@ fn show(o: Options, desk: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bel
     let place: Option<gn.contract.WindowGeometry> = .None
     let last_w: f32 = 0.0
     let last_h: f32 = 0.0
+    let tracker = GamepadTracker {}
     scope {
         // The readers exist only while there are pictures to read: an app in the tray has none.
         let hands: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         while r.next(mut a, shell, |_id, a, mut v| gn.views.draw(a, mut v), gn.views.on) {
-            r.set_idle_wait_ms(if a.hidden { HIDDEN_MS } else { IDLE_MS })
+            r.set_idle_wait_ms(if a.hidden { HIDDEN_MS } else if a.bp.active || tracker.status.connected { QUICK_MS } else { IDLE_MS })
             if !started && r.is_open(ui.app.MAIN) {
                 started = true
+                if o.big_picture { let _ = r.send(mut a, ui.app.MAIN, .Bp(.Enter), gn.views.on) }
                 for m in o.start { let _ = r.send(mut a, ui.app.MAIN, m.clone(), gn.views.on) }
+            }
+            if !a.hidden && r.is_open(ui.app.MAIN) {
+                let (pad_changed, pad_btns) = tracker.step(Gamepad.poll(), std.sys.Clock.now())
+                if pad_changed {
+                    let _ = r.send(mut a, ui.app.MAIN, .PadStatus(tracker.status.clone()), gn.views.on)
+                    r.invalidate(ui.app.MAIN)
+                }
+                for btn in pad_btns {
+                    let _ = r.send(mut a, ui.app.MAIN, .PadButton(btn), gn.views.on)
+                    r.invalidate(ui.app.MAIN)
+                }
+                if a.take_rumble() is .Some((pct, ms)) { Gamepad.rumble(pct, ms) }
             }
             if a.focus_ready() { let _ = r.send(mut a, ui.app.MAIN, .FocusNow, gn.views.on); r.invalidate(ui.app.MAIN) }
             if a.hidden == watching {

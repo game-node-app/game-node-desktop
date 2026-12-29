@@ -1,0 +1,189 @@
+/// Big Picture mode root shell, top navigation bar, keyboard bindings, and system notices.
+namespace gn.views
+
+/// Draws the entire Big Picture interface (replaces desktop chrome when `a.bp.active` is true).
+pub fn big_picture(a: App, mut v: ui.View<Msg>) {
+    let m = bp_metrics_of(a)
+    let gs = bp_glyph_style(a)
+    let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)) })
+    v.stack("bp", ui.Box { w: .Fill, h: .Fill, style: bg }, |mut v| {
+        bp_keys(a, mut v)
+        if !a.bp.routes.is_empty() {
+            let route = a.bp.routes[a.bp.routes.len() - 1u64].clone()
+            bp_route_view(a, mut v, m, gs, route)
+        } else {
+            match a.bp.tab {
+                .Home => bp_home_view(a, mut v, m, gs)
+                .Library => bp_library_view(a, mut v, m, gs)
+                .Insights => bp_insights_view(a, mut v, m, gs)
+                .Search => bp_search_view(a, mut v, m, gs)
+            }
+        }
+        // Offline floating badge (G6 top-right).
+        if a.snap.connection.offline { bp_offline_badge(a, mut v, m) }
+        // Side drawers (B5/C1 QuickMenu, C2 SortFilter, D1/D2 GameOptions, D11 Status, G9 Picker, E7 About).
+        if !a.bp.sheets.is_empty() { bp_sheets_overlay(a, mut v, m, gs) }
+        // Fullscreen engine states & Big Picture modals (G1, G2, G3, G4, G6, G8, Confirm).
+        bp_modals_overlay(a, mut v, m, gs)
+    })
+}
+
+/// Global keyboard shortcuts inside Big Picture (mirrors controller buttons 1:1).
+fn bp_keys(a: App, mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    v.key(.Up, none, .Bp(.Action(.Up)))
+    v.key(.Down, none, .Bp(.Action(.Down)))
+    v.key(.Left, none, .Bp(.Action(.Left)))
+    v.key(.Right, none, .Bp(.Action(.Right)))
+    v.key(.Enter, none, .Bp(.Action(.A)))
+    v.key(.Escape, none, .Bp(.Action(.B)))
+    v.key(.Tab, none, .Bp(.Action(.View)))
+    v.key(.PageUp, none, .Bp(.Action(.LT)))
+    v.key(.PageDown, none, .Bp(.Action(.RT)))
+    v.key(.F { n: 5u8 }, none, .Lib(.Scan))
+    v.key(.Char { ch: 'q' }, ui.Mods { ctrl: true }, .Quit)
+    v.key(.Enter, ui.Mods { opt: true }, .Bp(.Exit))
+
+    // When on Search (B6) or OSK modal (G8), physical Backspace/Space/characters work directly!
+    let typing = a.bp.modal is .Some(.Osk { .. }) || (a.bp.routes.is_empty() && a.bp.sheets.is_empty() && a.bp.tab is .Search)
+    if typing {
+        v.key(.Backspace, none, .Bp(.OskBackspace))
+    } else {
+        v.key(.Backspace, none, .Bp(.Action(.B)))
+        v.key(.Char { ch: 'x' }, none, .Bp(.Action(.X)))
+        v.key(.Char { ch: 'y' }, none, .Bp(.Action(.Y)))
+        v.key(.Char { ch: 'm' }, none, .Bp(.Action(.Menu)))
+        v.key(.Char { ch: 'q' }, none, .Bp(.Action(.LB)))
+        v.key(.Char { ch: 'e' }, none, .Bp(.Action(.RB)))
+        v.key(.Char { ch: '[' }, none, .Bp(.Action(.LT)))
+        v.key(.Char { ch: ']' }, none, .Bp(.Action(.RT)))
+    }
+}
+
+/// Top navigation bar (`TgBarraSuperior`: Logo, LB, 4 tabs, RB, sync, gamepad+battery, clock, avatar).
+pub fn bp_topbar(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    v.row("bp-top", ui.Box { w: .Fill, h: .Fixed { pt: m.px(56.0) }, align: .Center, justify: .SpaceBetween }, |mut v| {
+        v.row("nav", ui.Box { w: .Hug, h: .Fill, gap: m.px(32.0), align: .Center }, |mut v| {
+            gn.uikit.logo_in(mut v, "logo", m.px(109.2), m.px(42.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY))
+            gn.uikit.gap_h(mut v, "sp", m.px(8.0))
+            gn.uikit.bp_glyph(mut v, "lb", m, gs, .LB)
+            let tabs: [(BpTab, str); 4] = [
+                (.Home, a.t("AppMenu::Home"))
+                (.Library, a.t("AppMenu::Library"))
+                (.Insights, a.t("Insights::Insights"))
+                (.Search, a.t("bp.nav.search"))
+            ]
+            for (t, label) in tabs {
+                let on = a.bp.tab == t
+                v.col("tab-${label}", ui.Box { w: .Hug, h: .Hug, gap: m.px(6.0), pad: ui.Insets { top: m.px(8.0), left: 0.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+                    v.on_click(.Bp(.Tab(t)))
+                    gn.uikit.txt(mut v, "l", label, m.label_ink(if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_SECONDARY }))
+                    let bar_st = v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.COLOR_PRIMARY) } else { ui.Color.clear() }), radius: m.px(2.0) })
+                    v.rect("u", ui.Box { w: .Fill, h: .Fixed { pt: std.num.max<f32>(2.0, m.px(4.0)) }, style: bar_st })
+                })
+            }
+            gn.uikit.bp_glyph(mut v, "rb", m, gs, .RB)
+        })
+        v.row("state", ui.Box { w: .Hug, h: .Fill, gap: m.px(28.0), align: .Center }, |mut v| {
+            let (_, sync_ic, sync_col) = sync_status(a)
+            gn.uikit.spin_icon(mut v, "sync", sync_ic, m.px(28.0), gn.uikit.rgb(sync_col))
+            if a.bp.pad.connected {
+                v.row("pad", ui.Box { w: .Hug, h: .Hug, gap: m.px(10.0), align: .Center }, |mut v| {
+                    gn.uikit.icon(mut v, "gp", .DeviceGamepad2, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_DEFAULT), 2.0)
+                    if a.bp.pad.battery is .Some(pct) {
+                        gn.uikit.icon(mut v, "bt", gn.uikit.bp_battery_icon(pct), m.px(28.0), gn.uikit.rgb(if pct <= 15u64 { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_DEFAULT }), 2.0)
+                    }
+                })
+            }
+            gn.uikit.txt(mut v, "clk", bp_clock_text(a), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            v.row("av", ui.Box { w: .Hug, h: .Hug }, |mut v| {
+                v.on_click(.Bp(.OpenSheet(.QuickMenu)))
+                avatar(a, mut v, "a", m.px(48.0))
+            })
+        })
+    })
+}
+
+/// Subpage header: Title + optional subtitle on the left, clock on the right.
+pub fn bp_sub_header(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, title: str, subtitle: str) {
+    v.row("sub-head", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }, |mut v| {
+        v.col("t", ui.Box { w: .Fill, h: .Hug, gap: m.px(4.0) }, |mut v| {
+            gn.uikit.txt_fill(mut v, "h", title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            if !subtitle.is_empty() { gn.uikit.txt_fill(mut v, "s", subtitle, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
+        })
+        gn.uikit.txt(mut v, "clk", bp_clock_text(a), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+    })
+}
+
+/// Current local wall clock `HH:MM` (or 12h in English).
+pub fn bp_clock_text(a: App) -> str { time_text(a, a.snap.now) }
+
+/// Full-bleed hero artwork (1920px `bpart:` with fallback to `art:` or flat `#0B0B0B` canvas) plus dark veils.
+pub fn bp_hero_backdrop(a: App, mut v: ui.View<Msg>, key: str, artwork: Option<str>, cover_fallback: Option<str>, w: f32, h: f32, full_height: bool) {
+    let drawn = false
+    if artwork is .Some(f) {
+        drawn = cover_fit(a, mut v, "${key}-bp", "bpart:$f", 1.7777778, w, h)
+        if !drawn { drawn = cover_fit(a, mut v, "${key}-art", wide(f), 1.7777778, w, h) }
+    }
+    if !drawn && cover_fallback is .Some(f) {
+        drawn = cover_fit(a, mut v, "${key}-cov", f, 0.75, w, h)
+    }
+    if drawn {
+        // Horizontal veil: strong `#0B0B0B` at left so title and controls are crystal clear.
+        fade(mut v, "${key}-lr", w, h, gn.uikit.COLOR_CANVAS, 0.88, 0.08, false)
+        // Vertical veil: darkens top bar slightly and fades cleanly into `#0B0B0B` canvas at bottom.
+        fade(mut v, "${key}-tb", w, h, gn.uikit.COLOR_CANVAS, if full_height { 0.35 } else { 0.25 }, 1.0, true)
+    }
+}
+
+/// Cover tile (`2:3` aspect) with zero-shift 4 px focus ring (never scales the cover!).
+pub fn bp_cover_tile(a: App, mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, file: Option<str>, title: str, w: f32, h: f32, focused: bool, msg: Msg) {
+    let ring_st = gn.uikit.bp_ring_style(mut v, m, focused)
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+        v.stack("c", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }, |mut v| {
+            v.on_click(msg.clone())
+            cover(a, mut v, "img", file, title, w, h, m.px(8.0), true, false)
+        })
+    })
+}
+
+/// Top-right offline banner (G6).
+fn bp_offline_badge(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics) {
+    let st = v.style(ui.Style {
+        bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED))
+        border_w: 1.0
+        border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))
+        radius: m.px(10.0)
+        pad: ui.Insets.xy(m.px(24.0), m.px(18.0))
+    })
+    v.row("bp-off", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .End, pad: ui.Insets { top: m.px(116.0), right: m.mx, left: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+        v.row("card", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0), align: .Center, style: st }, |mut v| {
+            gn.uikit.icon(mut v, "i", .WifiOff, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+            v.col("tx", ui.Box { w: .Hug, h: .Hug, gap: m.px(2.0) }, |mut v| {
+                gn.uikit.txt(mut v, "t", a.t("bp.state.offlineTitle"), m.body_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                gn.uikit.txt(mut v, "b", a.t("bp.state.offlineBody"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            })
+        })
+    })
+}
+
+fn bp_route_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, route: BpRoute) {
+    match route {
+        .Game(key) => bp_game_page(a, mut v, m, gs, key)
+        .GameDiary(key) => bp_game_diary(a, mut v, m, gs, key)
+        .GameAchievements(key) => bp_game_achievements(a, mut v, m, gs, key)
+        .GamePictures(key) => bp_game_pictures(a, mut v, m, gs, key)
+        .GameMatch(key) => bp_game_match(a, mut v, m, gs, key)
+        .GameShare(key) => bp_game_share(a, mut v, m, gs, key)
+        .GameSettings { key, tab } => bp_game_settings(a, mut v, m, gs, key, tab)
+        .GameTools(key) => bp_game_tools(a, mut v, m, gs, key)
+        .GameSaves(key) => bp_game_saves(a, mut v, m, gs, key)
+        .AddGame => bp_add_game(a, mut v, m, gs)
+        .FileBrowser => bp_file_browser(a, mut v, m, gs)
+        .Discoveries => bp_discoveries(a, mut v, m, gs)
+        .ConnectStore => bp_connect_store(a, mut v, m, gs)
+        .Settings(topic) => bp_settings_view(a, mut v, m, gs, topic)
+        .CloudSaves => bp_cloud_saves(a, mut v, m, gs)
+        .ProtonInstall => bp_proton_install(a, mut v, m, gs)
+    }
+}

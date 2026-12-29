@@ -14,12 +14,78 @@ fn wide(file: str) -> str { "art:$file" }
 fn big(mut out: Vec<Want>, file: Option<str>) { if file is .Some(f) { out.push(Want { file: f.clone(), path: f.clone(), w: 360, h: 480 }) } }
 fn small(mut out: Vec<Want>, file: Option<str>) { if file is .Some(f) { out.push(Want { file: thumb(f), path: f.clone(), w: 72, h: 96 }) } }
 fn art(mut out: Vec<Want>, file: Option<str>) { if file is .Some(f) { out.push(Want { file: wide(f), path: f.clone(), w: 960, h: 540 }) } }
+fn bpart(mut out: Vec<Want>, file: Option<str>) { if file is .Some(f) { out.push(Want { file: "bpart:$f", path: f.clone(), w: 1920, h: 1080 }) } }
+
+/// Pictures needed while Big Picture mode is active (1920px hero art + visible covers).
+fn bp_wanted(a: App, l: gn.contract.LibraryView, mut out: Vec<Want>) {
+    big(mut out, .Some(EMPTY_COVER))
+    if l.detail is .Some(d) {
+        bpart(mut out, d.artwork_file)
+        big(mut out, d.row.cover_file)
+        small(mut out, d.row.cover_file)
+    }
+    if !a.bp.routes.is_empty() {
+        let route = a.bp.routes[a.bp.routes.len() - 1u64].clone()
+        match route {
+            .Game(key) => {
+                if bp_row_of(a, key) is .Some(r) { big(mut out, r.cover_file) }
+            }
+            .GameDiary(_) => diary_pictures(a, mut out)
+            .GameShare(key) => share_pictures(a, key, mut out)
+            .GamePictures(key) => choice_pictures(a, key, mut out)
+            .GameAchievements(_) => {
+                if a.snap.achievements is .Some(x) {
+                    for n in 0..std.num.min<u64>(x.achievements.len(), 24u64) {
+                        if ach_icon(x.achievements[n]) is .Some(f) { out.push(Want { file: "i:$f", path: f.clone(), w: 88, h: 88 }) }
+                    }
+                }
+            }
+            .GameMatch(_) => {
+                if l.match_dialog is .Some(m) {
+                    if m.selected is .Some(o) { big(mut out, o.cover_file) }
+                    for o in m.candidates { small(mut out, o.cover_file) }
+                    for o in m.results { small(mut out, o.cover_file) }
+                }
+            }
+            .Discoveries => { for c in a.snap.local.candidates { if c.suggestion is .Some(s) { small(mut out, s.cover_file) } } }
+            _ => {}
+        }
+    } else {
+        match a.bp.tab {
+            .Home => {
+                if bp_home_focused(a) is .Some(g) {
+                    bpart(mut out, g.artwork_file)
+                    big(mut out, g.cover_file)
+                }
+                for g in bp_home_games(a) { big(mut out, g.cover_file) }
+                if l.home.pick is .Some(p) { big(mut out, p.cover_file) }
+            }
+            .Library => {
+                let first = if a.bp.lib_focus_idx > 16u64 { a.bp.lib_focus_idx - 16u64 } else { 0u64 }
+                for n in first..std.num.min<u64>(l.rows.len(), first + 40u64) { big(mut out, l.rows[n].cover_file) }
+            }
+            .Insights => {
+                if a.bp.insights_tab is .Month { summary_pictures(a, mut out) } else { insight_pictures(a, mut out) }
+            }
+            .Search => {
+                for p in bp_search_matches(a) {
+                    if bp_row_of(a, p.key) is .Some(r) { big(mut out, r.cover_file) }
+                }
+            }
+        }
+    }
+    if a.snap.recap is .Some(r) && r.open {
+        big(mut out, r.cover_file)
+        for n in 0..std.num.min<u64>(r.captures.len(), RECAP_SHOTS) { shot_want(mut out, r.captures[n]) }
+    }
+}
 
 /// The first ones are the most important.
 pub fn App.wanted(a: App) -> Vec<Want> {
     let out: Vec<Want> = []
     if a.page is .SignIn || (!a.signed_in() && a.snap.library is .None) { for f in wall(a) { big(mut out, .Some(f.clone())) } }
     let .Some(l) = a.snap.library else { return out }
+    if a.bp.active { bp_wanted(a, l, mut out); return out }
     big(mut out, .Some(EMPTY_COVER))
     if l.detail is .Some(d) {
         big(mut out, d.row.cover_file)

@@ -1,0 +1,205 @@
+/// Big Picture Home screens: B1 / U1 (Hero + Continue Playing rail) and B2 (What do I play now? + Last 7 days).
+namespace gn.views
+
+pub fn bp_home_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    let .Some(l) = a.snap.library else { return }
+    if l.total == 0u64 {
+        bp_empty_library_view(a, mut v, m, gs)
+        return
+    }
+    if a.bp.home_zone == 2u64 {
+        bp_home_draw_view(a, mut v, m, gs, l)
+        return
+    }
+    bp_home_hero_view(a, mut v, m, gs, l)
+}
+
+/// B1 · Início & U1 · Início Ultrawide.
+fn bp_home_hero_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, l: gn.contract.LibraryView) {
+    let games = bp_home_games(a)
+    let cur_idx = if games.is_empty() { 0u64 } else { std.num.min<u64>(a.bp.home_rail_idx, games.len() - 1u64) }
+    let focused_game: Option<gn.contract.HomeGame> = if games.is_empty() { .None } else { .Some(games[cur_idx].clone()) }
+    let art_file: Option<str> = match focused_game {
+        .Some(g) => if g.artwork_file is .Some(f) { .Some(f.clone()) }
+            else if l.detail is .Some(d) && d.row.key == g.key { d.artwork_file.clone() }
+            else { .None }
+        .None => .None
+    }
+    let cov_file: Option<str> = match focused_game { .Some(g) => g.cover_file.clone(), .None => .None }
+
+    v.stack("bp-home", ui.Box.fill(), |mut v| {
+        bp_hero_backdrop(a, mut v, "hbg", art_file.clone(), cov_file.clone(), m.w, m.px(740.0), false)
+        v.col("c", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+            bp_topbar(a, mut v, m, gs)
+            gn.uikit.gap_v(mut v, "g0", m.px(140.0))
+            if focused_game is .Some(g) {
+                let row = bp_row_of(a, g.key)
+                let can_play = g.installed || (row is .Some(r) && r.installed)
+                let primary_label = a.t(if g.running { "Library::Running" } else if can_play { "Detail::Play" } else { "Library::Install" })
+                v.col("hero", ui.Box { w: .Fill, h: .Hug, gap: m.px(16.0) }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "title", g.title, m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    gn.uikit.txt_fill(mut v, "sub", hero_line(a, l.home, g), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                    gn.uikit.gap_v(mut v, "g1", m.px(12.0))
+                    v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0), align: .Center }, |mut v| {
+                        let f_play = a.bp.home_zone == 1u64 && a.bp.home_btn_idx == 0u64
+                        let f_det = a.bp.home_zone == 1u64 && a.bp.home_btn_idx == 1u64
+                        gn.uikit.bp_button(mut v, "play", m, primary_label, .Primary, f_play, .Some((gs, .A)), .None, false, .Do(.Launch { key: g.key.clone(), kind: if can_play { .Play } else { .Install } }))
+                        gn.uikit.bp_button(mut v, "det", m, a.t("home.details"), .Secondary, f_det, .Some((gs, .Y)), .None, false, .Bp(.Push(.Game(g.key.clone()))))
+                    })
+                })
+            }
+            v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
+            gn.uikit.txt_fill(mut v, "sec", a.t("bp.home.continuePlaying"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            gn.uikit.gap_v(mut v, "g2", m.px(16.0))
+            // Cover rail: scrolls so the focused cover stays in the first position (per Figma notes).
+            let cw = m.px(204.0)
+            let ch = m.px(306.0)
+            let ring_pad = std.num.max<f32>(4.0, std.f32.round(8.0 * m.s)) * 2.0
+            let slot_w = cw + ring_pad
+            let gap = std.num.max<f32>(8.0, m.px(16.0))
+            let visible: u64 = std.num.max<u64>(4u64, ((m.inner_w + gap) / (slot_w + gap)).to_u64())
+            v.row("rail", ui.Box { w: .Fill, h: .Hug, gap, align: .Center }, |mut v| {
+                let end = std.num.min<u64>(games.len(), cur_idx + visible)
+                for n in cur_idx..end {
+                    let g = games[n]
+                    let is_f = a.bp.home_zone == 0u64 && n == cur_idx
+                    bp_cover_tile(a, mut v, "c$n", m, g.cover_file, g.title, cw, ch, is_f, if is_f { .Bp(.Push(.Game(g.key.clone()))) } else { .Bp(.HomeRail(n)) })
+                }
+            })
+            gn.uikit.gap_v(mut v, "g3", m.px(20.0))
+            v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: m.px(40.0) }, align: .Center, justify: .SpaceBetween }, |mut v| {
+                v.row("down", ui.Box { w: .Hug, h: .Hug, gap: m.px(10.0), align: .Center }, |mut v| {
+                    v.on_click(.Bp(.HomeZone(2u64)))
+                    gn.uikit.icon(mut v, "i", .ChevronDown, m.px(22.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
+                    gn.uikit.txt(mut v, "t", a.t("home.whatNow"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                })
+                gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+                    gn.uikit.BpHint { glyph: .Menu, label: a.t("bp.hint.gameOptions") }
+                    gn.uikit.BpHint { glyph: .View, label: a.t("bp.hint.quickMenu") }
+                ])
+            })
+        })
+    })
+}
+
+/// B2 · Início — Sorteio e semana ("O que eu jogo agora?" + "Seus últimos 7 dias").
+fn bp_home_draw_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, l: gn.contract.LibraryView) {
+    let x = l.home
+    v.col("bp-draw", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_topbar(a, mut v, m, gs)
+        gn.uikit.gap_v(mut v, "g0", m.px(36.0))
+        gn.uikit.txt_fill(mut v, "title", a.t("home.whatNow"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+        gn.uikit.gap_v(mut v, "g1", m.px(24.0))
+        let left_w = std.f32.round(m.inner_w * 0.38)
+        let right_w = m.inner_w - left_w - m.px(48.0)
+        v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(48.0) }, |mut v| {
+            // Left column: Mood pills + Length pills + Last 7 days bars.
+            v.col("left", ui.Box { w: .Fixed { pt: left_w }, h: .Fill, gap: m.px(24.0) }, |mut v| {
+                v.col("moods", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0) }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "l", a.t("bp.home.want"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                    v.row("r1", ui.Box { w: .Fill, h: .Hug, gap: m.px(6.0) }, |mut v| {
+                        for n in 0..2u64 {
+                            let (mood, key) = MOODS[n]
+                            gn.uikit.bp_choice(mut v, "m$n", m, a.t("home.mood.$key"), .None, x.mood == mood, a.bp.home_draw_idx == n, .All([.Bp(.HomeDrawFocus(n)), .Lib(.SetMood(mood))]))
+                        }
+                    })
+                    v.row("r2", ui.Box { w: .Fill, h: .Hug, gap: m.px(6.0) }, |mut v| {
+                        for n in 2..5u64 {
+                            let (mood, key) = MOODS[n]
+                            gn.uikit.bp_choice(mut v, "m$n", m, a.t("home.mood.$key"), .None, x.mood == mood, a.bp.home_draw_idx == n, .All([.Bp(.HomeDrawFocus(n)), .Lib(.SetMood(mood))]))
+                        }
+                    })
+                })
+                v.col("lens", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0) }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "l", a.t("bp.home.duration"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                    v.row("r1", ui.Box { w: .Fill, h: .Hug, gap: m.px(6.0) }, |mut v| {
+                        for n in 0..3u64 {
+                            let (len, key) = LENGTHS[n]
+                            gn.uikit.bp_choice(mut v, "l$n", m, a.t("home.length.$key"), .None, x.length == len, a.bp.home_draw_idx == 5u64 + n, .All([.Bp(.HomeDrawFocus(5u64 + n)), .Lib(.SetGameLength(len))]))
+                        }
+                    })
+                    v.row("r2", ui.Box { w: .Fill, h: .Hug, gap: m.px(6.0) }, |mut v| {
+                        let (len, key) = LENGTHS[3]
+                        gn.uikit.bp_choice(mut v, "l3", m, a.t("home.length.$key"), .None, x.length == len, a.bp.home_draw_idx == 8u64, .All([.Bp(.HomeDrawFocus(8u64)), .Lib(.SetGameLength(len))]))
+                    })
+                })
+                v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
+                bp_week_bars(a, mut v, m, x.days, left_w)
+            })
+            // Right column: Picked game hero card.
+            let card_h = std.num.max<f32>(m.px(520.0), m.inner_h - m.px(230.0))
+            let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), radius: m.px(12.0), clip_children: true })
+            v.stack("pick", ui.Box { w: .Fixed { pt: right_w }, h: .Fixed { pt: card_h }, style: card_st }, |mut v| {
+                if x.pick is .Some(g) {
+                    bp_hero_backdrop(a, mut v, "pbg", g.artwork_file, g.cover_file, right_w, card_h, true)
+                    v.col("in", ui.Box { w: .Fill, h: .Fill, justify: .End, gap: m.px(16.0), pad: ui.Insets.all(m.px(44.0)) }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "t", g.title, m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                        let note = if x.pick_length is .Some(sec) && sec > 0 { a.t1("bp.home.pickAbout", short_time(a, .Some(sec))) } else { provider_name(a, g.provider) }
+                        gn.uikit.txt_fill(mut v, "n", note, m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                        gn.uikit.gap_v(mut v, "g", m.px(8.0))
+                        v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0), align: .Center }, |mut v| {
+                            gn.uikit.bp_button(mut v, "play", m, a.t("Detail::Play"), .Primary, a.bp.home_draw_idx == 9u64, .Some((gs, .A)), .None, false, .Do(.Launch { key: g.key.clone(), kind: .Play }))
+                            gn.uikit.bp_button(mut v, "roll", m, a.t("home.another"), .Secondary, a.bp.home_draw_idx == 10u64, .Some((gs, .X)), .None, false, .Lib(.DrawGame))
+                            gn.uikit.bp_button(mut v, "det", m, a.t("home.details"), .Secondary, a.bp.home_draw_idx == 11u64, .Some((gs, .Y)), .None, false, .Bp(.Push(.Game(g.key.clone()))))
+                        })
+                    })
+                } else {
+                    v.col("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: m.px(12.0), pad: ui.Insets.all(m.px(40.0)) }, |mut v| {
+                        gn.uikit.txt(mut v, "t", a.t("home.noFit"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                        gn.uikit.bp_button(mut v, "reset", m, a.t("Library::Clear filters"), .Secondary, true, .Some((gs, .X)), .None, false, .All([.Lib(.SetMood(.Any)), .Lib(.SetGameLength(.Any))]))
+                    })
+                }
+            })
+        })
+        gn.uikit.gap_v(mut v, "g2", m.px(16.0))
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+            gn.uikit.BpHint { glyph: .View, label: a.t("bp.hint.quickMenu") }
+        ])
+    })
+}
+
+/// 7-day playtime mini bar chart (bottom-left of B2), reusing `l.home.days`.
+fn bp_week_bars(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, days: Vec<i64>, w: f32) {
+    let total: i64 = 0
+    let peak: i64 = 1
+    let peak_idx: u64 = 0
+    for n in 0..days.len() {
+        total += days[n]
+        if days[n] > peak { peak = days[n]; peak_idx = n }
+    }
+    let bar_h = m.px(110.0)
+    let gap = m.px(12.0)
+    let col_w = std.f32.floor((w - gap * 6.0) / 7.0)
+    v.col("week", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: m.px(16.0) }, |mut v| {
+        v.row("h", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }, |mut v| {
+            gn.uikit.txt(mut v, "l", a.t("home.week"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            gn.uikit.txt(mut v, "v", long_time(a, .Some(total)), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+        })
+        v.row("bars", ui.Box { w: .Fill, h: .Fixed { pt: bar_h + m.px(56.0) }, gap, align: .End }, |mut v| {
+            let count = std.num.min<u64>(days.len(), 7u64)
+            let today = local_day(a, a.snap.now)
+            for n in 0..count {
+                let sec = days[n]
+                let bh = if sec <= 0 { m.px(4.0) } else { std.num.max<f32>(m.px(10.0), bar_h * (sec.to_f32() / peak.to_f32())) }
+                let is_peak = n == peak_idx && sec > 0
+                let day_num = today - (count - 1u64 - n).to_i64()
+                let lbl = if n + 1u64 == count { a.t("Diary::Today") } else { bp_weekday_short(a, day_num) }
+                v.col("d$n", ui.Box { w: .Fixed { pt: col_w }, h: .Hug, align: .Center, gap: m.px(8.0) }, |mut v| {
+                    if is_peak { gn.uikit.txt(mut v, "pv", short_time(a, .Some(sec)), m.support_ink(gn.uikit.COLOR_TEXT_DEFAULT)) }
+                    let bst = v.style(ui.Style { bg: .Some(gn.uikit.rgb(if is_peak { gn.uikit.COLOR_TEXT_SECONDARY } else { gn.uikit.COLOR_SURFACE })), radius: m.px(4.0) })
+                    v.rect("b", ui.Box { w: .Fill, h: .Fixed { pt: bh }, style: bst })
+                    gn.uikit.txt(mut v, "w", lbl, m.support_ink(if is_peak { gn.uikit.COLOR_TEXT_DEFAULT } else { gn.uikit.COLOR_TEXT_DIMMED }))
+                })
+            }
+        })
+    })
+}
+
+fn bp_weekday_short(a: App, civil_day: i64) -> str {
+    // 1970-01-01 was Thursday (4).
+    let wd = ((civil_day % 7 + 7 + 4) % 7).to_u64()
+    let en: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    let pt: [str; 7] = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"]
+    match a.loc { .PtBr => pt[wd].clone(), .En => en[wd].clone() }
+}

@@ -1,0 +1,124 @@
+/// Big Picture Search with inline On-Screen Keyboard (B6, G7) and reusable OSK Modal (G8).
+namespace gn.views
+
+/// B6 · Busca com teclado na tela & G7 · Sem resultado.
+pub fn bp_search_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    let matches = bp_search_matches(a)
+    v.col("bp-search", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_topbar(a, mut v, m, gs)
+        gn.uikit.gap_v(mut v, "g0", m.px(36.0))
+        let left_w = m.px(880.0)
+        v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(56.0) }, |mut v| {
+            // Left: Search input box + 4x10 QWERTY OSK + 3 action keys.
+            v.col("kbd-col", ui.Box { w: .Fixed { pt: left_w }, h: .Fill, gap: m.px(24.0) }, |mut v| {
+                let box_st = v.style(ui.Style {
+                    bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME))
+                    border_w: std.num.max<f32>(1.5, m.px(2.0))
+                    border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))
+                    radius: m.px(8.0)
+                    pad: ui.Insets.xy(m.px(24.0), 0.0)
+                })
+                v.row("field", ui.Box { w: .Fill, h: .Fixed { pt: m.px(80.0) }, gap: m.px(20.0), align: .Center, style: box_st }, |mut v| {
+                    gn.uikit.icon(mut v, "ic", .Search, m.px(30.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
+                    if a.bp.search_text.is_empty() {
+                        gn.uikit.txt(mut v, "ph", a.t("bp.search.placeholder"), m.section_ink(gn.uikit.COLOR_TEXT_DIMMED))
+                    } else {
+                        gn.uikit.txt(mut v, "tx", a.bp.search_text, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    }
+                    v.rect("cur", ui.Box { w: .Fixed { pt: std.num.max<f32>(2.0, m.px(3.0)) }, h: .Fixed { pt: m.px(36.0) }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_PRIMARY)) }) })
+                })
+                bp_osk_grid(a, mut v, m, gs, false, a.bp.search_zone == 0u64, a.bp.search_row, a.bp.search_col)
+            })
+            // Right: Live matching games (or G7 empty state).
+            v.col("res-col", ui.Box { w: .Fill, h: .Fill, gap: m.px(20.0) }, |mut v| {
+                if matches.is_empty() {
+                    v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: m.px(16.0) }, |mut v| {
+                        gn.uikit.txt(mut v, "t", a.t("bp.search.noResults"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                        gn.uikit.txt(mut v, "s", a.t("bp.search.noResultsHelp"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                        gn.uikit.bp_button(mut v, "add", m, a.t("AppMenu::Add a game"), .Secondary, a.bp.search_zone == 1u64, .Some((gs, .A)), .Some(.Plus), false, .Bp(.Push(.AddGame)))
+                    })
+                } else {
+                    gn.uikit.txt_fill(mut v, "cnt", a.tn("Summary::1 game", "Summary::{} games", matches.len()), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                    let res_w = std.num.max<f32>(m.px(420.0), m.inner_w - left_w - m.px(56.0))
+                    let ring_pad = std.num.max<f32>(4.0, std.f32.round(8.0 * m.s)) * 2.0
+                    let gap = m.px(14.0)
+                    let tile_outer = std.f32.floor((res_w - gap * 2.0) / 3.0)
+                    let cw = std.num.max<f32>(100.0, tile_outer - ring_pad)
+                    let ch = std.f32.round(cw * 1.48)
+                    v.row("games", ui.Box { w: .Fill, h: .Hug, gap }, |mut v| {
+                        for n in 0..std.num.min<u64>(matches.len(), 3u64) {
+                            let p = matches[n]
+                            let is_f = a.bp.search_zone == 1u64 && a.bp.search_res_idx == n
+                            let row = bp_row_of(a, p.key)
+                            let cov: Option<str> = if row is .Some(r) { r.cover_file.clone() } else { .None }
+                            v.col("m$n", ui.Box { w: .Fixed { pt: tile_outer }, h: .Hug, gap: m.px(8.0) }, |mut v| {
+                                bp_cover_tile(a, mut v, "cv", m, cov, p.title, cw, ch, is_f, .Bp(.Push(.Game(p.key.clone()))))
+                                gn.uikit.txt_fill(mut v, "tt", p.title, m.support_ink(if is_f { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }))
+                            })
+                        }
+                    })
+                }
+            })
+        })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t(if a.bp.search_zone == 0u64 { "bp.osk.type" } else { "bp.hint.select" }) }
+            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+        ])
+    })
+}
+
+/// Shared 4x10 + 3-action On-Screen Keyboard grid reused by both Search (B6) and OSK Modal (G8).
+pub fn bp_osk_grid(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, upper: bool, active: bool, cur_r: u64, cur_c: u64) {
+    let kw = m.px(70.0)
+    let kh = m.px(80.0)
+    let ring_pad = std.num.max<f32>(4.0, std.f32.round(8.0 * m.s)) * 2.0
+    let gap = std.num.max<f32>(2.0, m.px(12.0) - ring_pad * 0.5)
+    v.col("osk", ui.Box { w: .Hug, h: .Hug, gap }, |mut v| {
+        for r in 0..4u64 {
+            v.row("kr$r", ui.Box { w: .Hug, h: .Hug, gap }, |mut v| {
+                for c in 0..10u64 {
+                    let ch = if upper { OSK_UPPER[r][c].clone() } else { OSK_LOWER[r][c].clone() }
+                    let is_f = active && cur_r == r && cur_c == c
+                    gn.uikit.bp_key(mut v, "k$c", m, ch.clone(), kw, kh, is_f, .None, .All([.Bp(.SearchKey { row: r, col: c }), .Bp(.OskType(ch))]))
+                }
+            })
+        }
+        let wide_w = (kw + ring_pad) * 3.2 - ring_pad
+        v.row("act", ui.Box { w: .Hug, h: .Hug, gap }, |mut v| {
+            gn.uikit.bp_key(mut v, "bs", m, a.t("bp.osk.erase"), wide_w, kh, active && cur_r == 4u64 && cur_c == 0u64, .Some((gs, .X)), .Bp(.OskBackspace))
+            gn.uikit.bp_key(mut v, "sp", m, a.t("bp.osk.space"), wide_w, kh, active && cur_r == 4u64 && cur_c == 1u64, .Some((gs, .Y)), .Bp(.OskSpace))
+            gn.uikit.bp_key(mut v, "cl", m, a.t("bp.osk.clear"), wide_w, kh, active && cur_r == 4u64 && cur_c == 2u64, .Some((gs, .Menu)), .Bp(.OskClear))
+        })
+    })
+}
+
+/// G8 · Teclado para editar um valor (reusable centered modal over dark scrim).
+pub fn bp_osk_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, title: str, subtitle: str, text: str, upper: bool, cur_r: u64, cur_c: u64) {
+    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)) })
+    let card_st = v.style(ui.Style {
+        bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME))
+        border_w: 1.0
+        border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))
+        radius: m.px(16.0)
+        pad: ui.Insets.all(m.px(40.0))
+    })
+    v.row("bp-osk-mod", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
+        v.col("card", ui.Box { w: .Hug, h: .Hug, gap: m.px(20.0), style: card_st }, |mut v| {
+            gn.uikit.txt(mut v, "t", title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            if !subtitle.is_empty() { gn.uikit.txt(mut v, "s", subtitle, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
+            let box_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: m.px(8.0), pad: ui.Insets.xy(m.px(24.0), 0.0) })
+            v.row("val", ui.Box { w: .Fill, h: .Fixed { pt: m.px(72.0) }, align: .Center, style: box_st }, |mut v| {
+                gn.uikit.txt(mut v, "v", text, m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                v.rect("cur", ui.Box { w: .Fixed { pt: std.num.max<f32>(2.0, m.px(3.0)) }, h: .Fixed { pt: m.px(32.0) }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_PRIMARY)) }) })
+            })
+            bp_osk_grid(a, mut v, m, gs, upper, true, cur_r, cur_c)
+            gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+                gn.uikit.BpHint { glyph: .A, label: a.t("bp.osk.type") }
+                gn.uikit.BpHint { glyph: .X, label: a.t("bp.osk.erase") }
+                gn.uikit.BpHint { glyph: .LT, label: a.t("bp.osk.shift") }
+                gn.uikit.BpHint { glyph: .RT, label: a.t("Save") }
+                gn.uikit.BpHint { glyph: .B, label: a.t("Cancel") }
+            ])
+        })
+    })
+}

@@ -14,7 +14,54 @@
 namespace gn.demo
 
 fn settings(name: str) -> gn.views.Topic {
-    match name { "stores" => .Stores, "drm" => .DrmFree, "proton" => .Proton, "emulators" => .Emulators, "backups" => .Backups, "general" => .General, "tools" => .Tools, "plugins" => .Plugins, "about" => .About, _ => .Account }
+    match name { "stores" => .Stores, "drm" => .DrmFree, "proton" => .Proton, "emulators" => .Emulators, "backups" => .Backups, "general" => .General, "big-picture" => .BigPicture, "tools" => .Tools, "plugins" => .Plugins, "about" => .About, _ => .Account }
+}
+
+/// `--go bp:<screen>[:arg]` drives Big Picture screens directly for headless shots and live preview.
+fn bp_step(value: str) -> gn.views.Msg {
+    let at = value.find(":") ?? value.len()
+    let action: str = value[0..at].clone()
+    let arg: str = if at < value.len() { value[at + 1u64..value.len()].clone() } else { "" }
+    match action {
+        "home" => .Bp(.Tab(.Home))
+        "draw" => .All([.Bp(.Tab(.Home)), .Bp(.HomeZone(2u64))])
+        "library" => .Bp(.Tab(.Library))
+        "insights" => match arg {
+            "achievements" => .All([.Bp(.Tab(.Insights)), .Bp(.InsightsTab(.Achievements))])
+            "backlog" => .All([.Bp(.Tab(.Insights)), .Bp(.InsightsTab(.Backlog))])
+            "month" => .All([.Bp(.Tab(.Insights)), .Bp(.InsightsTab(.Month))])
+            _ => .All([.Bp(.Tab(.Insights)), .Bp(.InsightsTab(.Stories))])
+        }
+        "search" => .All([.Bp(.Tab(.Search)), if arg.is_empty() { .None } else { .Bp(.OskType(arg)) }])
+        "game" => .Bp(.Push(.Game(arg)))
+        "diary" => .Bp(.Push(.GameDiary(arg)))
+        "achievements" => .Bp(.Push(.GameAchievements(arg)))
+        "pictures" => .Bp(.Push(.GamePictures(arg)))
+        "match" => .Bp(.Push(.GameMatch(arg)))
+        "share" => .Bp(.Push(.GameShare(arg)))
+        "game-settings" => .Bp(.Push(.GameSettings { key: arg, tab: .General }))
+        "tools" => .Bp(.Push(.GameTools(arg)))
+        "saves" => .Bp(.Push(.GameSaves(arg)))
+        "add" => .Bp(.Push(.AddGame))
+        "browser" => .Bp(.Push(.FileBrowser))
+        "discoveries" => .Bp(.Push(.Discoveries))
+        "connect" => .Bp(.Push(.ConnectStore))
+        "settings" => .Bp(.Push(.Settings(settings(if arg.is_empty() { "big-picture" } else { arg }))))
+        "cloud" => .Bp(.Push(.CloudSaves))
+        "proton" => .Bp(.Push(.ProtonInstall))
+        "quick" => .Bp(.OpenSheet(.QuickMenu))
+        "sort" => .Bp(.OpenSheet(.SortFilter))
+        "options" => .Bp(.OpenSheet(.GameOptions(arg)))
+        "status" => .Bp(.OpenSheet(.GameStatus(arg)))
+        "picker" => .Bp(.OpenSheet(.OptionPicker(.Sort)))
+        "osk" => .Bp(.OpenOsk { target: .DiaryNote(arg), title: "Nota", subtitle: "Escreva uma nota rápida", text: "" })
+        "disconnected" => .All([.PadStatus(gn.contract.GamepadStatus { connected: true, kind: .Xbox, battery: .Some(80u64) }), .PadStatus(gn.contract.GamepadStatus { connected: false })])
+        "pad" => {
+            let kind: gn.contract.GamepadKind = match arg { "ps" => .PlayStation, "nintendo" => .Nintendo, _ => .Xbox }
+            .PadStatus(gn.contract.GamepadStatus { connected: true, kind, battery: .Some(75u64), name: "Demo Controller" })
+        }
+        _ => .Bp(.Enter)
+    }
 }
 
 fn at(x: f32, y: f32) -> ui.Rect { ui.Rect { x, y, w: 0.0, h: 0.0 } }
@@ -151,6 +198,7 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "usage" => .Do(.Local(.LoadUsage))
         "group" => .Lib(.SetGroup(match value { "store" => .Store, "status" => .GameNodeStatus, _ => .None }))
         "menu" => .Open { menu: match value { "app" => .App, "sort" => .Sort, "group" => .Group, "filters" => .Filters, "game" => .Game, "more" => .More, "status" => .Status, "collections" => .Collections, "sync" => .Sync, "view" => .SavedView(1u64), _ => .None }, at: match value { "app" => at(16.0, 40.0), "game" => at(500.0, 250.0), "sync" => at(976.0, 40.0), "view" => at(60.0, 400.0), _ => at(560.0, 160.0) } }
+        "bp" => bp_step(value)
         _ => .None
     }
 }
@@ -204,11 +252,13 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--pictures" => { f.scenario.pictures = move next }
             "--insights" => { f.scenario.insights = move next }
             "--card-plain" => { f.plain = true }
+            "--big-picture" => { f.start.push(.Bp(.Enter)) }
             "--go" => {
                 let at = next.find(":") ?? next.len()
                 let name: str = next[0..at].clone()
                 let value: str = if at < next.len() { next[at + 1u64..next.len()].clone() } else { "" }
                 if name == "settings" && value == "proton" { f.scenario.linux = true }
+                if name == "bp" && (value == "proton" || value == "settings:proton") { f.scenario.linux = true }
                 f.start.push(step(name, value))
             }
             _ => {}
@@ -241,6 +291,6 @@ pub fn main() -> u8 {
         let Flags { scenario, start, root, w: wide, h: tall } = move f
         let world = gn.mock.shared(move scenario, std.sys.Clock.wall().ns / 1_000_000_000)
         std.sync.Shared.with_mutex(world, |mut w| { w.snap.window = .Some(gn.contract.WindowGeometry { width: wide, height: tall, maximized: false }); w.snap.info.covers_directory = "$root/mock/covers"; w.snap.info.utc_offset = try { std.sys.Clock.zone_offset(std.sys.Clock.wall())? } catch { std.sys.IoError { .. } => 0i64 } })
-        provide { gn.contract.Backend.Mock(move world) } { gn.app.run(gn.app.Options { assets: "$root/uikit/assets", start: move start }) }
+        provide { gn.contract.Backend.Mock(move world), gn.app.Gamepad.None } { gn.app.run(gn.app.Options { assets: "$root/uikit/assets", start: move start }) }
     }
 }

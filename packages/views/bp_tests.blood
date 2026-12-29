@@ -1,0 +1,162 @@
+/// Tests for Big Picture ("Tela grande") state machine, navigation, OSK, pickers, and responsive metrics.
+namespace gn.views
+
+fn bp_test_app() -> App {
+    let row = gn.contract.Row { key: "steam:1", title: "Infinite Coast", provider: "steam", provider_name: "Steam", installed: true, owned: true }
+    let home = gn.contract.HomeView {
+        last: .Some(gn.contract.HomeGame { key: "steam:1", title: "Infinite Coast", provider: "steam", installed: true })
+    }
+    let lib = gn.contract.LibraryView {
+        total: 1u64
+        rows: [row]
+        home
+        palette: [gn.contract.PaletteEntry { key: "steam:1", title: "Infinite Coast", provider_name: "Steam", installed: true }]
+    }
+    let snap = gn.contract.Snapshot { ready: true, now: 1766500000, library: .Some(lib) }
+    let a = App { w: 1920.0, h: 1080.0 }
+    a.show(move snap)
+    a
+}
+
+fn bp_send(mut a: App, move m: Msg) {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut a, move m, mut cmds)
+}
+
+test "bp enter exit and fullscreen sync" {
+    let a = bp_test_app()
+    assert !a.bp.active
+    bp_send(mut a, .Bp(.Enter))
+    assert a.bp.active
+    assert a.take_fullscreen_sync()
+    assert !a.take_fullscreen_sync()
+    bp_send(mut a, .Bp(.Exit))
+    assert !a.bp.active
+    assert a.take_fullscreen_sync()
+}
+
+test "bp auto enter on gamepad and disconnect modal" {
+    let a = bp_test_app()
+    a.snap.preferences.big_picture_on_gamepad = true
+    assert !a.bp.active
+    bp_send(mut a, .PadStatus(gn.contract.GamepadStatus { connected: true, kind: .PlayStation, battery: .Some(80u64), name: "DualSense" }))
+    assert a.bp.active
+    assert bp_glyph_style(a) is .PlayStation
+    // Disconnect shows G6 modal
+    bp_send(mut a, .PadStatus(gn.contract.GamepadStatus { connected: false }))
+    assert a.bp.modal is .Some(.Disconnected)
+    // Reconnect clears G6 modal
+    bp_send(mut a, .PadStatus(gn.contract.GamepadStatus { connected: true, kind: .Xbox, battery: .Some(60u64), name: "Xbox" }))
+    assert a.bp.modal is .None
+    assert bp_glyph_style(a) is .Xbox
+}
+
+test "bp tab navigation and game page flow" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    assert a.bp.tab is .Home
+    // RB cycles tabs Home -> Library -> Insights -> Search -> Home
+    bp_send(mut a, .PadButton(.RB))
+    assert a.bp.tab is .Library
+    bp_send(mut a, .PadButton(.RB))
+    assert a.bp.tab is .Insights
+    bp_send(mut a, .PadButton(.RB))
+    assert a.bp.tab is .Search
+    bp_send(mut a, .PadButton(.LB))
+    assert a.bp.tab is .Insights
+    bp_send(mut a, .PadButton(.LB))
+    assert a.bp.tab is .Library
+    // A launches/installs from Library, Y opens Game Page
+    a.out = []
+    bp_send(mut a, .PadButton(.A))
+    assert a.out.any(|c| c is .Launch { .. })
+    bp_send(mut a, .PadButton(.Y))
+    assert a.bp.routes.len() == 1u64
+    assert a.bp.routes[0] is .Game(_)
+    // Menu opens GameOptions drawer
+    bp_send(mut a, .PadButton(.Menu))
+    assert a.bp.sheets.len() == 1u64
+    assert a.bp.sheets[0] is .GameOptions(_)
+    // B closes drawer, second B returns to Library
+    bp_send(mut a, .PadButton(.B))
+    assert a.bp.sheets.is_empty()
+    bp_send(mut a, .PadButton(.B))
+    assert a.bp.routes.is_empty()
+}
+
+test "bp search inline osk and modal osk commit" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Tab(.Search)))
+    bp_send(mut a, .Bp(.OskType("inf")))
+    assert a.bp.search_text == "inf"
+    bp_send(mut a, .Bp(.OskBackspace))
+    assert a.bp.search_text == "in"
+    bp_send(mut a, .Bp(.OskClear))
+    assert a.bp.search_text.is_empty()
+
+    // Reusable OSK modal (G8) commits a diary note command
+    a.out = []
+    bp_send(mut a, .Bp(.OpenOsk { target: .DiaryNote("steam:1"), title: "Note", subtitle: "Test", text: "Great" }))
+    bp_send(mut a, .Bp(.OskSpace))
+    bp_send(mut a, .Bp(.OskType("boss")))
+    bp_send(mut a, .Bp(.OskCommit))
+    assert a.bp.modal is .None
+    assert a.out.any(|c| c is .Diary(.Write(_)))
+}
+
+test "bp option picker applies preference command" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.OpenSheet(.OptionPicker(.TextSize))))
+    assert a.bp.sheets.len() == 1u64
+    a.out = []
+    bp_send(mut a, .Bp(.PickOption("large")))
+    assert a.bp.sheets.is_empty()
+    assert a.out.any(|c| c is .Preference(.BigPictureTextSize(.Large)))
+}
+
+test "bp metrics scale for handheld 1080p ultrawide and 4k" {
+    let a = bp_test_app()
+    a.w = 1280.0
+    a.h = 800.0
+    let m720 = bp_metrics_of(a)
+    assert !m720.ultrawide
+    assert m720.grid_cols == 6u64
+
+    a.w = 1920.0
+    a.h = 1080.0
+    let m1080 = bp_metrics_of(a)
+    assert !m1080.ultrawide
+    assert m1080.grid_cols == 8u64
+
+    a.w = 3440.0
+    a.h = 1440.0
+    let muw = bp_metrics_of(a)
+    assert muw.ultrawide
+    assert muw.s > 1.3 && muw.s < 1.35
+
+    a.w = 3840.0
+    a.h = 2160.0
+    a.snap.preferences.big_picture_text_size = .Large
+    a.snap.preferences.big_picture_margin = 5u64
+    let m4k = bp_metrics_of(a)
+    assert !m4k.ultrawide
+    assert m4k.s > 1.99 && m4k.s < 2.01
+    assert m4k.mx > m1080.mx * 2.0
+}
+
+test "bp renders home library insights search and quick menu" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    let r = rig(move a)
+    assert r.has("bp")
+    r.send_msg(.Bp(.Tab(.Library)))
+    assert r.has("bp")
+    r.send_msg(.Bp(.Tab(.Insights)))
+    assert r.has("bp")
+    r.send_msg(.Bp(.Tab(.Search)))
+    assert r.has("bp")
+    r.send_msg(.Bp(.OpenSheet(.QuickMenu)))
+    assert r.has("bp")
+}

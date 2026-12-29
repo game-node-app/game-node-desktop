@@ -1,0 +1,446 @@
+/// Big Picture Settings (F1..F12, U6), Game Settings (D3..D5), Tools (D6..D7), Saves (D8),
+/// Add Game (C3), Controller File Explorer (C4), Discoveries (C5), Connect Store (C8), Get Proton (G10).
+namespace gn.views
+
+/// F1..F11 · Configurações & U6 · Ultrawide help panel.
+pub fn bp_settings_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, topic: Topic) {
+    let list = bp_settings_topics(a)
+    let nav_w = m.px(400.0)
+    let help_w = if m.ultrawide { m.px(560.0) } else { 0.0 }
+    let gap = m.px(48.0)
+
+    v.col("bp-set", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_sub_header(a, mut v, m, a.t("AppMenu::Settings"), "")
+        gn.uikit.gap_v(mut v, "g0", m.px(36.0))
+        v.row("split", ui.Box { w: .Fill, h: .Fill, gap }, |mut v| {
+            // Left navigation column.
+            v.col("nav", ui.Box { w: .Fixed { pt: nav_w }, h: .Fill, gap: m.px(4.0) }, |mut v| {
+                for n in 0..list.len() {
+                    let (t, ic, lbl) = list[n]
+                    let active = t == topic
+                    let foc = a.bp.settings_in_nav && n == a.bp.settings_nav_idx
+                    gn.uikit.bp_nav_item(mut v, "nv$n", m, ic, lbl, active, foc, .Bp(.SettingsFocus { in_nav: false, nav: n, row: 0u64 }))
+                }
+            })
+            // Center setting rows.
+            v.col("rows", ui.Box { w: .Fill, h: .Fill, gap: m.px(6.0) }, |mut v| {
+                bp_settings_topic_rows(a, mut v, m, topic)
+            })
+            // U6 · Ultrawide contextual help card.
+            if m.ultrawide {
+                let (ht, hb) = bp_setting_help(a, topic, a.bp.settings_row_idx)
+                let hst = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(12.0), pad: ui.Insets.all(m.px(32.0)) })
+                v.col("uw-help", ui.Box { w: .Fixed { pt: help_w }, h: .Hug, gap: m.px(16.0), style: hst }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "t", ht, m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    gn.uikit.para(mut v, "b", hb, help_w - m.px(66.0), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                })
+            }
+        })
+        gn.uikit.gap_v(mut v, "g1", m.px(16.0))
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.change") }
+            gn.uikit.BpHint { glyph: .LT, label: a.t("bp.hint.prevSection") }
+            gn.uikit.BpHint { glyph: .RT, label: a.t("bp.hint.nextSection") }
+            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+        ])
+    })
+}
+
+fn bp_display_label(a: App) -> str {
+    let want = a.snap.preferences.big_picture_display
+    for d in a.snap.displays {
+        if (!want.is_empty() && d.id == want) || (want.is_empty() && d.primary) {
+            return "${d.name} · ${d.width} × ${d.height}"
+        }
+    }
+    if !a.snap.displays.is_empty() {
+        let d = a.snap.displays[0]
+        return "${d.name} · ${d.width} × ${d.height}"
+    }
+    a.t("bp.settings.displayAuto")
+}
+
+fn bp_glyphs_label(a: App) -> str {
+    match a.snap.preferences.big_picture_glyphs {
+        .Auto => {
+            let det = match a.bp.pad.kind { .PlayStation => "PlayStation", .Nintendo => "Nintendo", .Xbox => "Xbox", .None => a.t("bp.settings.glyphsKeyboard") }
+            "${a.t("bp.settings.automatic")} · $det"
+        }
+        .Xbox => "Xbox"
+        .PlayStation => "PlayStation"
+        .Nintendo => "Nintendo"
+        .Keyboard => a.t("bp.settings.glyphsKeyboard")
+    }
+}
+
+fn bp_text_size_label(a: App) -> str {
+    match a.snap.preferences.big_picture_text_size {
+        .Default => a.t("Detail::Default")
+        .Large => a.t("bp.settings.textLarge")
+        .ExtraLarge => a.t("bp.settings.textExtraLarge")
+    }
+}
+
+fn bp_settings_topic_rows(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, topic: Topic) {
+    let p = a.snap.preferences
+    let f = !a.bp.settings_in_nav
+    let ri = a.bp.settings_row_idx
+    match topic {
+        .BigPicture => {
+            // F2 · Configurações · Tela grande (all 8 settings from Figma!).
+            gn.uikit.bp_setting_row(mut v, "bp0", m, a.t("bp.settings.openOnStart"), a.t("bp.settings.openOnStartHelp"), "", .Toggle(p.big_picture_on_start), f && ri == 0u64, .Do(.Preference(.BigPictureOnStart(!p.big_picture_on_start))))
+            gn.uikit.bp_setting_row(mut v, "bp1", m, a.t("bp.settings.openOnGamepad"), "", "", .Toggle(p.big_picture_on_gamepad), f && ri == 1u64, .Do(.Preference(.BigPictureOnGamepad(!p.big_picture_on_gamepad))))
+            gn.uikit.bp_setting_row(mut v, "bp2", m, a.t("bp.settings.display"), "", bp_display_label(a), .Picker, f && ri == 2u64, .Bp(.OpenSheet(.OptionPicker(.Display))))
+            gn.uikit.bp_setting_row(mut v, "bp3", m, a.t("bp.settings.textSize"), "", bp_text_size_label(a), .Picker, f && ri == 3u64, .Bp(.OpenSheet(.OptionPicker(.TextSize))))
+            gn.uikit.bp_setting_row(mut v, "bp4", m, a.t("bp.settings.onScreenButtons"), a.t("bp.settings.onScreenButtonsHelp"), bp_glyphs_label(a), .Picker, f && ri == 4u64, .Bp(.OpenSheet(.OptionPicker(.Glyphs))))
+            gn.uikit.bp_setting_row(mut v, "bp5", m, a.t("bp.settings.rumble"), "", "", .Toggle(p.big_picture_rumble), f && ri == 5u64, .Do(.Preference(.BigPictureRumble(!p.big_picture_rumble))))
+            gn.uikit.bp_setting_row(mut v, "bp6", m, a.t("bp.settings.margin"), a.t("bp.settings.marginHelp"), "${p.big_picture_margin}%", .Picker, f && ri == 6u64, .Bp(.OpenSheet(.OptionPicker(.Margin))))
+            gn.uikit.bp_setting_row(mut v, "bp7", m, a.t("bp.settings.reduceMotion"), "", "", .Toggle(p.big_picture_reduce_motion), f && ri == 7u64, .Do(.Preference(.BigPictureReduceMotion(!p.big_picture_reduce_motion))))
+        }
+        .General => {
+            let lang = match p.locale { .En => "English", .PtBr => "Português (Brasil)", .System => a.t("settings.general.language.system") }
+            let sc = match p.start_scope { .Home => a.t("AppMenu::Home"), .Last => a.t("settings.general.scope.last"), .All => a.t("Library::All games"), .Installed => a.t("Library::Installed"), .Favorites => a.t("Library::Favorites"), .Recent => a.t("Library::Recently played") }
+            gn.uikit.bp_setting_row(mut v, "g0", m, a.t("settings.general.language"), "", lang, .Picker, f && ri == 0u64, .Bp(.OpenSheet(.OptionPicker(.Language))))
+            gn.uikit.bp_setting_row(mut v, "g1", m, a.t("settings.general.openIn"), "", sc, .Picker, f && ri == 1u64, .Bp(.OpenSheet(.OptionPicker(.StartScope))))
+            gn.uikit.bp_setting_row(mut v, "g2", m, a.t("settings.general.sessionRecap"), "", "", .Toggle(p.session_recap), f && ri == 2u64, .Do(.Preference(.SessionRecap(!p.session_recap))))
+            gn.uikit.bp_setting_row(mut v, "g3", m, a.t(if a.snap.info.windows { "settings.general.startWithWindows" } else { "settings.general.startAtLogin" }), "", "", .Toggle(p.start_with_windows), f && ri == 3u64, .Do(.Preference(.StartWithWindows(!p.start_with_windows))))
+            gn.uikit.bp_setting_row(mut v, "g4", m, a.t("settings.general.closeToTray"), "", "", .Toggle(p.close_to_tray), f && ri == 4u64, .Do(.Preference(.CloseToTray(!p.close_to_tray))))
+            gn.uikit.bp_setting_row(mut v, "g5", m, a.t("settings.general.showStatusBar"), "", "", .Toggle(p.show_status_bar), f && ri == 5u64, .Do(.Preference(.ShowStatusBar(!p.show_status_bar))))
+        }
+        .Account => {
+            let who = if a.signed_in() { user_name(a) } else { a.t("AppMenu::Not signed in") }
+            gn.uikit.bp_setting_row(mut v, "a0", m, a.t("settings.account.syncWithGamenode"), who, "", .Toggle(a.snap.sync.enabled), f && ri == 0u64, .Do(.SetSyncEnabled(!a.snap.sync.enabled)))
+            let src = if a.snap.playtime_source is .Store { a.t("Library::Store") } else { "GameNode" }
+            gn.uikit.bp_setting_row(mut v, "a1", m, a.t("settings.account.playtimeSource"), "", src, .Open, f && ri == 1u64, .Do(.SetPlaytimeSource(if a.snap.playtime_source is .Store { .Internal } else { .Store })))
+            gn.uikit.bp_setting_row(mut v, "a2", m, a.t("settings.account.syncNow"), "", "", .Open, f && ri == 2u64, .Do(.SyncNow))
+            if a.signed_in() { gn.uikit.bp_setting_row(mut v, "a3", m, a.t("AppMenu::Sign out"), "", "", .Open, f && ri == 3u64, .Do(.Auth(.SignOut))) }
+        }
+        .Stores => {
+            gn.uikit.bp_setting_row(mut v, "s0", m, a.t("AppMenu::Rescan library"), "", "", .Open, f && ri == 0u64, .Lib(.Scan))
+            for n in 0..a.snap.store_accounts.len() {
+                let s = a.snap.store_accounts[n]
+                let st = if s.state is .Connected { a.t("Connected to GameNode") } else { a.t("bp.settings.notConnected") }
+                gn.uikit.bp_setting_row(mut v, "st$n", m, provider_name(a, s.provider), s.account_name ?? "", st, .Open, f && ri == n + 1u64, if s.state is .Connected { .Do(.Account(.Check(s.provider.clone()))) } else { .Do(.Account(.Connect(s.provider.clone()))) })
+            }
+        }
+        .DrmFree => {
+            gn.uikit.bp_setting_row(mut v, "d0", m, a.t("bp.add.watchFolder"), "", "", .Open, f && ri == 0u64, .All([.Do(.Browse(.Open { purpose: .WatchFolder, path: "" })), .Bp(.Push(.FileBrowser))]))
+            gn.uikit.bp_setting_row(mut v, "d1", m, a.t("settings.drmFree.checkAll"), "", "", .Open, f && ri == 1u64, .Do(.Local(.CheckWatches)))
+            gn.uikit.bp_setting_row(mut v, "d2", m, a.t("settings.drmFree.discovery.onStart"), "", "", .Toggle(p.discovery_on_start), f && ri == 2u64, .Do(.Preference(.DiscoveryOnStart(!p.discovery_on_start))))
+            gn.uikit.bp_setting_row(mut v, "d3", m, a.t("settings.drmFree.discovery.realtime"), "", "", .Toggle(p.discovery_realtime), f && ri == 3u64, .Do(.Preference(.DiscoveryRealtime(!p.discovery_realtime))))
+        }
+        .Proton => {
+            let cur = a.snap.proton.chosen ?? a.t("bp.settings.automatic")
+            gn.uikit.bp_setting_row(mut v, "p0", m, a.t("settings.proton.default"), "", cur, .Picker, f && ri == 0u64, .Bp(.OpenSheet(.OptionPicker(.ProtonDefault))))
+            gn.uikit.bp_setting_row(mut v, "p1", m, a.t("settings.proton.get"), "", "", .Open, f && ri == 1u64, .Bp(.Push(.ProtonInstall)))
+        }
+        .Emulators => {
+            gn.uikit.bp_setting_row(mut v, "e0", m, a.t("bp.add.emulatorFolder"), "", "", .Open, f && ri == 0u64, .All([.Do(.Browse(.Open { purpose: .EmulatorFolder, path: "" })), .Bp(.Push(.FileBrowser))]))
+            gn.uikit.bp_setting_row(mut v, "e1", m, a.t("AppMenu::Rescan library"), "", "${a.snap.emulation.emulators.len()}", .Open, f && ri == 1u64, .Lib(.Scan))
+        }
+        .Backups => {
+            let bs = a.snap.local.settings.clone()
+            gn.uikit.bp_setting_row(mut v, "b0", m, a.t("settings.backups.protectAutomatically"), "", "", .Toggle(bs.automatic), f && ri == 0u64, .Do(.Local(.SaveBackupSettings(gn.contract.BackupSettings { automatic: !bs.automatic, ..bs }))))
+            gn.uikit.bp_setting_row(mut v, "b1", m, a.t("AppMenu::Cloud saves"), "", if a.snap.cloud.link is .Connected { a.t("Shell::Synced") } else { a.t("bp.settings.notConnected") }, .Open, f && ri == 1u64, .Bp(.Push(.CloudSaves)))
+            gn.uikit.bp_setting_row(mut v, "b2", m, a.t("copies.make"), "", "", .Open, f && ri == 2u64, .Do(.Copies(.Make)))
+            gn.uikit.bp_setting_row(mut v, "b3", m, a.t("settings.backups.copiesKept"), "", "${bs.retention}", .Plain, f && ri == 3u64, .None)
+        }
+        .Tools => {
+            let ch = if p.tool_default_channel is .Nightly { a.t("updates.channel.nightly") } else { a.t("updates.channel.stable") }
+            gn.uikit.bp_setting_row(mut v, "t0", m, a.t("settings.tools.autoCheck"), "", "", .Toggle(p.tool_auto_check), f && ri == 0u64, .Do(.Preference(.ToolAutoCheck(!p.tool_auto_check))))
+            gn.uikit.bp_setting_row(mut v, "t1", m, a.t("settings.tools.defaultChannel"), "", ch, .Picker, f && ri == 1u64, .Bp(.OpenSheet(.OptionPicker(.ToolDefaultChannel))))
+            gn.uikit.bp_setting_row(mut v, "t2", m, a.t("settings.tools.clearCache"), "", "", .Open, f && ri == 2u64, .Do(.Tool(.ClearCache)))
+        }
+        .Plugins => {
+            for n in 0..a.snap.plugins.len() {
+                let pl = a.snap.plugins[n]
+                gn.uikit.bp_setting_row(mut v, "pl$n", m, pl.name, "v${pl.version} · ${pl.publisher}", "", .Toggle(pl.enabled), f && ri == n, .Do(.SetPluginEnabled { plugin_id: pl.plugin_id.clone(), enabled: !pl.enabled }))
+            }
+        }
+        .About => {
+            let ch = if p.update_channel is .Nightly { a.t("updates.channel.nightly") } else { a.t("updates.channel.stable") }
+            gn.uikit.bp_setting_row(mut v, "ab0", m, a.t("updates.check"), "GameNode Desktop ${a.snap.info.version} · ${a.snap.info.os_version}", "", .Open, f && ri == 0u64, .Do(.Update(.Check)))
+            gn.uikit.bp_setting_row(mut v, "ab1", m, a.t("updates.auto"), "", "", .Toggle(p.update_auto_check), f && ri == 1u64, .Do(.Preference(.UpdateAutoCheck(!p.update_auto_check))))
+            gn.uikit.bp_setting_row(mut v, "ab2", m, a.t("updates.channel"), "", ch, .Picker, f && ri == 2u64, .Bp(.OpenSheet(.OptionPicker(.UpdateChannel))))
+        }
+    }
+}
+
+fn bp_setting_help(a: App, t: Topic, idx: u64) -> (str, str) {
+    if t is .BigPicture {
+        if idx == 0u64 { return (a.t("bp.settings.openOnStart"), a.t("bp.settings.openOnStartLong")) }
+        if idx == 1u64 { return (a.t("bp.settings.openOnGamepad"), a.t("bp.settings.openOnGamepadLong")) }
+        if idx == 2u64 { return (a.t("bp.settings.display"), a.t("bp.settings.displayLong")) }
+        if idx == 4u64 { return (a.t("bp.settings.onScreenButtons"), a.t("bp.settings.onScreenButtonsHelp")) }
+        if idx == 6u64 { return (a.t("bp.settings.margin"), a.t("bp.settings.marginHelp")) }
+    }
+    (a.t("AppMenu::Settings"), a.t("bp.settings.helpDefault"))
+}
+
+/// D3..D5 · Configurações do jogo (DRM-free).
+pub fn bp_game_settings(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, key: str, tab: BpGameSettingsTab) {
+    let title = bp_title_of(a, key)
+    let id = registration_id(key)
+    let reg = a.snap.local.registration(id)
+    v.col("bp-gset", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_sub_header(a, mut v, m, a.t("bp.gameSettings.title"), "$title · DRM-free")
+        gn.uikit.gap_v(mut v, "g0", m.px(36.0))
+        v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(48.0) }, |mut v| {
+            v.col("nav", ui.Box { w: .Fixed { pt: m.px(360.0) }, h: .Fill, gap: m.px(6.0) }, |mut v| {
+                gn.uikit.bp_nav_item(mut v, "n0", m, .AdjustmentsHorizontal, a.t("drmFree.partGeneral"), tab is .General, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .General })))
+                gn.uikit.bp_nav_item(mut v, "n1", m, .Cpu, "Proton", tab is .Proton, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .Proton })))
+                gn.uikit.bp_nav_item(mut v, "n2", m, .Terminal2, a.t("bp.gameSettings.advanced"), tab is .Advanced, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .Advanced })))
+            })
+            v.col("rows", ui.Box { w: .Fill, h: .Fill, gap: m.px(8.0) }, |mut v| {
+                if reg is .Some(r) {
+                    match tab {
+                        .General => {
+                            gn.uikit.bp_setting_row(mut v, "r0", m, a.t("Library::Title"), "", r.title, .Open, a.bp.sub_idx == 0u64, .Bp(.OpenOsk { target: .GameTitle(key.clone()), title: a.t("Library::Title"), subtitle: r.title.clone(), text: r.title.clone() }))
+                            gn.uikit.bp_setting_row(mut v, "r1", m, a.t("pictures.title"), a.t("bp.gameSettings.picsHelp"), "", .Open, a.bp.sub_idx == 1u64, .Bp(.Push(.GamePictures(key.clone()))))
+                            gn.uikit.bp_setting_row(mut v, "r2", m, a.t("bp.gameSettings.executable"), r.executable, gn.contract.leaf_of(r.executable), .Open, a.bp.sub_idx == 2u64, .All([.Do(.Browse(.Open { purpose: .Relocate(id.clone()), path: r.root.clone() })), .Bp(.Push(.FileBrowser))]))
+                            let args_txt = if r.arguments.is_empty() { a.t("Detail::No arguments") } else { std.text.join(r.arguments, " ") }
+                            gn.uikit.bp_setting_row(mut v, "r3", m, a.t("Arguments"), "", args_txt, .Open, a.bp.sub_idx == 3u64, .Bp(.OpenOsk { target: .GameArgs(key.clone()), title: a.t("Arguments"), subtitle: r.title.clone(), text: std.text.join(r.arguments, " ") }))
+                        }
+                        .Proton => {
+                            let pv = r.proton.version ?? a.t("bp.settings.automatic")
+                            gn.uikit.bp_setting_row(mut v, "p0", m, a.t("bp.proton.version"), a.t("bp.proton.versionHelp"), pv, .Picker, a.bp.sub_idx == 0u64, .Bp(.OpenSheet(.OptionPicker(.GameProton(key.clone())))))
+                            gn.uikit.bp_setting_row(mut v, "p1", m, "MangoHud", a.t("bp.proton.mangohudHelp"), "", .Toggle(r.proton.mangohud), a.bp.sub_idx == 1u64, .Do(.Local(.Save(gn.contract.Registration { proton: gn.contract.ProtonOptions { mangohud: !r.proton.mangohud, ..r.proton.clone() }, ..r.clone() }))))
+                            gn.uikit.bp_setting_row(mut v, "p2", m, "GameMode", a.t("bp.proton.gamemodeHelp"), "", .Toggle(r.proton.gamemode), a.bp.sub_idx == 2u64, .Do(.Local(.Save(gn.contract.Registration { proton: gn.contract.ProtonOptions { gamemode: !r.proton.gamemode, ..r.proton.clone() }, ..r.clone() }))))
+                            gn.uikit.bp_setting_row(mut v, "p3", m, a.t("settings.proton.get"), "", "", .Open, a.bp.sub_idx == 3u64, .Bp(.Push(.ProtonInstall)))
+                        }
+                        .Advanced => {
+                            let pairs: Vec<str> = ["${v.name}=${v.value}" for v in r.proton.variables]
+                            let val = if pairs.is_empty() { a.t("Detail::None") } else { std.text.join(pairs, "; ") }
+                            gn.uikit.bp_setting_row(mut v, "a0", m, a.t("bp.gameSettings.envVars"), "", val, .Open, a.bp.sub_idx == 0u64, .Bp(.OpenOsk { target: .GameEnv(key.clone()), title: a.t("bp.gameSettings.envVars"), subtitle: r.title.clone(), text: std.text.join(pairs, "; ") }))
+                        }
+                    }
+                }
+            })
+        })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.change") }
+            gn.uikit.BpHint { glyph: .LT, label: a.t("bp.hint.prevSection") }
+            gn.uikit.BpHint { glyph: .RT, label: a.t("bp.hint.nextSection") }
+            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+        ])
+    })
+}
+
+/// D6..D7 · Ferramentas do jogo.
+pub fn bp_game_tools(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, key: str) {
+    let title = bp_title_of(a, key)
+    v.col("bp-tools", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_sub_header(a, mut v, m, a.t("bp.options.gameTools"), title)
+        gn.uikit.gap_v(mut v, "g0", m.px(28.0))
+        if a.snap.tools.modal is .Some(tm) {
+            let inst = tm.tools.any(|t| t.tool_id == tm.active_tool_id)
+            v.col("body", ui.Box { w: .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, h: .Fill, gap: m.px(16.0) }, |mut v| {
+                v.row("act", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
+                    gn.uikit.bp_button(mut v, "go", m, a.t(if inst { "bp.tools.update" } else { "Library::Install" }), .Primary, a.bp.sub_idx == 0u64, .Some((gs, .A)), .None, false, .Do(.Tool(if inst { .Update } else { .Install })))
+                    if inst { gn.uikit.bp_button(mut v, "un", m, a.t("tools.uninstall"), .Secondary, false, .None, .None, false, .Do(.Tool(.Uninstall))) }
+                })
+                let ch = if tm.selected_channel is .Nightly { a.t("updates.channel.nightly") } else { a.t("updates.channel.stable") }
+                gn.uikit.bp_setting_row(mut v, "r1", m, a.t("bp.tools.channel"), "", ch, .Picker, a.bp.sub_idx == 1u64, .Bp(.OpenSheet(.OptionPicker(.ToolChannel))))
+                gn.uikit.bp_setting_row(mut v, "r2", m, a.t("bp.tools.version"), "", tm.selected_version ?? "—", .Picker, a.bp.sub_idx == 2u64, .Bp(.OpenSheet(.OptionPicker(.ToolVersion))))
+                gn.uikit.bp_setting_row(mut v, "r3", m, a.t("bp.tools.dll"), "", "${tm.selected_proxy}.dll", .Picker, a.bp.sub_idx == 3u64, .Bp(.OpenSheet(.OptionPicker(.ToolProxy))))
+                let tgt = if tm.inspection is .Some(n) { n.selected_exe ?? "—" } else { "—" }
+                gn.uikit.bp_setting_row(mut v, "r4", m, a.t("bp.tools.program"), "", tgt, .Picker, a.bp.sub_idx == 4u64, .Bp(.OpenSheet(.OptionPicker(.ToolTarget))))
+            })
+        } else { v.spacer("sp", .Fixed { pt: 1.0 }, .Fill) }
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.change") }
+            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+        ])
+    })
+}
+
+/// D8 · Proteção dos saves.
+pub fn bp_game_saves(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, key: str) {
+    let title = bp_title_of(a, key)
+    let owner = registration_id(key)
+    v.col("bp-saves", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_sub_header(a, mut v, m, a.t("bp.options.saveProtection"), title)
+        gn.uikit.gap_v(mut v, "g0", m.px(28.0))
+        v.col("body", ui.Box { w: .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, h: .Fill, gap: m.px(10.0) }, |mut v| {
+            gn.uikit.bp_setting_row(mut v, "s0", m, a.t("bp.saves.backupNow"), "", "", .Open, a.bp.sub_idx == 0u64, .Do(.Local(.BackUp(owner))))
+            gn.uikit.bp_setting_row(mut v, "s1", m, a.t("AppMenu::Cloud saves"), "", if a.snap.cloud.link is .Connected { a.t("Shell::Synced") } else { a.t("bp.settings.notConnected") }, .Open, a.bp.sub_idx == 1u64, .Bp(.Push(.CloudSaves)))
+            for n in 0..std.num.min<u64>(a.snap.local.versions.len(), 5u64) {
+                let ver = a.snap.local.versions[n]
+                gn.uikit.bp_setting_row(mut v, "v$n", m, ver.label, bytes_text(a, ver.bytes), a.t("bp.saves.restore"), .Open, a.bp.sub_idx == n + 2u64, .Bp(.OpenConfirm(.RestoreSave { installation: ver.installation.clone(), backup: ver.id.clone(), label: ver.label.clone() })))
+            }
+        })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
+            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+        ])
+    })
+}
+
+/// C3 · Adicionar jogo.
+pub fn bp_add_game(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    let cand_n = a.snap.local.candidates.len()
+    v.col("bp-add", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_sub_header(a, mut v, m, a.t("AppMenu::Add a game"), "")
+        gn.uikit.gap_v(mut v, "g0", m.px(36.0))
+        let left_w = std.num.min<f32>(m.inner_w, m.px(1080.0))
+        v.col("rows", ui.Box { w: .Fixed { pt: left_w }, h: .Fill, gap: m.px(10.0) }, |mut v| {
+            gn.uikit.bp_setting_row(mut v, "a0", m, a.t("bp.add.chooseExe"), a.t("bp.add.chooseExeHelp"), "", .Open, a.bp.sub_idx == 0u64, .All([.Do(.Browse(.Open { purpose: .Executable, path: "" })), .Bp(.Push(.FileBrowser))]))
+            let new_lbl = if cand_n > 0u64 { a.t1("bp.add.newCount", "$cand_n") } else { "" }
+            gn.uikit.bp_setting_row(mut v, "a1", m, a.t("bp.add.discovered"), a.t("bp.add.discoveredHelp"), new_lbl, .Open, a.bp.sub_idx == 1u64, .Bp(.Push(.Discoveries)))
+            gn.uikit.bp_setting_row(mut v, "a2", m, a.t("bp.add.watchFolder"), a.t("bp.add.watchFolderHelp"), "", .Open, a.bp.sub_idx == 2u64, .All([.Do(.Browse(.Open { purpose: .WatchFolder, path: "" })), .Bp(.Push(.FileBrowser))]))
+            gn.uikit.bp_setting_row(mut v, "a3", m, a.t("Library::Connect a store"), a.t("bp.add.connectStoreHelp"), "", .Open, a.bp.sub_idx == 3u64, .Bp(.Push(.ConnectStore)))
+            gn.uikit.bp_setting_row(mut v, "a4", m, a.t("bp.add.emulatorFolder"), a.t("bp.add.emulatorFolderHelp"), "", .Open, a.bp.sub_idx == 4u64, .All([.Do(.Browse(.Open { purpose: .EmulatorFolder, path: "" })), .Bp(.Push(.FileBrowser))]))
+        })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
+            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+        ])
+    })
+}
+
+/// C4 · Explorador de arquivos (controller file/folder picker powered by `a.snap.browser`).
+pub fn bp_file_browser(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    let b = if a.snap.browser is .Some(bv) { bv.clone() } else { gn.contract.BrowserView { purpose: .Executable } }
+    let title = match b.purpose {
+        .WatchFolder => a.t("bp.add.watchFolder")
+        .EmulatorFolder => a.t("bp.add.emulatorFolder")
+        .Picture { .. } => a.t("bp.pics.fromComputer")
+        _ => a.t("bp.add.chooseExe")
+    }
+    v.col("bp-fs", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_sub_header(a, mut v, m, title, b.path)
+        gn.uikit.gap_v(mut v, "g0", m.px(28.0))
+        v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(48.0) }, |mut v| {
+            // Left shortcuts column.
+            v.col("places", ui.Box { w: .Fixed { pt: m.px(380.0) }, h: .Fill, gap: m.px(6.0) }, |mut v| {
+                for n in 0..b.places.len() {
+                    let pl = b.places[n]
+                    let ic: gn.uikit.IconName = match pl.icon { "home" => .Home, "download" => .Download, "database" => .Database, "package" => .Package, _ => .Folder }
+                    let active = b.path.starts_with(pl.path)
+                    gn.uikit.bp_nav_item(mut v, "pl$n", m, ic, pl.label, active, a.bp.sub_in_side && a.bp.sub_side_idx == n, .Do(.Browse(.Go(pl.path.clone()))))
+                }
+            })
+            // Right directory listing.
+            v.col("entries", ui.Box { w: .Fill, h: .Fill, gap: m.px(6.0) }, |mut v| {
+                let row_i: u64 = 0
+                if b.purpose.picks_folder() {
+                    gn.uikit.bp_menu_item(mut v, "pick", m, .Check, a.t("bp.fs.useThisFolder"), "", !a.bp.sub_in_side && a.bp.sub_idx == row_i, false, .All([.Do(.Browse(.Choose(b.path.clone()))), .Bp(.Pop)]))
+                    row_i += 1u64
+                }
+                if b.parent is .Some(par) {
+                    gn.uikit.bp_menu_item(mut v, "up", m, .ChevronLeft, a.t("bp.fs.parentFolder"), "", !a.bp.sub_in_side && a.bp.sub_idx == row_i, false, .Do(.Browse(.Go(par))))
+                    row_i += 1u64
+                }
+                let start = if a.bp.sub_idx > row_i + 5u64 { a.bp.sub_idx - row_i - 5u64 } else { 0u64 }
+                for n in start..std.num.min<u64>(b.entries.len(), start + 7u64) {
+                    let e = b.entries[n]
+                    let cur = row_i + n
+                    let ic: gn.uikit.IconName = match e.kind { .Folder => .Folder, .Executable => if e.uninstaller { .Tool } else { .DeviceGamepad2 }, .Image => .Photo, .File => .FileText }
+                    let meta = if e.kind is .Folder {
+                        if e.items is .Some(c) { a.t1("bp.fs.items", "$c") } else { "" }
+                    } else if e.likely_game {
+                        "${a.t("bp.fs.likelyGame")} · ${bytes_text(a, e.size)}"
+                    } else if e.uninstaller {
+                        "${a.t("bp.fs.uninstaller")} · ${bytes_text(a, e.size)}"
+                    } else { bytes_text(a, e.size) }
+                    let msg: Msg = if e.kind is .Folder { .Do(.Browse(.Go(e.path.clone()))) } else { .All([.Do(.Browse(.Choose(e.path.clone()))), .Bp(.Pop)]) }
+                    gn.uikit.bp_menu_item(mut v, "e$n", m, ic, e.name, meta, !a.bp.sub_in_side && a.bp.sub_idx == cur, false, msg)
+                }
+            })
+        })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
+            gn.uikit.BpHint { glyph: .Y, label: a.t(if b.programs_only { "bp.fs.showAll" } else { "bp.fs.programsOnly" }) }
+            gn.uikit.BpHint { glyph: .B, label: a.t("bp.fs.parentFolder") }
+            gn.uikit.BpHint { glyph: .Menu, label: a.t("Cancel") }
+        ])
+    })
+}
+
+/// C5 · Jogos descobertos.
+pub fn bp_discoveries(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    v.col("bp-disc", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_sub_header(a, mut v, m, a.t("bp.add.discovered"), a.t("bp.add.discoveredHelp"))
+        gn.uikit.gap_v(mut v, "g0", m.px(28.0))
+        v.col("list", ui.Box { w: .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, h: .Fill, gap: m.px(8.0) }, |mut v| {
+            let list = a.snap.local.candidates
+            if list.is_empty() { gn.uikit.txt(mut v, "em", a.t("bp.add.noneFound"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
+            for n in 0..std.num.min<u64>(list.len(), 7u64) {
+                let c = list[n]
+                let target = if c.selected_target is .Some(t) { t.clone() } else if !c.targets.is_empty() { c.targets[0].clone() } else { "" }
+                gn.uikit.bp_setting_row(mut v, "c$n", m, c.title, c.root, a.t("bp.add.addBtn"), .Open, a.bp.sub_idx == n, .Do(.Local(.ReviewCandidates { add: true, picks: [(c.fingerprint.clone(), target)], allow_rediscovery: false })))
+            }
+        })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.add.addBtn") }
+            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+        ])
+    })
+}
+
+/// C8 · Conectar uma loja.
+pub fn bp_connect_store(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    v.col("bp-store", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_sub_header(a, mut v, m, a.t("Library::Connect a store"), a.t("bp.add.connectStoreHelp"))
+        gn.uikit.gap_v(mut v, "g0", m.px(28.0))
+        v.col("list", ui.Box { w: .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, h: .Fill, gap: m.px(8.0) }, |mut v| {
+            for n in 0..a.snap.store_accounts.len() {
+                let s = a.snap.store_accounts[n]
+                let st = if s.state is .Connected { a.t("Connected to GameNode") } else { a.t("bp.settings.connect") }
+                gn.uikit.bp_setting_row(mut v, "s$n", m, provider_name(a, s.provider), s.account_name ?? "", st, .Open, a.bp.sub_idx == n, .Do(.Account(.Connect(s.provider.clone()))))
+            }
+        })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
+            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+        ])
+    })
+}
+
+/// F12 · Saves na nuvem.
+pub fn bp_cloud_saves(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    v.col("bp-cloud", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_sub_header(a, mut v, m, a.t("AppMenu::Cloud saves"), if a.snap.cloud.link is .Connected { a.t("Shell::Synced") } else { a.t("bp.settings.notConnected") })
+        gn.uikit.gap_v(mut v, "g0", m.px(28.0))
+        v.col("body", ui.Box { w: .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, h: .Fill, gap: m.px(10.0) }, |mut v| {
+            if a.snap.cloud.link is .Connected {
+                gn.uikit.bp_setting_row(mut v, "c0", m, a.t("Check again"), "", "", .Open, a.bp.sub_idx == 0u64, .Do(.Cloud(.Look)))
+                gn.uikit.bp_setting_row(mut v, "c1", m, a.t("bp.cloud.disconnect"), "", "", .Open, a.bp.sub_idx == 1u64, .Bp(.OpenConfirm(.CloudDisconnect)))
+                for n in 0..std.num.min<u64>(a.snap.cloud.games.len(), 5u64) {
+                    let g = a.snap.cloud.games[n]
+                    gn.uikit.bp_setting_row(mut v, "cg$n", m, g.title, "", if g.state is .InSync { a.t("Shell::Synced") } else { a.t("bp.cloud.pending") }, .Plain, a.bp.sub_idx == n + 2u64, .None)
+                }
+            } else {
+                gn.uikit.bp_setting_row(mut v, "c0", m, a.t("bp.cloud.connect"), "Google Drive", "", .Open, a.bp.sub_idx == 0u64, .Do(.Cloud(.Connect)))
+            }
+        })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
+            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+        ])
+    })
+}
+
+/// G10 · Obter Proton.
+pub fn bp_proton_install(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    v.col("bp-pget", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_sub_header(a, mut v, m, a.t("settings.proton.get"), "")
+        gn.uikit.gap_v(mut v, "g0", m.px(28.0))
+        v.col("list", ui.Box { w: .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, h: .Fill, gap: m.px(8.0) }, |mut v| {
+            let idx: u64 = 0
+            for src in a.snap.proton.sources {
+                for rel in src.releases {
+                    if idx >= 7u64 { break }
+                    let act: Msg = .Do(.Proton(.Install { source: src.id.clone(), tag: rel.tag.clone() }))
+                    gn.uikit.bp_setting_row(mut v, "pr$idx", m, rel.tag, src.name, if rel.installed { a.t("Library::Installed") } else { a.t("Library::Install") }, .Open, a.bp.sub_idx == idx, act)
+                    idx += 1u64
+                }
+            }
+            if idx == 0u64 { gn.uikit.txt(mut v, "em", a.t("bp.proton.noneAvailable"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
+        })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("Library::Install") }
+            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+        ])
+    })
+}

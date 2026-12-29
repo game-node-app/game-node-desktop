@@ -1,0 +1,416 @@
+/// Big Picture overlays: Side Drawers (B5, C1, C2, D1/D2, D11, G9, E7, U4) and System States/Modals (G1..G4, G6, G8, Confirm).
+namespace gn.views
+
+/// Draws right-aligned side drawers over a dark scrim (or side-by-side on ultrawide U4).
+pub fn bp_sheets_overlay(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.55)) })
+    let drawer_w = m.px(640.0)
+    let drawer_st = v.style(ui.Style {
+        bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME))
+        border_w: 1.0
+        border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))
+        pad: ui.Insets.xy(m.px(48.0), m.px(44.0))
+    })
+    v.row("bp-sheets", ui.Box { w: .Fill, h: .Fill, justify: .End, style: scrim_st }, |mut v| {
+        // Click backdrop to close top sheet.
+        v.row("bg-click", ui.Box { w: .Fill, h: .Fill }, |mut v| { v.on_click(.Bp(.CloseSheet)) })
+        // In Ultrawide (U4), when two sheets are stacked, show both side-by-side!
+        if m.ultrawide && a.bp.sheets.len() >= 2u64 {
+            let parent = a.bp.sheets[a.bp.sheets.len() - 2u64].clone()
+            v.col("s-parent", ui.Box { w: .Fixed { pt: drawer_w }, h: .Fill, gap: m.px(24.0), style: drawer_st }, |mut v| {
+                bp_sheet_body(a, mut v, m, gs, parent, false)
+            })
+        }
+        let top = a.bp.sheets[a.bp.sheets.len() - 1u64].clone()
+        v.col("s-top", ui.Box { w: .Fixed { pt: drawer_w }, h: .Fill, gap: m.px(24.0), style: drawer_st }, |mut v| {
+            bp_sheet_body(a, mut v, m, gs, top, true)
+        })
+    })
+}
+
+fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, sheet: BpSheet, active: bool) {
+    let fi = a.bp.sheet_idx
+    match sheet {
+        .QuickMenu => {
+            if bp_running_game(a) is .Some((run, row)) {
+                // B5 · Menu rápido com jogo aberto.
+                v.row("top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }, |mut v| {
+                    gn.uikit.txt(mut v, "clk", bp_clock_text(a), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    if a.bp.pad.connected {
+                        v.row("p", ui.Box { w: .Hug, h: .Hug, gap: m.px(10.0), align: .Center }, |mut v| {
+                            gn.uikit.icon(mut v, "i", .DeviceGamepad2, m.px(26.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_DEFAULT), 2.0)
+                            if a.bp.pad.battery is .Some(b) { gn.uikit.txt(mut v, "b", "$b%", m.support_ink(gn.uikit.COLOR_TEXT_DEFAULT)) }
+                        })
+                    }
+                })
+                let cov: Option<str> = if row is .Some(r) { r.cover_file.clone() } else { .None }
+                let mins = if run.started_at is .Some(st_at) { std.num.max<i64>(1, (a.snap.now - st_at) / 60) } else { 1 }
+                v.row("run", ui.Box { w: .Fill, h: .Hug, gap: m.px(20.0), align: .Center }, |mut v| {
+                    cover(a, mut v, "cv", cov, run.title, m.px(110.0), m.px(164.0), m.px(8.0), true, false)
+                    v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: m.px(6.0) }, |mut v| {
+                        v.row("st", ui.Box { w: .Hug, h: .Hug, gap: m.px(8.0), align: .Center }, |mut v| {
+                            gn.uikit.icon(mut v, "i", .PlayerPlayFilled, m.px(18.0), gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0)
+                            gn.uikit.txt(mut v, "t", a.t("bp.quick.playingNow"), m.support_ink(gn.uikit.COLOR_SUCCESS))
+                        })
+                        gn.uikit.txt_fill(mut v, "n", run.title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                        gn.uikit.txt_fill(mut v, "el", a.t1("bp.quick.openFor", short_time(a, .Some(mins * 60))), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                    })
+                })
+                v.col("items", ui.Box { w: .Fill, h: .Fill, gap: m.px(6.0) }, |mut v| {
+                    gn.uikit.bp_menu_item(mut v, "q0", m, .PlayerPlayFilled, a.t("bp.quick.backToGame"), "", active && fi == 0u64, false, .Bp(.CloseSheet))
+                    gn.uikit.bp_menu_item(mut v, "q1", m, .Notebook, a.t("bp.quick.writeDiary"), "", active && fi == 1u64, false, .Bp(.Push(.GameDiary(run.key.clone()))))
+                    gn.uikit.bp_menu_item(mut v, "q2", m, .Trophy, a.t("Detail::Achievements"), "", active && fi == 2u64, false, .Bp(.Push(.GameAchievements(run.key.clone()))))
+                    gn.uikit.hr(mut v, "hr")
+                    gn.uikit.bp_menu_item(mut v, "q3", m, .Settings, a.t("AppMenu::Settings"), "", active && fi == 3u64, false, .Bp(.Push(.Settings(.BigPicture))))
+                    gn.uikit.bp_menu_item(mut v, "q4", m, .Logout, a.t("bp.quick.exitBigPicture"), "", active && fi == 4u64, false, .Bp(.Exit))
+                    if gn.contract.is_manual_key(run.key) {
+                        gn.uikit.bp_menu_item(mut v, "q5", m, .PlayerStop, a.t("bp.quick.stopGame"), "", active && fi == 5u64, true, .All([.Do(.StopGame(run.key.clone())), .Bp(.CloseSheet)]))
+                    }
+                })
+            } else {
+                // C1 · Menu rápido sem jogo aberto.
+                gn.uikit.txt_fill(mut v, "h", a.t("bp.hint.quickMenu"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                v.col("items", ui.Box { w: .Fill, h: .Fill, gap: m.px(4.0) }, |mut v| {
+                    gn.uikit.bp_menu_item(mut v, "c0", m, .Plus, a.t("AppMenu::Add a game"), "", active && fi == 0u64, false, .Bp(.Push(.AddGame)))
+                    gn.uikit.bp_menu_item(mut v, "c1", m, .Refresh, a.t("AppMenu::Rescan library"), "", active && fi == 1u64, false, .All([.Lib(.Scan), .Bp(.CloseSheet)]))
+                    gn.uikit.bp_menu_item(mut v, "c2", m, .Cloud, a.t("AppMenu::Cloud saves"), if a.snap.cloud.link is .Connected { a.t("Shell::Synced") } else { "" }, active && fi == 2u64, false, .Bp(.Push(.CloudSaves)))
+                    gn.uikit.bp_menu_item(mut v, "c3", m, .Calendar, a.t("Summary::Your month"), "", active && fi == 3u64, false, .All([.Bp(.CloseSheet), .Bp(.InsightsTab(.Month))]))
+                    gn.uikit.bp_menu_item(mut v, "c4", m, .Settings, a.t("AppMenu::Settings"), "", active && fi == 4u64, false, .Bp(.Push(.Settings(.General))))
+                    gn.uikit.bp_menu_item(mut v, "c5", m, .User, a.t("bp.quick.account"), user_name(a), active && fi == 5u64, false, .Bp(.Push(.Settings(.Account))))
+                    gn.uikit.hr(mut v, "hr")
+                    gn.uikit.bp_menu_item(mut v, "c6", m, .Logout, a.t("bp.quick.exitBigPicture"), "", active && fi == 6u64, false, .Bp(.Exit))
+                    gn.uikit.bp_menu_item(mut v, "c7", m, .Power, a.t("AppMenu::Quit GameNode"), "", active && fi == 7u64, true, .Quit)
+                })
+            }
+            bp_drawer_hints(a, mut v, m, gs, false)
+        }
+        .SortFilter => {
+            // C2 · Ordenar e filtrar.
+            let count_txt = if a.snap.library is .Some(l) { a.t2("bp.lib.shownOf", "${l.rows.len()}", "${l.total}") } else { "" }
+            v.col("hd", ui.Box { w: .Fill, h: .Hug, gap: m.px(4.0) }, |mut v| {
+                gn.uikit.txt_fill(mut v, "t", a.t("bp.lib.sortFilter"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                if !count_txt.is_empty() { gn.uikit.txt_fill(mut v, "s", count_txt, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
+            })
+            let sort_v = if a.snap.library is .Some(l) { sort_label(a, l.layout.sort) } else { "" }
+            let grp_v = if a.snap.library is .Some(l) { group_by_label(a, l.layout.group) } else { "" }
+            v.col("rows", ui.Box { w: .Fill, h: .Fill, gap: m.px(6.0) }, |mut v| {
+                gn.uikit.bp_setting_row(mut v, "f0", m, a.t("Library::Sort by"), "", sort_v, .Picker, active && fi == 0u64, .Bp(.OpenSheet(.OptionPicker(.Sort))))
+                gn.uikit.bp_setting_row(mut v, "f1", m, a.t("Library::Group by"), "", grp_v, .Picker, active && fi == 1u64, .Bp(.OpenSheet(.OptionPicker(.Group))))
+                gn.uikit.bp_setting_row(mut v, "f2", m, a.t("Library::Store"), "", a.t("Library::All"), .Picker, active && fi == 2u64, .Bp(.OpenSheet(.OptionPicker(.FilterStore))))
+                gn.uikit.bp_setting_row(mut v, "f3", m, a.t("Library::Status"), "", a.t("Library::All"), .Picker, active && fi == 3u64, .Bp(.OpenSheet(.OptionPicker(.FilterStatus))))
+                gn.uikit.bp_setting_row(mut v, "f4", m, a.t("Library::Playtime"), "", a.t("Library::All"), .Picker, active && fi == 4u64, .Bp(.OpenSheet(.OptionPicker(.FilterPlaytime))))
+                gn.uikit.bp_setting_row(mut v, "f5", m, a.t("bp.filters.mood"), "", a.t("Library::All"), .Picker, active && fi == 5u64, .Bp(.OpenSheet(.OptionPicker(.FilterMood))))
+                gn.uikit.bp_setting_row(mut v, "f6", m, a.t("bp.home.duration"), "", a.t("Library::All"), .Picker, active && fi == 6u64, .Bp(.OpenSheet(.OptionPicker(.FilterLength))))
+                gn.uikit.bp_setting_row(mut v, "f7", m, a.t("Detail::Execution"), "", a.t("Library::All"), .Picker, active && fi == 7u64, .Bp(.OpenSheet(.OptionPicker(.FilterExecution))))
+            })
+            bp_drawer_hints(a, mut v, m, gs, true)
+        }
+        .GameOptions(key) => {
+            // D1 (store) / D2 (DRM-free) · Opções do jogo.
+            let row = bp_row_of(a, key)
+            let title = bp_title_of(a, key)
+            let cov: Option<str> = if row is .Some(r) { r.cover_file.clone() } else { .None }
+            let sub = if row is .Some(r) { "${origin_name(a, r)} · ${short_time(a, r.playtime.seconds)}" } else { "" }
+            let drm = gn.contract.is_manual_key(key)
+            let fav = row is .Some(r) && r.is_favorite
+            let st_lbl = if row is .Some(r) && r.gamenode is .Some(gn) && gn.status is .Some(s) { a.t(status_key(s)) } else { "" }
+            v.row("ghd", ui.Box { w: .Fill, h: .Hug, gap: m.px(16.0), align: .Center }, |mut v| {
+                cover(a, mut v, "cv", cov, title, m.px(56.0), m.px(84.0), m.px(6.0), false, false)
+                v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: m.px(4.0) }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "t", title, m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    if !sub.is_empty() { gn.uikit.txt_fill(mut v, "s", sub, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
+                })
+            })
+            v.scroll("opts", ui.Box { w: .Fill, h: .Fill, gap: m.px(2.0) }, |mut v| {
+                gn.uikit.bp_menu_item(mut v, "o0", m, .Check, a.t("bp.options.statusRatingCols"), st_lbl, active && fi == 0u64, false, .Bp(.OpenSheet(.GameStatus(key.clone()))))
+                gn.uikit.bp_menu_item(mut v, "o1", m, if fav { .StarFilled } else { .Star }, a.t("bp.game.favorite"), a.t(if fav { "bp.yes" } else { "bp.no" }), active && fi == 1u64, false, .Lib(.SetFavorites { keys: [key.clone()], favorite: !fav }))
+                if drm {
+                    gn.uikit.bp_menu_item(mut v, "o2", m, .Settings, a.t("bp.gameSettings.title"), "", active && fi == 2u64, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .General })))
+                } else {
+                    gn.uikit.bp_menu_item(mut v, "o2", m, .Tool, a.t("bp.options.gameTools"), "", active && fi == 2u64, false, .Bp(.Push(.GameTools(key.clone()))))
+                }
+                gn.uikit.bp_menu_item(mut v, "o3", m, .ShieldCheck, a.t("bp.options.saveProtection"), "", active && fi == 3u64, false, .Bp(.Push(.GameSaves(key.clone()))))
+                gn.uikit.bp_menu_item(mut v, "o4", m, .Trophy, a.t("Detail::Achievements"), "", active && fi == 4u64, false, .Bp(.Push(.GameAchievements(key.clone()))))
+                gn.uikit.bp_menu_item(mut v, "o5", m, .Notebook, a.t("Diary::Game diary"), "", active && fi == 5u64, false, .Bp(.Push(.GameDiary(key.clone()))))
+                gn.uikit.bp_menu_item(mut v, "o6", m, .Photo, a.t("pictures.title"), "", active && fi == 6u64, false, .Bp(.Push(.GamePictures(key.clone()))))
+                gn.uikit.bp_menu_item(mut v, "o7", m, .Link, a.t("Change match…"), "", active && fi == 7u64, false, .Bp(.Push(.GameMatch(key.clone()))))
+                gn.uikit.bp_menu_item(mut v, "o8", m, .EyeOff, a.t("bp.options.hide"), "", active && fi == 8u64, false, .All([.Lib(.SetHidden { keys: [key.clone()], hidden: true }), .Bp(.CloseSheet)]))
+                if drm {
+                    gn.uikit.bp_menu_item(mut v, "o9", m, .FolderSearch, a.t("bp.options.relocate"), "", active && fi == 9u64, false, .All([.Do(.Browse(.Open { purpose: .Relocate(registration_id(key.clone())), path: "" })), .Bp(.Push(.FileBrowser))]))
+                } else {
+                    gn.uikit.bp_menu_item(mut v, "o9", m, .ExternalLink, a.t("tools.uninstall"), "", active && fi == 9u64, false, .All([.Do(.Launch { key: key.clone(), kind: .Uninstall }), .Bp(.CloseSheet)]))
+                }
+                gn.uikit.bp_menu_item(mut v, "o10", m, .Trash, a.t("Detail::Remove from library…"), "", active && fi == 10u64, true, .Bp(.OpenConfirm(.RemoveGame(key.clone()))))
+            })
+            bp_drawer_hints(a, mut v, m, gs, false)
+        }
+        .GameStatus(key) => {
+            // D11 · Status, nota e coleções.
+            let row = bp_row_of(a, key)
+            let cur_st: Option<gn.contract.EntryStatus> = if row is .Some(r) && r.gamenode is .Some(gn) { gn.status } else { .None }
+            let rating: u64 = if a.snap.library is .Some(l) && l.detail is .Some(d) && d.row.key == key && d.rating.value is .Known(.Some(v)) { v } else { 0u64 }
+            gn.uikit.txt_fill(mut v, "h", a.t("bp.options.statusRatingCols"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            gn.uikit.txt_fill(mut v, "s", bp_title_of(a, key), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            let statuses: [(gn.contract.EntryStatus, gn.uikit.IconName); 5] = [
+                (.Playing, .Check), (.Finished, .Trophy), (.Planned, .Bookmark), (.Ongoing, .Infinity), (.Dropped, .X)
+            ]
+            v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: m.px(4.0) }, |mut v| {
+                for n in 0..5u64 {
+                    let (st, ic) = statuses[n]
+                    let is_cur = cur_st == .Some(st)
+                    gn.uikit.bp_menu_item(mut v, "st$n", m, ic, a.t(status_key(st)), if is_cur { a.t("bp.current") } else { "" }, active && fi == n, false, .Lib(.SetStatus { keys: [key.clone()], status: st }))
+                }
+                gn.uikit.hr(mut v, "hr")
+                let stars = "${rating / 10u64},${rating % 10u64} / 5"
+                gn.uikit.bp_menu_item(mut v, "rt", m, .StarFilled, a.t("bp.game.yourRating"), stars, active && fi == 5u64, false, .Bp(.RateStep(1)))
+                gn.uikit.hr(mut v, "hr2")
+                if a.snap.library is .Some(l) {
+                    for n in 0..std.num.min<u64>(l.collections.len(), 5u64) {
+                        let col = l.collections[n]
+                        gn.uikit.bp_setting_row(mut v, "cl$n", m, col.name, "", "", .Toggle(false), active && fi == 6u64 + n, .Lib(.AddToCollection { keys: [key.clone()], collection_id: col.id.clone() }))
+                    }
+                }
+            })
+            bp_drawer_hints(a, mut v, m, gs, false)
+        }
+        .OptionPicker(kind) => {
+            // G9 · Lista de opções de um ajuste.
+            let opts = bp_picker_options(a, kind)
+            gn.uikit.txt_fill(mut v, "h", bp_picker_title(a, kind), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            v.col("opts", ui.Box { w: .Fill, h: .Fill, gap: m.px(6.0) }, |mut v| {
+                let start = if fi > 6u64 { fi - 6u64 } else { 0u64 }
+                for n in start..std.num.min<u64>(opts.len(), start + 8u64) {
+                    let (val, lbl, sub, is_cur) = opts[n]
+                    let ic: gn.uikit.IconName = if is_cur { .Check } else { .AdjustmentsHorizontal }
+                    let right = if is_cur { a.t("bp.current") } else { sub.clone() }
+                    gn.uikit.bp_menu_item(mut v, "op$n", m, ic, lbl, right, active && fi == n, false, .Bp(.PickOption(val.clone())))
+                }
+            })
+            bp_drawer_hints(a, mut v, m, gs, false)
+        }
+        .InsightsAbout { title, body } => {
+            // E7 · O que isto conta.
+            gn.uikit.txt_fill(mut v, "h", title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            gn.uikit.para(mut v, "b", body, m.px(540.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+            v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
+            bp_drawer_hints(a, mut v, m, gs, false)
+        }
+    }
+}
+
+fn bp_picker_title(a: App, kind: BpPickerKind) -> str {
+    match kind {
+        .Sort => a.t("Library::Sort by")
+        .Group => a.t("Library::Group by")
+        .FilterStore => a.t("Library::Store")
+        .FilterStatus => a.t("Library::Status")
+        .FilterPlaytime => a.t("Library::Playtime")
+        .FilterMood => a.t("bp.filters.mood")
+        .FilterLength => a.t("bp.home.duration")
+        .FilterExecution => a.t("Detail::Execution")
+        .Display => a.t("bp.settings.display")
+        .TextSize => a.t("bp.settings.textSize")
+        .Glyphs => a.t("bp.settings.onScreenButtons")
+        .Margin => a.t("bp.settings.margin")
+        .Language => a.t("settings.general.language")
+        .StartScope => a.t("settings.general.openIn")
+        .UpdateChannel => a.t("updates.channel")
+        .ToolDefaultChannel | .ToolChannel => a.t("bp.tools.channel")
+        .ProtonDefault | .GameProton(_) => a.t("bp.proton.version")
+        .ToolVersion => a.t("bp.tools.version")
+        .ToolProxy => a.t("bp.tools.dll")
+        .ToolTarget => a.t("bp.tools.program")
+    }
+}
+
+fn bp_drawer_hints(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, clear_x: bool) {
+    let list: Vec<gn.uikit.BpHint> = [gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }]
+    if clear_x { list.push(gn.uikit.BpHint { glyph: .X, label: a.t("Library::Clear filters") }) }
+    list.push(gn.uikit.BpHint { glyph: .B, label: a.t("Close") })
+    gn.uikit.bp_hint_bar(mut v, "dhints", m, gs, list)
+}
+
+/// Renders fullscreen system states & modals (G1, G2, G3, G4, G6, G8, Confirm).
+pub fn bp_modals_overlay(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    // G1 · Abrindo o jogo & G2 · O jogo não abriu.
+    if a.snap.launch is .Some(x) {
+        if x.failed is .Some(_) { bp_launch_failed_modal(a, mut v, m, gs, x) }
+        else { bp_launching_screen(a, mut v, m, gs, x) }
+        return
+    }
+    // G4 · Saves mais novos na nuvem.
+    if a.snap.cloud.start is .Some(st) && st.state is .Ask {
+        bp_cloud_conflict_modal(a, mut v, m, gs, st)
+        return
+    }
+    // G3 · Resumo da sessão.
+    if a.snap.recap is .Some(r) && r.open {
+        bp_recap_screen(a, mut v, m, gs, r)
+        return
+    }
+    // Big Picture own modals: G6 Disconnected, G8 OSK, Confirm.
+    let .Some(modal) = a.bp.modal.clone() else { return }
+    match modal {
+        .Osk { title, subtitle, text, upper, row, col, .. } => bp_osk_modal(a, mut v, m, gs, title, subtitle, text, upper, row, col)
+        .Disconnected => bp_disconnected_modal(a, mut v, m)
+        .Confirm(kind) => bp_confirm_modal(a, mut v, m, gs, kind)
+    }
+}
+
+/// G1 · Abrindo o jogo.
+fn bp_launching_screen(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, x: gn.contract.LaunchStatus) {
+    let title = bp_title_of(a, x.entry_key)
+    let row = bp_row_of(a, x.entry_key)
+    let cov: Option<str> = if row is .Some(r) { r.cover_file.clone() } else { .None }
+    let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)) })
+    v.stack("bp-g1", ui.Box { w: .Fill, h: .Fill, style: bg }, |mut v| {
+        bp_hero_backdrop(a, mut v, "lbg", .None, cov, m.w, m.h, true)
+        v.col("in", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(56.0), specified: true } }, |mut v| {
+            v.row("bot", ui.Box { w: .Fill, h: .Hug, align: .End, justify: .SpaceBetween }, |mut v| {
+                v.col("tx", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
+                    gn.uikit.txt(mut v, "t", title, m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    v.row("st", ui.Box { w: .Hug, h: .Hug, gap: m.px(14.0), align: .Center }, |mut v| {
+                        gn.uikit.spin_icon(mut v, "sp", .Loader2, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_PRIMARY))
+                        gn.uikit.txt(mut v, "m", a.t(if x.preparing { "bp.state.preparingProton" } else { "bp.state.launching" }), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                    })
+                })
+                gn.uikit.bp_hint_bar(mut v, "h", m, gs, [gn.uikit.BpHint { glyph: .B, label: a.t("Cancel") }])
+            })
+        })
+    })
+}
+
+/// G2 · O jogo não abriu.
+fn bp_launch_failed_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, x: gn.contract.LaunchStatus) {
+    let title = bp_title_of(a, x.entry_key)
+    let emu = gn.contract.is_emulated_key(x.entry_key)
+    let body = launch_problem_status(a, x, emu)
+    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)) })
+    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)) })
+    v.row("bp-g2", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
+        v.col("card", ui.Box { w: .Fixed { pt: m.px(960.0) }, h: .Hug, gap: m.px(20.0), style: card_st }, |mut v| {
+            gn.uikit.txt_fill(mut v, "t", a.t1("bp.state.launchFailed", title), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            gn.uikit.para(mut v, "b", body, m.px(860.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+            gn.uikit.gap_v(mut v, "g", m.px(12.0))
+            v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
+                if gn.contract.is_manual_key(x.entry_key) {
+                    gn.uikit.bp_button(mut v, "loc", m, a.t("bp.options.relocate"), .Primary, a.bp.modal_idx == 0u64, .Some((gs, .A)), .None, false, .All([.Do(.DismissLaunch), .Do(.Browse(.Open { purpose: .Relocate(registration_id(x.entry_key.clone())), path: "" })), .Bp(.Push(.FileBrowser))]))
+                    gn.uikit.bp_button(mut v, "cfg", m, a.t("bp.gameSettings.title"), .Secondary, a.bp.modal_idx == 1u64, .None, .None, false, .All([.Do(.DismissLaunch), .Bp(.Push(.GameSettings { key: x.entry_key.clone(), tab: .General }))]))
+                }
+                gn.uikit.bp_button(mut v, "cl", m, a.t("Close"), .Secondary, a.bp.modal_idx == 2u64 || !gn.contract.is_manual_key(x.entry_key), .Some((gs, .B)), .None, false, .Do(.DismissLaunch))
+            })
+        })
+    })
+}
+
+/// G3 · Resumo da sessão.
+fn bp_recap_screen(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, r: gn.contract.RecapView) {
+    let dur = long_time(a, .Some(std.num.max<i64>(0, r.ended_at - r.started_at)))
+    let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)) })
+    v.col("bp-g3", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true }, style: bg }, |mut v| {
+        bp_sub_header(a, mut v, m, a.t("Recap::Session recap"), "${date_text(a, r.started_at)}, ${time_text(a, r.started_at)} – ${time_text(a, r.ended_at)}")
+        gn.uikit.gap_v(mut v, "g0", m.px(44.0))
+        v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(64.0), align: .Start }, |mut v| {
+            cover(a, mut v, "cov", r.cover_file, r.title, m.px(320.0), m.px(480.0), m.px(12.0), true, false)
+            v.col("right", ui.Box { w: .Fill, h: .Fill, gap: m.px(20.0) }, |mut v| {
+                gn.uikit.txt_fill(mut v, "dur", dur, m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                let tot = if r.total_seconds is .Some(s) { "${r.title} · ${a.t1("home.total", short_time(a, .Some(s)))}" } else { r.title.clone() }
+                gn.uikit.txt_fill(mut v, "tot", tot, m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                let rating_txt = if r.rating is .Known(.Some(v10)) && v10 > 0u64 { "${v10 / 10u64},${v10 % 10u64} / 5" } else { "—" }
+                gn.uikit.txt_fill(mut v, "rt", "${a.t("bp.game.yourRating")}: $rating_txt", m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                if !r.earned.is_empty() {
+                    gn.uikit.txt_fill(mut v, "ah", a.tn("Recap::1 achievement", "Recap::{} achievements", r.earned.len()), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    gn.uikit.txt_fill(mut v, "an", r.earned[0].name, m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                }
+                v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
+                v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
+                    gn.uikit.bp_button(mut v, "done", m, a.t("bp.recap.done"), .Primary, true, .Some((gs, .A)), .None, false, .Do(.Recap(.Close)))
+                    if !r.captures.is_empty() { gn.uikit.bp_button(mut v, "sh", m, a.t("bp.diary.sendCaptures"), .Secondary, false, .Some((gs, .X)), .None, false, .All([.Do(.Recap(.Close)), .Bp(.Push(.GameShare(r.entry_key.clone())))])) }
+                    gn.uikit.bp_button(mut v, "di", m, a.t("bp.recap.openDiary"), .Secondary, false, .Some((gs, .Y)), .None, false, .All([.Do(.Recap(.Close)), .Bp(.Push(.GameDiary(r.entry_key.clone())))]))
+                })
+            })
+        })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
+            gn.uikit.BpHint { glyph: .B, label: a.t("Close") }
+        ])
+    })
+}
+
+/// G4 · Saves mais novos na nuvem.
+fn bp_cloud_conflict_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, st: gn.contract.CloudStart) {
+    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)) })
+    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)) })
+    let box_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: m.px(10.0), pad: ui.Insets.all(m.px(24.0)) })
+    v.row("bp-g4", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
+        v.col("card", ui.Box { w: .Fixed { pt: m.px(1080.0) }, h: .Hug, gap: m.px(24.0), style: card_st }, |mut v| {
+            gn.uikit.txt_fill(mut v, "t", a.t1("bp.cloud.newerSavesOf", st.title), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            gn.uikit.txt_fill(mut v, "s", a.t("bp.cloud.chooseWhich"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            v.row("pair", ui.Box { w: .Fill, h: .Hug, gap: m.px(24.0) }, |mut v| {
+                v.col("cl", ui.Box { w: .Fill, h: .Hug, gap: m.px(8.0), style: box_st }, |mut v| {
+                    gn.uikit.icon(mut v, "i", .Cloud, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0)
+                    gn.uikit.txt(mut v, "l", a.t("Cloud::Cloud"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    if st.version is .Some(ver) {
+                        gn.uikit.txt(mut v, "d", moment(a, ver.created_at), m.support_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                        let dev = if ver.computer.is_empty() { a.t("Cloud::Cloud") } else { ver.computer.clone() }
+                        gn.uikit.txt(mut v, "sz", "$dev · ${bytes_text(a, ver.bytes)}", m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                    }
+                })
+                let local_ver: Option<gn.contract.CloudVersion> = if a.snap.cloud.game(st.owner) is .Some(cg) { cg.here.clone() } else { .None }
+                v.col("lc", ui.Box { w: .Fill, h: .Hug, gap: m.px(8.0), style: box_st }, |mut v| {
+                    gn.uikit.icon(mut v, "i", .DeviceDesktop, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_DEFAULT), 2.0)
+                    gn.uikit.txt(mut v, "l", a.t("bp.cloud.thisComputer"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    if local_ver is .Some(lv) {
+                        gn.uikit.txt(mut v, "d", moment(a, lv.created_at), m.support_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                        gn.uikit.txt(mut v, "sz", bytes_text(a, lv.bytes), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                    }
+                })
+            })
+            v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
+                gn.uikit.bp_button(mut v, "a0", m, a.t("bp.cloud.restoreAndPlay"), .Primary, a.bp.modal_idx == 0u64, .Some((gs, .A)), .None, false, .Do(.Cloud(.AnswerStart(.RestoreAndPlay))))
+                gn.uikit.bp_button(mut v, "a1", m, a.t("bp.cloud.playLocal"), .Secondary, a.bp.modal_idx == 1u64, .None, .None, false, .Do(.Cloud(.AnswerStart(.PlayHere))))
+                gn.uikit.bp_button(mut v, "a2", m, a.t("Cancel"), .Secondary, a.bp.modal_idx == 2u64, .Some((gs, .B)), .None, false, .Do(.Cloud(.AnswerStart(.Cancel))))
+            })
+        })
+    })
+}
+
+/// G6 · O controle desconectou.
+fn bp_disconnected_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics) {
+    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.7)) })
+    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)) })
+    v.row("bp-disc-m", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
+        v.on_click(.Bp(.DismissDisconnected))
+        v.col("card", ui.Box { w: .Fixed { pt: m.px(780.0) }, h: .Hug, gap: m.px(20.0), style: card_st }, |mut v| {
+            gn.uikit.txt_fill(mut v, "t", a.t("bp.state.padDisconnected"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            gn.uikit.para(mut v, "b", a.t("bp.state.padDisconnectedBody"), m.px(690.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+            v.row("st", ui.Box { w: .Hug, h: .Hug, gap: m.px(14.0), align: .Center }, |mut v| {
+                gn.uikit.icon(mut v, "i", .DeviceGamepad2, m.px(32.0), gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+                gn.uikit.txt(mut v, "s", a.t("bp.state.searchingPads"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            })
+        })
+    })
+}
+
+/// D15 / D16 / D7 / Cloud disconnect confirmation dialog.
+fn bp_confirm_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, kind: BpConfirmKind) {
+    let (title, body, yes_lbl, danger): (str, str, str, bool) = match kind {
+        .RemoveGame(key) => (a.t("Detail::Remove from library…"), a.t1("bp.confirm.removeGame", bp_title_of(a, key)), a.t("bp.confirm.remove"), true)
+        .RestoreSave { label, .. } => (a.t("bp.saves.restore"), a.t1("bp.confirm.restoreSave", label), a.t("bp.saves.restore"), false)
+        .CloudDisconnect => (a.t("bp.cloud.disconnect"), a.t("bp.confirm.cloudDisconnect"), a.t("bp.cloud.disconnect"), true)
+        .AntiCheat => (a.t("bp.tools.anticheatTitle"), a.t("bp.tools.anticheatBody"), a.t("Library::Install"), true)
+    }
+    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)) })
+    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)) })
+    v.row("bp-cfm", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
+        v.col("card", ui.Box { w: .Fixed { pt: m.px(840.0) }, h: .Hug, gap: m.px(20.0), style: card_st }, |mut v| {
+            gn.uikit.txt_fill(mut v, "t", title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            gn.uikit.para(mut v, "b", body, m.px(750.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+            gn.uikit.gap_v(mut v, "g", m.px(12.0))
+            v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
+                gn.uikit.bp_button(mut v, "yes", m, yes_lbl, if danger { .Danger } else { .Primary }, a.bp.modal_idx == 0u64, .Some((gs, .A)), .None, false, .Bp(.ConfirmYes))
+                gn.uikit.bp_button(mut v, "no", m, a.t("Cancel"), .Secondary, a.bp.modal_idx == 1u64, .Some((gs, .B)), .None, false, .Bp(.ConfirmNo))
+            })
+        })
+    })
+}

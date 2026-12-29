@@ -32,6 +32,7 @@ fn topics(a: App) -> Vec<(str, Vec<TopicInfo>)> {
         ("settings.shell.navGroup.library", lib)
         ("settings.shell.navGroup.app", [
             TopicInfo { topic: .General, icon: .Settings, title: "settings.nav.general", rows: joined([rows_if(a, .Background, [if a.snap.info.windows { "settings.general.startWithWindows" } else { "settings.general.startAtLogin" }, "settings.general.startMinimized", "settings.general.closeToTray"]), ["settings.general.sessionRecap", "settings.general.defaultView", "settings.general.coverSize", "settings.general.combineDuplicates", "settings.general.openIn", "settings.general.showStatusBar", "settings.general.language", "settings.general.shortcuts"]]) }
+            TopicInfo { topic: .BigPicture, icon: .DeviceDesktop, title: "bp.settings.nav", note: "bp.settings.navNote", rows: ["bp.settings.openOnStart", "bp.settings.openOnGamepad", "bp.settings.display", "bp.settings.textSize", "bp.settings.glyphs", "bp.settings.rumble", "bp.settings.margin", "bp.settings.reduceMotion"] }
             TopicInfo { topic: .Tools, icon: .Tool, title: "settings.nav.tools", rows: ["settings.tools.supportedTools", "settings.tools.autoCheck", "settings.tools.defaultChannel", "settings.tools.downloadCache", "settings.tools.clearCache"] }
             TopicInfo { topic: .Plugins, icon: .Puzzle, title: "settings.nav.plugins", rows: ["settings.plugins.filter.all", "settings.plugins.permissions", "settings.plugins.details", "settings.plugins.communityNote"] }
             TopicInfo { topic: .About, icon: .InfoCircle, title: "settings.nav.about", rows: ["updates.title", "updates.check", "updates.auto", "updates.channel", "settings.about.diagnostics", "settings.about.recentLog", "settings.about.systemInfo", "settings.about.licenses", "settings.about.showLicenseNotices", "settings.about.links.website"] }
@@ -291,6 +292,7 @@ fn page(a: App, mut v: ui.View<Msg>, w: f32) {
         .Emulators => emulators_page(a, mut v, w)
         .Backups => backups_page(a, mut v, w)
         .General => general_page(a, mut v, w)
+        .BigPicture => big_picture_settings_page(a, mut v, w)
         .Tools => tools_page(a, mut v, w)
         .Plugins => plugins_page(a, mut v, w)
         .About => about_page(a, mut v, w)
@@ -464,6 +466,29 @@ fn chooser_menu(a: App, mut v: ui.View<Msg>, name: str) {
     match kind {
         "scope" => { for s in SCOPES { items.push(choice_item(a.t("settings.general.scope.${s.1}"), s.0 == a.snap.preferences.start_scope, .Do(.Preference(.StartScope(s.0))))) } }
         "locale" => { for s in LOCALES { items.push(choice_item(a.t("settings.general.language.${s.1}"), s.0 == a.snap.preferences.locale, .Do(.Preference(.Locale(s.0))))) } }
+        "bp-display" => {
+            let cur = a.snap.preferences.big_picture_display
+            items.push(choice_item(a.t("bp.settings.displayCurrent"), cur.is_empty(), .Do(.Preference(.BigPictureDisplay("")))))
+            for d in a.snap.displays { items.push(choice_item("${d.name} (${d.width}×${d.height})", cur == d.id, .Do(.Preference(.BigPictureDisplay(d.id.clone()))))) }
+        }
+        "bp-text" => {
+            let cur = a.snap.preferences.big_picture_text_size
+            items.push(choice_item(a.t("bp.settings.textDefault"), cur is .Default, .Do(.Preference(.BigPictureTextSize(.Default)))))
+            items.push(choice_item(a.t("bp.settings.textLarge"), cur is .Large, .Do(.Preference(.BigPictureTextSize(.Large)))))
+            items.push(choice_item(a.t("bp.settings.textExtraLarge"), cur is .ExtraLarge, .Do(.Preference(.BigPictureTextSize(.ExtraLarge)))))
+        }
+        "bp-glyphs" => {
+            let cur = a.snap.preferences.big_picture_glyphs
+            items.push(choice_item(a.t("bp.settings.glyphsAuto"), cur is .Auto, .Do(.Preference(.BigPictureGlyphs(.Auto)))))
+            items.push(choice_item("Xbox", cur is .Xbox, .Do(.Preference(.BigPictureGlyphs(.Xbox)))))
+            items.push(choice_item("PlayStation", cur is .PlayStation, .Do(.Preference(.BigPictureGlyphs(.PlayStation)))))
+            items.push(choice_item("Nintendo", cur is .Nintendo, .Do(.Preference(.BigPictureGlyphs(.Nintendo)))))
+            items.push(choice_item(a.t("bp.settings.glyphsKeyboard"), cur is .Keyboard, .Do(.Preference(.BigPictureGlyphs(.Keyboard)))))
+        }
+        "bp-margin" => {
+            let cur = a.snap.preferences.big_picture_margin
+            for pct in [0u64, 3u64, 5u64] { items.push(choice_item("$pct%", cur == pct, .Do(.Preference(.BigPictureMargin(pct))))) }
+        }
         "retention" => { for n in COPIES { items.push(choice_item(a.tp("settings.backups.copies", [("n", "$n")]), n == a.draft().retention, .Set { name: "draft-retention", value: "$n" })) } }
         "store" => items = store_menu(a, id)
         "tool" => items = tool_games_menu(a, id)
@@ -479,6 +504,36 @@ fn chooser_menu(a: App, mut v: ui.View<Msg>, name: str) {
     }
     let w2 = if kind == "proton-place" || kind == "proton-games" { 300.0 } else if wide { 220.0 } else { a.at.w }
     if !items.is_empty() { gn.uikit.menu(mut v, "chooser", a.at, w2, wide, items, .CloseMenu) }
+}
+
+// ---- Big Picture --------------------------------------------------------------------------------
+
+fn big_picture_settings_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    let p = a.snap.preferences.clone()
+    group(mut v, "bp-open", a.t("bp.settings.groupOpen"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        switch_line(a, mut v, "start", w, "bp.settings.openOnStart", a.t("bp.settings.openOnStartHelp"), p.big_picture_on_start, .Do(.Preference(.BigPictureOnStart(!p.big_picture_on_start))))
+        switch_line(a, mut v, "pad", w, "bp.settings.openOnGamepad", a.t("bp.settings.openOnGamepadHelp"), p.big_picture_on_gamepad, .Do(.Preference(.BigPictureOnGamepad(!p.big_picture_on_gamepad))))
+        line(a, mut v, "disp", w, SettingLine { label: a.t("bp.settings.display"), help: a.t("bp.settings.displayHelp"), side: 220.0 }, |mut v| {
+            let label = a.t("bp.settings.displayCurrent")
+            for d in a.snap.displays { if d.id == p.big_picture_display { label = "${d.name} (${d.width}×${d.height})" } }
+            picker(a, mut v, "c", "bp-display", label, false, true, 220.0)
+        })
+    })
+    group(mut v, "bp-read", a.t("bp.settings.groupReading"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        line(a, mut v, "txt", w, SettingLine { label: a.t("bp.settings.textSize"), help: a.t("bp.settings.textSizeHelp"), side: 180.0 }, |mut v| {
+            let label = match p.big_picture_text_size { .Default => a.t("bp.settings.textDefault"), .Large => a.t("bp.settings.textLarge"), .ExtraLarge => a.t("bp.settings.textExtraLarge") }
+            picker(a, mut v, "c", "bp-text", label, false, true, 180.0)
+        })
+        line(a, mut v, "gly", w, SettingLine { label: a.t("bp.settings.glyphs"), help: a.t("bp.settings.glyphsHelp"), side: 180.0 }, |mut v| {
+            let label = match p.big_picture_glyphs { .Auto => a.t("bp.settings.glyphsAuto"), .Xbox => "Xbox", .PlayStation => "PlayStation", .Nintendo => "Nintendo", .Keyboard => a.t("bp.settings.glyphsKeyboard") }
+            picker(a, mut v, "c", "bp-glyphs", label, false, true, 180.0)
+        })
+        switch_line(a, mut v, "rum", w, "bp.settings.rumble", a.t("bp.settings.rumbleHelp"), p.big_picture_rumble, .Do(.Preference(.BigPictureRumble(!p.big_picture_rumble))))
+        line(a, mut v, "mar", w, SettingLine { label: a.t("bp.settings.margin"), help: a.t("bp.settings.marginHelp"), side: 140.0 }, |mut v| {
+            picker(a, mut v, "c", "bp-margin", "${p.big_picture_margin}%", false, true, 140.0)
+        })
+        switch_line(a, mut v, "mot", w, "bp.settings.reduceMotion", a.t("bp.settings.reduceMotionHelp"), p.big_picture_reduce_motion, .Do(.Preference(.BigPictureReduceMotion(!p.big_picture_reduce_motion))))
+    })
 }
 
 // ---- About --------------------------------------------------------------------------------------

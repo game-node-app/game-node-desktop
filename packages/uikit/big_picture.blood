@@ -1,0 +1,342 @@
+/// Big Picture (10-foot / controller) design system primitives.
+///
+/// Mirrors the Figma `04 · Tela grande` specification: 1920x1080 base metrics scaled smoothly
+/// for handhelds (1280x800), standard 16:9 (1920x1080, 4K) and ultrawide (3440x1440), with a
+/// non-scaling 4 px orange focus ring separated by a 4 px gap.
+namespace gn.uikit
+
+@derive(Copy, Eq, Show)
+pub enum BpGlyphStyle { Xbox, PlayStation, Nintendo, Keyboard }
+
+@derive(Copy, Eq, Show)
+pub enum BpGlyph { A, B, X, Y, LB, RB, LT, RT, Menu, View }
+
+@derive(Copy, Eq, Show)
+pub enum BpRowKind { Plain, Toggle(bool), Picker, Open }
+
+/// Responsive layout metrics for one Big Picture frame.
+@derive(Copy)
+pub struct BpMetrics {
+    /// Uniform UI scale factor relative to the 1920x1080 reference canvas.
+    pub s: f32
+    /// Text scale multiplier from user preference (`1.0`, `1.12`, `1.24`).
+    pub ts: f32
+    pub w: f32
+    pub h: f32
+    /// Horizontal outer margin (`96 * s` plus overscan).
+    pub mx: f32
+    /// Top outer margin (`44 * s` plus overscan).
+    pub my: f32
+    /// Usable inner width (`w - 2 * mx`).
+    pub inner_w: f32
+    /// Usable inner height (`h - my - bottom`).
+    pub inner_h: f32
+    /// Ultrawide layout (`aspect >= 2.0` and wide enough for side panels).
+    pub ultrawide: bool
+    /// Compact / handheld layout (e.g. 1280x800: 6 library columns instead of 8).
+    pub compact: bool
+    /// Library cover grid column count.
+    pub grid_cols: u64
+    /// Overscan inset in points on each side.
+    pub overscan: f32
+}
+
+@budget(max_heap_allocs: 0)
+pub fn bp_metrics(w: f32, h: f32, text_mul: f32, margin_pct: u64) -> BpMetrics {
+    let safe_w = std.num.max<f32>(640.0, w)
+    let safe_h = std.num.max<f32>(480.0, h)
+    let aspect = safe_w / safe_h
+    let ultrawide = aspect >= 1.98 && safe_w >= 1700.0
+    // In ultrawide (3440x1440), scale follows height (1440/1080 = 1.333) so items do not grow;
+    // in 16:9 or narrower, fit both axes cleanly.
+    let base_s = if ultrawide { safe_h / 1080.0 } else { std.num.min<f32>(safe_w / 1920.0, safe_h / 1080.0) }
+    let s = std.num.clamp<f32>(base_s, 0.55, 2.2)
+    let overscan = std.num.min<f32>(safe_w, safe_h) * (std.num.min<u64>(margin_pct, 10u64).to_f32() * 0.005)
+    let mx = std.f32.round(96.0 * s + overscan)
+    let my = std.f32.round(44.0 * s + overscan)
+    let compact = !ultrawide && safe_w <= 1366.0
+    let grid_cols: u64 = if ultrawide { 8u64 } else if compact { 6u64 } else { 8u64 }
+    BpMetrics {
+        s
+        ts: text_mul
+        w: safe_w
+        h: safe_h
+        mx
+        my
+        inner_w: std.num.max<f32>(320.0, safe_w - mx * 2.0)
+        inner_h: std.num.max<f32>(240.0, safe_h - my * 2.0)
+        ultrawide
+        compact
+        grid_cols
+        overscan
+    }
+}
+
+/// Scales a dimension by `m.s`.
+@budget(max_heap_allocs: 0)
+pub fn BpMetrics.px(m: BpMetrics, v: f32) -> f32 { std.f32.round(v * m.s) }
+
+/// Scales a text size by `m.s * m.ts`.
+@budget(max_heap_allocs: 0)
+pub fn BpMetrics.pt(m: BpMetrics, v: f32) -> f32 { std.num.max<f32>(11.0, std.f32.round(v * m.s * m.ts)) }
+
+@budget(max_heap_allocs: 0)
+pub fn BpMetrics.hero_ink(m: BpMetrics, color: u32 = COLOR_TEXT_PRIMARY) -> Ink {
+    Ink { size: m.pt(72.0), weight: .Bold, color, lh: m.pt(80.0) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn BpMetrics.section_ink(m: BpMetrics, color: u32 = COLOR_TEXT_PRIMARY) -> Ink {
+    Ink { size: m.pt(32.0), weight: .SemiBold, color, lh: m.pt(40.0) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn BpMetrics.label_ink(m: BpMetrics, color: u32 = COLOR_TEXT_PRIMARY) -> Ink {
+    Ink { size: m.pt(26.0), weight: .SemiBold, color, lh: m.pt(32.0) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn BpMetrics.body_ink(m: BpMetrics, color: u32 = COLOR_TEXT_DEFAULT) -> Ink {
+    Ink { size: m.pt(24.0), weight: .Regular, color, lh: m.pt(34.0) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn BpMetrics.support_ink(m: BpMetrics, color: u32 = COLOR_TEXT_SECONDARY) -> Ink {
+    Ink { size: m.pt(20.0), weight: .Regular, color, lh: m.pt(28.0) }
+}
+
+/// Style for the zero-shift 4 px gap + 4 px orange focus ring wrapper.
+pub fn bp_ring_style<Msg>(mut v: ui.View<Msg>, m: BpMetrics, focused: bool) -> ui.StyleId {
+    let ring = std.num.max<f32>(2.0, std.f32.round(4.0 * m.s))
+    let gap = std.num.max<f32>(2.0, std.f32.round(4.0 * m.s))
+    v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        radius: m.px(16.0)
+        border_w: ring
+        border: .Some(if focused { rgb(COLOR_PRIMARY) } else { ui.Color.clear() })
+        pad: ui.Insets.all(gap)
+    })
+}
+
+/// Zero-shift 4 px gap + 4 px orange focus ring wrapper.
+/// Always reserves `8 * m.s` around its child so focus never scales or shifts neighboring items.
+pub fn bp_focus_ring<Msg>(mut v: ui.View<Msg>, key: str, m: BpMetrics, focused: bool, w: ui.Sizing, h: ui.Sizing, body: |mut ui.View<Msg>| -> ()) {
+    let style = bp_ring_style(mut v, m, focused)
+    v.row(key, ui.Box { w, h, align: .Center, justify: .Center, style }, |mut v| { body(mut v) })
+}
+
+/// Battery icon matching 0..100 percentage.
+@budget(max_heap_allocs: 0)
+pub fn bp_battery_icon(pct: u64) -> IconName {
+    if pct >= 80u64 { .Battery4 }
+    else if pct >= 55u64 { .Battery3 }
+    else if pct >= 30u64 { .Battery2 }
+    else { .Battery1 }
+}
+
+fn glyph_label(style: BpGlyphStyle, g: BpGlyph) -> (str, bool, Option<IconName>) {
+    match style {
+        .Xbox => match g {
+            .A => ("A", false, .None), .B => ("B", false, .None), .X => ("X", false, .None), .Y => ("Y", false, .None)
+            .LB => ("LB", true, .None), .RB => ("RB", true, .None), .LT => ("LT", true, .None), .RT => ("RT", true, .None)
+            .Menu => ("", false, .Some(.Menu2)), .View => ("", false, .Some(.LayoutCards))
+        }
+        .PlayStation => match g {
+            .A => ("×", false, .None), .B => ("○", false, .None), .X => ("□", false, .None), .Y => ("△", false, .None)
+            .LB => ("L1", true, .None), .RB => ("R1", true, .None), .LT => ("L2", true, .None), .RT => ("R2", true, .None)
+            .Menu => ("", false, .Some(.Menu2)), .View => ("", false, .Some(.LayoutCards))
+        }
+        .Nintendo => match g {
+            .A => ("B", false, .None), .B => ("A", false, .None), .X => ("Y", false, .None), .Y => ("X", false, .None)
+            .LB => ("L", true, .None), .RB => ("R", true, .None), .LT => ("ZL", true, .None), .RT => ("ZR", true, .None)
+            .Menu => ("+", false, .None), .View => ("−", false, .None)
+        }
+        .Keyboard => match g {
+            .A => ("Enter", true, .None), .B => ("Esc", true, .None), .X => ("X", false, .None), .Y => ("Y", false, .None)
+            .LB => ("Q", true, .None), .RB => ("E", true, .None), .LT => ("[", true, .None), .RT => ("]", true, .None)
+            .Menu => ("M", false, .None), .View => ("Tab", true, .None)
+        }
+    }
+}
+
+/// Controller or keyboard glyph badge (`32x32` circle for face/system buttons, `48x32` pill for bumpers/triggers).
+pub fn bp_glyph<Msg>(mut v: ui.View<Msg>, key: str, m: BpMetrics, style: BpGlyphStyle, g: BpGlyph) {
+    let (text, wide, ic) = glyph_label(style, g)
+    let h = std.num.max<f32>(20.0, m.px(32.0))
+    let w = if wide {
+        if style is .Keyboard && text.len() > 2u64 { std.num.max<f32>(m.px(56.0), measure(mut v, text, Ink { size: m.px(16.0), weight: .Bold }) + m.px(16.0)) }
+        else { std.num.max<f32>(32.0, m.px(48.0)) }
+    } else { h }
+    let rad = if wide { m.px(8.0) } else { h / 2.0 }
+    let st = v.style(ui.Style { bg: .Some(rgb(COLOR_TEXT_PRIMARY)), radius: rad })
+    v.row(key, box_fixed(w, h, st), |mut v| {
+        if ic is .Some(name) {
+            icon(mut v, "i", name, std.num.max<f32>(12.0, m.px(18.0)), rgb(COLOR_CANVAS), 2.4)
+        } else {
+            let sz = if wide { m.px(if style is .Keyboard && text.len() > 2u64 { 15.0 } else { 18.0 }) } else { m.px(20.0) }
+            txt(mut v, "t", text, Ink { size: std.num.max<f32>(11.0, sz), weight: .Bold, color: COLOR_CANVAS, lh: h })
+        }
+    })
+}
+
+/// Primary (`#F15025`), Secondary (`#262525`) or Danger (`#E5484D`) Big Picture button (`h = 72`).
+pub fn bp_button<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, label: str, kind: ButtonKind, focused: bool, glyph: Option<(BpGlyphStyle, BpGlyph)>, icon_name: Option<IconName>, fill: bool, msg: Msg) {
+    let bg = match kind {
+        .Primary => COLOR_PRIMARY
+        .Danger => COLOR_DANGER
+        .Ghost => COLOR_RAISED
+        .Secondary => COLOR_SURFACE
+    }
+    let h = m.px(72.0)
+    let st = v.style(ui.Style {
+        bg: .Some(rgb(bg))
+        hover_bg: .Some(rgb(if kind is .Primary { COLOR_PRIMARY_HOVER } else { COLOR_BORDER_OVERLAY }))
+        radius: m.px(8.0)
+        pad: ui.Insets { left: m.px(24.0), right: m.px(32.0), top: 0.0, bottom: 0.0, specified: true }
+    })
+    let ring_st = bp_ring_style(mut v, m, focused)
+    v.row(key, ui.Box { w: if fill { .Fill } else { .Hug }, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+        v.row("b", ui.Box { w: if fill { .Fill } else { .Hug }, h: .Fixed { pt: h }, gap: m.px(16.0), align: .Center, justify: .Center, style: st }, |mut v| {
+            v.on_click(msg.clone())
+            if glyph is .Some((gs, g)) { bp_glyph(mut v, "g", m, gs, g) }
+            else if icon_name is .Some(ic) { icon(mut v, "ic", ic, m.px(26.0), rgb(COLOR_TEXT_PRIMARY), 2.0) }
+            txt(mut v, "t", label, m.label_ink(COLOR_TEXT_PRIMARY))
+        })
+    })
+}
+
+/// Choice / filter chip (`h = 60`). Selected uses `#F150251F` + 2 px border + check mark; distinct from focus ring.
+pub fn bp_choice<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, label: str, count: Option<u64>, selected: bool, focused: bool, msg: Msg) {
+    let h = m.px(60.0)
+    let bg = if selected { rgb(over(COLOR_PRIMARY, SUBTLE_ALPHA, COLOR_CANVAS)) } else { rgb(COLOR_RAISED) }
+    let border: Option<ui.Color> = if selected { .Some(rgb(COLOR_PRIMARY)) } else { .None }
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(rgb(if selected { over(COLOR_PRIMARY, 0.2, COLOR_CANVAS) } else { COLOR_SURFACE }))
+        radius: m.px(8.0)
+        border_w: if selected { std.num.max<f32>(1.5, m.px(2.0)) } else { 0.0 }
+        border
+        pad: ui.Insets.xy(m.px(24.0), 0.0)
+    })
+    let ring_st = bp_ring_style(mut v, m, focused)
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+        v.row("c", ui.Box { w: .Hug, h: .Fixed { pt: h }, gap: m.px(10.0), align: .Center, justify: .Center, style: st }, |mut v| {
+            v.on_click(msg.clone())
+            if selected { icon(mut v, "k", .Check, m.px(24.0), rgb(COLOR_PRIMARY), 2.4) }
+            txt(mut v, "t", label, m.body_ink(if selected { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_DEFAULT }))
+            if count is .Some(n) { txt(mut v, "n", "$n", m.body_ink(if selected { COLOR_TEXT_DEFAULT } else { COLOR_TEXT_SECONDARY })) }
+        })
+    })
+}
+
+/// Side-drawer / quick-menu item (`h = 76`, `icon 32`, `label 26`).
+pub fn bp_menu_item<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, ic: IconName, label: str, value: str, focused: bool, danger: bool, msg: Msg) {
+    let h = m.px(76.0)
+    let st = v.style(ui.Style {
+        bg: .Some(if focused { rgb(COLOR_SURFACE) } else { ui.Color.clear() })
+        hover_bg: .Some(rgb(COLOR_SURFACE))
+        radius: m.px(8.0)
+        pad: ui.Insets.xy(m.px(24.0), 0.0)
+    })
+    let ink_color = if danger { COLOR_DANGER } else if focused { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_DEFAULT }
+    let icon_color = if danger { COLOR_DANGER } else if focused { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_SECONDARY }
+    let ring_st = bp_ring_style(mut v, m, focused)
+    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+        v.row("m", ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: m.px(20.0), align: .Center, style: st }, |mut v| {
+            v.on_click(msg.clone())
+            icon(mut v, "i", ic, m.px(30.0), rgb(icon_color), 2.0)
+            txt_fill(mut v, "t", label, m.label_ink(ink_color))
+            if !value.is_empty() { txt(mut v, "v", value, m.support_ink(if focused { COLOR_TEXT_DEFAULT } else { COLOR_TEXT_SECONDARY })) }
+        })
+    })
+}
+
+/// Big Picture toggle switch (`68x38`).
+pub fn bp_switch<Msg>(mut v: ui.View<Msg>, key: str, m: BpMetrics, on: bool) {
+    let w = m.px(68.0)
+    let h = m.px(38.0)
+    let knob = m.px(30.0)
+    let pad = (h - knob) / 2.0
+    let track_st = v.style(ui.Style { bg: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_SWITCH_TRACK_OFF })), radius: h / 2.0, pad: ui.Insets.all(pad) })
+    let knob_st = v.style(ui.Style { bg: .Some(rgb(if on { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_MUTED })), radius: knob / 2.0 })
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, justify: if on { .End } else { .Start }, style: track_st }, |mut v| {
+        v.rect("k", ui.Box { w: .Fixed { pt: knob }, h: .Fixed { pt: knob }, style: knob_st })
+    })
+}
+
+/// Settings / options row (`h = 76` or `92` with help text).
+pub fn bp_setting_row<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, label: str, help: str, value: str, kind: BpRowKind, focused: bool, msg: Msg) {
+    let has_help = !help.is_empty()
+    let h = m.px(if has_help { 92.0 } else { 76.0 })
+    let st = v.style(ui.Style {
+        bg: .Some(rgb(if focused { COLOR_SURFACE } else { COLOR_CHROME }))
+        hover_bg: .Some(rgb(COLOR_SURFACE))
+        radius: m.px(8.0)
+        pad: ui.Insets.xy(m.px(28.0), 0.0)
+    })
+    let ring_st = bp_ring_style(mut v, m, focused)
+    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+        v.row("r", ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: m.px(24.0), align: .Center, style: st }, |mut v| {
+            v.on_click(msg.clone())
+            v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: m.px(2.0) }, |mut v| {
+                txt_fill(mut v, "l", label, m.label_ink(if focused { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_DEFAULT }))
+                if has_help { txt_fill(mut v, "h", help, m.support_ink(COLOR_TEXT_SECONDARY)) }
+            })
+            if !value.is_empty() { txt(mut v, "v", value, m.body_ink(if focused { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_SECONDARY })) }
+            match kind {
+                .Toggle(on) => bp_switch(mut v, "sw", m, on)
+                .Picker => icon(mut v, "c", .ChevronDown, m.px(26.0), rgb(if focused { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_SECONDARY }), 2.0)
+                .Open => icon(mut v, "c", .ChevronRight, m.px(26.0), rgb(if focused { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_SECONDARY }), 2.0)
+                .Plain => {}
+            }
+        })
+    })
+}
+
+/// Left sidebar navigation item inside Settings / Game Settings / File Explorer (`h = 64`).
+pub fn bp_nav_item<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, ic: IconName, label: str, active: bool, focused: bool, msg: Msg) {
+    let h = m.px(64.0)
+    let bg = if active { rgb(over(COLOR_PRIMARY, SUBTLE_ALPHA, COLOR_CANVAS)) } else if focused { rgb(COLOR_SURFACE) } else { ui.Color.clear() }
+    let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(rgb(COLOR_SURFACE)), radius: m.px(8.0), pad: ui.Insets.xy(m.px(20.0), 0.0) })
+    let ring_st = bp_ring_style(mut v, m, focused)
+    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+        v.row("n", ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: m.px(18.0), align: .Center, style: st }, |mut v| {
+            v.on_click(msg.clone())
+            icon(mut v, "i", ic, m.px(26.0), rgb(if active { COLOR_PRIMARY } else if focused { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_SECONDARY }), 2.0)
+            txt_fill(mut v, "t", label, m.body_ink(if active || focused { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_SECONDARY }))
+        })
+    })
+}
+
+/// On-screen keyboard key (`72x84` by default, or custom width for action keys).
+pub fn bp_key<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, label: str, w: f32, h: f32, focused: bool, glyph: Option<(BpGlyphStyle, BpGlyph)>, msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(rgb(if focused { COLOR_PRIMARY } else { COLOR_RAISED }))
+        hover_bg: .Some(rgb(if focused { COLOR_PRIMARY_HOVER } else { COLOR_SURFACE }))
+        radius: m.px(8.0)
+    })
+    let ring_st = bp_ring_style(mut v, m, focused)
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+        v.row("k", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: m.px(12.0), align: .Center, justify: .Center, style: st }, |mut v| {
+            v.on_click(msg.clone())
+            if glyph is .Some((gs, g)) { bp_glyph(mut v, "g", m, gs, g) }
+            txt(mut v, "t", label, m.label_ink(if focused { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_DEFAULT }))
+        })
+    })
+}
+
+/// One `(glyph, label)` action hint in the bottom bar.
+pub struct BpHint { pub glyph: BpGlyph, pub label: str }
+
+/// Bottom hint bar: right-aligned controller button hints (`gap = 40`).
+pub fn bp_hint_bar<Msg>(mut v: ui.View<Msg>, key: str, m: BpMetrics, style: BpGlyphStyle, hints: Vec<BpHint>) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: m.px(40.0) }, gap: m.px(40.0), align: .Center, justify: .End }, |mut v| {
+        for n in 0..hints.len() {
+            let h = hints[n]
+            v.row("h$n", ui.Box { w: .Hug, h: .Hug, gap: m.px(12.0), align: .Center }, |mut v| {
+                bp_glyph(mut v, "g", m, style, h.glyph)
+                txt(mut v, "t", h.label, m.support_ink(COLOR_TEXT_DEFAULT))
+            })
+        }
+    })
+}

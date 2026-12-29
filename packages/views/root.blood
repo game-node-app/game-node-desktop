@@ -3,15 +3,20 @@ namespace gn.views
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     a.float_h.store(0u32, .Relaxed)
-    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND)) }) }, |mut v| {
-        if a.page is .SignIn { signed_out(a, mut v) }
-        else if a.snap.library is .Some(_) || a.signed_in() { shell(a, mut v) }
-        // The library of a computer without an account comes in a moment.
-        else if a.snap.auth is .Starting | .SignedOut { quiet(a, mut v) }
-        else { signed_out(a, mut v) }
-        overlays(a, mut v)
-        toasts(a, mut v)
-        if !a.tip.is_empty() { gn.uikit.tooltip(mut v, "tip", a.tip_at, a.tip) }
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(if a.bp.active { gn.uikit.COLOR_CANVAS } else { gn.uikit.COLOR_BACKGROUND })) }) }, |mut v| {
+        if a.bp.active {
+            big_picture(a, mut v)
+            toasts(a, mut v)
+        } else {
+            if a.page is .SignIn { signed_out(a, mut v) }
+            else if a.snap.library is .Some(_) || a.signed_in() { shell(a, mut v) }
+            // The library of a computer without an account comes in a moment.
+            else if a.snap.auth is .Starting | .SignedOut { quiet(a, mut v) }
+            else { signed_out(a, mut v) }
+            overlays(a, mut v)
+            toasts(a, mut v)
+            if !a.tip.is_empty() { gn.uikit.tooltip(mut v, "tip", a.tip_at, a.tip) }
+        }
     })
 }
 

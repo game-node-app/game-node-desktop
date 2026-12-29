@@ -10,7 +10,7 @@ pub struct GameTool {
     pub kind: gn.contract.ToolKind
     pub license: str
     pub source: str
-    /// GitHub repositories, as `owner/name`.
+    /// GitHub repositories, as `owner/name`. `nightly` is empty for a tool without such releases.
     pub stable: str
     pub nightly: str
     /// The library that takes the chosen name; the first one that the package has.
@@ -18,7 +18,20 @@ pub struct GameTool {
     /// Settings that an update must not replace.
     pub settings: Vec<str>
     /// Files that no install needs.
-    pub skipped: Vec<str>
+    pub skipped: Vec<str> = []
+    /// Folders of the package that no install needs.
+    pub skipped_folders: Vec<str> = []
+    /// The names that the main library can take, without `.dll`; the first is the default.
+    pub proxies: Vec<str>
+    /// How the name of a package starts; a release with another package is not offered. Empty for any name.
+    pub package_start: str = ""
+    /// Only for 64-bit programs.
+    pub wide_only: bool = false
+    /// What a game needs in its environment on Linux.
+    pub variables: Vec<(str, str)> = []
+    pub experimental: bool = false
+    /// The folder that the game makes beside its program with the settings of the user; an install does not know it.
+    pub kept_folder: str = ""
 }
 
 pub fn game_tools() -> Vec<GameTool> {
@@ -28,10 +41,22 @@ pub fn game_tools() -> Vec<GameTool> {
         source: "https://github.com/optiscaler/OptiScaler"
         stable: "optiscaler/OptiScaler", nightly: "optiscaler/OptiScaler-nightly"
         mains: ["OptiScaler.dll", "nvngx.dll"], settings: ["OptiScaler.ini", "fakenvapi.ini"], skipped: [".bat", ".cmd", ".sh", ".ps1"]
+        proxies: ["dxgi", "winmm", "version", "dbghelp", "d3d12", "wininet", "winhttp"]
+    }, GameTool {
+        id: "mfg-unlocker", name: "MFG Unlocker", license: "MIT"
+        kind: .FrameGeneration
+        source: "https://github.com/dashdogy/MFG-Unlocker"
+        stable: "dashdogy/MFG-Unlocker", nightly: ""
+        mains: ["MFGUnlocker.dll"], settings: [], skipped_folders: ["Only for games without DLSS"]
+        proxies: ["version", "winmm", "dinput8", "winhttp", "dxgi", "d3d12", "d3d11", "xinput9_1_0", "dsound"]
+        package_start: "MFGUnlocker-", wide_only: true, variables: [("PROTON_NVIDIA_NVCUDA", "1")], experimental: true, kept_folder: "MFG-Unlocker"
     }]
 }
 
 pub fn tool_named(id: str) -> Option<GameTool> { for t in game_tools() { if t.id == id { return .Some(t.clone()) } }; .None }
+
+/// The name to show for a tool, also for one that this version does not know.
+pub fn tool_title(id: str) -> str { match tool_named(id) { .Some(t) => t.name.clone(), .None => id.clone() } }
 
 pub fn channel_word(c: gn.contract.ToolChannel) -> str { if c is .Nightly { "nightly" } else { "stable" } }
 
@@ -88,7 +113,7 @@ pub fn path_part(name: str) -> str {
 // --- games that refuse tools ----------------------------------------------------------------------
 
 /// Competitive games that must not get changed files, by name. A plugin also lists the ids of its store.
-const BLOCKED_TITLES: [str; 13] = ["apex legends", "destiny 2", "pubg", "rainbow six siege", "tom clancy's rainbow six siege", "rust", "call of duty", "halo infinite", "battlefield 2042", "helldivers 2", "counter-strike 2", "fortnite", "valorant"]
+const BLOCKED_TITLES: [str; 18] = ["apex legends", "destiny 2", "pubg", "rainbow six siege", "tom clancy's rainbow six siege", "rust", "call of duty", "halo infinite", "battlefield 2042", "helldivers 2", "counter-strike 2", "fortnite", "valorant", "battlefield 6", "forza horizon 6", "gears of war: e-day", "grand theft auto v enhanced", "zenless zone zero"]
 
 /// Looks for anti-cheat programs in the names of a game's files. `listed` is for a game that the plugin
 /// of its store names.
@@ -96,7 +121,7 @@ pub fn anticheat(listed: bool, title: str, paths: Vec<str>) -> gn.contract.AntiC
     let (eac, battle, blocked) = (false, false, false)
     let evidence: Vec<gn.contract.AntiCheatEvidence> = []
     if listed { blocked = true; evidence.push(.StoreList) }
-    let plain = gn.text.lower(title.trim())
+    let plain = gn.text.lower(title.trim()).replace("™", "").replace("®", "")
     for t in BLOCKED_TITLES { if plain.contains(t) { blocked = true; evidence.push(.BlockedTitle(t.clone())); break } }
     for path in paths {
         let parts = gn.text.lower(gn.contract.slashes(path)).split("/")
@@ -149,7 +174,7 @@ pub fn read_releases(t: GameTool, channel: gn.contract.ToolChannel, text: str) -
     for d in docs {
         if d.draft { continue }
         let picked: Option<AssetDoc> = .None
-        for end in [".7z", ".zip"] { for a in d.assets { if picked is .None && gn.text.lower(a.name).ends_with(end) { picked = .Some(a.clone()) } } }
+        for end in [".7z", ".zip"] { for a in d.assets { if picked is .None && gn.text.lower(a.name).ends_with(end) && gn.text.lower(a.name).starts_with(gn.text.lower(t.package_start)) { picked = .Some(a.clone()) } } }
         let .Some(a) = picked else { continue }
         let tag = d.tag_name.trim()
         let version = if tag.starts_with("v") || tag.starts_with("V") { tag[1..tag.len()].clone() } else { tag.clone() }
@@ -218,17 +243,42 @@ pub fn maps_hold(text: str, root: str) -> bool {
     false
 }
 
-/// What a store wants in its launch options for this name of the main library.
-pub fn launch_options(form: str, proxy: str) -> str {
-    let variable = "WINEDLLOVERRIDES=\"$proxy=n,b\""
-    if form.is_empty() { variable } else { form.replace("{variables}", variable) }
+/// What the tools of one game need from Wine.
+@derive(Eq)
+pub struct ToolNeeds {
+    /// The main libraries, without `.dll`.
+    pub libraries: Vec<str> = []
+    pub variables: Vec<(str, str)> = []
 }
 
-fn is_proxy(name: str) -> bool { for p in gn.contract.PROXY_DLLS { if p == name { return true } }; false }
+fn add_needs(mut n: ToolNeeds, tool: str, proxy: str) {
+    if !proxy.is_empty() && !n.libraries.contains(proxy) { n.libraries.push(proxy.clone()) }
+    if tool_named(tool) is .Some(t) { for v in t.variables { if !n.variables.any(|x| x.0 == v.0) { n.variables.push(v.clone()) } } }
+}
+
+/// Joins what the installed tools of `entry` need. `chosen` is a tool and its name in the window; it takes the place of
+/// the record of the same tool, because the next install changes that one.
+pub fn tool_needs(records: Vec<ToolRecord>, entry: str, chosen: Option<(str, str)>) -> ToolNeeds {
+    let out = ToolNeeds {}
+    let mine = match chosen { .Some(x) => x.0.clone(), .None => "" }
+    for r in records { if r.entry == entry && r.tool != mine { add_needs(mut out, r.tool, r.proxy) } }
+    if chosen is .Some(x) { add_needs(mut out, x.0, x.1) }
+    out
+}
+
+/// What a store wants in its launch options for these needs; empty when Proton does all by itself.
+pub fn launch_options(form: str, needs: ToolNeeds) -> str {
+    let words = ["${v.0}=${v.1}" for v in needs.variables]
+    let libraries = needs.libraries.filter(|l| gn.contract.needs_override(l))
+    if !libraries.is_empty() { words.push("WINEDLLOVERRIDES=\"${std.text.join(libraries, ",")}=n,b\"") }
+    if words.is_empty() { return "" }
+    let text = std.text.join(words, " ")
+    if form.is_empty() { text } else { form.replace("{variables}", text) }
+}
 
 /// `target` is the game program below the game folder. Fails when the package has no main library.
 pub fn plan_install(t: GameTool, entries: Vec<gn.os.Packed>, target: str, proxy: str) -> Vec<ToolMove> fails { ToolError } {
-    if !is_proxy(proxy) { fail ToolError { code: .BadProxy, text: "Deployment planning failed: Unsupported proxy DLL $proxy for tool" } }
+    if !t.proxies.contains(proxy) { fail ToolError { code: .BadProxy, text: "Deployment planning failed: Unsupported proxy DLL $proxy for tool" } }
     let wrap = wrapper_of(entries)
     let above = gn.contract.folder_of(target)
     let dir = if above.is_empty() { "" } else { "$above/" }
@@ -242,6 +292,7 @@ pub fn plan_install(t: GameTool, entries: Vec<gn.os.Packed>, target: str, proxy:
         let low = gn.text.lower(name)
         let skip = low == "$proxy.dll"
         for end in t.skipped { if low.ends_with(end) { skip = true } }
+        for f in t.skipped_folders { if low.starts_with("${gn.text.lower(f)}/") { skip = true } }
         if skip { continue }
         let settings = false
         for s in t.settings { if gn.text.lower(s) == gn.contract.leaf_of(low) { settings = true } }
@@ -250,8 +301,20 @@ pub fn plan_install(t: GameTool, entries: Vec<gn.os.Packed>, target: str, proxy:
     out
 }
 
-/// The interface explains `code`; `text` is a detail for the log.
-pub struct ToolError { pub code: gn.contract.ToolErrorCode, pub text: str }
+/// One place in a game folder, for a comparison. Windows and Wine do not know the case of a name.
+pub fn place_id(root: str, rel: str) -> str { gn.text.lower("${gn.contract.cut_slashes(gn.contract.slashes(root))}/${gn.contract.slashes(rel)}") }
+
+/// The name of another tool that installed the file at this place (see `place_id`); empty when it is free.
+pub fn tool_at(records: Vec<ToolRecord>, entry: str, tool: str, place: str) -> str {
+    for r in records {
+        if r.entry == entry && r.tool == tool { continue }
+        if r.files.any(|f| !f.own && place_id(r.root, f.path) == place) { return tool_title(r.tool) }
+    }
+    ""
+}
+
+/// The interface explains `code`; `text` is a detail for the log. `other` is the name of the tool that has the file.
+pub struct ToolError { pub code: gn.contract.ToolErrorCode, pub text: str, pub other: str = "" }
 
 // --- the program of a game ------------------------------------------------------------------------
 

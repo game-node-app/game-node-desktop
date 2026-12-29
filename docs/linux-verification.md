@@ -335,3 +335,31 @@ Verified:
   same version again. A good package was installed, and no folder stayed in `/var/cache`.
 
 Not verified: the question for the password in a real desktop.
+
+## Several game tools, with MFG Unlocker — 2026-12-29
+
+Branch `feat/multiple-game-tools`, on CachyOS with an AMD GPU (Radeon, Navi 44), with Proton Experimental 11.0-20261221 and Proton-CachyOS 11.0-20261204, in the Steam Linux
+Runtime container and temporary prefixes. The "games" were small 64-bit Windows programs. No real game was used.
+
+Verified, with both versions of Proton:
+
+- With test libraries: `dxgi`, `d3d12`, `d3d11` and `dinput8` came from the game folder without `WINEDLLOVERRIDES`; `winmm`, `version`, `dbghelp`, `wininet`, `winhttp`,
+  `xinput9_1_0` and `dsound` only with it.
+- `PROTON_NVIDIA_NVCUDA=1` on this AMD card: a program made a Direct3D 11 and a Direct3D 12 device with and without it.
+- The real MFG Unlocker 1.8.2 as `version.dll`: it loaded from the game folder, passed the calls on to the library of Windows, made its folder `MFG-Unlocker` with a log, and the
+  program still made both devices.
+
+Verified in the app (`scripts/gnb stage`, a headless gamescope of 1280×800, simulated mouse, temporary `HOME` and data folder, a closed address for the GameNode server):
+
+- A made-up Steam game with a `version.dll` of its own: MFG Unlocker 1.8.2 came from GitHub, and its library was equal to the one of the package. OptiScaler 0.9.5 went
+  beside it as `dxgi.dll`. After both were removed, the folder had only its two first files, and `version.dll` had its first content.
+- A DRM-free game (its registration was written into the database, not made with the file picker): MFG Unlocker was installed, and Play started the game with Proton-CachyOS through umu.
+  The process had `version=n,b` in `WINEDLLOVERRIDES` and `PROTON_NVIDIA_NVCUDA=1`, and the library loaded. After the removal its folder `MFG-Unlocker` stayed.
+
+`gn.fieldlab` with both real packages: a name in use was refused, both tools were installed, and each removal took only its own files. Its checks of saves and of a start failed, because
+`ludusavi.exe` was not given and the program was one of Windows.
+
+Not verified:
+
+- **Frame generation.** This computer has no NVIDIA card, so nothing here shows that MFG Unlocker makes frames on an RTX 20, 30 or 40.
+- A real game, the launch options in a real Steam client, OptiScaler and MFG Unlocker running together, and other versions of Proton.

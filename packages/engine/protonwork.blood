@@ -342,7 +342,8 @@ fn launch_proton(seq: u64, mark: str, game: gn.store.LocalGame, chosen: Option<s
     } catch { _ => false }
     if !ok { tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(.ProtonFailed), detail: "the log folder cannot be made".clone(), log: "".clone() }); return }
     let gamemode = if g.r.proton.gamemode && has_program(ask.path.clone(), "gamemoderun") { "gamemoderun".clone() } else { "" }
-    let start = gn.proton.Start { umu, program: g.r.executable.clone(), args: g.r.arguments.clone(), game: g.r.id.clone(), mark: mark.clone(), prefix, version, options: g.r.proton.clone(), log_dir: logs, gamemode_run: gamemode, libraries: tool_libraries(gn.os.DataPaths.at(ask.data), key) }
+    let needs = tool_needs(records(gn.os.DataPaths.at(ask.data)), key, .None)
+    let start = gn.proton.Start { umu, program: g.r.executable.clone(), args: g.r.arguments.clone(), game: g.r.id.clone(), mark: mark.clone(), prefix, version, options: g.r.proton.clone(), log_dir: logs, gamemode_run: gamemode, libraries: needs.libraries, tool_variables: needs.variables }
     let spawned = try { let _ = gn.os.Desk.spawn_with(g.r.working_directory.clone(), start.line(), start.environment(), log.clone())?; true } catch { _ => false }
     if !spawned { tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(.ProtonFailed), detail: "the program could not start".clone(), log: "".clone() }); return }
     tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .None, detail: "".clone(), log: log.clone() })

@@ -15,7 +15,8 @@ the installed games of the Xbox app (Windows), and for Linux Heroic, Lutris and 
 with the app. [plugins.md](plugins.md) tells how they work and how to write one.
 
 Only the GOG and Xbox plugins work only on Windows (their `plugin.json` names one target, `windows`). Game tools are for
-Windows programs, on Linux too ([proton.md](proton.md#game-tools)).
+Windows programs, on Linux too ([proton.md](proton.md#game-tools)). A tool is one value of `game_tools` in `packages/engine/toolrules.blood`: its
+names, channels and limits are data, and no other code has the name of a tool.
 DRM-free Windows games with Proton work only on Linux ([proton.md](proton.md)).
 
 ## Build and run
@@ -302,5 +303,6 @@ Adding games to GameNode and sync with a real account, measured play time with t
 ([playtime-wire-contract.md](playtime-wire-contract.md)), sending a capture to the real server, starting and installing Steam games,
 a real Heroic or Lutris, any part of the Xbox plugin with a real game, a real Secret
 Service, restoring saves between two computers through the real Google Drive, saves in the cloud on Windows and on a Steam Deck,
-a Google sign-in older than a week, tray clicks on a real Linux panel, the pointer on native Wayland, and installing OptiScaler.
+a Google sign-in older than a week, tray clicks on a real Linux panel, the pointer on native Wayland, installing
+MFG Unlocker on Windows, and frame generation with it on an NVIDIA card.
 `docs/windows-verification.md` and `docs/linux-verification.md` list what was run on each system.

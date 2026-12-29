@@ -139,6 +139,9 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "share-pick" => .SharePick(value.clone())
         "send" => .Do(.Share(.Send { key: value.clone(), files: ["1", "2", "3"], caption: "", audience: .Everyone, spoiler: false }))
         "tool" => .Do(.Tool(.Open(value.clone())))
+        "tool-select" => .Do(.Tool(.SelectTool(value.clone())))
+        "tool-name" => .Do(.Tool(.SelectProxy(value.clone())))
+        "tool-options" => .Set { name: "tool-options:$value", value: "1" }
         "play" => .Do(.Launch { key: value.clone(), kind: .Play })
         "history" => .Do(.Local(.LoadHistory(value.clone())))
         "log-lines" => .Do(.LoadLog)

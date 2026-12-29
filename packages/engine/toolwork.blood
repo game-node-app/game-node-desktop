@@ -65,9 +65,9 @@ pub fn tool_job(j: ToolJob) needs { Inbox, gn.net.Http, gn.os.Desk, std.sys.Fs, 
             let error: Option<gn.contract.ToolOperation> = .None
             try { path = gn.os.Desk.pick_file(title, kind, if std.os.windows() { "*.exe" } else { "*.exe;*.EXE" })?; path = target_in(root, path)? } catch {
                 gn.os.DeskError.Cancelled => { path = "" }
-                gn.os.DeskError.Unsupported => { path = ""; error = .Some(.Failed { message: "the executable picker is unsupported on this platform", code: .PickerUnsupported }) }
-                ToolError { text, code } => { path = ""; error = .Some(.Failed { message: text, code }) }
-                _ => { path = ""; error = .Some(.Failed { message: "the executable picker stopped", code: .PickerFailed }) }
+                gn.os.DeskError.Unsupported => { path = ""; error = .Some(.Failed { message: "the executable picker is unsupported on this platform", code: .PickerUnsupported, other: "" }) }
+                ToolError { text, code, .. } => { path = ""; error = .Some(.Failed { message: text, code, other: "" }) }
+                _ => { path = ""; error = .Some(.Failed { message: "the executable picker stopped", code: .PickerFailed, other: "" }) }
             }
             report(.Picked { seq, target: path, error })
         }
@@ -130,13 +130,6 @@ fn records(p: gn.os.DataPaths) -> Vec<ToolRecord> needs { std.sys.Fs } {
             try { out.push(std.json.decode<ToolRecord>(std.sys.Fs.read_text(gn.os.join(gn.os.join(game, b.name), RECORD))?)?) } catch { _ => {} }
         }
     }
-    out
-}
-
-/// The main libraries of the tools of a game, for Wine.
-fn tool_libraries(p: gn.os.DataPaths, entry: str) -> Vec<str> needs { std.sys.Fs } {
-    let out: Vec<str> = []
-    for r in records(p) { if r.entry == entry && !r.proxy.is_empty() && !out.contains(r.proxy) { out.push(r.proxy.clone()) } }
     out
 }
 
@@ -292,7 +285,7 @@ fn unzip(path: str, dest: str) -> Vec<gn.os.Packed> needs { std.sys.Fs } fails {
             std.sys.Fs.write(to, data)?
         }
     } catch {
-        ToolError { text, code } => fail ToolError { code, text }
+        ToolError { text, code, other } => fail ToolError { code, text, other }
         std.sys.IoError { .. } => fail trouble("the package could not be read or written")
         _ => fail ToolError { code: .BadPackage, text: "Archive extraction failed: this is not a good zip archive" }
     }
@@ -424,13 +417,21 @@ fn copy_over(from: str, to: str) -> () needs { std.sys.Fs } fails { ToolError } 
 
 fn erase(path: str) -> () needs { std.sys.Fs } fails { ToolError } { if there(path) { try { std.sys.Fs.remove(path)? } catch { _ => fail trouble("a file in the game folder could not be removed") } } }
 
-/// The parents of a file that are not there yet, the outer one first.
-fn missing_folders(root: str, rel: str, mut out: Vec<str>) needs { std.sys.Fs } {
+/// Folders that other tools made, as `place_id`.
+fn folders_of_others(list: Vec<ToolRecord>, entry: str, tool: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in list { if r.entry != entry || r.tool != tool { for f in r.folders { out.push(place_id(r.root, f)) } } }
+    out
+}
+
+/// The parents of a file that are not there yet, or that only another tool made, the outer one first. The last tool that
+/// goes takes a shared folder away.
+fn missing_folders(root: str, rel: str, others: Vec<str>, mut out: Vec<str>) needs { std.sys.Fs } {
     let parts = rel.split("/")
     let dir = ""
     for n in 0..parts.len() - 1u64 {
         dir = if dir.is_empty() { parts[n].clone() } else { "$dir/${parts[n]}" }
-        if !out.contains(dir) && !there(gn.os.join(root, dir)) { out.push(dir.clone()) }
+        if !out.contains(dir) && (!there(gn.os.join(root, dir)) || others.contains(place_id(root, dir))) { out.push(dir.clone()) }
     }
 }
 
@@ -465,6 +466,26 @@ fn take_back(r: ToolRecord, root: str, paths: gn.os.DataPaths) -> () needs { gn.
     if (try { std.sys.Fs.list(up)?.is_empty() } catch { _ => false }) { let _ = try { std.sys.Fs.remove_tree(up)?; true } catch { _ => false } }
 }
 
+/// Fails when a file of the plan would replace one that another tool installed, also through another library entry.
+/// The full paths are compared, without regard to case.
+fn free_places(root: str, moves: Vec<ToolMove>, list: Vec<ToolRecord>, entry: str, tool: str) -> () needs { gn.os.Desk, std.sys.Fs } fails { ToolError } {
+    let mine: Vec<(str, str)> = []
+    for r in list {
+        if r.entry == entry && r.tool == tool { continue }
+        for f in r.files { if !f.own { mine.push((real_place(r.root, f.path), r.tool.clone())) } }
+    }
+    if mine.is_empty() { return }
+    for m in moves {
+        let at = real_place(root, known_case(root, m.to))
+        for x in mine { if x.0 == at { fail ToolError { code: .NameInUse, text: "Another tool installed ${m.to}", other: tool_title(x.1) } } }
+    }
+}
+
+fn real_place(root: str, rel: str) -> str needs { gn.os.Desk } {
+    let full = gn.os.join(root, rel)
+    gn.text.lower(gn.contract.slashes(real_path(full) ?? full))
+}
+
 fn install(w: ToolWish, temp: str) -> () needs { gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { ToolError } {
     let .Some(tool) = tool_named(w.release.tool_id) else { fail ToolError { code: .UnknownTool, text: "Tool not found: ${w.release.tool_id}" } }
     let root = open_root(w.root)?
@@ -475,14 +496,26 @@ fn install(w: ToolWish, temp: str) -> () needs { gn.net.Http, gn.os.Desk, std.sy
         let seen = anticheat(w.listed, w.title, names)
         if !seen.detected.is_empty() { fail ToolError { code: .AntiCheatUnconfirmed, text: "Anti-cheat warning unconfirmed" } }
     }
+    if tool.wide_only {
+        match program_kind(gn.os.join(root, target)) {
+            .Some(true) => {}
+            .Some(false) => fail ToolError { code: .Only64Bit, text: "${tool.name} needs a 64-bit program: $target" }
+            .None => fail ToolError { code: .TargetExeNotFound, text: "Target executable not found: not a program of Windows: $target" }
+        }
+    }
     let package = package_of(w.release, w.paths)?
     let files = gn.os.join(temp, "files")
     try { std.sys.Fs.make_dir_all(files)?; std.sys.Fs.make_dir_all(gn.os.join(temp, "before"))? } catch { _ => fail trouble("the work folder could not be made") }
     let moves = plan_install(tool, unpack(package, files, w.release.asset_name)?, target, w.proxy)?
     // The download took time; the game may have started.
     stand_still(root)?
+    let all = records(w.paths)
+    free_places(root, moves, all, w.entry, tool.id)?
+    // Security software can take the library already from the work folder.
+    let main = try { sha_of(gn.os.join(files, moves[0].from))? } catch { _ => fail ToolError { code: .LibraryBlocked, text: "The main library went from the work folder" } }
+    let others = folders_of_others(all, w.entry, tool.id)
     let old: Option<ToolRecord> = .None
-    for r in records(w.paths) { if r.entry == w.entry && r.tool == tool.id { old = .Some(r.clone()) } }
+    for r in all { if r.entry == w.entry && r.tool == tool.id { old = .Some(r.clone()) } }
     let had: Vec<ToolFile> = match old { .Some(r) => r.files.clone(), .None => [] }
     let copies = record_dir(w.paths, w.entry, tool.id)
     let now = std.sys.Clock.wall().ns / 1_000_000_000
@@ -501,7 +534,7 @@ fn install(w: ToolWish, temp: str) -> () needs { gn.net.Http, gn.os.Desk, std.sy
             let here = there(to)
             if m.settings && here && !w.reset { next.push(match known { .Some(f) => f.clone(), .None => ToolFile { path: m.to.clone(), own: true } }); continue }
             go.push((gn.os.join(files, m.from), to.clone()))
-            missing_folders(root, m.to, mut folders)
+            missing_folders(root, m.to, others, mut folders)
             if known is .Some(f) { if !f.own { next.push(f.clone()); continue } }
             if !here { next.push(ToolFile { path: m.to.clone() }); continue }
             let sum = sha_of(to)?
@@ -518,7 +551,7 @@ fn install(w: ToolWish, temp: str) -> () needs { gn.net.Http, gn.os.Desk, std.sy
             phase: if old is .Some(_) { .Updating } else { .Installing }, installed_at: match old { .Some(r) => r.installed_at, .None => now }, updated_at: now, files: move union, folders: folders.clone()
         }
         write_record(w.paths, fresh)?
-        deploy(root, go, gone, gn.os.join(temp, "before"))?
+        deploy(root, go, gone, gn.os.join(temp, "before"), go[0].1, main)?
         write_record(w.paths, ToolRecord { phase: .Installed, files: next.clone(), ..fresh })?
         for f in gone { if !f.backup.is_empty() { let _ = try { std.sys.Fs.remove(f.backup)?; true } catch { _ => false } } }
         .None
@@ -533,12 +566,15 @@ fn install(w: ToolWish, temp: str) -> () needs { gn.net.Http, gn.os.Desk, std.sy
     fail why
 }
 
-/// Writes the new files and takes away the old ones; on a failure every change is undone.
-fn deploy(root: str, go: Vec<(str, str)>, gone: Vec<ToolFile>, before: str) -> () needs { gn.os.Desk, std.sys.Fs } fails { ToolError } {
+/// Writes the new files and takes away the old ones, then looks whether the main library is still there with its
+/// checksum, because security software can take it at once. On a failure every change is undone.
+fn deploy(root: str, go: Vec<(str, str)>, gone: Vec<ToolFile>, before: str, main: str, sum: str) -> () needs { gn.os.Desk, std.sys.Fs } fails { ToolError } {
     let kept: Vec<(str, str)> = []
     let error: Option<ToolError> = try {
         for x in go { keep_before(x.1, before, mut kept)?; copy_over(x.0, x.1)? }
         for f in gone { if !f.own { keep_before(place(root, f.path)?, before, mut kept)?; undo_file(root, f)? } }
+        let now = try { sha_of(main)? } catch { _ => "" }
+        if now != sum { fail ToolError { code: .LibraryBlocked, text: "The main library was gone or changed after the installation: $main" } }
         .None
     } catch { e => .Some(e) }
     let .Some(why) = error else { return }

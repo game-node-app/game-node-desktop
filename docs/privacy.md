@@ -24,7 +24,8 @@ The app has no analytics and no telemetry. This is what leaves your computer:
   list of files. The icons come from `media.retroachievements.org`.
 - **GitHub**: the app looks for a new version some minutes after its start and then once a day, with only the name and the
   version of the app; you can switch it off in *Settings > About*. A copy that was built without a public key for updates never
-  looks. Also downloads of game tools and of the list of save folders
+  looks. Also the lists of versions of the game tools (`optiscaler/OptiScaler`, `optiscaler/OptiScaler-nightly` and
+  `dashdogy/MFG-Unlocker`), once a day unless you switch it off in *Settings > Tools*, their downloads, and the list of save folders
   ([Ludusavi](https://github.com/mtkennerly/ludusavi-manifest)). On Linux, also the list of Proton releases when you open
   *Settings > Proton*, and the version that you install.
 - **Your Google Drive**: only when you connect it in *Settings > Backups*. Copies of your saves go there with a record: title and store

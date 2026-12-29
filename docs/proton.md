@@ -84,22 +84,29 @@ the whole computer. Choose the folder of the saves in `drive_c`.
 
 ## Game tools
 
-*Game tools* installs OptiScaler in the folder of a Windows game, as on Windows. A native Linux game cannot use it, so it is not offered there.
+*Game tools* installs OptiScaler and MFG Unlocker (experimental) in the folder of a Windows game, as on Windows. A native Linux game cannot use them, so they are
+not offered there. Both can be in one game, with different names.
 
-The tool is a library beside the game, with the name of a library of Windows. Wine must take that file and not its own:
+A tool is a library beside the game, with the name of a library of Windows. Wine must take that file and not its own:
 
 | Name | DRM-free game | Game of a store |
 |---|---|---|
-| `dxgi.dll` (the default), `d3d12.dll` | Works | Works: Proton asks for these files itself |
-| `winmm.dll`, `version.dll`, `dbghelp.dll`, `wininet.dll`, `winhttp.dll` | Works: GameNode sets `WINEDLLOVERRIDES` at the start | You put the variable in the launch options of the game. The window shows the text to copy |
+| `dxgi.dll` (the default of OptiScaler), `d3d12.dll`, `d3d11.dll`, `dinput8.dll` | Works | Works: Proton asks for these files itself |
+| `version.dll` (the default of MFG Unlocker), `winmm.dll`, `dbghelp.dll`, `wininet.dll`, `winhttp.dll`, `xinput9_1_0.dll`, `dsound.dll` | Works: GameNode sets `WINEDLLOVERRIDES` at the start | You put the variable in the launch options of the game. The window shows the text to copy |
 
-For Steam, the text is `WINEDLLOVERRIDES="winmm=n,b" %command%`. GameNode does not change the launch options of Steam: Steam keeps them in a
+MFG Unlocker also gets the variable `PROTON_NVIDIA_NVCUDA=1`, whatever its name. Proton-CachyOS reads it and gives the game the CUDA library of NVIDIA;
+Proton Experimental does not know it. The need for it comes from reports of users of the mod, not from its guide. GameNode sets it for a DRM-free game, and a
+variable of yours with the same name wins.
+
+For Steam, the text for OptiScaler as `winmm.dll` is `WINEDLLOVERRIDES="winmm=n,b" %command%`, and for MFG Unlocker as `version.dll`
+`PROTON_NVIDIA_NVCUDA=1 WINEDLLOVERRIDES="version=n,b" %command%`. With several tools, the text has what all of them need. GameNode does not change the launch options of Steam: Steam keeps them in a
 file that it writes itself while it runs. When you remove the tool, you can also remove the text.
 
 A `WINEDLLOVERRIDES` in the variables of a DRM-free game stays, and what it says about a library wins.
 
 Measured on 2026-12-28 with Proton Experimental 11.0-100 and a small Windows program that loads each library: without the variable only `dxgi` and
-`d3d12` came from the folder of the game; with it, all seven did. `DXGI.DLL` was taken for `dxgi.dll`, so an installation replaces a file of
+`d3d12` came from the folder of the game; with it, all seven did.
+On 2026-12-29, also with Proton-CachyOS 11.0-20261204: `d3d11` and `dinput8` came from the folder of the game without the variable, `xinput9_1_0` and `dsound` only with it. `DXGI.DLL` was taken for `dxgi.dll`, so an installation replaces a file of
 the game whatever its case. The program was found by its path in `/proc/<pid>/maps`, which is how GameNode knows that a game still runs.
 
 ## Limits

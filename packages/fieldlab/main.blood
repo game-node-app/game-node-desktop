@@ -1,10 +1,11 @@
 /// Runs the engine without a window: folders with games, copies of saves, and a game tool.
 ///
-///     fieldlab FOLDER PROGRAM ASSETS PACKAGE
+///     fieldlab FOLDER PROGRAM ASSETS PACKAGE [MFG_PACKAGE]
 ///     fieldlab --limits
 ///
 /// FOLDER must be empty; everything happens in it. PROGRAM is a small program that ends by itself and
-/// plays the game. ASSETS holds Ludusavi; PACKAGE is a .7z of OptiScaler. Nothing leaves the computer.
+/// plays the game. ASSETS holds Ludusavi; PACKAGE is a .7z of OptiScaler, and MFG_PACKAGE a .zip of
+/// MFG Unlocker, which goes beside it; PROGRAM must then be a 64-bit one. Nothing leaves the computer.
 /// `--limits` checks only the time limit of the programs that the app waits for, with programs of Windows.
 namespace gn.fieldlab
 
@@ -124,6 +125,47 @@ fn tool(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>, dir: str
     say(mut n, "the game folder is as before", read("$game${s}bin${s}dxgi.dll") == "from the game" && left == 2u64, "$left")
 }
 
+/// MFG Unlocker beside OptiScaler in the game of `tool`, both from their real packages.
+fn two_tools(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>, dir: str, package: str, mut n: Count) needs { gn.engine.Inbox, gn.engine.Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let s = gn.os.separator()
+    let bin = "$dir${s}Store Game${s}bin"
+    let kept = "${c.setup.paths.tools_cache_dir()}${s}mfg-unlocker${s}stable${s}1.0${s}m.zip"
+    copy(package, kept)
+    let sum = std.enc.hex_str(std.crypto.sha256(std.sys.Fs.read(kept) ?? []))
+    c.handle(.Tool(.Fetched { tool: "mfg-unlocker", channel: .Stable, releases: .Some([gn.contract.ToolRelease { tool_id: "mfg-unlocker", version: "1.0", asset_name: "m.zip", sha256: .Some(sum) }]) }))
+    c.handle(.Command(.Tool(.Install)))
+    settle(mut c, b)
+    c.handle(.Command(.Tool(.SelectTool("mfg-unlocker"))))
+    c.handle(.Command(.Tool(.SelectProxy("dxgi"))))
+    c.handle(.Command(.Tool(.Install)))
+    settle(mut c, b)
+    say(mut n, "a name that OptiScaler has is refused", tool_trouble(c) == "NameInUse OptiScaler", tool_trouble(c))
+    c.handle(.Command(.Tool(.DismissError)))
+    c.handle(.Command(.Tool(.SelectProxy("version"))))
+    c.handle(.Command(.Tool(.Install)))
+    settle(mut c, b)
+    let have = match c.snap.tools.modal { .Some(m) => m.tools.len(), .None => 0u64 }
+    let size = try { std.sys.Fs.stat("$bin${s}version.dll")?.len } catch { _ => 0u64 }
+    say(mut n, "MFG Unlocker is installed beside OptiScaler", tool_trouble(c).is_empty() && have == 2u64 && size > 1_000_000u64 && !(std.sys.Fs.exists("$bin${s}Only for games without DLSS") ?? true), "${tool_trouble(c)} $have $size")
+    c.handle(.Command(.Tool(.SelectTool("optiscaler"))))
+    c.handle(.Command(.Tool(.Uninstall)))
+    settle(mut c, b)
+    let left = try { std.sys.Fs.list(bin)?.len() } catch { _ => 0u64 }
+    say(mut n, "only OptiScaler goes", read("$bin${s}dxgi.dll") == "from the game" && left == 3u64, "$left")
+    c.handle(.Command(.Tool(.SelectTool("mfg-unlocker"))))
+    c.handle(.Command(.Tool(.Uninstall)))
+    settle(mut c, b)
+    left = try { std.sys.Fs.list(bin)?.len() } catch { _ => 0u64 }
+    say(mut n, "the game folder is as before both tools", read("$bin${s}dxgi.dll") == "from the game" && left == 2u64, "$left")
+}
+
+fn tool_trouble(c: gn.engine.Core) -> str {
+    match c.snap.tools.modal {
+        .Some(m) => match m.operation { .Some(o) => match o { .Failed { message, code, other } => if code is .NameInUse { "NameInUse $other" } else { "failed $message" }, _ => "busy" }, .None => "" }
+        .None => "no window"
+    }
+}
+
 /// The time limit of `Desk.run` with programs that every Windows has.
 fn limits(mut n: Count) needs { gn.os.Desk, std.sys.Clock, std.sys.Stdio } {
     let code = try { run_code(["cmd.exe", "/d", "/c", "exit 1"], 30u64)? } catch { _ => -1 }
@@ -165,7 +207,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("${n.good} good, ${n.bad} bad")
             return if n.bad == 0u64 { 0u8 } else { 1u8 }
         }
-        if args.len() != 4u64 { std.sys.Stdio.eprintln("fieldlab FOLDER PROGRAM ASSETS PACKAGE"); return 2u8 }
+        if args.len() != 4u64 && args.len() != 5u64 { std.sys.Stdio.eprintln("fieldlab FOLDER PROGRAM ASSETS PACKAGE [MFG_PACKAGE]"); return 2u8 }
         let b: std.sync.Shared<std.sync.Mutex<Box>> = std.sync.Shared.new_mutex(Box {})
         let n = Count {}
         let s = gn.os.separator()
@@ -185,6 +227,7 @@ pub fn main() -> u8 {
                 settle(mut c, b)
                 games(mut c, b, dir, args[1], mut n)
                 tool(mut c, b, dir, args[1], args[3], mut n)
+                if args.len() == 5u64 { two_tools(mut c, b, dir, args[4], mut n) }
             } }
             true
         } catch { _ => false }

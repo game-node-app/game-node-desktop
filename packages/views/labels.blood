@@ -48,8 +48,8 @@ pub fn primary_action(a: App, r: gn.contract.Row) -> Option<gn.contract.LaunchKi
     r.primary_action(install)
 }
 
-pub fn tool_icon(k: gn.contract.ToolKind) -> gn.uikit.IconName { match k { .Upscaler => .Bolt, .Other => .Tool } }
-pub fn tool_about(a: App, k: gn.contract.ToolKind) -> str { match k { .Upscaler => a.t("tools.aboutUpscaler"), .Other => "" } }
+pub fn tool_icon(k: gn.contract.ToolKind) -> gn.uikit.IconName { match k { .Upscaler => .Bolt, .FrameGeneration => .Stack2, .Other => .Tool } }
+pub fn tool_about(a: App, k: gn.contract.ToolKind) -> str { match k { .Upscaler => a.t("tools.aboutUpscaler"), .FrameGeneration => a.t("tools.aboutFrameGeneration"), .Other => "" } }
 
 pub fn match_tone(s: gn.contract.MatchStatus) -> gn.uikit.Tone {
     match s { .Matched { .. } => .Success, .Ambiguous { .. } => .Warning, _ => .Neutral }

@@ -291,3 +291,28 @@ File key `ikcThguwowTdynGz0L2YkS`. Use these frames for visual treatment only.
 | `4117:3918` | Home | Cover rhythm, dark canvas | Feed, trending, blog |
 | `4987:10202` | Menus · Premium v2 (Sam) | Settings modal structure, nav item, section, card, row, switch, pill, kbd, alert, toast | Premium, profile editing, notifications, MCP, privacy, appearance content |
 | `4856:3048` | Configurações (Sam) / Tokens | Raised, subtle-border and status tokens | — |
+| `5356:677` (`6597:7605`–`6603:8182`) | Desktop · Tela grande (04–10) | Fullscreen Big Picture layout, focus ring, controller glyphs, OSK, drawers, states, ultrawide side panels | — |
+
+---
+
+## 12. Big Picture mode (Tela grande)
+
+Big Picture is a fullscreen, controller-first presentation of the same `Snapshot` and `Command`
+contract (`packages/uikit/big_picture.blood` and `packages/views/bp_*.blood`).
+
+- **Canvas and surfaces:** Base canvas `#0B0B0B` (`COLOR_CANVAS`), drawers and setting rows `#111111`
+  (`COLOR_CHROME`), keys and raised tiles `#222222` (`COLOR_RAISED`), focused/secondary fills `#262525`
+  (`COLOR_SURFACE`), primary action and focus ring `#F15025` (`COLOR_PRIMARY`).
+- **Focus ring:** 4 px orange ring with a 4 px gap around the focused control (`bp_ring_style`),
+  reserved in layout so nothing shifts when focus moves. Covers never scale on focus.
+- **Responsive scale (`BpMetrics`):** Base design is 1920×1080 (`scale = min(w/1920, h/1080)`, or
+  `h/1080` on ultrawide ratios ≥ 2.0 such as 3440×1440). Text size preference (`Default`, `Large`,
+  `ExtraLarge`) multiplies typography independently, and safe margin (`0–10%`) adds edge padding for
+  TV overscan.
+- **Ultrawide (≥ 2.0 aspect):** Unlocks side panels without stretching content — wider Home rail
+  (U1), Library side preview pane (U2), Game Page achievements/diary panel (U3), side-by-side Game
+  Options + sub-sheet (U4), expanded Insights (U5), and Settings contextual help card (U6).
+- **Artwork:** Home and Game Page heroes request 1920×1080 artwork (`bpart:<file>`) with dark
+  horizontal and vertical veils for contrast, switching immediately with focus.
+- **Controller-only scope:** Window-only actions (open folder, open prefix, copy report) are omitted.
+  "Close game" appears in the Quick Menu only for stoppable DRM-free games.

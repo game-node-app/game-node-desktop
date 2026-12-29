@@ -258,9 +258,9 @@ fn cloud_ready(ask: CloudRestoreAsk, zip: str) -> CloudReady needs { gn.os.Desk,
             .Refused(why) => fail CloudStop { problem: if why is .BadName { .BadName } else { .NoPlace }, detail: if why is .BadName { shown_target(gn.contract.leaf_of(f.path)) } else { shown_target(f.path) } }
             .At(p) => {
                 let q = if here.system is .Prefix {
-                    match cloud_fit_case(p.clone()) {
+                    match cloud_fit_case(p.clone(), here.clone()) {
                         .Ok(s) => s
-                        .Err(ambiguous) => fail CloudStop { problem: .BadName, detail: shown_target(ambiguous) }
+                        .Err(e) => fail CloudStop { problem: e.0, detail: shown_target(e.1) }
                     }
                 } else { p.clone() }
                 if !cloud_may_write(own_rules, q.clone(), data, prefix) { fail CloudStop { problem: .NoPlace, detail: shown_target(q) } }
@@ -343,48 +343,74 @@ fn cloud_ready(ask: CloudRestoreAsk, zip: str) -> CloudReady needs { gn.os.Desk,
 
 fn cloud_path_key(path: str, p: gn.cloud.Places) -> str { let t = gn.contract.plain_path(path); if p.system is .Windows { gn.text.lower(t) } else { t } }
 
-/// The path with each part that already exists on disk renamed to its exact letter case. Two entries of one folder
-/// that differ only by letter case make the path ambiguous: nothing is chosen.
-fn cloud_fit_case(path: str) -> Result<str, str> needs { std.sys.Fs } {
+/// The known destination folder that holds `path`, if there is one. Folders outside it belong to the host and keep
+/// their exact letter case.
+fn cloud_case_root(path: str, p: gn.cloud.Places) -> str {
+    let roots: Vec<str> = []
+    if !p.prefix.is_empty() {
+        let prefix = gn.contract.plain_path(p.prefix.clone())
+        if path == prefix || (path.len() > prefix.len() && path.starts_with(prefix.clone()) && path.byte(prefix.len()) == '/') { roots.push(prefix) }
+    }
+    for r in [p.user.clone(), p.documents.clone(), p.game.clone(), p.chosen.clone()] { roots.push(r.clone()) }
+    for s in p.saves { roots.push(s.clone()) }
+    let best = ""
+    let best_len: u64 = 0
+    for r in roots {
+        if r.is_empty() { continue }
+        let root = gn.contract.plain_path(r.clone())
+        if root.is_empty() { continue }
+        let covers = path == root || (path.len() > root.len() && path.starts_with(root.clone()) && path.byte(root.len()) == '/')
+        if covers && root.len() > best_len { best = root.clone(); best_len = root.len() }
+    }
+    best
+}
+
+/// The path below its destination folder with each part that already exists on disk renamed to its exact letter case.
+/// Two entries of one folder that differ only by letter case make the path ambiguous. A folder that exists but cannot
+/// be listed has no safe place for the restore.
+fn cloud_fit_case(path: str, p: gn.cloud.Places) -> Result<str, (gn.contract.CloudProblem, str)> needs { std.sys.Fs } {
     if !path.starts_with("/") { return .Ok(path.clone()) }
-    let body = path[1u64..path.len()].clone()
-    let parts = body.split("/")
-    let out = ""
+    let root = cloud_case_root(path.clone(), p)
+    if root.is_empty() || path == root { return .Ok(path.clone()) }
+    let rest = path[root.len() + 1u64..path.len()].clone()
+    let out = root
     let missing = false
-    for seg in parts {
+    for seg in rest.split("/") {
         let chosen = seg.clone()
         if !missing {
-            let parent = if out.is_empty() { "/".clone() } else { out.clone() }
+            let parent = out.clone()
             let listed: Option<Vec<std.sys.DirEntry>> = try { .Some(std.sys.Fs.list(parent.clone())?) } catch { _ => .None }
             match listed {
-                .None => { missing = true }
+                .None => {
+                    if std.sys.Fs.exists(parent.clone()) ?? false { return .Err((.NoPlace, parent)) }
+                    missing = true
+                }
                 .Some(list) => {
                     let low = gn.text.lower(seg.clone())
                     let found: Vec<str> = []
                     for e in list { if gn.text.lower(e.name.clone()) == low { found.push(e.name.clone()) } }
                     if found.len() > 1u64 {
                         found.sort_by(|a, b| std.text.cmp(a.clone(), b.clone()))
-                        let which = if parent == "/" { "/$seg" } else { "$parent/$seg" }
-                        return .Err("$which (${std.text.join(found, ", ")})")
+                        return .Err((.BadName, "$parent/$seg (${std.text.join(found, ", ")})"))
                     } else if found.len() == 1u64 {
                         chosen = found[0].clone()
                     } else { missing = true }
                 }
             }
         }
-        out = if out.is_empty() { "/$chosen" } else { "$out/$chosen" }
+        out = "$out/$chosen"
     }
     .Ok(out)
 }
 
-/// Whether a version has an ambiguous letter case in a prefix, before the present saves are copied.
+/// Whether a version cannot fit the letter case in a prefix, before the present saves are copied.
 fn cloud_case_problem(record: gn.cloud.Record, here: gn.cloud.Places) -> Option<(gn.contract.CloudProblem, str)> needs { std.sys.Fs } {
     if !(here.system is .Prefix) { return .None }
     for f in record.content.files {
         if gn.cloud.locate(f.path.clone(), here.clone()) is .At(p) {
-            match cloud_fit_case(p) {
+            match cloud_fit_case(p, here.clone()) {
                 .Ok(_) => {}
-                .Err(ambiguous) => return .Some((.BadName, shown_target(ambiguous)))
+                .Err(e) => return .Some((e.0, shown_target(e.1)))
             }
         }
     }

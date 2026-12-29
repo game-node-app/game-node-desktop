@@ -169,6 +169,31 @@ test "cloud restore: an existing prefix folder and file keep their letter case" 
     }
 }
 
+test "cloud restore: host folders with another case outside the prefix do not make it ambiguous" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Indoors } {
+            let base = gn.os.Desk.folder(temp.path())?
+            let dir = "$base/Games"
+            let pfx = "$dir/pfx"
+            let docs = "$pfx/drive_c/users/steamuser/Documents/My Games/Portal"
+            ct_put("$base/games/other.sav", "sibling")
+            ct_put("$docs/saves/Old.sav", "old")
+            ct_put("$pfx/user.reg", "keep")
+            ct_put("$dir/Portal/portal.exe", "exe")
+            let source = "C:/Users/ana/OneDrive/Documentos/My Games/Portal"
+            let (r, bytes) = rt_version(rt_windows(), [("$source/Saves/old.sav", "new")], "")?
+            let (plan, done) = rt_run(rt_ask(dir, program, pfx, RT_RULE, r), bytes, .None)?
+            assert plan.problem is .None && plan.targets.len() == 1u64 && plan.targets.contains("$docs/saves/Old.sav")
+            assert done.problem is .None && done.wrote && ct_read("$docs/saves/Old.sav") == "new"
+            assert !(std.sys.Fs.exists("$docs/Saves") ?? false)
+        } }
+    }
+}
+
 test "cloud restore: two folders or files with the same name in other case stop the restore" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""

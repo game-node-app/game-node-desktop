@@ -67,7 +67,7 @@ app, and choose a version, a prefix and options for each game. [More about Proto
 - **Works offline**: your library opens without a connection, and your changes are sent when it is back.
 - **Light**: on Windows, about 15 MB of memory in the tray and 55 MB with the window open, measured with a library of
   1,385 games. Linux uses more. [How it was measured](docs/development.md#memory).
-- **Game tools**: install and remove OptiScaler for a Windows game, also on Linux with Proton.
+- **Game tools**: install and remove OptiScaler and MFG Unlocker (experimental) for a Windows game, also on Linux with Proton.
 - **Plugins**: each store is a plugin, and you can [write your own](docs/plugins.md) in any language.
 - **English and Brazilian Portuguese.**
 
@@ -96,7 +96,7 @@ You can switch the sync off at any time. Your achievements, notes and save files
 | DRM-free Windows games with Proton | Not needed | ✅ |
 | Save backups of store, DRM-free and emulated games | ✅ | ✅ |
 | Saves in your Google Drive | ✅ | ✅ |
-| Game tools (OptiScaler) | ✅ | Windows games with Proton |
+| Game tools (OptiScaler, MFG Unlocker) | ✅ | Windows games with Proton |
 
 Some parts were not yet checked with real accounts or on each system.
 [This list](docs/development.md#not-verified) names them.

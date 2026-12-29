@@ -400,3 +400,8 @@ colour on the choice with the focus.
 
 Not verified: a real GPU, the guest with the real data, the arrow keys in the fingerprint in a live window, a real sign-in, the update by the app itself, and the
 `.msi`.
+
+## MFG Unlocker — not run yet
+
+Nothing of the change `support-several-game-tools` ran on native Windows: not the installation and removal of MFG Unlocker with a 64-bit program, not Windows Defender
+while it is on, and not frame generation in a game with DLSS Frame Generation on an RTX 20, 30 or 40 card. `gn.fieldlab FOLDER PROGRAM ASSETS PACKAGE MFG_PACKAGE` does the first part.

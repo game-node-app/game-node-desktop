@@ -214,6 +214,7 @@ test "one failed store does not stop the other stores, the other root or its pre
         let (pine, gog2) = ("$base/games/Pine", "$base/games/AshTwo")
         t_put(two, [
             ("legendaryConfig/legendary/installed.json", "{\"Pine\":{\"title\":\"Pine\",\"install_path\":\"$pine\",\"is_dlc\":false}}")
+            ("store_cache/legendary_library.json", "{\"library\":[{\"app_name\":\"Oak\",\"title\":\"Oak Tale\",\"namespace\":\"oak-space\",\"is_installed\":false,\"install\":{}}]}")
             ("gog_store/installed.json", "{\"installed\":[{\"appName\":\"2200\",\"platform\":\"linux\",\"install_path\":\"$gog2\",\"is_dlc\":false}]}")
             ("config.json", "{\"defaultSettings\":{\"winePrefix\":\"$base/all\",\"wineVersion\":{\"type\":\"wine\",\"name\":\"w\"}},\"version\":\"v0\"}")
         ])?

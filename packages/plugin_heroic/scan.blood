@@ -313,17 +313,22 @@ pub fn scan(roots: Vec<str>, home: str = "", last: Map<str, Map<str, str>> = Map
         lists.push(f)
     }
     if first_fault is .Some(f) && !usable { fail f }
-    let records = best(lists)
+    let all = best(lists)
+    let records: Vec<gn.plugin.Record> = []
     let keep: Vec<str> = []
+    let kept: Set<str> = Set.new()
     if !failed.is_empty() {
-        let now: Set<str> = Set.new()
-        for r in records.clone() { let _ = now.insert(r.id.clone()) }
         for id in last.keys() {
-            if now.contains(id.clone()) { continue }
             let .Some(fields) = last.lookup(id) else { continue }
             let key = store_key(fields)
-            if !key.is_empty() && failed.contains(key) { keep.push(id.clone()) }
+            if !key.is_empty() && failed.contains(key) {
+                keep.push(id.clone())
+                let _ = kept.insert(id.clone())
+            }
         }
+    }
+    for r in all {
+        if !kept.contains(r.id.clone()) { records.push(r.clone()) }
     }
     gn.plugin.ScanAnswer { records, root: first, keep }
 }

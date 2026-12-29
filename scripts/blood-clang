@@ -6,14 +6,19 @@
 set -euo pipefail
 clang=${GNB_CLANG:-clang}
 xwin=${GNB_XWIN:-$HOME/.cache/xwin}
-windows=0 link=1 ir=0
+windows=0 link=1 ir=0 has_input=0
 for arg in "$@"; do
     case "$arg" in
         --target=*windows-msvc) windows=1 ;;
-        -c|-E|-S|-fsyntax-only|-M|-MM) link=0 ;;
-        *.ll) ir=1 ;;
+        -c|-E|-S|-fsyntax-only|-M|-MM|-###|--version|-dumpmachine|-dumpversion|-print-*) link=0 ;;
+        *.ll) ir=1; has_input=1 ;;
+        -*) ;;
+        *) has_input=1 ;;
     esac
 done
+if [[ $has_input == 0 ]]; then
+    exec "$clang" "$@"
+fi
 if [[ $windows == 0 || $ir == 1 ]]; then
     if [[ $windows == 0 && $link == 1 && $ir == 0 ]]; then
         # The programs find libwgpu_native.so in the lib/ folder beside them. Blood does not accept a path

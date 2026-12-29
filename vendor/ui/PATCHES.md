@@ -1,6 +1,6 @@
-# Changes to Blood's `ui` 0.0.25
+# Changes to Blood's `ui` 0.0.26
 
-This folder is a copy of `ui` from the Blood 0.0.25 toolchain (MIT, see `LICENSE`). Its tests and the
+This folder is a copy of `ui` from the Blood 0.0.26 toolchain (MIT, see `LICENSE`). Its tests and the
 sources for other platforms are left out. The native libraries in `linux/third_party/wgpu/lib`
 are downloaded by `scripts/gnb deps`.
 
@@ -19,7 +19,7 @@ A change belongs here only if GameNode uses it, and each one makes the next upda
 Merge the changes between the two versions into this folder, from the top of the repository:
 
 ```sh
-old=0.0.25 new=0.0.26 tmp=$(mktemp -d)
+old=0.0.26 new=0.0.27 tmp=$(mktemp -d)
 for v in $old $new; do git clone -q --depth 1 --branch v$v https://github.com/anomalyco/blood $tmp/$v & done; wait
 git ls-files vendor/ui | while read -r f; do
   a=$tmp/$old/pkg/${f#vendor/} b=$tmp/$new/pkg/${f#vendor/}
@@ -47,7 +47,7 @@ Then:
 | Frameless window | `WindowKind.Standard { frameless, caption_h, maximized }`: the app draws the title bar; resize borders, shadow, snapping and double-press-to-maximize stay native | `app/spec`, `app/runner`, `host/abi`, `win/shell_win.c`, `linux/{shell,wayland,x11}_linux.c` |
 | Window control | `ui.window_command`, `window_state`, `window_frame`, `main_window` (4 new host functions, 63 in total) | `window/shell`, `host/abi`, `ui_host_abi*.h`, the hosts |
 | Saved place | A window with a saved place opens hidden, moves there, then shows, on each platform; upstream does this only on Linux | `app/runner` |
-| Pointer | `Style.cursor`, `Scene.cursor_at`, two diagonal shapes and "not allowed"; the user's cursor theme on Linux, also when the Wayland compositor has no `cursor-shape-v1`. Upstream has the basic X11 cursors and the pointer-left event | `slab/slab`, `routing/routes`, `host/abi`, the hosts |
+| Pointer | `Style.cursor`, `Scene.cursor_at`, two diagonal shapes and "not allowed"; the user's cursor theme on Linux, also when the Wayland compositor has no `cursor-shape-v1`. Upstream has the basic X11 cursors and the pointer-left event | `style`, `routing/routes`, `host/abi`, the hosts |
 | Wheel | One notch scrolls as far as in a browser of the same system; on X11 also the horizontal wheel (buttons 6 and 7). On Windows, Blood reads the lines setting; only the points for each line differ (`ui_win_wheel_delta_pt`) | the hosts |
 | Wheel over items | A wheel turn that an `on_input` handler passes goes to the next handler below, so a list scrolls with the pointer over its items | `step` |
 | Buttons and keys | On Linux every pointer event also carries the modifier keys, for Ctrl and Shift clicks | `linux/{shell,wayland,x11}_linux.c` |
@@ -59,10 +59,8 @@ Then:
 | Modal focus: trigger | The scene keeps the open modals and the control that had the focus when each one opened. A new modal takes the focus from what is behind it; when it closes, the control gets the focus back, unless something else has it or asked for it, or the control is gone, off or out of view. If modals close together, the trigger of the lowest one gets it; a modal that replaces another (menu to dialog) takes over its trigger. The ring shows only if the last input was a key. | `routing/{routes,ephemera}` (`sync_modal_focus`, `by_pointer`), `step` (`follow_modal_focus`) |
 | Focus out of view | `Effect.Focus` or `Input.Focus` on a control that a `Scroll` container hides first scrolls the container to it. Upstream drops the focus. Page Up and Page Down scroll the tallest `Scroll` in reach by 85 % of its height when no shortcut takes them; upstream ignores them. Without this, the lower part of a long page needs a pointer, because Tab stops only at visible controls | `step` (`reveal_control`, `page_key`) |
 | Identity | `Id.raw()` / `Id.from_raw()` | `ui` |
-| Pictures for tests | `UI_HEADLESS_STILL=1` with `--headless-render`: no made-up input, 10 ms for each frame | `linux/shell_linux.c` |
 | Memory: glyph atlas | Only the used rows of the atlas are cleared, marked and uploaded; on Windows the upload buffer starts at 128 rows and grows | `win/{text_win,d3d12_win}.c`, `linux/text_linux.c` |
-| Memory: frame buffers | The Direct3D upload rings start small and grow to the old maximum on demand (`ring_room`). The images have their own growing buffers in Blood | `win/d3d12_win.c` |
-| Memory: pictures | One upload buffer serves every picture, instead of a new one for each; buffers over 512 KiB are released after the upload finishes so artwork/card peaks do not stay pinned | `win/d3d12_win.c` |
+| Memory: frame buffers | The Direct3D upload rings (quads, glyphs, clips, strokes) start small and grow to the old maximum on demand (`ring_room`). Triangles and images have their own growing buffers in Blood; picture uploads use Blood's async upload ring and deferred retirement | `win/d3d12_win.c` |
 | Memory: swap chain | `SWAPCHAIN_BUFFERS` reduced from 3 to 2 for desktop VSync (`Present(1, 0)`), saving one full HiDPI backbuffer | `win/d3d12_win.c` |
 | Memory: Vulkan only | The wgpu instance on Linux enables only the Vulkan backend (`WGPUInstanceExtras.backends`). The adapter was always a Vulkan one; with all backends, wgpu-native also started GL through EGL and loaded a second driver, with its own threads, that nothing used | `linux/wgpu_linux.c` |
 | Memory: Linux swapchain, buffers & idle trim | On Linux, `desiredMaximumFrameLatency` is set to 2, initial quad/tri/stroke buffers start at 512/256/256 and grow on demand, and when the last window closes (`release_instance` drops to 0, e.g. close to tray) cached HarfBuzz/FreeType measurement faces are released and `malloc_trim(0)` returns freed heap arenas to the OS | `linux/wgpu_linux.c` |

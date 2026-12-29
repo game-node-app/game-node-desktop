@@ -1,6 +1,6 @@
 # Development
 
-GameNode Desktop is written in [Blood](https://github.com/anomalyco/blood) 0.0.25. It runs on Windows and
+GameNode Desktop is written in [Blood](https://github.com/anomalyco/blood) 0.0.26. It runs on Windows and
 Linux from the same source, in `packages/`.
 
 ## Scope
@@ -28,7 +28,7 @@ scripts/gnb stage --windows                  # dist/windows/GameNode
 scripts/gnb stage --release --archive        # also the .AppImage, .deb and .rpm; with --windows, the .exe and the .msi
 ```
 
-A release build takes about two minutes. Requirements: Blood 0.0.25 in `~/.blood`, Clang 16 or newer, and
+A release build takes about two minutes. Requirements: Blood 0.0.26 in `~/.blood`, Clang 16 or newer, and
 on Linux the development files of GTK 3, WebKitGTK 4.1, libsoup 3, FreeType, HarfBuzz, Fontconfig,
 Wayland, XCB and xkbcommon. The Windows build is a cross-build from Linux, and also needs `lld` and
 `llvm-rc`. Downloads need `curl`; the SHA-256 of each file is checked before its use.
@@ -113,7 +113,7 @@ starts `gn.dev` (`packages/devtool`), where all the tasks of the repository are.
 own copy of the sources, so that an error in one package does not stop work on another.
 
 Each copy ("view") is in `~/.cache/gamenode-blood`. Its compiled objects are in the cache of Blood, in
-`~/.cache/blood/v1/ws`. Blood 0.0.25 does not limit that folder. `scripts/gnb gc` removes the views of packages and
+`~/.cache/blood/v1/ws`. Blood 0.0.26 does not limit that folder. `scripts/gnb gc` removes the views of packages and
 worktrees that are gone and their objects, the objects with no use for a week, and then the oldest objects above
 20 GB (`--max-gb N`). It also removes each `.blood` that an older Blood left in a view. `--dry-run` only tells the
 sizes. A worktree with its own views sets

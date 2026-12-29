@@ -73,9 +73,9 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost
 
 fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let kind = ui.app.WindowKind.Standard {
-        initial_size: ui.app.Size.new(1100.0, 700.0)
+        initial_size: ui.Size.new(1100.0, 700.0)
         initial_origin: s.at
-        min: .Some(ui.app.Size.new(960.0, 600.0))
+        min: .Some(ui.Size.new(960.0, 600.0))
         frameless: true
         caption_h: BAR_H
         maximized: s.start_max

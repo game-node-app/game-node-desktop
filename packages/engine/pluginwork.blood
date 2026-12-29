@@ -25,7 +25,7 @@ pub enum PluginJob {
     AskPlace { ticket: u64, plugin: str, kind: gn.store.PlaceKind, title: str }
     Search { ticket: u64, api: gn.account.Api, query: str }
     /// Keeps a picture that a plugin gave as the cover of a game.
-    Cover { ticket: u64, key: str, dir: str, name: str, bytes: Vec<u8> }
+    Cover { ticket: u64, key: str, dir: str, end: str, bytes: Vec<u8> }
     ReadCover { ticket: u64, path: str }
     /// Removes files of an import that did not go on.
     Forget(str)
@@ -255,7 +255,7 @@ pub fn plugin_job(move j: PluginJob) needs { std.tasks.Tasks, Inbox, gn.plugin_h
             } catch { gn.contract.ApiError.Rejected => { failed(api, .Some(.Rejected)); Reply { code: "account" } }, e => { failed(api, .Some(e)); Reply { code: "network" } } }
             tell_plugin(.Reply { ticket, reply: r })
         }
-        .Cover { ticket, key, dir, name, bytes } => tell_plugin(.Covered { ticket, key: key.clone(), file: if save_picture(dir, name, bytes) { name.clone() } else { "" } })
+        .Cover { ticket, key, dir, end, bytes } => { let name = own_name(.Cover, bytes, end); tell_plugin(.Covered { ticket, key: key.clone(), file: if save_picture(dir, name, bytes) { name } else { "" } }) }
         .ReadCover { ticket, path } => {
             let data = std.sys.Fs.read(path) ?? []
             tell_plugin(.Reply { ticket, reply: if data.is_empty() { Reply { code: "not_found" } } else { Reply { value: "{\"base64\":\"${std.enc.base64_str(data, .Standard)}\"}" } } })

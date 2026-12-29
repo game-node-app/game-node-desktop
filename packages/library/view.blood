@@ -67,11 +67,11 @@ fn detail_of(m: Machine, row: gn.contract.Row) -> gn.contract.DetailView {
         d.install_dir = e.install_dir.clone()
         if e.target is .Some(t) { d.detected_target = .Some(target_view(t)) }
     }
+    d.artwork_file = m.artwork_of(row.key, row.status.game_id())
     if row.status.game_id() is .Some(id) {
         d.membership = m.membership_of(id)
         // One that is on its way now is no news.
         d.waiting = m.waits(id) && (m.network_block() is .Some(_) || m.change_waits.contains(id))
-        d.has_artwork = m.artwork_known.lookup(id).unwrap_or(false)
     } else if reachable(m) && !(row.status is .NoGame) {
         for s in m.suggestions.lookup(row.key).unwrap_or([]) {
             let cover: Option<str> = match m.games.get_view(s.game_id) { .Some(g) => g.cover_file.clone(), .None => .None }

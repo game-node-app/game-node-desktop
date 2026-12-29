@@ -99,7 +99,7 @@ fn open_library(mut w: World, guest: bool) {
     for e in made.cache.account_entries { w.entries.insert(e.game_id, e.clone()) }
     w.m.fx = []
     w.m.event(.CacheLoaded { op: w.m.op, cache: made.cache.clone() })
-    for x in made.covers { w.m.set_cover(x.0, .Some(x.1.clone())) }
+    for x in made.covers { w.m.set_picture(.Entry(x.0.clone()), .Cover, .Some(x.1.clone())) }
     w.m.set_playtime(made.playtime.clone())
     w.m.set_running(made.running.clone())
     mock_achievements(mut w)
@@ -375,8 +375,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
             w.snap.achievements = .Some(gn.contract.AchievementListView { entry_key: key.clone(), title, connected: true, state: .Some(.Ready), last_success_at: .Some(w.snap.now - 60), all: 58u64, unlocked: 31u64, locked: 27u64, has_rarity: true, provider_name: "Steam", has_provider_page: true, achievements: achievements(w.snap.now) })
         }
         .CloseAchievements => { w.snap.achievements = .None }
-        .PickCover(key) => { w.snap.local.picked_cover = .Some((key.clone(), cover(11u64))) }
-        .ResetCover(key) => w.m.set_cover(key, .None)
+        .Pictures(x) => pictures(mut w, x)
         .SetPluginEnabled { plugin_id, enabled } => { for p in mut w.snap.plugins { if p.plugin_id == plugin_id { p.enabled = enabled; p.running = enabled } } }
         .RestartPlugin(id) => { for p in mut w.snap.plugins { if p.plugin_id == id { p.running = true } } }
         .Plugin(i) => plugin(mut w, i)
@@ -559,7 +558,6 @@ fn local(mut w: World, i: gn.contract.LocalInput) {
         .SetSaveLocation { installation, path } => save_place(mut w, installation, path)
         .ChooseSaveProfile { installation, title } => { for p in mut w.snap.local.profiles { if p.installation == installation { p.title = title.clone() } } }
         .SetSaveProfile { profile, automatic, retention } => { for p in mut w.snap.local.profiles { if p.id == profile { if automatic is .Some(_) { p.automatic = automatic }; if retention is .Some(_) { p.retention = retention } } } }
-        .DiscardCover(_) => { w.snap.local.picked_cover = .None; w.snap.local.cover_error = .None }
         .DismissFound => { w.snap.local.recently_added = [] }
         .ResetIgnores => { for c in mut w.snap.local.candidates { c.ignored = false } }
         .PickBackupDestination => { w.snap.local.picked_destination = "D:\\Backups\\GameNode"; w.snap.local.picked_run += 1u64 }

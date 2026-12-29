@@ -150,7 +150,7 @@ fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a:
         loader.placed(p.file, id, now)
         if !id.is_none() { a.covers.insert(p.file.clone(), id); fresh = true }
     }
-    if !fresh { return }
+    if !fresh && !loader.options_gone { return }
     r.invalidate(ui.app.MAIN)
     for (file, id) in loader.old() {
         let _ = r.with_window(ui.app.MAIN, |mut w| w.release_image(id))

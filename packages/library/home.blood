@@ -21,7 +21,7 @@ fn home_game(m: Machine, r: gn.contract.Row) -> gn.contract.HomeGame {
     let id = r.status.game_id()
     gn.contract.HomeGame {
         key: r.key.clone(), title: r.title.clone(), provider: r.provider.clone(), game_id: id, cover_file: r.cover_file.clone()
-        has_artwork: id is .Some(g) && (m.artwork_known.lookup(g) ?? false), seconds: r.playtime.seconds, last_played_at: r.playtime.last_played_at
+        artwork_file: m.artwork_of(r.key, id), seconds: r.playtime.seconds, last_played_at: r.playtime.last_played_at
         installed: r.installed, running: r.running, status: match r.gamenode { .Some(x) => x.status, .None => .None }
     }
 }

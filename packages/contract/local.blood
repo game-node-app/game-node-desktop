@@ -77,7 +77,6 @@ pub struct Registration {
     pub launchers: Vec<str> = []
     pub revision: u64 = 1
     pub removed: bool = false
-    pub custom_cover: Option<str> = .None
     pub available: bool = true
     /// Used only when `runs_with_proton`.
     pub proton: ProtonOptions = ProtonOptions {}
@@ -260,9 +259,6 @@ pub struct LocalView {
     /// The folder of the last `PickBackupDestination`, and how many times one was picked.
     pub picked_destination: str = ""
     pub picked_run: u64 = 0
-    /// The cover a user picked in the game editor and did not save yet: entry key and file.
-    pub picked_cover: Option<(str, str)> = .None
-    pub cover_error: Option<CoverError> = .None
     /// Grows with each answer to `LocalInput.Save`, also a refusal; `edit_error` is a text of `LocalProblem`, or none
     /// when the change was saved.
     pub edit_answers: u64 = 0
@@ -272,9 +268,6 @@ pub struct LocalView {
     pub settings_answers: u64 = 0
     pub settings_error: Option<str> = .None
 }
-
-@derive(Copy, Eq, Show)
-pub enum CoverError { TooLarge, Unreadable, PickFailed }
 
 pub fn LocalView.registration(l: LocalView, id: str) -> Option<Registration> {
     for r in l.registrations { if r.id == id { return .Some(r.clone()) } }

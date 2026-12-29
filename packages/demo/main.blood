@@ -4,6 +4,7 @@
 ///             [--scanning] [--discoveries] [--claim] [--sync-first] [--measured] [--offline] [--linux] [--pending]
 ///             [--plugin review|refused|bundle|folder|launch|form|note]
 ///             [--summary] [--storage newer|unreadable|not-saved] [--recap KEY]
+///             [--pictures loading|failed|none|errors|states]
 ///             [--cloud STATE] [--rating loading|unread|unsaved]
 ///             [--update available|failed|portable|downloading|ready|installing|restart|current|off]
 ///             [--go STEP]...
@@ -102,6 +103,8 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "cloud-disconnect" => .Show(.CloudDisconnect)
         "cloud-delete" => .Show(.CloudDelete(value.clone()))
         "cloud" => cloud_step(value)
+        // `--go pictures:<key>[:artwork]`; a key has one colon.
+        "pictures" => if value.ends_with(":artwork") { .All([.Show(.Pictures(value[0u64..value.len() - 8u64].clone())), .Set { name: "pictures-part", value: "artwork" }]) } else { .Show(.Pictures(value.clone())) }
         "page" => .Go(match value { "library" => .Library, "sign-in" => .SignIn, "cloud" => .CloudSaves, _ => .Home })
         "free" => .Scope(.FreeSpace)
         "sort" => {
@@ -195,6 +198,7 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--card-summary" => { f.month = true }
             "--summary" => { f.scenario.summary = true }
             "--cloud" => { f.scenario.cloud = move next }
+            "--pictures" => { f.scenario.pictures = move next }
             "--insights" => { f.scenario.insights = move next }
             "--card-plain" => { f.plain = true }
             "--go" => {

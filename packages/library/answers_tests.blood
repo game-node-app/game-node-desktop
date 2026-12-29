@@ -41,7 +41,7 @@ fn t_covers(m: Machine, key: str) -> (str, str) {
 
 test "a cover that arrives changes only the rows of its game" {
     let m = t_answers(24u64)
-    m.set_cover("steam:0", .Some("mine.webp"))
+    m.set_picture(.Entry("steam:0"), .Cover, .Some("mine.webp"))
     let _ = t_view(mut m)
     let made = m.generation
     // Entries 0 and 12 are one game.
@@ -57,7 +57,7 @@ test "a cover that arrives changes only the rows of its game" {
     assert t_same_as_rebuilt(mut m)
     assert m.generation == made
     // Without the chosen cover the entry shows the one that came in the meantime.
-    m.set_cover("steam:0", .None)
+    m.set_picture(.Entry("steam:0"), .Cover, .None)
     let _ = t_view(mut m)
     assert t_covers(m, "steam:0") == ("a.jpg", "a.jpg")
 }
@@ -124,7 +124,7 @@ test "after any mix of answers and actions the library is the one of a full rebu
             match t_next(mut seed, 16u64) {
                 0u64 | 1u64 | 2u64 | 3u64 => m.event(.CoverDone { game_id, file: .Some("c$step.jpg") })
                 4u64 => m.event(.CoverDone { game_id, file: .None })
-                5u64 => m.set_cover(key, if step % 3u64 == 0u64 { .None } else { .Some("own$step.webp") })
+                5u64 => m.set_picture(if step % 2u64 == 0u64 { .Entry(key) } else { .Game(game_id) }, .Cover, if step % 3u64 == 0u64 { .None } else { .Some("own$step.webp") })
                 6u64 => m.apply(.SetFavorites { keys: [key, t_answer_key((i + 5u64) % n)], favorite: step % 3u64 != 0u64 })
                 7u64 | 8u64 => {
                     for f in std.mem.take(mut m.fx) {

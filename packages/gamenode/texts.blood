@@ -15,7 +15,7 @@ fn host_texts(l: gn.i18n.Locale) -> gn.engine.HostTexts {
         pick_watch: gn.i18n.tr(l, "Picker::Choose a folder to watch")
         pick_game: gn.i18n.tr(l, "Picker::Choose the game's program")
         kind_game: gn.i18n.tr(l, "Picker::Windows programs")
-        pick_cover: gn.i18n.tr(l, "Picker::Choose a cover")
+        pick_picture: gn.i18n.tr(l, "Picker::Choose a picture")
         kind_cover: gn.i18n.tr(l, "Picker::Images")
         pick_image: gn.i18n.tr(l, "Picker::Save the picture")
         pick_save_folder: gn.i18n.tr(l, "Picker::Choose the save folder")

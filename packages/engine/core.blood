@@ -82,6 +82,7 @@ pub struct Core {
     pub insights: Insights = Insights {}
     pub share: Shares = Shares {}
     pub local: Local = Local {}
+    pub pictures: Pictures = Pictures {}
     pub cloud: Cloud = Cloud {}
     pub emulation: Emulation = Emulation {}
     pub proton: Proton = Proton {}
@@ -236,6 +237,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Icons { list, silent } => ach_icons(mut c, list, silent)
         .IconBytes(n) => { if c.tools.icon_bytes != n { c.tools.icon_bytes = n; c.dirty = true } }
         .Local(e) => { local_event(mut c, e); c.dirty = true }
+        .Pictures(e) => { pictures_event(mut c, e); c.dirty = true }
         .Cloud(e) => { cloud_event(mut c, e); c.dirty = true }
         .Emulation(e) => { emulation_event(mut c, e); c.dirty = true }
         .Proton(e) => { proton_event(mut c, e); c.dirty = true }
@@ -264,6 +266,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .PluginDone(e) => { plugin_event(mut c, move e); c.dirty = true }
         .Quit => { c.quit = true }
     }
+    pictures_follow(mut c)
     flow(mut c)
 }
 
@@ -283,6 +286,7 @@ pub fn Core.tick(mut c: Core) {
     recap_tick(mut c)
     rating_tick(mut c)
     local_tick(mut c)
+    pictures_tick(mut c)
     emulation_tick(mut c)
     get_tick(mut c)
     tool_tick(mut c)
@@ -325,6 +329,7 @@ fn boot(mut c: Core, b: Boot) {
     boot_accounts(mut c, b)
     show_providers(mut c)
     plugins_boot(mut c, b.data.plugins)
+    pictures_boot(mut c, b.data.pictures)
     let proton_default = b.data.local.proton_default.clone()
     let proton_folders = b.data.local.proton_folders.clone()
     local_boot(mut c, b.data.local)
@@ -474,6 +479,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         }
         .Auth(input) => { c.auth.apply(input, c.nonce); c.nonce = "" }
         .Local(input) => local_input(mut c, input)
+        .Pictures(input) => pictures_input(mut c, input)
         .Cloud(input) => cloud_input(mut c, input)
         .Emulation(input) => emulation_input(mut c, input)
         .Proton(input) => proton_input(mut c, input)
@@ -508,8 +514,6 @@ fn command(mut c: Core, move x: gn.contract.Command) {
             if gn.contract.is_emulated_key(key) { let game = std.num.parse_u64(ach_place(c, key).1) ?? return; c.jobs.push(.Open(gn.emulation.progress_page(game))); return }
             for s in c.stores { if s.info.id == gn.contract.provider_of(key) { let url = fill_id(s.info.achievements_page, gn.contract.store_id_of(key)); if !url.is_empty() { c.jobs.push(.Open(url)); return } } }
         }
-        .PickCover(key) => local_pick_cover(mut c, key)
-        .ResetCover(key) => local_reset_cover(mut c, key)
         .SetPluginEnabled { plugin_id, enabled } => {
             switch_plugin(mut c, plugin_id, enabled)
             // The folders of a store count only while its plugin is on.
@@ -878,6 +882,7 @@ pub fn Core.publish(mut c: Core) {
     c.snap.notice = if c.snap.auth is .SignedIn(_) && c.auth.notice is .Some(.ConnectionProblem) { .None } else { c.auth.notice.clone() }
     c.snap.preferences = c.settings.preferences.clone()
     local_publish(mut c)
+    pictures_publish(mut c)
     emulation_publish(mut c)
     proton_publish(mut c)
     c.m.discovery_scanning = c.snap.local.discovery_scanning

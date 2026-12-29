@@ -1,0 +1,78 @@
+/// The window "Game pictures", where the user chooses the cover and the artwork of a game.
+namespace gn.contract
+
+/// The folder below the covers with the small pictures of the open window. Each opening has its own folder in it, so a
+/// file is of no use after the window closed.
+pub const PICTURE_OPTIONS: str = "options"
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum PictureKind { Cover, Artwork }
+
+pub const PICTURE_KINDS: [PictureKind; 2] = [PictureKind.Cover, PictureKind.Artwork]
+
+/// What GameNode says about another cover of a game.
+@derive(Copy, Eq, Show)
+pub enum CoverKind { Localized, Edition, Alternative, Historical }
+
+/// `Igdb` has the id of the picture at IGDB.
+@derive(Eq, Show)
+pub enum PictureChoice { Default, Own, Igdb(str) }
+
+/// One picture that the user can choose. The files are names below the covers directory.
+@derive(Eq)
+pub struct PictureOption {
+    pub image_id: str
+    /// Only a cover has one.
+    pub kind: Option<CoverKind> = .None
+    pub label: str = ""
+    /// The small picture, when it is there.
+    pub file: Option<str> = .None
+    pub failed: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum PictureLoad { Loading, Ready, Failed }
+
+@derive(Copy, Eq, Show)
+pub enum PictureError { BadFile, PickFailed, FetchFailed }
+
+@derive(Eq)
+pub struct PicturePart {
+    pub default_file: Option<str> = .None
+    /// The default is still on its way.
+    pub default_waits: bool = false
+    pub own_file: Option<str> = .None
+    /// The IGDB picture that was in use when the window opened, when `options` does not have it.
+    pub current: Option<PictureOption> = .None
+    pub options: Vec<PictureOption> = []
+    pub load: PictureLoad = .Ready
+    pub chosen: PictureChoice = .Default
+    /// The choice whose picture is fetched now. `chosen` stays in use until it is there.
+    pub fetching: Option<PictureChoice> = .None
+    pub error: Option<PictureError> = .None
+}
+
+@derive(Eq)
+pub struct PicturesView {
+    pub entry_key: str
+    pub title: str
+    pub provider_name: str = ""
+    pub matched: bool = false
+    pub cover: PicturePart = PicturePart {}
+    pub artwork: PicturePart = PicturePart {}
+}
+
+pub fn PicturesView.part(v: PicturesView, kind: PictureKind) -> PicturePart { if kind is .Cover { v.cover.clone() } else { v.artwork.clone() } }
+
+pub enum PicturesInput {
+    /// Opens the window for one entry, at the covers.
+    Open(str)
+    Close
+    /// Asks again for the options that could not be read.
+    Retry
+    /// This part is on the screen now; only then its small pictures are fetched.
+    Show(PictureKind)
+    Choose { kind: PictureKind, choice: PictureChoice }
+    /// Asks for a file of the computer.
+    PickFile(PictureKind)
+}

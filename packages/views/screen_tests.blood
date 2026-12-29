@@ -1204,16 +1204,14 @@ test "a new revision of the game keeps what the user typed in the editor" {
     assert a.text("ed-exe") == "C:/Games/Portal/bin/Portal.exe" && a.text("ed-title") == "Typed" && a.text("ed-root") == "C:/Games/Portal"
 }
 
-test "closing the editor while Save waits keeps the cover, and the editor of a game that is gone closes" {
+test "the editor closes while Save waits, and the editor of a game that is gone closes" {
     let a = App {}
     a.show(editing(portal(), 0u64, .None))
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
     update(mut a, .Show(.LocalEditor(EDITED)), mut cmds)
-    assert editor_stop(a, EDITED) is .All(_)
     update(mut a, .SaveEditor(EDITED), mut cmds)
-    a.out = []
-    update(mut a, editor_stop(a, EDITED), mut cmds)
-    assert !a.showing(.LocalEditor(EDITED)) && !a.out.any(|c| c is .Local(.DiscardCover(_)))
+    update(mut a, .Hide, mut cmds)
+    assert !a.showing(.LocalEditor(EDITED))
     update(mut a, .Show(.LocalEditor(EDITED)), mut cmds)
     assert a.showing(.LocalEditor(EDITED))
     a.show(gn.contract.Snapshot { library: .Some(gn.contract.LibraryView {}), local: gn.contract.LocalView { edit_answers: 1u64, edit_error: .Some(gn.contract.LocalProblem.BadTarget.text("gone")), error: .Some(gn.contract.LocalProblem.BadTarget.text("gone")) }, ..signed_snapshot() })

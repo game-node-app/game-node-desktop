@@ -1,0 +1,80 @@
+/// Which cover and which artwork a game shows: the choice for the entry, then the one for its game, then the default.
+namespace gn.library
+
+/// A choice belongs to a game of the catalog, or to an entry that had no match when the user chose.
+@derive(Eq, std.Json)
+pub enum PictureOwner { Entry(str), Game(u64) }
+
+/// A file in the covers directory. `image_id` is its picture at IGDB; a picture of the user has none.
+@derive(Eq, std.Json)
+pub struct Picture { pub file: str, pub image_id: Option<str> = .None }
+
+@derive(Eq, std.Json)
+pub struct ChosenPicture { pub owner: PictureOwner, pub kind: gn.contract.PictureKind, pub picture: Picture }
+
+/// The files of the choices that can be shown now.
+@derive(std.Default)
+pub struct Shown {
+    entry_covers: Map<str, str> = Map.new()
+    game_covers: Map<u64, str> = Map.new()
+    entry_artworks: Map<str, str> = Map.new()
+    game_artworks: Map<u64, str> = Map.new()
+}
+
+fn put_file<K: Eq + Hash + std.Clone>(mut m: Map<K, str>, key: K, file: Option<str>) {
+    match file { .Some(f) => m.insert(key.clone(), f.clone()), .None => { let _ = m.remove(key) } }
+}
+
+/// The name of the default artwork of a game.
+pub fn artwork_file(game_id: u64) -> str { "art-$game_id.jpg" }
+
+/// Sets what a choice shows; `.None` when there is no choice, or its file is missing.
+pub fn Machine.set_picture(mut m: Machine, owner: PictureOwner, kind: gn.contract.PictureKind, file: Option<str>) {
+    match owner {
+        .Entry(key) => if kind is .Cover { put_file(mut m.shown.entry_covers, key, file) } else { put_file(mut m.shown.entry_artworks, key, file) }
+        .Game(id) => if kind is .Cover { put_file(mut m.shown.game_covers, id, file) } else { put_file(mut m.shown.game_artworks, id, file) }
+    }
+    if kind is .Cover { m.rows_stale = true } else { plan_artwork(mut m) }
+}
+
+fn chosen_cover(m: Machine, key: str, game: Option<u64>) -> Option<str> {
+    if m.shown.entry_covers.lookup(key) is .Some(f) { return .Some(f) }
+    match game { .Some(id) => m.shown.game_covers.lookup(id), .None => .None }
+}
+
+fn chosen_artwork(m: Machine, key: str, game: Option<u64>) -> Option<str> {
+    if m.shown.entry_artworks.lookup(key) is .Some(f) { return .Some(f) }
+    match game { .Some(id) => m.shown.game_artworks.lookup(id), .None => .None }
+}
+
+/// The default artwork of a game, once it is on this computer.
+pub fn Machine.default_artwork(m: Machine, game_id: u64) -> Option<str> { if m.artwork_known.lookup(game_id) == .Some(true) { .Some(artwork_file(game_id)) } else { .None } }
+
+/// The artwork that an entry shows; `.None` when its cover takes that place.
+pub fn Machine.artwork_of(m: Machine, key: str, game: Option<u64>) -> Option<str> {
+    if chosen_artwork(m, key, game) is .Some(f) { return .Some(f) }
+    match game { .Some(id) => m.default_artwork(id), .None => .None }
+}
+
+/// The cover that an entry shows, also one that is not in the library now.
+pub fn Machine.cover_of(m: Machine, key: str) -> Option<str> {
+    let game: Option<u64> = match m.entries.get_view(key) { .Some(e) => m.match_status(e).game_id(), .None => .None }
+    if chosen_cover(m, key, game) is .Some(f) { return .Some(f) }
+    let .Some(id) = game else { return .None }
+    match m.games.get_view(id) { .Some(g) => g.cover_file.clone(), .None => .None }
+}
+
+/// The host looked for the default artwork of a game by itself.
+pub fn Machine.artwork_found(mut m: Machine, game_id: u64, found: bool) { m.artwork_known.insert(game_id, found) }
+
+/// The id of a picture at IGDB. It becomes part of an address and of the name of a file.
+pub fn good_image_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64u64 { return false }
+    for n in 0..id.len() { let c = id.byte(n); if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') { return false } }
+    true
+}
+
+/// The address of a picture whose id is good. An address from an answer is never used for a choice.
+pub fn small_picture_address(kind: gn.contract.PictureKind, image_id: str) -> str { image_of(if kind is .Cover { "t_cover_big" } else { "t_screenshot_med" }, image_id) }
+pub fn chosen_picture_address(kind: gn.contract.PictureKind, image_id: str) -> str { image_of(if kind is .Cover { "t_cover_big" } else { "t_screenshot_big" }, image_id) }
+fn image_of(size: str, image_id: str) -> str { "https://images.igdb.com/igdb/image/upload/$size/$image_id.jpg" }

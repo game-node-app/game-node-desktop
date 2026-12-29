@@ -85,7 +85,7 @@ pub struct Machine {
     pub hidden: Set<str> = Set.new()
     pub preferred: Map<u64, str> = Map.new()
     pub shared_excluded: Vec<str> = []
-    pub covers: Map<str, str> = Map.new()
+    pub shown: Shown = Shown {}
     pub names: Map<str, str> = Map.new()
     pub inferred: Map<str, u64> = Map.new()
     pub playtime: Map<str, gn.contract.PlaytimeView> = Map.new()
@@ -199,7 +199,7 @@ pub fn Machine.active(m: Machine) -> bool { !(m.phase is .Inactive) }
 fn ready(m: Machine) -> bool { m.phase is .Ready }
 fn online(m: Machine) -> bool { m.access is .Verified && ready(m) }
 /// What GameNode shows to everybody may be read: games, searches and pictures.
-fn reachable(m: Machine) -> bool { m.access is .Verified | .Guest && !m.offline && ready(m) }
+pub fn reachable(m: Machine) -> bool { m.access is .Verified | .Guest && !m.offline && ready(m) }
 
 pub fn Machine.provider(m: Machine, id: str) -> Option<ProviderRef> {
     for p in m.providers { if p.id == id { return .Some(p.clone()) } }
@@ -309,7 +309,7 @@ fn row_of(m: Machine, e: Entry) -> gn.contract.Row {
     let details_available = false
     let can_compat = false
     for p in m.providers { if p.id == e.provider { provider_name = p.name.clone(); details_available = p.can_details; can_compat = p.can_compat } }
-    let cover_file = match m.covers.lookup(e.key) { .Some(c) => Option.Some(c.clone()), .None => game_cover_file.clone() }
+    let cover_file = match chosen_cover(m, e.key, status.game_id()) { .Some(c) => Option.Some(move c), .None => game_cover_file.clone() }
     gn.contract.Row {
         key: e.key.clone(), title: move title, detected_name: move detected_name, matched_name: move matched_name
         provider: e.provider.clone(), provider_name: move provider_name
@@ -361,7 +361,7 @@ fn row_of_indexed(m: Machine, e: Entry, provs: Map<str, (str, bool, bool)>) -> g
     let traits = traits_of(m, status.game_id())
     let title = match m.names.lookup(e.key) { .Some(n) => n.clone(), .None => match matched_name { .Some(n) => n.clone(), .None => detected_name.clone() } }
     let (provider_name, details_available, can_compat) = match provs.lookup(e.provider) { .Some(x) => x, .None => (e.provider.clone(), false, false) }
-    let cover_file = match m.covers.lookup(e.key) { .Some(c) => Option.Some(c.clone()), .None => game_cover_file.clone() }
+    let cover_file = match chosen_cover(m, e.key, status.game_id()) { .Some(c) => Option.Some(move c), .None => game_cover_file.clone() }
     gn.contract.Row {
         key: e.key.clone(), title: move title, detected_name: move detected_name, matched_name: move matched_name
         provider: e.provider.clone(), provider_name: move provider_name
@@ -467,7 +467,7 @@ pub fn Machine.set_account(mut m: Machine, id: str) {
     let kept = Machine {
         providers: std.mem.take(mut m.providers), layout: m.layout.clone(), access: m.access, offline: m.offline, now: m.now, op: m.op
         playtime: std.mem.take(mut m.playtime), running: std.mem.take(mut m.running), achieved: std.mem.take(mut m.achieved), inferred: Map.new()
-        covers: Map.new(), shared_excluded: m.shared_excluded.clone(), favorites_active: m.favorites_active
+        shown: std.mem.take(mut m.shown), shared_excluded: m.shared_excluded.clone(), favorites_active: m.favorites_active
         generation: m.generation, columns: m.columns, share: m.share, lookup_pause: m.lookup_pause, fx: std.mem.take(mut m.fx), account: id.clone(), watched: m.watched
     }
     m = move kept
@@ -926,9 +926,10 @@ fn plan_artwork(mut m: Machine) {
     if !m.watched || !reachable(m) { return }
     let want = if m.layout.detail_open { selected_game(mut m) } else { Option<u64>.None }
     // The first page shows the picture of the last game.
-    if want is .None || want is .Some(id) && m.artwork_known.contains(id) {
+    if want is .Some(id) && (m.artwork_known.contains(id) || chosen_artwork(m, only_selected(mut m), want) is .Some(_)) { want = .None }
+    if want is .None {
         m.refresh()
-        if last_played(m, played(m)) is .Some(n) && m.rows[n].status.game_id() is .Some(id) { want = .Some(id) }
+        if last_played(m, played(m)) is .Some(n) && m.rows[n].status.game_id() is .Some(id) && chosen_artwork(m, m.rows[n].key, .Some(id)) is .None { want = .Some(id) }
     }
     m.artwork_game = want.unwrap_or(0u64)
     if m.artwork_game == 0u64 || m.artwork_op != 0u64 || m.artwork_known.contains(m.artwork_game) { return }
@@ -1078,11 +1079,6 @@ pub fn Machine.set_running(mut m: Machine, move running: Map<str, i64>) {
 pub fn Machine.set_playtime(mut m: Machine, move playtime: Map<str, gn.contract.PlaytimeView>) {
     if m.playtime == playtime { return }
     m.playtime = move playtime
-    m.rows_stale = true
-}
-
-pub fn Machine.set_cover(mut m: Machine, key: str, file: Option<str>) {
-    match file { .Some(f) => m.covers.insert(key.clone(), f.clone()), .None => { let _ = m.covers.remove(key) } }
     m.rows_stale = true
 }
 

@@ -27,7 +27,7 @@ pub struct HomeGame {
     pub provider: str = ""
     pub game_id: Option<u64> = .None
     pub cover_file: Option<str> = .None
-    pub has_artwork: bool = false
+    pub artwork_file: Option<str> = .None
     pub seconds: Option<i64> = .None
     pub last_played_at: Option<i64> = .None
     pub installed: bool = false

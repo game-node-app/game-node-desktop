@@ -93,7 +93,7 @@ fn recap_image(mut c: Core, asked: gn.contract.RecapCard) {
     card.cover = if row.cover_file is .Some(f) { gn.os.join(covers, f) } else { "" }
     card.picture = ""
     if !r.captures.is_empty() { card.picture = r.captures[0].clone() }
-    else if row.status.game_id() is .Some(id) && c.m.artwork_known.lookup(id) == .Some(true) { card.picture = gn.os.join(covers, "art-$id.jpg") }
+    else if c.m.artwork_of(r.key, row.status.game_id()) is .Some(f) { card.picture = gn.os.join(covers, f) }
     c.jobs.push(.CopyImage { exe: c.setup.exe.clone(), card: .Session(card) })
 }
 

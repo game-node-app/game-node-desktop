@@ -239,7 +239,8 @@ pub struct DetailView {
     pub running: bool = false
     pub install_dir: str = ""
     pub release_year: Option<i64> = .None
-    pub has_artwork: bool = false
+    /// `.None` when the cover shows in its place.
+    pub artwork_file: Option<str> = .None
     pub membership: Membership = .NotChecked
     /// The status or the collections are saved here, and GameNode could not take them yet.
     pub waiting: bool = false

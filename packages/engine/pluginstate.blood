@@ -470,11 +470,9 @@ fn plugin_event(mut c: Core, move e: PluginEvent) {
         }
         .Reply { ticket, reply: r } => reply(mut c, ticket, r)
         .Covered { ticket, key, file } => {
-            let game = active_game(c, gn.contract.store_id_of(key))
             if file.is_empty() { reply(mut c, ticket, Reply { code: "storage" }); return }
-            let .Some(g) = game else { reply(mut c, ticket, Reply { code: "not_found" }); return }
-            put_game(mut c, gn.store.LocalGame { r: gn.contract.Registration { custom_cover: .Some(file.clone()), revision: g.r.revision + 1u64, ..g.r.clone() }, ..g.clone() })
-            if g.r.custom_cover is .Some(old) { if old != file { drop_covers(mut c, [old.clone()]) } }
+            if active_game(c, gn.contract.store_id_of(key)) is .None { c.pictures.loose.push(file.clone()); drop_loose(mut c); reply(mut c, ticket, Reply { code: "not_found" }); return }
+            plugin_cover(mut c, key, file)
             reply(mut c, ticket, Reply {})
         }
     }
@@ -615,7 +613,7 @@ fn plugin_answer(mut c: Core, q: PluginCall) -> Option<Reply> {
             done_reply()
         }
         "artwork.get" => {
-            let .Some(file) = cover_of(c, key) else { return no_reply("not_found") }
+            let .Some(file) = c.m.cover_of(key) else { return no_reply("not_found") }
             c.jobs.push(.Plugin(.ReadCover { ticket: q.ticket, path: gn.os.join(c.setup.paths.covers_dir(), file) }))
             .None
         }
@@ -643,9 +641,8 @@ fn plugin_answer(mut c: Core, q: PluginCall) -> Option<Reply> {
             if active_game(c, gn.contract.store_id_of(key)) is .None || !gn.contract.is_manual_key(key) { return no_reply("not_found") }
             let data = std.enc.base64_decode_vec(std.bytes.of_str(given_text(at, "base64")), .Standard) ?? []
             let end = picture_end(data)
-            if end.is_empty() { return no_reply("bad_params") }
-            c.px.serial += 1u64
-            c.jobs.push(.Plugin(.Cover { ticket: q.ticket, key: key.clone(), dir: c.setup.paths.covers_dir(), name: "${cover_prefix(gn.contract.store_id_of(key))}${c.now}${c.px.serial}.$end", bytes: data }))
+            if end.is_empty() || end == "webp" || data.len() > MAX_PLUGIN_COVER { return no_reply("bad_params") }
+            c.jobs.push(.Plugin(.Cover { ticket: q.ticket, key: key.clone(), dir: c.setup.paths.covers_dir(), end, bytes: data }))
             .None
         }
         "games.running" => { let keys = c.play.runs.keys().filter(|k| seen_running(c, k)); .Some(Reply { value: "{\"keys\":${std.json.encode(keys)}}" }) }
@@ -704,13 +701,8 @@ fn plugin_answer(mut c: Core, q: PluginCall) -> Option<Reply> {
 
 fn given_flag(at: std.json.Cursor, key: str) -> bool { try { at.bool_or(key, true)? } catch { std.json.Bad { .. } => false } }
 
-/// The end of the name of a picture, from its first bytes. "" for other data.
-fn picture_end(b: Vec<u8>) -> str {
-    if b.len() < 16u64 || b.len() > 8_388_608u64 { return "" }
-    if b[0] == 0xffu8 && b[1] == 0xd8u8 { return "jpg" }
-    if b[0] == 0x89u8 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' { return "png" }
-    ""
-}
+/// The largest cover that a plugin may give, in bytes.
+const MAX_PLUGIN_COVER: u64 = 8_388_608
 
 /// The start that the user allowed a plugin to give a game.
 fn custom_start(c: Core, key: str) -> Option<(str, Vec<str>)> {

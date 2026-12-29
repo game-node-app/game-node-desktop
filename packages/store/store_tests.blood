@@ -299,7 +299,7 @@ test "the achievements of a time come with the rarest one" { provide { std.sys.C
 
 fn local_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
-    let game = LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/a", root: "/g", working_directory: "/g", arguments: ["-x"], gameplay: ["a", "b"], launchers: ["l"], revision: 2u64, removed: true, custom_cover: .Some("c"), available: true }, identity: "1:2", rediscovery: true, transferred: "shop:1", size_bytes: .Some(6u64), sized_at: .Some(7) }
+    let game = LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/a", root: "/g", working_directory: "/g", arguments: ["-x"], gameplay: ["a", "b"], launchers: ["l"], revision: 2u64, removed: true, available: true }, identity: "1:2", rediscovery: true, transferred: "shop:1", size_bytes: .Some(6u64), sized_at: .Some(7) }
     let watch = Watch { id: "w", path: "/g", checked: .Some(5) }
     let found = gn.contract.Candidate { fingerprint: "f", watch: "w", root: "/g", title: "F", targets: ["b", "a"], selected_target: .Some("a"), evidence: [gn.contract.Evidence { kind: .Product, value: "P", strong: true }, gn.contract.Evidence { kind: .ExternalId, value: "1", strong: false }], suggestion: .Some(gn.contract.SuggestionView { game_id: 7u64, title: "S", year: .Some(1999), confidence: 80u64, tone: .Warning }) }
     let save = Save { p: gn.contract.SaveProfile { id: "p", installation: "g", revision: 1u64, title: "P", files: ["/s/2", "/s/1"], registry: ["HKCU"], support: .Supported, automatic: .Some(false), retention: .Some(3u64) }, hash: "h", definition: "d" }
@@ -925,3 +925,39 @@ fn adopted_facts() needs { sql.Db } fails { sql.Error } {
     assert load_library("u")?.play.sessions.len() == 3u64
 }
 test "the account that signs in gets the counter history and the titles" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { adopted_facts()? } }
+
+fn t_picture(owner: gn.library.PictureOwner, kind: gn.contract.PictureKind, file: str, image: str) -> gn.library.ChosenPicture {
+    gn.library.ChosenPicture { owner: owner.clone(), kind, picture: gn.library.Picture { file: file.clone(), image_id: filled(image) } }
+}
+
+fn pictures_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    assert load_start()?.pictures == .Some([])
+    let game: gn.library.PictureOwner = .Game(7u64)
+    let one: gn.library.PictureOwner = .Entry("manual:g")
+    let all: Vec<gn.library.ChosenPicture> = [t_picture(game, .Artwork, "art-pick-a.jpg", "a"), t_picture(game, .Cover, "pick-c.jpg", "c"), t_picture(one, .Artwork, "art-own-1.png", ""), t_picture(one, .Cover, "own-1.png", "")]
+    write([.ChosenPicture(t_picture(game, .Cover, "old.jpg", "")), .ChosenPicture(t_picture(one, .Cover, "old.jpg", "old"))])?
+    write([.ChosenPicture(x.clone()) for x in all])?
+    assert load_start()?.pictures == .Some(all.clone())
+    // They belong to the computer: neither a sign-in nor a sign-out changes them.
+    write([.StoreEntries { account: GUEST, store: "shop", entries: [entry("1")], scan: .None }, .Adopt("u"), .User(.Some(gn.contract.User { id: "u", name: "Ana" }))])?
+    write([.User(.None)])?
+    assert load_start()?.pictures == .Some(all.clone())
+    write([.NoChosenPicture { owner: game.clone(), kind: .Cover }, .NoChosenPicture { owner: one.clone(), kind: .Artwork }])?
+    assert load_start()?.pictures == .Some([all[0].clone(), all[3].clone()])
+    assert fails([.ChosenPicture(t_picture(game, .Cover, "", ""))])
+}
+test "the chosen pictures survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { pictures_round_trip()? } }
+
+/// Version 21 kept the cover of a DRM-free game in its own row.
+fn older_covers() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([m.clone() for m in migrations() if m.version <= 21])?
+    for (id, cover) in [("g", Option.Some("local-g-0123456789abcdef.png")), ("h", .None)] {
+        sql"INSERT INTO local_games (id, title, executable, root, working_directory, file_identity, revision, available, removed, may_be_found_again, custom_cover) VALUES (${id}, 'G', '/g/a', '/g', '', '', 1, 1, 0, 0, ${cover})".exec()?
+    }
+    prepare()?
+    let l = load_start()?
+    assert l.pictures == .Some([t_picture(.Entry("manual:g"), .Cover, "local-g-0123456789abcdef.png", "")])
+    assert l.local.games.len() == 2u64 && count(sql"SELECT count(*) FROM local_games WHERE custom_cover IS NOT NULL")? == 0
+}
+test "a database from before the chosen pictures keeps its own covers" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_covers()? } }

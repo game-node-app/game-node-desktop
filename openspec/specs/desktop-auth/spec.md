@@ -57,6 +57,11 @@ On startup the application SHALL restore a persisted session and obtain the sign
 - **THEN** it shows that user and their cached library at once, sends nothing to GameNode, and goes on when the session is read
 - **AND** saving changes and closing the application do not wait for the keyring
 
+#### Scenario: Automatic login to the computer
+- **WHEN** the application starts with the desktop session before KWallet runs, and KWallet then asks for its password
+- **THEN** the application waits for KWallet, or starts it, and does not take its absence for a missing session
+- **AND** it restores the session when the user gives the password, however long that takes
+
 #### Scenario: Keyring has no session
 - **WHEN** the keyring answers that there is no session, or cannot be read
 - **THEN** the application hides the cached library of the last account and opens the guest library, with the sign-in page in view

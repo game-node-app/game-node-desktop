@@ -62,7 +62,8 @@ for its password, and reading a sign-in never makes a collection. A locked keyri
 at the start, or changed. The app does not wait for that: the secrets have a task of their own (`keep_task`), the library of the last account shows,
 and the app can close. At the start of a Plasma session the app can come before KWallet, which the bus does not start by the name
 `org.freedesktop.secrets`. The app then waits up to 3 seconds for it and starts it by its other name (`secrets_ready` in
-`packages/os/shim/linux/desktop.c`). Reading a sign-in waits for the password as long as the keyring runs.
+`packages/os/shim/linux/desktop.c`). Reading a sign-in waits for the password as long as the keyring runs. When no keyring
+runs at all, the engine asks again for one minute for the sign-ins that it expects (`packages/engine/keyring.blood`).
 
 ### Install the Windows build from WSL
 

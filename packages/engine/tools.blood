@@ -55,7 +55,7 @@ fn record_of(c: Core, entry: str, tool: str) -> Option<ToolRecord> {
 fn has_channel(tool: str, channel: gn.contract.ToolChannel) -> bool { !(channel is .Nightly) || tool_named(tool) is .Some(t) && !t.nightly.is_empty() }
 
 /// Shows a tool in the window: its channel, name and version, from its record or its defaults. What the user said about
-/// another tool goes; the chosen program belongs to the game, so it stays.
+/// another tool goes. An installed tool shows its own program, so that an update does not move it; else the chosen one stays.
 fn take_tool(mut c: Core, mut m: gn.contract.ToolModalView, id: str) {
     let .Some(t) = tool_named(id) else { return }
     m.active_tool_id = id.clone()
@@ -65,7 +65,7 @@ fn take_tool(mut c: Core, mut m: gn.contract.ToolModalView, id: str) {
     m.anticheat_confirmed = false
     m.reset_config = false
     m.operation = .None
-    if record_of(c, m.entry_key, id) is .Some(r) { m.selected_channel = r.channel.clone(); m.selected_proxy = r.proxy.clone() }
+    if record_of(c, m.entry_key, id) is .Some(r) { m.selected_channel = r.channel.clone(); m.selected_proxy = r.proxy.clone(); if !r.target.is_empty() { select_target(mut m, r.target) } }
     show_versions(c, mut m)
     refresh_old(mut c, id, m.selected_channel)
 }

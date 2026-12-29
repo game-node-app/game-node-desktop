@@ -275,3 +275,12 @@ test "the launch options have what every tool of the game needs" {
     c.tools.records.push(ToolRecord { tool: "mfg-unlocker", proxy: "dxgi", ..opti.clone() })
     assert launch_options_for(mut c, "winmm") == "PROTON_NVIDIA_NVCUDA=1 WINEDLLOVERRIDES=\"winmm=n,b\""
 }
+
+test "an installed tool shows the program that it is beside" {
+    let c = Core.new(setup("/nowhere"), 1000)
+    c.tools.records = [ToolRecord { entry: "shop:77", tool: "optiscaler", version: "1", proxy: "dxgi", target: "bin/b.exe" }]
+    open_at(mut c, "/games/x")
+    // The search finds another program first, and an update must not move the tool there.
+    c.handle(.Tool(.Inspected { seq: c.tools.seq, found: .Some(gn.contract.TargetInspection { entry_key: "shop:77", install_dir: "/games/x", selected_exe: .Some("bin/a.exe") }) }))
+    assert c.tools.modal is .Some(m) && m.inspection is .Some(n) && n.selected_exe == Option.Some("bin/b.exe")
+}

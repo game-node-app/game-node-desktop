@@ -26,10 +26,10 @@ runs:
       env:
         SYSTEM_DEPS: ${{ inputs.system-deps }}
         WINDOWS: ${{ inputs.windows }}
-        BLOOD_VERSION: 0.0.25
-        BLOOD_COMMIT: 427981f4d5a53da52eaa1f70b75170bd23c2de46
+        BLOOD_VERSION: 0.0.26
+        BLOOD_COMMIT: 5e39bf1df33b6f948a10ad29dc8060682bf0233d
         INSTALLER_SHA256: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
-        ARCHIVE_SHA256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+        ARCHIVE_SHA256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
         XWIN_VERSION: 0.10.0
         XWIN_SHA256: d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88
       run: |
@@ -150,8 +150,8 @@ runs:
           ~/.cache/gamenode-blood
           ~/.cache/blood/objs
           ~/.cache/blood/v1/pkgs
-        key: gnb-0.0.25-v3-${{ inputs.name }}-${{ github.sha }}
-        restore-keys: gnb-0.0.25-v3-${{ inputs.name }}-
+        key: gnb-0.0.26-v3-${{ inputs.name }}-${{ github.sha }}
+        restore-keys: gnb-0.0.26-v3-${{ inputs.name }}-
 
     - name: Restore and save the build cache (push/main)
       if: inputs.cache == 'true' && github.event_name != 'pull_request'
@@ -161,8 +161,8 @@ runs:
           ~/.cache/gamenode-blood
           ~/.cache/blood/objs
           ~/.cache/blood/v1/pkgs
-        key: gnb-0.0.25-v3-${{ inputs.name }}-${{ github.sha }}
-        restore-keys: gnb-0.0.25-v3-${{ inputs.name }}-
+        key: gnb-0.0.26-v3-${{ inputs.name }}-${{ github.sha }}
+        restore-keys: gnb-0.0.26-v3-${{ inputs.name }}-
 
     - name: Configure Blood DB and bound object cache
       if: inputs.cache == 'true'

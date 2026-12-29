@@ -18,6 +18,8 @@ Package {
         Dep { name: "gn.proton" }
         Dep { name: "gn.store", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "gn.text" }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "zip", source: .Blood }
     ]
 }

@@ -405,3 +405,26 @@ Not verified: a real GPU, the guest with the real data, the arrow keys in the fi
 
 Nothing of the change `support-several-game-tools` ran on native Windows: not the installation and removal of MFG Unlocker with a 64-bit program, not Windows Defender
 while it is on, and not frame generation in a game with DLSS Frame Generation on an RTX 20, 30 or 40 card. `gn.fieldlab FOLDER PROGRAM ASSETS PACKAGE MFG_PACKAGE` does the first part.
+
+## Blood 0.0.26 and its `ui` package — 2026-12-29
+
+The release setup (`scripts/gnb stage --windows --release --archive`), `gn.demo` and `gn.fieldlab --limits` ran on Windows 11 Pro 25H2
+(build 26200) in a virtual machine (WinBoat, QEMU/KVM) without a GPU (software Direct3D), driven with an emulated mouse and keyboard.
+Server and update addresses were closed (`https://127.0.0.1:9`) and a temporary data folder was used.
+
+Verified:
+
+- `gn.fieldlab --limits` passed (3/3).
+- Quiet install (`--quiet --dir`) installed all binaries, assets, plugins and the uninstall registry entry; quiet uninstall (`uninstall.exe --quiet`)
+  removed the installed folder and registry entry.
+- The installed `gamenode.exe` opened cleanly and all five Windows store plugins (`manual`, `xbox`, `epic`, `gog`, `steam`) answered with no
+  startup errors.
+- Alt+F4 left the app in the tray (40.4 MB working set, 41.9 MB private after 10 s); a second start brought back the existing instance;
+  `--background` started hidden (29.4 MB working set, 53.7 MB private).
+- `gn.demo --shot` (Home, large library, Insights) and `--card` rendered cleanly through Direct3D 12.
+- Live `gn.demo --library large --go page:library` (328 games with mock cover JPEGs, using Blood 0.0.26's async D3D12 image upload ring):
+  scrolling 30 wheel notches kept memory stable (135.6 -> 137.2 MB working set, 141.2 -> 145.3 MB private) with sharp covers;
+  typing in the search filter narrowed the list, double-clicking selected a word with the I-beam cursor, right-clicking a card opened the
+  game context menu and Esc dismissed it, and double-clicking the frameless title bar maximized the window.
+
+Not verified: a real GPU, frame times, live DPI scale changes, multi-monitor scale moves, a real sign-in, and the `.msi`.

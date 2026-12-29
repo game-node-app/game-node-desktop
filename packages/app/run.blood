@@ -24,9 +24,9 @@ fn shell(a: gn.views.App, mut sh: ui.app.Shell<ui.app.Main, gn.views.Msg>) {
     if a.hidden || a.waiting { return }
     let g = a.snap.window
     let kind = ui.app.WindowKind.Standard {
-        initial_size: if g is .Some(x) { ui.app.Size.new(x.width.to_f32(), x.height.to_f32()) } else { ui.app.Size.new(1280.0, 800.0) }
+        initial_size: if g is .Some(x) { ui.Size.new(x.width.to_f32(), x.height.to_f32()) } else { ui.Size.new(1280.0, 800.0) }
         initial_origin: if g is .Some(x) && !x.maximized && x.x is .Some(px) && x.y is .Some(py) { .Some(ui.app.Point.new(px.to_f32(), py.to_f32())) } else { .None }
-        min: .Some(ui.app.Size.new(960.0, 600.0))
+        min: .Some(ui.Size.new(960.0, 600.0))
         frameless: true
         caption_h: 48.0
         maximized: g is .Some(x) && x.maximized

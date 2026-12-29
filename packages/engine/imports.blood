@@ -82,7 +82,15 @@ fn playlists_of(p: Places, k: Keeper, known: Vec<(str, str)>) -> Option<Import> 
         if !list.core.is_empty() && !out.cores.any(|x| x.0 == console) { out.cores.push((console, list.core.clone())) }
     }
     // A folder has one console, so the playlist with the most games there has it.
-    let clear = spots.filter(|s| !spots.any(|x| x.dir == s.dir && x.console != s.console && (x.games > s.games || (x.games == s.games && x.console < s.console))))
+    let clear: Vec<Spot> = []
+    for i in 0..spots.len() {
+        let dir = spots[i].dir.clone()
+        let console = spots[i].console.clone()
+        let games = spots[i].games
+        if !spots.any(|x| x.dir == dir && x.console != console && (x.games > games || (x.games == games && x.console < console))) {
+            clear.push(Spot { dir, console, games })
+        }
+    }
     for l in lists {
         let console = gn.emulation.guess_console(l.0) ?? ""
         if !l.1.any(|d| clear.any(|s| s.dir == d && s.console == console)) { out.skipped.push(gn.contract.SkippedList { name: l.0.clone(), why: .FolderTaken }) }

@@ -48,6 +48,21 @@ pub fn is_meaningful(title: str) -> bool {
     !t.is_empty() && !is_maintenance(t) && !is_launcher(t) && !common.contains(t)
 }
 
+fn folder_names_other(title: str, folder: str) -> bool {
+    if !is_meaningful(folder) { return false }
+    let generic: Vec<str> = [
+        "bin", "binaries", "build", "dist", "games", "jogos", "downloads", "desktop",
+        "program files", "program files (x86)", "x64", "x86", "amd64", "bin32", "bin64",
+        "release", "windows", "linux", "pc", "app", "apps", "programs", "portable",
+        "my games", "gog games", "epic games", "steam games", "meus jogos", "new folder", "nova pasta",
+    ]
+    if generic.contains(gn.text.lower(folder)) { return false }
+    let a = std.text.replace(gn.text.words(title), " ", "")
+    let b = std.text.replace(gn.text.words(folder), " ", "")
+    if a.is_empty() || b.len() < 2u64 { return false }
+    !a.contains(b) && !b.contains(a)
+}
+
 pub struct Identity { pub title: str, pub strong: bool, pub conflict: bool }
 
 fn weight(k: gn.contract.EvidenceKind) -> u64 { match k { .Product => 0u64, .Description => 1u64, .Executable => 2u64, .Manifest => 3u64, .Folder => 4u64, .ExternalId => 5u64 } }
@@ -65,7 +80,11 @@ pub fn infer(evidence: Vec<gn.contract.Evidence>) -> Option<Identity> {
         if same && e.kind != first.kind { agreed = true }
         if !same && (e.strong || e.kind is .Product | .Description) { conflict = true }
     }
-    .Some(Identity { title: first.value.clone(), strong: !conflict && (first.strong || agreed || first.kind is .Executable), conflict })
+    let other_folder = false
+    if first.kind is .Executable && !first.strong && !agreed {
+        for e in useful { if e.kind is .Folder && folder_names_other(first.value, e.value) { other_folder = true } }
+    }
+    .Some(Identity { title: first.value.clone(), strong: !conflict && !other_folder && (first.strong || agreed || first.kind is .Executable), conflict })
 }
 
 /// What the file itself says, and its folder.

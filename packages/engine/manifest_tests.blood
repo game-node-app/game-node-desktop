@@ -48,6 +48,73 @@ test "names say what a program is" {
     assert best_program("C:\\G", ["C:\\G\\a.exe", "C:\\G\\sub\\b.exe"], ["<base>/sub/b.exe"]) == Option.Some("C:\\G\\sub\\b.exe")
 }
 
+test "a program name alone does not beat a folder that names another game" {
+    // A related folder or an empty folder word keeps the program name strong.
+    for (program, folder) in [
+        ("Celeste", "Celeste v1.4")
+        ("HollowKnight", "Hollow Knight")
+        ("hollow_knight", "HollowKnight-GOG")
+        ("Celeste", "---")
+    ] {
+        let who = infer([gn.contract.Evidence { kind: .Executable, value: program.clone() }, gn.contract.Evidence { kind: .Folder, value: folder.clone() }])
+        assert who is .Some(x) && x.strong && !x.conflict
+    }
+    // Every generic container or platform folder keeps the program name strong.
+    for folder in [
+        "bin", "binaries", "build", "dist", "Games", "Jogos", "downloads", "Desktop", "Program Files", "Program Files (x86)",
+        "x64", "x86", "amd64", "bin32", "bin64", "win32", "win64", "release", "windows", "linux", "pc", "app", "apps",
+        "programs", "portable", "My Games", "GOG Games", "Epic Games", "Steam Games", "Meus Jogos", "New Folder", "Nova Pasta",
+    ] {
+        let who = infer([gn.contract.Evidence { kind: .Executable, value: "Celeste" }, gn.contract.Evidence { kind: .Folder, value: folder.clone() }])
+        assert who is .Some(x) && x.strong && !x.conflict
+    }
+    // A folder that names another game leaves suggestions only and no conflict.
+    let other = infer([gn.contract.Evidence { kind: .Executable, value: "Vodka" }, gn.contract.Evidence { kind: .Folder, value: "GTA V" }])
+    assert other is .Some(x) && x.title == "Vodka" && !x.strong && !x.conflict
+    // Without a folder, or with product, description or agreeing manifest evidence, it stays as today.
+    assert infer([gn.contract.Evidence { kind: .Executable, value: "Celeste" }]) is .Some(x) && x.strong
+    for kind in [gn.contract.EvidenceKind.Product, gn.contract.EvidenceKind.Description] {
+        let known = infer([gn.contract.Evidence { kind: .Executable, value: "Vodka" }, gn.contract.Evidence { kind: kind, value: "Vodka" }, gn.contract.Evidence { kind: .Folder, value: "GTA V" }])
+        assert known is .Some(x) && x.strong && !x.conflict
+    }
+    let manifest = infer([gn.contract.Evidence { kind: .Executable, value: "Vodka" }, gn.contract.Evidence { kind: .Manifest, value: "Vodka", strong: true }, gn.contract.Evidence { kind: .Folder, value: "GTA V" }])
+    assert manifest is .Some(x) && x.strong && !x.conflict
+    let strong_name = infer([gn.contract.Evidence { kind: .Executable, value: "Vodka", strong: true }, gn.contract.Evidence { kind: .Folder, value: "GTA V" }])
+    assert strong_name is .Some(x) && x.strong && !x.conflict
+}
+
+test "vodka.exe in a GTA V folder is not matched to Vodka by itself" {
+    let f = gn.os.FileFacts { path: "/x/GTA V/vodka.exe", identity: "1", program: true }
+    let who = infer(evidence_of(f, "/x/GTA V"))
+    assert who is .Some(x) && !x.strong && !x.conflict
+    let games: Vec<gn.library.Game> = [gn.library.Game { id: 7u64, name: "Vodka" }]
+    assert only_match(who ?? Identity { title: "", strong: false, conflict: false }, games.clone(), true) is .None
+    let near = gn.os.FileFacts { path: "/x/Vodka/vodka.exe", identity: "2", program: true }
+    let yes = infer(evidence_of(near, "/x/Vodka"))
+    assert yes is .Some(y) && y.strong && !y.conflict
+    assert only_match(yes ?? Identity { title: "", strong: false, conflict: false }, games, true) is .Some(7u64)
+}
+
+test "windows paths and the manifest keep a strong match" {
+    for (path, root) in [
+        ("C:\\Celeste.exe", "C:\\")
+        ("D:\\My Games\\Celeste.exe", "D:\\My Games")
+        ("C:\\Games\\Celeste\\x64\\Celeste.exe", "C:\\Games\\Celeste\\x64")
+    ] {
+        let f = gn.os.FileFacts { path: path.clone(), identity: "1", program: true }
+        let who = infer(evidence_of(f, root.clone()))
+        assert who is .Some(x) && x.strong && !x.conflict
+    }
+    let bad = gn.os.FileFacts { path: "D:\\Jogos\\GTA V\\vodka.exe", identity: "2", program: true }
+    let who = infer(evidence_of(bad, "D:\\Jogos\\GTA V"))
+    assert who is .Some(x) && !x.strong && !x.conflict
+    // The launch rule of the manifest confirms the game despite the unrelated folder.
+    let m = Manifest.parse("Vodka:\n  launch:\n    \"<base>/vodka.exe\": {}\n") ?? Manifest {}
+    let f = gn.os.FileFacts { path: "D:\\Jogos\\GTA V\\vodka.exe", identity: "3", program: true }
+    let known = m.corroborate(evidence_of(f, "D:\\Jogos\\GTA V"), "GTA V", "vodka.exe")
+    assert infer(known) is .Some(x) && x.strong && !x.conflict
+}
+
 test "malicious manifest file and registry rules are rejected" {
     // Path traversal, UNC, dangerous roots, sensitive folders, browsers, and GameNode data dir.
     for bad in [

@@ -61,8 +61,9 @@ not go to a prefix, and the window says so. The prefix must exist, so start the 
 Windows version, or the other way. Saves of emulators do: they go to the folder that the emulator uses on this computer. When it uses several folders,
 only one of them counts: the first one that is there.
 
-Known limit: files go to a prefix with the letter case of the other computer. When a folder of the prefix has the same name with other letter case,
-Linux keeps both folders.
+When a folder or file of a prefix already exists with another letter case, the restore uses the name that is there, also in nested
+folders. When a folder has two entries whose names differ only by letter case, the restore stops and names the path, and writes nothing.
+A new folder or file keeps the name of the record. Native Linux saves keep their letter case.
 
 ## Addresses
 

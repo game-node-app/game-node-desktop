@@ -1217,7 +1217,6 @@ static void surf_configure(void *d, struct xdg_surface *xs, uint32_t ser) {
         s->acked_full = s->pending_full;
         if (s->pending_full || !s->full_moving) s->fullscreen = s->pending_full;
     }
-    s->full_moving = false;
     s->configured = true;
     if (s->pending_w <= 0 || s->pending_h <= 0) {
         // 0x0 leaves the size to the client: going back from maximized, that is the old size.
@@ -1556,7 +1555,21 @@ static void app_id_of(const char *title, char *out, size_t cap) {
     out[o] = 0;
 }
 
+static void clear_full_move(LinuxShell *s) {
+    if (s->full_move_cb) { wl_callback_destroy(s->full_move_cb); s->full_move_cb = NULL; }
+    s->full_moving = false;
+}
+
+static void full_move_done(void *d, struct wl_callback *cb, uint32_t data) {
+    (void)data;
+    LinuxShell *s = d;
+    if (s->full_move_cb == cb) { s->full_move_cb = NULL; s->full_moving = false; }
+    wl_callback_destroy(cb);
+}
+static const struct wl_callback_listener full_move_l = { .done = full_move_done };
+
 static void destroy_toplevel(LinuxShell *s) {
+    clear_full_move(s);
     if (s->deco) { zxdg_toplevel_decoration_v1_destroy(s->deco); s->deco = NULL; }
     if (s->xdg_top) { xdg_toplevel_destroy(s->xdg_top); s->xdg_top = NULL; }
     if (s->xdg_surf) { xdg_surface_destroy(s->xdg_surf); s->xdg_surf = NULL; }
@@ -1564,7 +1577,6 @@ static void destroy_toplevel(LinuxShell *s) {
     s->pending_h = 0;
     s->pending_full = false;
     s->acked_full = false;
-    s->full_moving = false;
     s->pending_max = false;
     s->maximized = false;
 }
@@ -1937,6 +1949,7 @@ UI_LINUX_INTERNAL uint64_t wayland_window_command(LinuxShell *s, uint64_t comman
 
 UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s) {
     if (s->dead || !s->xdg_base) return 0;
+    clear_full_move(s);
     // A shown window leaves the state it is in, so a refused request can be made again. A hidden one
     // has no toplevel: showing it asks for the state kept here.
     s->fullscreen = s->xdg_top ? !s->acked_full : !s->fullscreen;
@@ -1955,12 +1968,21 @@ UI_LINUX_INTERNAL uint64_t wayland_fullscreen_on(LinuxShell *s) {
     // A request without an output may still move a window that is fullscreen already.
     if (s->acked_full && !out) return 1;
     if (s->acked_full && s->has_active_out && s->wl_out[s->active_out] == out) return 1;
-    // KWin takes the output only from a window that is not fullscreen.
-    if (s->acked_full) {
+    // KWin takes the output only from a window that is not fullscreen. A sync callback ends
+    // `full_moving` only after the compositor has processed both requests, so an earlier
+    // same-state configure cannot clear it prematurely.
+    bool moving = s->acked_full;
+    if (moving) {
+        clear_full_move(s);
         s->full_moving = true;
         xdg_toplevel_unset_fullscreen(s->xdg_top);
     }
     xdg_toplevel_set_fullscreen(s->xdg_top, out);
+    if (moving) {
+        s->full_move_cb = wl_display_sync(s->wl_dpy);
+        if (s->full_move_cb) wl_callback_add_listener(s->full_move_cb, &full_move_l, s);
+        else s->full_moving = false;
+    }
     wl_display_flush(s->wl_dpy);
     return 1;
 }

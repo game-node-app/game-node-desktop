@@ -202,6 +202,7 @@ typedef struct LinuxShell {
     bool                  pending_full;
     bool                  acked_full; // the last acked configure was fullscreen
     bool                  full_moving; // on the way to another display, which passes the normal state
+    struct wl_callback   *full_move_cb; // ends full_moving once the compositor handled the move
     double                ptr_x, ptr_y;
     bool                  pending_max;
     uint32_t              ptr_button_serial;

@@ -2230,28 +2230,15 @@ static int32_t x11_full_monitor(LinuxShell *s) {
     if (!mr) return -1;
     const char *want = display_connector(s->full_display);
     uint8_t edid[128];
-    bool has_edid = false;
-    int32_t px = 0, py = 0;
-    if (want[0] != '\0') {
-        has_edid = display_edid(s->full_display, edid);
-    } else {
-        xcb_translate_coordinates_reply_t *tr = xcb_translate_coordinates_reply(
-            s->xcb, xcb_translate_coordinates(s->xcb, s->xwin, s->xroot, 0, 0), NULL);
-        xcb_get_geometry_reply_t *gr = xcb_get_geometry_reply(s->xcb, xcb_get_geometry(s->xcb, s->xwin), NULL);
-        if (tr && gr) { px = tr->dst_x + gr->width / 2; py = tr->dst_y + gr->height / 2; }
-        free(tr);
-        free(gr);
-    }
+    bool has_edid = want[0] != '\0' && display_edid(s->full_display, edid);
     xcb_atom_t edid_atom = has_edid ? intern(s->xcb, "EDID") : XCB_ATOM_NONE;
     int32_t found = -1;
     int best = 0;
     int32_t n = 0;
-    for (xcb_randr_monitor_info_iterator_t it = xcb_randr_get_monitors_monitors_iterator(mr); it.rem > 0; xcb_randr_monitor_info_next(&it), n++) {
-        const xcb_randr_monitor_info_t *m = it.data;
-        int score = 0;
-        if (want[0] == '\0') {
-            score = px >= m->x && px < m->x + (int32_t)m->width && py >= m->y && py < m->y + (int32_t)m->height ? 1 : 0;
-        } else {
+    if (want[0] != '\0') {
+        for (xcb_randr_monitor_info_iterator_t it = xcb_randr_get_monitors_monitors_iterator(mr); it.rem > 0; xcb_randr_monitor_info_next(&it), n++) {
+            const xcb_randr_monitor_info_t *m = it.data;
+            int score = 0;
             const xcb_randr_output_t *outs = xcb_randr_monitor_info_outputs(m);
             for (int i = 0; i < xcb_randr_monitor_info_outputs_length(m); i++) {
                 // Two equal displays can have the same EDID: then the name decides.
@@ -2259,8 +2246,27 @@ static int32_t x11_full_monitor(LinuxShell *s) {
                     + (x11_output_named(s, outs[i], want) ? 1 : 0);
                 if (one > score) score = one;
             }
+            if (score > best) { best = score; found = n; }
         }
-        if (score > best) { best = score; found = n; }
+    }
+    // Empty or unknown display: fall back to the monitor that holds the window center so any earlier
+    // _NET_WM_FULLSCREEN_MONITORS hint is replaced.
+    if (found < 0) {
+        int32_t px = 0, py = 0;
+        xcb_translate_coordinates_reply_t *tr = xcb_translate_coordinates_reply(
+            s->xcb, xcb_translate_coordinates(s->xcb, s->xwin, s->xroot, 0, 0), NULL);
+        xcb_get_geometry_reply_t *gr = xcb_get_geometry_reply(s->xcb, xcb_get_geometry(s->xcb, s->xwin), NULL);
+        if (tr && gr) { px = tr->dst_x + gr->width / 2; py = tr->dst_y + gr->height / 2; }
+        free(tr);
+        free(gr);
+        n = 0;
+        for (xcb_randr_monitor_info_iterator_t it = xcb_randr_get_monitors_monitors_iterator(mr); it.rem > 0; xcb_randr_monitor_info_next(&it), n++) {
+            const xcb_randr_monitor_info_t *m = it.data;
+            if (px >= m->x && px < m->x + (int32_t)m->width && py >= m->y && py < m->y + (int32_t)m->height) {
+                found = n;
+                break;
+            }
+        }
     }
     free(mr);
     return found;

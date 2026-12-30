@@ -254,6 +254,10 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
     }
     for p in m.providers { if m.scans.get_view(p.id) is .Some(s) { if s.last_error is .Some(_) { v.failed_providers.push(p.name.clone()) } } }
     if !m.focus.is_empty() && v.rows.any(|r| r.key == m.focus) { v.focused = .Some(m.focus.clone()) }
-    if v.selected.len() == 1u64 { for r in v.rows { if r.key == v.selected[0] { v.detail = .Some(detail_of(m, r)) } } }
+    if m.inspected is .Some(key) {
+        for r in m.rows { if r.key == key { v.detail = .Some(detail_of(m, r)); break } }
+    } else if v.selected.len() == 1u64 {
+        for r in v.rows { if r.key == v.selected[0] { v.detail = .Some(detail_of(m, r)) } }
+    }
     .Some(move v)
 }

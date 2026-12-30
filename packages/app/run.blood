@@ -161,9 +161,13 @@ fn notices(path: str, mut a: gn.views.App, mut asked: bool, desk: Desk) {
 fn show_text(mut a: gn.views.App, p: Picture) { if a.dialogs.any(|d| d is .Licenses) { a.notices_text = p.lines.clone() } }
 
 fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, mut loader: Loader, desk: Desk, now: i64) needs { ui.WindowHost } {
-    for (file, id) in loader.renew(a.take_renewed()) {
-        let _ = r.with_window(ui.app.MAIN, |mut w| w.release_image(id))
-        let _ = a.covers.remove(file)
+    let renewed = a.take_renewed()
+    if !renewed.is_empty() {
+        for (file, id) in loader.renew(renewed) {
+            let _ = r.with_window(ui.app.MAIN, |mut w| w.release_image(id))
+            let _ = a.covers.remove(file)
+        }
+        loader.want(desk, a.wanted(), signin, a.snap.info.covers_directory, now)
         r.invalidate(ui.app.MAIN)
     }
     if a.take_changed() { loader.want(desk, a.wanted(), signin, a.snap.info.covers_directory, now) }

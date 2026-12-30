@@ -246,7 +246,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Local(e) => { local_event(mut c, e); c.dirty = true }
         .Pictures(e) => { pictures_event(mut c, e); c.dirty = true }
         .Browse(e) => { browse_event(mut c, e); c.dirty = true }
-        .Displays(list) => { if c.snap.displays != list { c.snap.displays = list.clone(); c.dirty = true } }
+        .Displays(list) => { if c.setup.displays != list { c.setup.displays = list.clone(); c.dirty = true } }
         .Cloud(e) => { cloud_event(mut c, e); c.dirty = true }
         .Emulation(e) => { emulation_event(mut c, e); c.dirty = true }
         .Proton(e) => { proton_event(mut c, e); c.dirty = true }

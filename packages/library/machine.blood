@@ -151,6 +151,10 @@ pub struct Machine {
     pub artwork_known: Map<u64, bool> = Map.new()
     /// The games whose artwork was looked at in this run. A file from an earlier run shows at once, and a look can still make it larger.
     artwork_checked: Set<u64> = Set.new()
+    /// Games whose cached artwork failed to upgrade and should be retried when the connection returns.
+    artwork_retry: Set<u64> = Set.new()
+    /// Game inspected by Big Picture without altering desktop filters, scope, search, or selection.
+    pub inspected: Option<str> = .None
     pub suggestions: Map<str, Vec<gn.contract.SuggestionView>> = Map.new()
     pub suggest_op: u64 = 0
     pub suggest_key: str = ""
@@ -454,8 +458,13 @@ fn only_selected(mut m: Machine) -> str {
     if keys.len() == 1u64 { keys[0].clone() } else { "" }
 }
 
+fn detail_key(mut m: Machine) -> str {
+    if m.inspected is .Some(key) { return key.clone() }
+    only_selected(mut m)
+}
+
 fn selected_game(mut m: Machine) -> Option<u64> {
-    let key = only_selected(mut m)
+    let key = detail_key(mut m)
     if key.is_empty() { .None } else { status_of_key(m, key).game_id() }
 }
 
@@ -717,7 +726,14 @@ pub fn Machine.set_access(mut m: Machine, access: gn.contract.Access, offline: b
         m.change_waits = Map.new()
         m.lookup_pause = m.lookup_pause.back(m.op)
         m.account_pause = m.account_pause.back(0u64)
-        for id in m.artwork_known.keys() { if m.artwork_known.lookup(id) == .Some(false) { let _ = m.artwork_known.remove(id) } }
+        for id in m.artwork_known.keys() {
+            if m.artwork_known.lookup(id) == .Some(false) {
+                let _ = m.artwork_known.remove(id)
+                let _ = m.artwork_checked.remove(id)
+            }
+        }
+        for id in m.artwork_retry.items() { let _ = m.artwork_checked.remove(id) }
+        m.artwork_retry = Set.new()
     }
     plan_lookups(mut m)
     plan_covers(mut m, back)
@@ -934,9 +950,9 @@ fn artwork_settled(m: Machine, id: u64) -> bool { m.artwork_known.lookup(id) == 
 
 fn plan_artwork(mut m: Machine) {
     if !m.watched || !reachable(m) { return }
-    let want = if m.layout.detail_open { selected_game(mut m) } else { Option<u64>.None }
+    let want = if m.inspected is .Some(_) || m.layout.detail_open { selected_game(mut m) } else { Option<u64>.None }
     // The first page shows the picture of the last game.
-    if want is .Some(id) && (artwork_settled(m, id) || chosen_artwork(m, only_selected(mut m), want) is .Some(_)) { want = .None }
+    if want is .Some(id) && (artwork_settled(m, id) || chosen_artwork(m, detail_key(mut m), want) is .Some(_)) { want = .None }
     if want is .None {
         m.refresh()
         if last_played(m, played(m)) is .Some(n) && m.rows[n].status.game_id() is .Some(id) && chosen_artwork(m, m.rows[n].key, .Some(id)) is .None { want = .Some(id) }
@@ -1259,6 +1275,7 @@ fn dispatch(mut m: Machine, input: gn.contract.LibraryInput) {
         .SetSidebarCollapsed(c) => { m.layout.sidebar_collapsed = c; m.fx.push(.SaveLayout) }
         .SetDetailWidth(w) => { m.layout.detail_width = std.num.clamp(w, 280u64, 640u64); m.fx.push(.SaveLayout) }
         .SetDetailOpen(o) => { m.layout.detail_open = o; m.fx.push(.SaveLayout) }
+        .Inspect(key) => { m.inspected = key.clone() }
         .RefreshMembership => {
             m.membership_focus = 0u64
             if selected_game(mut m) is .Some(id) { if m.membership.lookup(id) is .Some(s) { if s is .Unavailable { let _ = m.membership.remove(id) } } }
@@ -1327,8 +1344,16 @@ pub fn Machine.event(mut m: Machine, move ev: Event) {
         .CollectionCreated { op, error } => collection_created(mut m, op, error)
         .CoverDone { game_id, file } => cover_done(mut m, game_id, file)
         .ArtworkDone { op, game_id, found, ok } => {
-            if op == m.artwork_op { m.artwork_op = 0u64; if ok { m.artwork_found(game_id, found) } }
-            if !ok && m.artwork_game == game_id { m.artwork_known.insert(game_id, false) }
+            if op == m.artwork_op {
+                m.artwork_op = 0u64
+                if ok { m.artwork_found(game_id, found); let _ = m.artwork_retry.remove(game_id) }
+                else if found {
+                    m.artwork_known.insert(game_id, true)
+                    let _ = m.artwork_checked.insert(game_id)
+                    let _ = m.artwork_retry.insert(game_id)
+                }
+            }
+            if !ok && !found && m.artwork_game == game_id { m.artwork_known.insert(game_id, false) }
         }
         .ViewSaved { op, id } => view_saved(mut m, op, id)
     }

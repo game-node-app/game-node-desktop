@@ -50,6 +50,8 @@ pub enum LibraryInput {
     SetSidebarCollapsed(bool)
     SetDetailWidth(u64)
     SetDetailOpen(bool)
+    /// Shows details for one game without changing the current library query, filters, or selection.
+    Inspect(Option<str>)
     RefreshMembership
     OpenAdd
     CloseAdd

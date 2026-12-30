@@ -104,3 +104,45 @@ test "another account sees the same choices" {
     m.set_account("bia")
     assert m.cover_of("epic:1") == .Some("own-1.png") && m.artwork_of("epic:1", .Some(101u64)) == .Some("art-pick-x.jpg")
 }
+
+test "failed artwork downloads and failed upgrades retry after reconnect" {
+    let m = t_answers(24u64)
+    m.apply(.SetDetailOpen(true))
+    m.artwork_known = Map.new()
+    m.artwork_op = 0u64
+    m.fx.clear()
+    // Missing artwork with empty CDN response (found: false, ok: true) retries after reconnect.
+    m.apply(.Select { key: "epic:1", mode: .Replace })
+    let op1: u64 = 0
+    for f in m.fx.clone() { if f is .FetchArtwork { op, game_id } && game_id == 101u64 { op1 = op } }
+    assert op1 > 0u64
+    m.event(.ArtworkDone { op: op1, game_id: 101u64, found: false, ok: true })
+    m.set_access(.Verified, true)
+    m.fx.clear()
+    m.set_access(.Verified, false)
+    assert m.fx.any(|f| f is .FetchArtwork { game_id, .. } && game_id == 101u64)
+
+    // Cached legacy artwork whose upgrade fails (found: true, ok: false) stays visible and retries on reconnect.
+    let op2: u64 = 0
+    for f in m.fx.clone() { if f is .FetchArtwork { op, game_id } && game_id == 101u64 { op2 = op } }
+    m.fx.clear()
+    m.event(.ArtworkDone { op: op2, game_id: 101u64, found: true, ok: false })
+    assert t_view(mut m).detail is .Some(d) && d.artwork_file == .Some("art-101.jpg")
+    assert !m.fx.any(|f| f is .FetchArtwork { game_id, .. } && game_id == 101u64)
+    m.set_access(.Verified, true)
+    m.fx.clear()
+    m.set_access(.Verified, false)
+    assert m.fx.any(|f| f is .FetchArtwork { game_id, .. } && game_id == 101u64)
+}
+
+test "Inspect opens detail for any game without changing desktop filters or search" {
+    let m = t_answers(24u64)
+    m.apply(.SetSearch("nothing-matches-this"))
+    assert t_view(mut m).rows.is_empty()
+    m.apply(.Inspect(.Some("epic:1")))
+    let v = t_view(mut m)
+    assert v.search == "nothing-matches-this" && v.rows.is_empty()
+    assert v.detail is .Some(d) && d.row.key == "epic:1"
+    m.apply(.Inspect(.None))
+    assert t_view(mut m).detail is .None
+}

@@ -158,6 +158,8 @@ fn ensure_default_artwork(api: gn.account.Api, covers: str, game_id: u64) -> (bo
     let had = std.sys.Fs.exists(path) ?? false
     let (old_w, old_h): (u32, u32) = if had { picture_size(std.sys.Fs.read(path) ?? []) } else { (0u32, 0u32) }
     if had && (old_w == 0u32 || old_w > OLD_ARTWORK_W || old_h > OLD_ARTWORK_H) { return (true, .None) }
+    // Show the cached low-res file right away instead of making the screen wait for the upgrade request.
+    if had { tell_pictures(.DefaultsHere([game_id])) }
     let error: Option<gn.contract.ApiError> = .None
     let bytes: Vec<u8> = []
     try { bytes = api.artwork(game_id)? } catch { e => { error = .Some(e) } }
@@ -169,7 +171,7 @@ fn ensure_default_artwork(api: gn.account.Api, covers: str, game_id: u64) -> (bo
             return (saved, error)
         }
     }
-    if had { (true, .None) } else { (false, error) }
+    if had { (true, error) } else { (false, error) }
 }
 
 /// The ending for the picture in these bytes; empty when it is of no kind that the app shows.

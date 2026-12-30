@@ -310,9 +310,13 @@ contract (`packages/uikit/big_picture.blood` and `packages/views/bp_*.blood`).
   `ExtraLarge`) multiplies typography independently, and safe margin (`0–10%`) adds edge padding for
   TV overscan.
 - **Ultrawide (≥ 2.0 aspect):** Unlocks side panels without stretching content — wider Home rail
-  (U1), Library side preview pane (U2), Game Page achievements/diary panel (U3), side-by-side Game
-  Options + sub-sheet (U4), expanded Insights (U5), and Settings contextual help card (U6).
-- **Artwork:** Home and Game Page heroes request 1920×1080 artwork (`bpart:<file>`) with dark
-  horizontal and vertical veils for contrast, switching immediately with focus.
+  (U1), Library side preview pane (U2), compact content-sized Game Page achievements/sessions panel
+  shown only when real data exists (U3), side-by-side Game Options + sub-sheet (U4), expanded
+  Insights (U5), and Settings contextual help card (U6).
+- **Artwork:** Home and Game Page heroes fetch 1080p landscape artwork (`t_1080p`, loaded as
+  `bpart:<file>` up to 2560×1440 on ultrawide) with dark horizontal and vertical veils for contrast,
+  and fall back to a clean ambient gradient instead of stretching portrait covers.
+- **Focus-driven scrolling:** Every scrollable drawer, list, and grid follows focus automatically
+  with a subtle right-edge scroll indicator whenever content overflows.
 - **Controller-only scope:** Window-only actions (open folder, open prefix, copy report) are omitted.
   "Close game" appears in the Quick Menu only for stoppable DRM-free games.

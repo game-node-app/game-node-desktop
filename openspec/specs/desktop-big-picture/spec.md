@@ -28,18 +28,22 @@ Picture SHALL restore the desktop shell and leave fullscreen.
 Every Big Picture screen, drawer, modal, and text entry flow SHALL be operable with a gamepad
 (D-pad / stick directions with auto-repeat, A/B/X/Y, LB/RB, LT/RT, Menu, View, Guide) as well as
 keyboard equivalents and mouse clicks. Focus SHALL be marked by a 4 px brand-orange ring with a 4 px
-gap without scaling covers or shifting sibling layout.
+gap without scaling covers or shifting sibling layout. Every scrollable list, grid, and drawer SHALL
+automatically scroll to keep the focused item completely visible inside its viewport.
 
-#### Scenario: Navigate main sections and open a game
+#### Scenario: Navigate main sections, filter tabs, and scrollable lists
 - **WHEN** the user presses `RB`/`LB` in the top navigation bar
 - **THEN** focus switches between Home, Library, Insights, and Search
-- **AND** pressing `A` on a game cover opens its Game Page and pressing `Menu` opens its Game Options drawer
+- **AND** pressing `LT`/`RT` or moving horizontally across Library scope chips immediately updates the active backend scope and displayed games
+- **AND** pressing `Down` through drawers (such as Game Options) or long lists (such as Get Proton) scrolls the list smoothly so the focused item remains visible inside the viewport
 
 ### Requirement: Big Picture screens, drawers, and states
 Big Picture SHALL provide controller-adapted views for Home (Continue playing rail + What do I play
 now? draw and 7-day activity), Library (scope chips, cover grid, Sort & Filter drawer, empty state),
-Game Page (hero artwork, stats, captures, Achievements, Diary, Pictures, Match, Share, Game Settings,
-Tools, Save protection), Search (inline on-screen keyboard and live results), Insights (Stories,
+Game Page (hero artwork, stats, captures, Achievements, Diary, Pictures with live preview loading
+for both Cover and Artwork, Match, Share, Game Settings, Game Tools with full catalog sidebar
+covering OptiScaler, MFG Unlocker, and any future tool plus `LT`/`RT` switching and anti-cheat risk
+toggle, Save protection), Search (inline on-screen keyboard and live results), Insights (Stories,
 Achievements, Backlog, Your Month/Year), Settings (including the Big Picture topic), Add Game
 (controller-navigable file browser, discovered games, connect store), Quick Menu (running-game and
 idle states), reusable on-screen keyboard modal, option picker drawer, and full-screen states
@@ -59,9 +63,11 @@ disconnected notice).
 ### Requirement: Responsive and ultrawide layout
 Big Picture SHALL scale cleanly across 1280×800 handheld displays (6 grid columns), 1920×1080 TVs
 (8 grid columns), 4K displays, and ultrawide monitors (aspect ratio ≥ 2.0, such as 3440×1440). On
-ultrawide monitors, Library SHALL show a side game preview pane, Game Page SHALL show an
-achievements/diary side panel, nested drawers SHALL appear side-by-side, and Settings SHALL show a
-contextual help card.
+ultrawide monitors, Library SHALL show a side game preview pane, Game Page SHALL show a compact
+content-sized achievements/sessions/notes side panel only when real data exists, nested drawers
+SHALL appear side-by-side, and Settings SHALL show a contextual help card. Hero backdrops SHALL use
+1080p landscape artwork (`t_1080p`, upgrading legacy low-resolution cached files in place when
+online) and SHALL NOT stretch portrait covers across wide hero banners.
 
 #### Scenario: Ultrawide 3440×1440 layout
 - **WHEN** Big Picture renders at 3440×1440
@@ -80,8 +86,10 @@ Settings.
 
 ### Requirement: Native Linux and Windows gamepad and display support
 The OS layer SHALL poll controllers non-blockingly and enumerate connected displays natively on both
-Linux (evdev + sysfs/DRM EDID) and Windows (XInput + Win32 `EnumDisplayMonitors`), keeping CPU and
-memory overhead minimal when idle or in the tray.
+Linux (evdev supporting `ABS_BRAKE`/`ABS_GAS`, `ABS_Z`/`ABS_RZ`, `BTN_TL2`/`BTN_TR2`, `KEY_BACK`,
+`KEY_HOMEPAGE`, and driver-aware `BTN_X`/`BTN_Y` vs `BTN_WEST`/`BTN_NORTH` face button mapping
+across Xbox, PlayStation, and Nintendo drivers, plus sysfs/DRM EDID) and Windows (XInput + Win32
+`EnumDisplayMonitors`), keeping CPU and memory overhead minimal when idle or in the tray.
 
 #### Scenario: Controller disconnect during Big Picture
 - **WHEN** a previously connected controller disconnects while Big Picture is active

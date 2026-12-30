@@ -60,7 +60,7 @@ test "the window lists the pictures, and a choice shows at once and after a rest
             assert p_asked(lab, "co11") == 1u64
             p_choose(mut c, .Artwork, .Igdb("ar2"))
             settle_all(mut c, lab)
-            assert p_artwork(c).chosen == .Igdb("ar2") && p_asked(lab, "t_screenshot_big/ar2.jpg") == 1u64
+            assert p_artwork(c).chosen == .Igdb("ar2") && p_asked(lab, "t_1080p/ar2.jpg") == 1u64
             assert c.m.artwork_of(SHOP_KEY, .Some(7u64)) == .Some("art-pick-ar2.jpg")
 
             p_send(mut c, .Close)

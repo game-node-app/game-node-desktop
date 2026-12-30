@@ -834,7 +834,7 @@ fn looked_up(mut m: Machine, op: u64, category: u64, found: Vec<(str, Game)>, er
 
 /// The large cover of an image on the IGDB host; other addresses are never requested.
 pub fn cover_address(reported: str) -> Option<str> { image_address(reported, "t_cover_big") }
-pub fn artwork_address(reported: str) -> Option<str> { image_address(reported, "t_screenshot_big") }
+pub fn artwork_address(reported: str) -> Option<str> { image_address(reported, "t_1080p") }
 
 fn image_address(reported: str, size: str) -> Option<str> {
     let url = reported.trim()

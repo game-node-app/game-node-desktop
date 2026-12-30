@@ -76,5 +76,5 @@ pub fn good_image_id(id: str) -> bool {
 
 /// The address of a picture whose id is good. An address from an answer is never used for a choice.
 pub fn small_picture_address(kind: gn.contract.PictureKind, image_id: str) -> str { image_of(if kind is .Cover { "t_cover_big" } else { "t_screenshot_med" }, image_id) }
-pub fn chosen_picture_address(kind: gn.contract.PictureKind, image_id: str) -> str { image_of(if kind is .Cover { "t_cover_big" } else { "t_screenshot_big" }, image_id) }
+pub fn chosen_picture_address(kind: gn.contract.PictureKind, image_id: str) -> str { image_of(if kind is .Cover { "t_cover_big" } else { "t_1080p" }, image_id) }
 fn image_of(size: str, image_id: str) -> str { "https://images.igdb.com/igdb/image/upload/$size/$image_id.jpg" }

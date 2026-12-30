@@ -55,12 +55,8 @@ fn picture_job(j: PictureJob) needs { Inbox, gn.net.Http, gn.os.Desk, std.sys.Fs
             failed(api, error)
         }
         .Default { no, api, covers, game_id } => {
-            let name = gn.library.artwork_file(game_id)
-            if std.sys.Fs.exists("$covers/$name") ?? false { tell_pictures(.DefaultDone { no, game_id, found: true, ok: true }); return }
-            let error: Option<gn.contract.ApiError> = .None
-            let bytes: Vec<u8> = []
-            try { bytes = api.artwork(game_id)? } catch { e => { error = .Some(e) } }
-            tell_pictures(.DefaultDone { no, game_id, found: save_picture(covers, name, bytes), ok: error is .None })
+            let (found, error) = ensure_default_artwork(api, covers, game_id)
+            tell_pictures(.DefaultDone { no, game_id, found, ok: error is .None })
             failed(api, error)
         }
         .Small { no, covers, kind, image_id } => {
@@ -109,6 +105,60 @@ fn clear_openings(covers: str, below: u64) needs { std.sys.Fs } {
         let no = std.num.parse_u64(e.name) ?? 0u64
         if no < below { let _ = try { std.sys.Fs.remove_tree("$covers/${gn.contract.PICTURE_OPTIONS}/${e.name}")?; true } catch { _ => false } }
     }
+}
+
+/// Minimum width (px) considered full-resolution artwork; older `t_screenshot_big` files
+/// (940x529) are upgraded once in place to `t_1080p` when online.
+const HD_ARTWORK_MIN_W: u32 = 1280u32
+
+/// Parses image width in pixels from a JPEG SOF marker or PNG IHDR header; 0 if unknown.
+pub fn picture_width(b: Vec<u8>) -> u32 {
+    if b.len() >= 24u64 && b[0] == 0x89u8 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' {
+        return (b[16].to_u32() << 24u32) | (b[17].to_u32() << 16u32) | (b[18].to_u32() << 8u32) | b[19].to_u32()
+    }
+    if b.len() >= 4u64 && b[0] == 0xffu8 && b[1] == 0xd8u8 {
+        let i: u64 = 2u64
+        while i + 4u64 < b.len() {
+            while i < b.len() && b[i] != 0xffu8 { i += 1u64 }
+            while i < b.len() && b[i] == 0xffu8 { i += 1u64 }
+            if i >= b.len() { break }
+            let m = b[i]
+            i += 1u64
+            if m == 0xd9u8 || m == 0xdau8 { break }
+            if m == 0x01u8 || (m >= 0xd0u8 && m <= 0xd8u8) { continue }
+            if i + 2u64 > b.len() { break }
+            let seg = ((b[i].to_u64() << 8u64) | b[i + 1u64].to_u64())
+            if seg < 2u64 || i + seg > b.len() { break }
+            let is_sof = (m >= 0xc0u8 && m <= 0xc3u8) || (m >= 0xc5u8 && m <= 0xc7u8) || (m >= 0xc9u8 && m <= 0xcbu8) || (m >= 0xcdu8 && m <= 0xcfu8)
+            if is_sof && seg >= 7u64 && i + 7u64 <= b.len() {
+                return (b[i + 5u64].to_u32() << 8u32) | b[i + 6u64].to_u32()
+            }
+            i += seg
+        }
+    }
+    0u32
+}
+
+/// Ensures `art-<game_id>.jpg` exists on disk and upgrades legacy low-res (<1280px) cached JPEGs
+/// to `t_1080p` when reachable, keeping the existing file if offline or if no wider image exists.
+fn ensure_default_artwork(api: gn.account.Api, covers: str, game_id: u64) -> (bool, Option<gn.contract.ApiError>) needs { gn.net.Http, std.sys.Fs } {
+    let name = gn.library.artwork_file(game_id)
+    let path = "$covers/$name"
+    let had = std.sys.Fs.exists(path) ?? false
+    let old_w: u32 = if had { picture_width(std.sys.Fs.read(path) ?? []) } else { 0u32 }
+    if had && (old_w == 0u32 || old_w >= HD_ARTWORK_MIN_W) { return (true, .None) }
+    let error: Option<gn.contract.ApiError> = .None
+    let bytes: Vec<u8> = []
+    try { bytes = api.artwork(game_id)? } catch { e => { error = .Some(e) } }
+    if !bytes.is_empty() {
+        let new_w = picture_width(bytes)
+        if !had || new_w > old_w {
+            let saved = save_picture(covers, name, bytes)
+            if had { return (true, .None) }
+            return (saved, error)
+        }
+    }
+    if had { (true, .None) } else { (false, error) }
 }
 
 /// The ending for the picture in these bytes; empty when it is of no kind that the app shows.

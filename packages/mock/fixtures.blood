@@ -46,6 +46,8 @@ pub struct Scenario {
     pub cloud: str = ""
     /// What the window "Game pictures" shows: loading, failed, none, errors or states. Empty: it has pictures.
     pub pictures: str = ""
+    /// The state of MangoHud on Linux; see `hud_fixture` and `hud_show`. Empty: it is installed and every store answers.
+    pub hud: str = ""
 }
 
 fn cover(n: u64) -> str { "mock-${n % 12u64}.jpg" }

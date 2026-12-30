@@ -70,7 +70,7 @@ Removing a DRM-free entry SHALL NOT delete its prefix, and the removal window SH
 - **THEN** the game has its former prefix, with its saves
 
 ### Requirement: Options of a Windows game
-Game settings SHALL offer, for a Windows program on Linux, the Proton version, the prefix folder, environment variables, MangoHud, GameMode and a detailed log. MangoHud and GameMode SHALL be available only when they are installed. A change SHALL apply at the next start.
+Game settings SHALL offer, for a Windows program on Linux, the Proton version, the prefix folder, environment variables, GameMode and a detailed log. GameMode SHALL be available only when it is installed. A change SHALL apply at the next start. MangoHud SHALL NOT be an option of this list: Game settings SHALL open its own window, which the capability `desktop-game-overlay` describes.
 
 #### Scenario: Environment variable
 - **WHEN** the user adds `DXVK_HUD` with the value `fps` and starts the game

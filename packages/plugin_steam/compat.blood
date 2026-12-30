@@ -42,8 +42,8 @@ fn small_text(path: str, max: u64) -> (str, bool) needs { std.sys.Fs } {
 
 const MAX_CONFIG: u64 = 8_388_608
 
-fn tree(path: str, root: str) -> (Value, bool) needs { std.sys.Fs } {
-    let (text, bad) = small_text(path, MAX_CONFIG)
+fn tree(path: str, root: str, max: u64 = MAX_CONFIG) -> (Value, bool) needs { std.sys.Fs } {
+    let (text, bad) = small_text(path, max)
     if text.is_empty() { return (.Block([]), bad) }
     try { (parse_root(text, root)?, false) } catch { _ => (.Block([]), true) }
 }
@@ -79,7 +79,7 @@ fn recent_account(root: str) -> str needs { std.sys.Fs } {
     for id in names_in(join(root, "userdata")) {
         if !is_number(id) { continue }
         if first.is_empty() { first = id.clone() }
-        let (config, _) = tree(join(root, "userdata/$id/config/localconfig.vdf"), "UserLocalConfigStore")
+        let (config, _) = tree(join(root, "userdata/$id/config/localconfig.vdf"), "UserLocalConfigStore", MAX_LOCAL)
         for app in list(deep(config, ["Software", "Valve", "Steam", "apps"])) {
             let at = number(plain(app.1, "LastPlayed")).to_i64()
             if at > latest { latest = at; best = id.clone() }

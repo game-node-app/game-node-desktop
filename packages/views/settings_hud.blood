@@ -1,0 +1,22 @@
+/// The settings page of MangoHud: the default profile, or the file of the user in its place.
+namespace gn.views
+
+fn hud_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    let .Some(h) = a.snap.hud else { return }
+    if h.installed is .Some(false) {
+        let label = a.t("Check again")
+        let body = if h.may_fail > 0u64 { "${a.t("hud.notInstalledText")} ${a.t1("hud.mayFail", "${h.may_fail}")}" } else { a.t("hud.notInstalledText") }
+        let side = btn_w(mut v, label, true)
+        gn.uikit.banner(mut v, "missing", .Warning, .AlertTriangle, a.t("hud.notInstalled"), body, w, .None, side, |mut v| { act(mut v, "go", label, gn.uikit.Btn { icon: .Some(.Refresh) }, .Do(.Hud(.Check))) })
+    }
+    let card = open_card(mut v, "source", w, gn.uikit.COLOR_BORDER_SUBTLE)
+    let gone = h.user_file && !h.user_file_exists
+    let help = if gone { "${a.t("hud.fileMissing")}: ${h.user_file_path}" } else if h.user_file { a.t1("hud.fileText", h.user_file_path) } else { a.t1("hud.defaultText", "${h.default_count}") }
+    line(a, mut v, "l", w - 2.0, SettingLine { first: true, label: a.t("hud.default"), help, help_warn: gone, side: 220.0 }, |mut v| {
+        picker(a, mut v, "c", "hud-source", a.t(if h.user_file { "hud.sourceFile" } else { "hud.sourceOwn" }), false, true, 220.0)
+    })
+    v.end(move card)
+    if h.user_file { return }
+    hud_preview(a, mut v, h.default_profile, if h.default_profile.start_hidden { a.t("hud.hidden") } else { "" }, "", w, 190.0)
+    hud_form(a, mut v, h.default_profile, false, h.bad_line is .Some(_), w)
+}

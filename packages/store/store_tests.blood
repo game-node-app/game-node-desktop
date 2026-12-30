@@ -641,7 +641,7 @@ fn proton_round_trip() needs { sql.Db } fails { sql.Error } {
         version: .Some("/opt/GE-Proton11-20")
         prefix: .Some("/games/prefixes/Celeste")
         variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }, gn.contract.ProtonVariable { name: "SECRET", value: "a=b café 日本" }, gn.contract.ProtonVariable { name: "THIRD", value: "" }]
-        mangohud: true, gamemode: true, long_log: true
+        gamemode: true, long_log: true
     }
     let game = LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/a.exe", root: "/g", working_directory: "/g", arguments: ["-x"], revision: 2u64, proton: options.clone() }, identity: "1:2" }
     let plain = LocalGame { r: gn.contract.Registration { id: "plain", title: "P", executable: "/p/p.exe", root: "/p", proton: gn.contract.ProtonOptions {} }, identity: "3:4" }
@@ -701,7 +701,7 @@ test "a database from before Proton keeps its games and has default options" { p
 
 fn proton_of_computer() needs { sql.Db } fails { sql.Error } {
     ready()?
-    let game = LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/a.exe", root: "/g", proton: gn.contract.ProtonOptions { prefix: .Some("/pfx"), mangohud: true, ..gn.contract.ProtonOptions {} } }, identity: "1" }
+    let game = LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/a.exe", root: "/g", proton: gn.contract.ProtonOptions { prefix: .Some("/pfx"), ..gn.contract.ProtonOptions {} } }, identity: "1" }
     write([.LocalGame(game.clone()), .ProtonDefault(.Some("/p")), .ProtonFolder("/f"), .User(.Some(gn.contract.User { id: "u1", name: "Ana" }))])?
     let a = load_start()?
     assert a.local.proton_default == Option.Some("/p") && a.local.proton_folders == ["/f"] && a.local.games[0].r.proton == game.r.proton
@@ -963,3 +963,91 @@ fn older_covers() needs { sql.Db } fails { sql.Error } {
     assert l.local.games.len() == 2u64 && count(sql"SELECT count(*) FROM local_games WHERE custom_cover IS NOT NULL")? == 0
 }
 test "a database from before the chosen pictures keeps its own covers" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_covers()? } }
+
+fn t_hud() -> gn.contract.HudProfile {
+    gn.contract.HudProfile {
+        metrics: [.Lows, .GpuUse, .GpuTemp, .Wine], position: .BottomCenter, layout: .Compact, size: 32u32, background: 75u32, fps_limit: 144u32
+        toggle_keys: ["Control_L", "F12"], toggle_buttons: [.Menu, .X]
+        limit_keys: ["Alt_L", "F9"], limit_buttons: [.LB, .RB, .Y]
+        start_hidden: true, lines: ["font_file=/a b.ttf", "exec=echo 'x; y'", "position=top-right"]
+    }
+}
+
+fn hud_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    assert load_start()?.hud == .Some(HudDocs {})
+    let plain = gn.contract.HudProfile { metrics: [], toggle_keys: [], toggle_buttons: [], limit_keys: [], limit_buttons: [] }
+    write([
+        .HudSourceSaved(true), .HudProfileSaved { owner: "", profile: plain.clone() }, .HudProfileSaved { owner: "shop:1", profile: gn.contract.HudProfile {} }, .HudProfileSaved { owner: "shop:1", profile: t_hud() }
+        .HudGameSaved { key: "shop:1", game: HudGame { mode: .Custom, in_store: true } }, .HudGameSaved { key: "manual:g", game: HudGame { mode: .Default } }
+    ])?
+    let a = load_start()?.hud ?? assert false
+    assert a.user_file && a.profiles.len() == 2u64 && a.profiles.lookup("") == .Some(plain.clone()) && a.profiles.lookup("shop:1") == .Some(t_hud())
+    assert a.games.len() == 2u64 && a.games.lookup("shop:1") == .Some(HudGame { mode: .Custom, in_store: true }) && a.games.lookup("manual:g") == .Some(HudGame { mode: .Default })
+    // Empty bindings write no rows, and non-empty bindings keep their order.
+    assert count(sql"SELECT count(*) FROM hud_bindings WHERE owner = ''")? == 0
+    assert count(sql"SELECT count(*) FROM hud_bindings WHERE owner = 'shop:1'")? == 9
+    // The account changes nothing.
+    write([.Adopt("u"), .User(.Some(gn.contract.User { id: "u", name: "Ana" }))])?
+    write([.User(.None)])?
+    assert load_start()?.hud == .Some(a.clone())
+    // Off keeps the profile, and the row only while the store has the change.
+    write([.HudGameSaved { key: "shop:1", game: HudGame { in_store: true } }, .HudGameSaved { key: "manual:g", game: HudGame {} }, .HudSourceSaved(false)])?
+    let b = load_start()?.hud ?? assert false
+    assert !b.user_file && b.games.len() == 1u64 && b.games.lookup("shop:1") == .Some(HudGame { in_store: true }) && b.profiles.lookup("shop:1") == .Some(t_hud())
+    write([.HudGameForgotten("shop:1"), .HudGameForgotten("not-there")])?
+    let c = load_start()?.hud ?? assert false
+    assert c.games.is_empty() && c.profiles.len() == 1u64 && c.profiles.contains("")
+    assert count(sql"SELECT count(*) FROM hud_lines")? == 0 && count(sql"SELECT count(*) FROM hud_metrics")? == 0 && count(sql"SELECT count(*) FROM hud_bindings")? == 0
+    assert fails([.HudProfileSaved { owner: "", profile: gn.contract.HudProfile { size: 25u32 } }])
+    assert load_start()?.hud == .Some(c)
+}
+test "the profiles of the overlay survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { hud_round_trip()? } }
+
+/// Version 24 had a single `toggle_key` column on `hud_profiles` and no `hud_bindings` table.
+fn older_overlay_keys() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([m.clone() for m in migrations() if m.version <= 24])?
+    for (owner, key) in [("", "ShiftF12"), ("shop:1", "ShiftHome"), ("shop:2", "CtrlF12"), ("shop:3", "Pause")] {
+        sql"INSERT INTO hud_profiles (owner, position, layout, size, background, fps_limit, toggle_key, start_hidden) VALUES (${owner}, 'TopLeft', 'Vertical', 24, 50, 60, ${key}, 0)".exec()?
+    }
+    prepare()?
+    let hud = load_start()?.hud ?? assert false
+    assert hud.profiles.lookup("") == .Some(gn.contract.HudProfile { metrics: [], fps_limit: 60u32, toggle_keys: ["Shift_R", "F12"], toggle_buttons: [], limit_keys: ["Control_L", "F10"], limit_buttons: [] })
+    assert hud.profiles.lookup("shop:1") == .Some(gn.contract.HudProfile { metrics: [], fps_limit: 60u32, toggle_keys: ["Shift_R", "Home"], toggle_buttons: [], limit_keys: ["Control_L", "F10"], limit_buttons: [] })
+    assert hud.profiles.lookup("shop:2") == .Some(gn.contract.HudProfile { metrics: [], fps_limit: 60u32, toggle_keys: ["Control_R", "F12"], toggle_buttons: [], limit_keys: ["Control_L", "F10"], limit_buttons: [] })
+    assert hud.profiles.lookup("shop:3") == .Some(gn.contract.HudProfile { metrics: [], fps_limit: 60u32, toggle_keys: ["Pause"], toggle_buttons: [], limit_keys: ["Control_L", "F10"], limit_buttons: [] })
+    assert count(sql"SELECT count(*) FROM hud_bindings WHERE device = 'Controller'")? == 0
+    assert count(sql"SELECT count(*) FROM schema_migrations WHERE version = 25 AND name = 'overlay keys'")? == 1
+}
+test "a database from version 24 migrates its toggle keys into hud_bindings" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_overlay_keys()? } }
+
+/// Version 23 is the shape with Big Picture preferences and no HUD tables yet.
+fn older_big_picture() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([m.clone() for m in migrations() if m.version <= 23])?
+    write([.Settings(gn.contract.Settings { preferences: gn.contract.AppPreferences { big_picture_on_start: true, big_picture_glyphs: .Nintendo } })])?
+    prepare()?
+    let s = load_start()?.settings.preferences
+    assert s.big_picture_on_start && s.big_picture_glyphs is .Nintendo
+    assert load_start()?.hud == .Some(HudDocs {})
+    assert count(sql"SELECT count(*) FROM schema_migrations WHERE version = 23 AND name = 'big picture'")? == 1
+    assert count(sql"SELECT count(*) FROM schema_migrations WHERE version = 24 AND name = 'overlay'")? == 1
+}
+test "a database from Big Picture gets the overlay tables and keeps its preferences" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_big_picture()? } }
+
+/// Version 22 had one switch in the options of Proton.
+fn older_switch(on: bool) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([m.clone() for m in migrations() if m.version <= 22])?
+    for (id, mangohud) in [("g", on), ("h", false)] {
+        sql"INSERT INTO local_games (id, title, executable, root, working_directory, file_identity, revision, available, removed, may_be_found_again) VALUES (${id}, 'G', '/g/a.exe', '/g', '', '', 1, 1, 0, 0)".exec()?
+        sql"INSERT INTO local_game_proton (game_id, proton_path, prefix, mangohud, gamemode, long_log) VALUES (${id}, '/p', NULL, ${mangohud}, 1, 0)".exec()?
+    }
+    prepare()?
+    let l = load_start()?
+    let hud = l.hud ?? assert false
+    assert hud.user_file == on && hud.profiles.is_empty() && hud.games.len() == (if on { 1u64 } else { 0u64 })
+    if on { assert hud.games.lookup("manual:g") == .Some(HudGame { mode: .Default }) }
+    assert l.local.games.len() == 2u64 && l.local.games[0].r.proton == gn.contract.ProtonOptions { version: .Some("/p"), gamemode: true }
+    assert count(sql"SELECT count(*) FROM local_game_proton WHERE mangohud = 1")? == 0
+}
+test "a game with the former MangoHud switch gets the default profile" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_switch(true)? } }
+test "without the former MangoHud switch every game is off" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_switch(false)? } }

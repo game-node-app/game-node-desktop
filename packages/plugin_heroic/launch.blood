@@ -1,0 +1,225 @@
+/// The start of one game: `GamesConfig/<id>.json`, with the settings of the game in an object that has its id as name.
+/// The application uses the switch for MangoHud that the user sees in Heroic, and the variables of the game. One more
+/// variable says what belongs to the application, so everything else is of the user.
+namespace gn.heroic
+
+const MARK: str = "GAMENODE_LAUNCH"
+const SWITCH: str = "showMangohud"
+/// The name is spelled so in Heroic.
+const VARIABLES: str = "enviromentOptions"
+const OVERLAY: str = "mangohud"
+/// In the mark: the switch was in the file before, and off.
+const OVERLAY_OFF: str = "mangohud:off"
+
+fn odd(path: str) -> gn.plugin.Fault { gn.plugin.fault("unreadable", "unknown form: ${std.path.file_name(path) ?? ""}") }
+fn conflict() -> gn.plugin.Fault { gn.plugin.fault("conflict", "the game has another overlay") }
+
+fn value_of(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+/// The items of a list; none for another value.
+fn items_of(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.is_array() { for n in 0..v.len() { out.push(v.at(n) ?? .Null) } }
+    out
+}
+
+/// The object with one value changed at its place, or added at the end. `.None` takes it out.
+fn with_field(v: std.json.Value, key: str, new: Option<std.json.Value>) -> std.json.Value {
+    let .Object { keys, values } = v else { return v.clone() }
+    let (names, all): (Vec<str>, Vec<std.json.Value>) = ([], [])
+    let seen = false
+    for n in 0..keys.len() {
+        if keys[n] != key { names.push(keys[n].clone()); all.push(values[n].clone()); continue }
+        seen = true
+        if new is .Some(x) { names.push(key.clone()); all.push(x.clone()) }
+    }
+    if !seen && new is .Some(x) { names.push(key.clone()); all.push(x.clone()) }
+    .Object { keys: names.items, values: all.items }
+}
+
+/// The variables of a list of Heroic.
+fn read_list(v: std.json.Value, path: str) -> Vec<(str, str)> fails { gn.plugin.Fault } {
+    if v.is_null() { return [] }
+    if !v.is_array() { fail odd(path) }
+    let out: Vec<(str, str)> = []
+    for x in items_of(v) { out.push((value_of(x, "key").as_str() ?? fail odd(path), value_of(x, "value").as_str() ?? fail odd(path))) }
+    out
+}
+
+struct Own { marked: bool = false, variables: Vec<(str, str)> = [], switch_on: bool = false, was_off: bool = false }
+
+/// The settings of a game and of all games. `file` is `.None` when the game has no file yet.
+struct Game {
+    path: str
+    text: Option<str> = .None
+    file: std.json.Value
+    game: std.json.Value
+    usual: std.json.Value
+    /// What the application put there, and the list without it.
+    own: Own = Own {}
+    others: Vec<std.json.Value> = []
+}
+
+fn json_at(path: str) -> (Option<str>, std.json.Value) needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let .Some(text) = gn.plugin_sdk.settings_text(path, MAX_SETTINGS)? else { return (.None, .Null) }
+    let v = try { std.json.Value.parse(text)? } catch { _ => fail odd(path) }
+    if !v.is_object() { fail odd(path) }
+    (.Some(text), v)
+}
+
+fn scope_on(v: std.json.Value) -> bool { ["enableUpscaling", "enableLimiter", "enableForceGrabCursor"].any(|k| value_of(v, k).as_bool() ?? false) }
+
+fn read_start(root: str, id: str) -> Game needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let path = std.path.join(root, "GamesConfig/$id.json")
+    let (text, file) = json_at(path)?
+    let all_path = std.path.join(root, "config.json")
+    let usual = value_of(json_at(all_path)?.1, "defaultSettings")
+    let game = value_of(file, id)
+    if !(game.is_null() || game.is_object()) || !(value_of(file, "version").is_null() || value_of(file, "version").as_str() == .Some("v0")) { fail odd(path) }
+    let g = Game { path, text, file, game, usual }
+
+    let list_key = value_of(g.game, VARIABLES)
+    // The game has no list of its own: it uses the one of all games.
+    let (list, from) = if list_key.is_null() { (value_of(g.usual, VARIABLES), all_path) } else { (list_key, g.path.clone()) }
+    let pairs = read_list(list, from)?
+    let ours: Vec<str> = []
+    let marks: u64 = 0
+    for p in pairs { if p.0 == MARK { marks += 1u64; ours = p.1.split(",") } }
+    if marks > 1u64 { fail conflict() }
+    let items = items_of(list)
+    for n in 0..pairs.len() {
+        let p = pairs[n]
+        if p.0 == MARK { continue }
+        if ours.contains(p.0) { g.own.variables.push(p.clone()); continue }
+        if p.0.starts_with("MANGOHUD") { fail conflict() }
+        g.others.push(items[n].clone())
+    }
+    g.own.marked = marks > 0u64
+    g.own.was_off = ours.contains(OVERLAY_OFF)
+    let mine = g.own.was_off || ours.contains(OVERLAY)
+    let own_switch = value_of(g.game, SWITCH)
+    let on = (if own_switch.is_null() { value_of(g.usual, SWITCH) } else { own_switch }).as_bool() ?? false
+    if on && !mine { fail conflict() }
+    g.own.switch_on = on
+    let scope = value_of(g.game, "gamescope")
+    if scope_on(if scope.is_null() { value_of(g.usual, "gamescope") } else { scope }) { fail conflict() }
+    let wrappers = value_of(g.game, "wrapperOptions")
+    for w in items_of(if wrappers.is_null() { value_of(g.usual, "wrapperOptions") } else { wrappers }) {
+        let program = std.path.file_name(value_of(w, "exe").as_str() ?? "") ?? ""
+        if program == OVERLAY || program == "gamescope" { fail conflict() }
+    }
+    g
+}
+
+fn object(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let (names, all): (Vec<str>, Vec<std.json.Value>) = ([f.0.clone() for f in fields], [f.1.clone() for f in fields])
+    .Object { keys: names.items, values: all.items }
+}
+
+fn variable(key: str, value: str) -> std.json.Value { object([("key", .Str { value: key.clone() }), ("value", .Str { value: value.clone() })]) }
+
+/// The settings of the game with these variables and this switch of ours. Both empty take ours away.
+fn with_start(g: Game, id: str, variables: Vec<(str, str)>, overlay: bool) -> std.json.Value {
+    let game = if g.game.is_null() { object([]) } else { g.game.clone() }
+    let own_switch = value_of(g.game, SWITCH)
+    // An old change knows how the switch was. For a new one the file says it.
+    let had = g.own.marked
+    let was_off = if had { g.own.was_off } else { own_switch.as_bool() == .Some(false) }
+    let ours: Vec<str> = [v.0.clone() for v in variables]
+    if overlay {
+        ours.push(if was_off { OVERLAY_OFF.clone() } else { OVERLAY.clone() })
+        game = with_field(game, SWITCH, .Some(.Bool { value: true }))
+    } else if had { game = with_field(game, SWITCH, if was_off { .Some(.Bool { value: false }) } else { .None }) }
+    let list = g.others.clone()
+    if !ours.is_empty() {
+        for v in variables { list.push(variable(v.0, v.1)) }
+        list.push(variable(MARK, std.text.join(ours, ",")))
+    }
+    let new: std.json.Value = .List { items: list.items }
+    // The list of all games counts again when the game has nothing else.
+    let usual = value_of(g.usual, VARIABLES)
+    let same = new == usual || (g.others.is_empty() && usual.is_null())
+    if ours.is_empty() && !had { return game }
+    with_field(game, VARIABLES, if ours.is_empty() && same { .None } else { .Some(new) })
+}
+
+/// The file with the settings of the game, as Heroic writes it.
+fn file_text(g: Game, id: str, game: std.json.Value) -> str fails { gn.plugin.Fault } {
+    let file = with_field(if g.text is .None { object([]) } else { g.file.clone() }, id, .Some(game.clone()))
+    if g.text is .None { file = with_field(with_field(file, "version", .Some(.Str { value: "v0" })), "explicit", .Some(.Bool { value: true })) }
+    let text = try { std.json.format_pretty(file.encode())? } catch { _ => fail odd(g.path) }
+    let again = try { std.json.Value.parse(text)? } catch { _ => fail odd(g.path) }
+    if again != file { fail odd(g.path) }
+    text.trim()
+}
+
+// --- the questions -----------------------------------------------------------------------------
+
+/// Whether Heroic is open: its own program, an AppImage, or Electron with the files of Heroic.
+fn is_open(proc: str) -> bool needs { std.sys.Fs } {
+    for line in gn.plugin_sdk.command_lines(proc) {
+        let program = std.text.lower(std.path.file_name(line[0]) ?? "")
+        if program == "heroic" || (program.starts_with("heroic") && program.ends_with(".appimage")) { return true }
+        if line.any(|w| w.ends_with(".asar") && std.text.lower(w).contains("heroic")) { return true }
+    }
+    false
+}
+
+/// The folder of Heroic that starts a game, and whether the game is a Windows program. The rule is the one of the scan:
+/// the copy whose folder is there, then the first one.
+fn copy_of(roots: Vec<str>, id: str) -> (str, Option<bool>) needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let good: u64 = 0
+    let out: (str, Option<bool>) = ("", .None)
+    for r in roots {
+        let root = gn.plugin_sdk.real_folder(r)
+        if root.is_empty() { continue }
+        let places: Vec<Place> = []
+        for list in [epic(root) ?? [], gog(root) ?? [], amazon(root) ?? []] { for p in list { places.push(p.clone()) } }
+        for g in shown(std.path.join(root, "sideload_apps/library.json")) ?? [] { if g.is_installed { places.push(Place { id: text(g.app_name), dir: own_folder(g), native: is_own_native(g) }) } }
+        for p in places {
+            if p.id != id { continue }
+            let n: u64 = if p.dir.is_empty() || folder_there(p.dir) { 2 } else { 1 }
+            if n > good { good = n; out = (root.clone(), .Some(!p.native)) }
+        }
+        // Another launcher installs these, and Heroic starts them.
+        for file in ["legendary_library.json", "gog_library.json", "nile_library.json"] {
+            if good > 0u64 { break }
+            for g in shown(std.path.join(root, "store_cache/$file")) ?? [] { if text(g.app_name) == id && g.is_installed && !text(g.other_launcher).is_empty() { good = 1u64; out = (root.clone(), .Some(true)) } }
+        }
+    }
+    if good == 0u64 { fail gn.plugin.fault("not_found", "the game is not installed") }
+    if gn.plugin_sdk.in_flatpak(out.0) { fail gn.plugin.fault("sandboxed", "Heroic is a Flatpak") }
+    out
+}
+
+fn check_id(id: str) -> () fails { gn.plugin.Fault } { if id.is_empty() || id.contains("/") || id == MARK { fail gn.plugin.fault("bad_message", "invalid id") } }
+
+pub fn launch_get(roots: Vec<str>, id: str) -> gn.plugin.LaunchAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    check_id(id)?
+    let (root, windows) = copy_of(roots, id)?
+    let own = read_start(root, id)?.own
+    let a = gn.plugin.LaunchAnswer { variables: [[v.0.clone(), v.1.clone()] for v in own.variables], windows }
+    // The switch is the variable for a Windows program, and the wrapper for any other.
+    if own.switch_on { if windows == .Some(true) { a.variables.push(["MANGOHUD", "1"]) } else { a.wrapper = OVERLAY.clone() } }
+    a
+}
+
+pub fn launch_set(roots: Vec<str>, ask: gn.plugin.LaunchSetAsk, proc: str = "/proc") -> () needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    check_id(ask.id)?
+    let (root, _) = copy_of(roots, ask.id)?
+    if !(ask.wrapper.is_empty() || ask.wrapper == OVERLAY) { fail gn.plugin.fault("unsupported", "only the wrapper mangohud") }
+    let overlay = !ask.wrapper.is_empty()
+    let variables: Vec<(str, str)> = []
+    for v in ask.variables {
+        if v[0] == MARK { fail gn.plugin.fault("bad_message", "a variable of the plugin") }
+        if v[0] != "MANGOHUD" { variables.push((v[0].clone(), v[1].clone())) } else if v[1] == "1" { overlay = true } else { fail gn.plugin.fault("unsupported", "only MANGOHUD=1") }
+    }
+    if is_open(proc) { fail gn.plugin.fault("client_running", "Heroic is open") }
+    let g = read_start(root, ask.id)?
+    // A variable of the user would lose its value.
+    for o in g.others { if variables.any(|v| value_of(o, "key").as_str() == .Some(v.0.clone())) { fail conflict() } }
+    let game = with_start(g, ask.id, variables, overlay)
+    if game == g.game || (g.text is .None && variables.is_empty() && !overlay) { return }
+    let made = file_text(g, ask.id, game)?
+    if g.text is .None { try { std.sys.Fs.make_dir_all(std.path.join(root, "GamesConfig"))? } catch { std.sys.IoError { .. } => fail gn.plugin.fault("unreadable", "GamesConfig") } }
+    gn.plugin_sdk.replace_settings(g.path, g.text.clone(), made, MAX_SETTINGS, || !is_open(proc))?
+}

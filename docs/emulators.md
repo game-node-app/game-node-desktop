@@ -85,6 +85,11 @@ GameNode only reads these files. The playlists of RetroArch need no entry here: 
 - When an emulator with `settings` ran without such a game, its own record of the time (`.lrtl`) counts. The other emulators
   have no such record, so a game that the user chooses inside them does not count.
 
+## MangoHud
+
+On Linux, an emulated game can have [MangoHud](proton.md#mangohud) with its own setting, unless its emulator is a Flatpak. GameNode puts `mangohud` before the emulator, so nothing has to be
+activated. It applies only when GameNode starts the game.
+
 ## Saves
 
 Each text of `saves` is a folder below `{program}`, `{documents}`, `{appdata}`, `{localappdata}`, `{config}`, `{data}` or `{home}`. The rest can

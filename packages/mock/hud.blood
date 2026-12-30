@@ -1,0 +1,104 @@
+/// MangoHud in the mock. The scenario names one state of the window or of the settings page.
+namespace gn.mock
+
+/// One game that is not off, or that its store still starts with MangoHud.
+pub struct HudGame { mode: gn.contract.HudMode = .Off, in_store: bool = false, profile: Option<gn.contract.HudProfile> = .None }
+
+const HUD_FILE: str = "/home/ana/.config/MangoHud/MangoHud.conf"
+
+fn hud_first() -> gn.contract.HudProfile {
+    gn.contract.HudProfile { metrics: [.Fps, .Frametime, .Graph, .GpuUse, .GpuTemp, .Vram, .CpuUse, .CpuTemp], lines: ["gpu_text=RX 9060 XT", "toggle_fps_limit=Shift_L+F1"] }
+}
+
+/// The games with a setting, and what the settings page shows.
+fn hud_fixture(mut w: World) {
+    if !w.s.linux { return }
+    let state = w.s.hud.clone()
+    let v = gn.contract.HudView { installed: .Some(state != "no-program"), default_profile: hud_first(), user_file: state == "file" || state == "file-gone", user_file_path: HUD_FILE.clone(), user_file_exists: state != "file-gone" && state != "no-file" }
+    if state == "no-program" { v.may_fail = 2u64 }
+    w.hud.insert("steam:1", HudGame { mode: .Custom, in_store: true, profile: .Some(gn.contract.HudProfile { metrics: gn.contract.hud_model(.Detailed), position: .TopRight }) })
+    w.hud.insert("steam:3", if state == "off" { HudGame { in_store: true } } else { HudGame { mode: .Custom, profile: .Some(gn.contract.HudProfile { lines: [], ..hud_first() }) } })
+    w.hud.insert("manual:celeste", HudGame { mode: .Default })
+    w.snap.hud = .Some(v)
+    hud_show(mut w, "")
+}
+
+fn hud_picture(w: World, row: gn.contract.Row) -> str {
+    if w.snap.library is .Some(l) && l.detail is .Some(d) && d.row.key == row.key && d.artwork_file is .Some(f) { return f.clone() }
+    if row.cover_file is .Some(f) { f.clone() } else { "" }
+}
+
+/// Fills the counts, and the window of `key` or of the game that has it now.
+fn hud_show(mut w: World, key: str) {
+    let .Some(v) = w.snap.hud.clone() else { return }
+    v.default_count = 5u64
+    v.local = []
+    for k in w.hud.keys() {
+        let g = w.hud.lookup(k) ?? HudGame {}
+        if g.mode is .Default { v.default_count += 1u64 }
+        if gn.contract.is_manual_key(k) && !(g.mode is .Off) { v.local.push((k.clone(), g.mode)) }
+    }
+    let shown = if !key.is_empty() { key.clone() } else if v.editor is .Some(e) { e.key.clone() } else { "" }
+    if !shown.is_empty() && w.m.row(shown) is .Some(row) {
+        let g = w.hud.lookup(shown) ?? HudGame {}
+        let direct = gn.contract.is_manual_key(shown)
+        let reach: gn.contract.HudReach = match w.s.hud {
+            "asking" => .Asking
+            "running" => .Running
+            "conflict" => .Conflict
+            "failed" => .Failed
+            "sandboxed" => .Sandboxed
+            "unsupported" => .Unsupported
+            "replaced" => .Replaced
+            _ => if direct { .Direct } else if g.in_store { .Ready } else { .Missing }
+        }
+        let bad: Option<u64> = .None
+        if v.editor is .Some(old) && old.bad_line is .Some(n) { bad = .Some(n) }
+        v.editor = .Some(gn.contract.HudEditor {
+            key: shown.clone(), title: row.title.clone(), store: if direct { "" } else { row.provider_name.clone() }, mode: g.mode
+            profile: if g.mode is .Custom && g.profile is .Some(p) { p.clone() } else { v.default_profile.clone() }
+            reach, in_store: g.in_store, busy: w.s.hud == "busy", live: row.running && !(g.mode is .Off) && (direct || g.in_store)
+            can_copy: row.provider == "steam", bad_line: bad, artwork_file: hud_picture(w, row)
+        })
+    }
+    w.snap.hud = .Some(v)
+}
+
+fn hud_summary(w: World, r: gn.contract.Row) -> Option<gn.contract.HudSummary> {
+    if w.snap.hud is .None || !r.installed { return .None }
+    let g = w.hud.lookup(r.key) ?? HudGame {}
+    .Some(gn.contract.HudSummary { mode: g.mode, missing: !(g.mode is .Off) && !g.in_store && !gn.contract.is_manual_key(r.key) })
+}
+
+fn hud(mut w: World, i: gn.contract.HudInput) {
+    let .Some(v) = w.snap.hud.clone() else { return }
+    let key = if v.editor is .Some(e) { e.key.clone() } else { "" }
+    let g = w.hud.lookup(key) ?? HudGame {}
+    let bad: Option<u64> = .None
+    match i {
+        .Open(k) => { v.editor = .None; w.snap.hud = .Some(v); hud_show(mut w, k); return }
+        .Close => { v.editor = .None; w.snap.hud = .Some(v); return }
+        .SetMode(m) => { g.mode = m; if m is .Custom && g.profile is .None { g.profile = .Some(v.default_profile.clone()) } }
+        .SetProfile(p) => { bad = gn.contract.bad_hud_line(p.lines); if bad is .None { g.profile = .Some(p.clone()) } }
+        .SetDefault(p) => { v.bad_line = gn.contract.bad_hud_line(p.lines); if v.bad_line is .None { v.default_profile = p.clone() } }
+        .UseUserFile(on) => { v.user_file = on }
+        .Activate | .Remove => {
+            let removed = i is .Remove
+            // The first try finds the store open.
+            if w.s.hud == "open" { w.s.hud = "running" }
+            else {
+                w.s.hud = ""
+                g.in_store = !removed
+                let name = if v.editor is .Some(e) { e.store.clone() } else { "" }
+                v.done = gn.contract.HudDone { run: v.done.run + 1u64, store: name, removed }
+            }
+        }
+        .Check => { if w.s.hud == "asking" || w.s.hud == "conflict" { w.s.hud = "" }; if w.s.hud == "no-program" && !key.is_empty() { v.installed = .Some(true); w.s.hud = "" } }
+        .CopyText => {}
+        .PadState(_) => {}
+    }
+    if v.editor is .Some(e) { v.editor = .Some(gn.contract.HudEditor { bad_line: bad, ..e.clone() }) }
+    if !key.is_empty() { w.hud.insert(key, g) }
+    w.snap.hud = .Some(v)
+    hud_show(mut w, "")
+}

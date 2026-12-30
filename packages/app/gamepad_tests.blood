@@ -4,23 +4,23 @@ fn pad(buttons: u32) -> GamepadSample { GamepadSample { status: gn.contract.Game
 
 test "a button that is down when the controller connects is not a press" {
     let t = GamepadTracker {}
-    let (changed, first) = t.step(pad(PAD_BIT_A | PAD_BIT_DOWN), 0u64)
+    let (changed, first) = t.step(pad(gn.contract.PAD_BIT_A | gn.contract.PAD_BIT_DOWN), 0u64)
     assert changed && first.is_empty()
     // It does not repeat, also after a long time.
-    assert t.step(pad(PAD_BIT_A | PAD_BIT_DOWN), 5_000_000_000u64).1.is_empty()
+    assert t.step(pad(gn.contract.PAD_BIT_A | gn.contract.PAD_BIT_DOWN), 5_000_000_000u64).1.is_empty()
     assert t.step(pad(0u32), 5_000_000_001u64).1.is_empty()
-    assert t.step(pad(PAD_BIT_A), 5_000_000_002u64).1 == [gn.contract.GamepadButton.A]
+    assert t.step(pad(gn.contract.PAD_BIT_A), 5_000_000_002u64).1 == [gn.contract.GamepadButton.A]
 
     // The connection goes and comes back while the button is down.
     let (gone, none) = t.step(GamepadSample {}, 5_000_000_003u64)
     assert gone && none.is_empty()
-    assert t.step(pad(PAD_BIT_A), 5_000_000_004u64).1.is_empty()
+    assert t.step(pad(gn.contract.PAD_BIT_A), 5_000_000_004u64).1.is_empty()
 }
 
 test "a direction repeats while it is down" {
     let t = GamepadTracker {}
     let _ = t.step(pad(0u32), 0u64)
-    assert t.step(pad(PAD_BIT_DOWN), 1u64).1 == [gn.contract.GamepadButton.Down]
-    assert t.step(pad(PAD_BIT_DOWN), 100_000_000u64).1.is_empty()
-    assert t.step(pad(PAD_BIT_DOWN), 400_000_000u64).1 == [gn.contract.GamepadButton.Down]
+    assert t.step(pad(gn.contract.PAD_BIT_DOWN), 1u64).1 == [gn.contract.GamepadButton.Down]
+    assert t.step(pad(gn.contract.PAD_BIT_DOWN), 100_000_000u64).1.is_empty()
+    assert t.step(pad(gn.contract.PAD_BIT_DOWN), 400_000_000u64).1 == [gn.contract.GamepadButton.Down]
 }

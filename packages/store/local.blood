@@ -16,7 +16,7 @@ struct JobRow { id: str, owner: str, profile_id: str, profile_revision: u64, des
 @derive(sql.Row)
 struct BackupVersionRow { owner: str, profile: str, backup_id: str, reason: str, play_seconds: Option<i64>, created_at: i64 }
 @derive(sql.Row)
-struct ProtonGameRow { game_id: str, proton_path: Option<str>, prefix: Option<str>, mangohud: bool, gamemode: bool, long_log: bool }
+struct ProtonGameRow { game_id: str, proton_path: Option<str>, prefix: Option<str>, gamemode: bool, long_log: bool }
 @derive(sql.Row)
 struct ProtonSettingRow { default_path: Option<str> }
 @derive(sql.Row)
@@ -25,7 +25,7 @@ struct VariableRow { game_id: str, name: str, value: str }
 fn save_game_values(tx: sql.Tx, id: str, kind: str, list: Vec<str>) needs { sql.Db } fails { sql.Error } { for n in 0..list.len() { run(tx, sql"INSERT INTO local_game_values (game_id, kind, position, value) VALUES (${id}, ${kind}, ${n}, ${list[n]})")? } }
 
 fn default_proton(p: gn.contract.ProtonOptions) -> bool {
-    p.version is .None && p.prefix is .None && p.variables.is_empty() && !p.mangohud && !p.gamemode && !p.long_log
+    p.version is .None && p.prefix is .None && p.variables.is_empty() && !p.gamemode && !p.long_log
 }
 
 /// A game with the default options keeps no rows.
@@ -35,7 +35,7 @@ fn save_game_proton(tx: sql.Tx, id: str, p: gn.contract.ProtonOptions) needs { s
         run(tx, sql"DELETE FROM local_game_variables WHERE game_id = ${id}")?
         return
     }
-    run(tx, sql"INSERT INTO local_game_proton (game_id, proton_path, prefix, mangohud, gamemode, long_log) VALUES (${id}, ${p.version}, ${p.prefix}, ${p.mangohud}, ${p.gamemode}, ${p.long_log}) ON CONFLICT (game_id) DO UPDATE SET proton_path = excluded.proton_path, prefix = excluded.prefix, mangohud = excluded.mangohud, gamemode = excluded.gamemode, long_log = excluded.long_log")?
+    run(tx, sql"INSERT INTO local_game_proton (game_id, proton_path, prefix, mangohud, gamemode, long_log) VALUES (${id}, ${p.version}, ${p.prefix}, 0, ${p.gamemode}, ${p.long_log}) ON CONFLICT (game_id) DO UPDATE SET proton_path = excluded.proton_path, prefix = excluded.prefix, gamemode = excluded.gamemode, long_log = excluded.long_log")?
     run(tx, sql"DELETE FROM local_game_variables WHERE game_id = ${id}")?
     for n in 0..p.variables.len() {
         let v = p.variables[n].clone()
@@ -90,8 +90,8 @@ fn load_local(tx: sql.Tx) -> LocalDocs needs { sql.Db } fails { sql.Error } {
     let out = LocalDocs {}
     let values = lines_of(tx.query_as<Line>(sql"SELECT kind || ' ' || game_id AS owner, value FROM local_game_values ORDER BY game_id, kind, position")?)
     let proton_options: Map<str, gn.contract.ProtonOptions> = Map.new()
-    for p in tx.query_as<ProtonGameRow>(sql"SELECT * FROM local_game_proton ORDER BY game_id")? {
-        proton_options.insert(p.game_id.clone(), gn.contract.ProtonOptions { version: p.proton_path.clone(), prefix: p.prefix.clone(), mangohud: p.mangohud, gamemode: p.gamemode, long_log: p.long_log })
+    for p in tx.query_as<ProtonGameRow>(sql"SELECT game_id, proton_path, prefix, gamemode, long_log FROM local_game_proton ORDER BY game_id")? {
+        proton_options.insert(p.game_id.clone(), gn.contract.ProtonOptions { version: p.proton_path.clone(), prefix: p.prefix.clone(), gamemode: p.gamemode, long_log: p.long_log })
     }
     let proton_vars: Map<str, Vec<gn.contract.ProtonVariable>> = Map.new()
     for v in tx.query_as<VariableRow>(sql"SELECT game_id, name, value FROM local_game_variables ORDER BY game_id, position")? {

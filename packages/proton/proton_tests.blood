@@ -75,13 +75,16 @@ test "the environment of a start has each row of the table" {
     assert value_of(tool_env.clone(), GAME_MARK) is .None
     assert value_of(tool_env.clone(), PREFIX_MARK) == Option.Some(prefix_mark("/data/prefixes/g1"))
     assert value_of(tool_env, "WINEPREFIX") == Option.Some("/data/prefixes/g1")
-    // MangoHud only with its option.
-    let hud = Start { options: gn.contract.ProtonOptions { mangohud: true, ..gn.contract.ProtonOptions {} }, ..s.clone() }
-    assert value_of(hud.environment(), "MANGOHUD") == Option.Some("1")
+    // MangoHud only with a file, and a variable of the user wins.
+    let hud = Start { hud_file: "/data/mangohud/a.conf", ..s.clone() }
+    assert value_of(hud.environment(), "MANGOHUD") == Option.Some("1") && value_of(hud.environment(), "MANGOHUD_CONFIGFILE") == Option.Some("/data/mangohud/a.conf")
+    let own = Start { options: gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "MANGOHUD_CONFIGFILE", value: "/my.conf" }, gn.contract.ProtonVariable { name: "MANGOHUD", value: "0" }] }, ..hud }
+    assert count_name(own.environment(), "MANGOHUD_CONFIGFILE") == 1u64 && value_of(own.environment(), "MANGOHUD_CONFIGFILE") == Option.Some("/my.conf")
+    assert count_name(own.environment(), "MANGOHUD") == 1u64 && value_of(own.environment(), "MANGOHUD") == Option.Some("0")
 }
 
 test "the environment puts the variables of the user first, then ours, then the log" {
-    let user = gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }, gn.contract.ProtonVariable { name: "PROTON_LOG", value: "0" }], mangohud: true, long_log: true, ..gn.contract.ProtonOptions {} }
+    let user = gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }, gn.contract.ProtonVariable { name: "PROTON_LOG", value: "0" }], long_log: true, ..gn.contract.ProtonOptions {} }
     let s = Start { options: user, version: .None, ..sample_start() }
     let env = s.environment()
     assert env[0].0 == "DXVK_HUD" && env[0].1 == "fps"
@@ -91,9 +94,8 @@ test "the environment puts the variables of the user first, then ours, then the 
     assert env[4].0 == "WINEPREFIX" && env[4].1 == "/data/prefixes/g1"
     assert env[5].0 == "GAMEID" && env[5].1 == "umu-default"
     assert env[6].0 == "STORE" && env[6].1 == "none"
-    assert env[7].0 == "MANGOHUD" && env[7].1 == "1"
     let n = env.len()
-    assert n == 11u64
+    assert n == 10u64
     assert env[n - 3u64].0 == "PROTON_LOG" && env[n - 3u64].1 == "1"
     assert env[n - 2u64].0 == "PROTON_LOG_DIR" && env[n - 2u64].1 == "/data/logs/proton"
     assert env[n - 1u64].0 == "UMU_LOG" && env[n - 1u64].1 == "1"
@@ -103,8 +105,8 @@ test "the environment puts the variables of the user first, then ours, then the 
 test "names that the user may not set" {
     assert bad_variable("")
     assert bad_variable("1A") && bad_variable("A B") && bad_variable("A-B") && bad_variable("A.B") && bad_variable("é")
-    for name in [GAME_MARK, START_MARK, PREFIX_MARK, "WINEPREFIX", "PROTONPATH", "GAMEID", "STORE", "MANGOHUD", "LD_LIBRARY_PATH", "LD_PRELOAD"] { assert bad_variable(name) }
-    for name in ["PROTON_LOG", "PROTON_LOG_DIR", "UMU_LOG", "DXVK_HUD", "_A1", "wineprefix", "Store", "ld_preload"] { assert !bad_variable(name) }
+    for name in [GAME_MARK, START_MARK, PREFIX_MARK, "WINEPREFIX", "PROTONPATH", "GAMEID", "STORE", "LD_LIBRARY_PATH", "LD_PRELOAD"] { assert bad_variable(name) }
+    for name in ["MANGOHUD", "PROTON_LOG", "PROTON_LOG_DIR", "UMU_LOG", "DXVK_HUD", "_A1", "wineprefix", "Store", "ld_preload"] { assert !bad_variable(name) }
 }
 
 test "components of winetricks" {

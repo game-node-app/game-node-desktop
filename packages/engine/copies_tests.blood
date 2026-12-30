@@ -87,14 +87,8 @@ fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Erro
     provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } {
         gn.store.prepare()?
         // As a version before the last migration left it.
-        let _ = sql"ALTER TABLE preferences DROP COLUMN big_picture_on_start".exec()?
-        let _ = sql"ALTER TABLE preferences DROP COLUMN big_picture_on_gamepad".exec()?
-        let _ = sql"ALTER TABLE preferences DROP COLUMN big_picture_display".exec()?
-        let _ = sql"ALTER TABLE preferences DROP COLUMN big_picture_text_size".exec()?
-        let _ = sql"ALTER TABLE preferences DROP COLUMN big_picture_glyphs".exec()?
-        let _ = sql"ALTER TABLE preferences DROP COLUMN big_picture_rumble".exec()?
-        let _ = sql"ALTER TABLE preferences DROP COLUMN big_picture_margin".exec()?
-        let _ = sql"ALTER TABLE preferences DROP COLUMN big_picture_reduce_motion".exec()?
+        let _ = sql"DROP TABLE hud_bindings".exec()?
+        let _ = sql"ALTER TABLE hud_profiles ADD COLUMN toggle_key TEXT NOT NULL DEFAULT 'ShiftF12'".exec()?
         let _ = sql"DELETE FROM schema_migrations WHERE version = ${gn.store.shape()}".exec()?
     }
 }

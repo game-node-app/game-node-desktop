@@ -8,7 +8,7 @@ namespace gn.views
 pub enum Page { Home, Library, Diary, Summary, Insights, CloudSaves, SignIn }
 
 @derive(Copy, Eq, Show)
-pub enum Topic { Account, Stores, DrmFree, Proton, Emulators, Backups, General, BigPicture, Tools, Plugins, About }
+pub enum Topic { Account, Stores, DrmFree, Proton, Hud, Emulators, Backups, General, BigPicture, Tools, Plugins, About }
 
 /// The open menu or popover; there is one at a time.
 @derive(Eq)
@@ -136,12 +136,46 @@ pub enum Msg {
     EditorTarget(str)
     /// The cloud window may show its search for newer saves now.
     CloudStartWait(u64)
+    /// The window of MangoHud may say now that it waits for the store.
+    HudWait(u64)
+    /// Saves or drops the typed options of MangoHud, of the game in the window or of the default profile.
+    HudLines { game: bool, save: bool }
+    /// Starts capturing a keyboard or controller shortcut for MangoHud.
+    HudBindStart { game: bool, action: gn.contract.HudAction, device: gn.contract.HudDevice }
+    /// Commits a captured keyboard combination for the active MangoHud shortcut capture.
+    HudBindKeys(Vec<str>)
+    /// Updates live held keyboard modifiers during shortcut capture.
+    HudBindMods(ui.Mods)
+    /// Clears one MangoHud shortcut without affecting the other device.
+    HudBindClear { game: bool, action: gn.contract.HudAction, device: gn.contract.HudDevice }
+    /// Cancels the active MangoHud shortcut capture.
+    HudBindCancel
+    /// Resets all MangoHud shortcuts of the profile to their defaults.
+    HudBindReset(bool)
+    /// Restores the entire MangoHud profile (metrics, appearance, FPS limit, shortcuts and lines) to defaults.
+    HudResetProfile(bool)
     /// Big Picture interface message.
     Bp(BpMsg)
     /// Controller connection state update from `gn.app.Gamepad`.
     PadStatus(gn.contract.GamepadStatus)
     /// Controller button press (edge or directional auto-repeat).
     PadButton(gn.contract.GamepadButton)
+    /// Raw controller buttons held during shortcut capture.
+    PadHeld(u32)
+}
+
+/// Active shortcut capture state shared by Desktop and Big Picture MangoHud screens.
+@derive(Eq)
+pub struct HudBind {
+    pub game: bool
+    pub action: gn.contract.HudAction
+    pub device: gn.contract.HudDevice
+    /// Waits for buttons already held when capture opened to be released first.
+    pub wait_clear: bool = false
+    /// Buttons held together during this gesture, in press order.
+    pub buttons: Vec<gn.contract.GamepadButton> = []
+    /// Live keyboard modifiers held while waiting for a key.
+    pub mods: ui.Mods = ui.Mods {}
 }
 
 pub enum PaletteStep { Up, Down, Run, Pick(u64), Hover(u64), Menu }
@@ -186,6 +220,11 @@ pub struct App {
     cloud_start_tag: str = ""
     cloud_start_gen: u64 = 0
     cloud_start_timer: u64 = 0
+    /// The window of MangoHud says that it waits for the store, also after a short wait.
+    hud_asking: bool = false
+    hud_asking_gen: u64 = 0
+    /// Active MangoHud keyboard or controller shortcut capture.
+    pub hud_bind: Option<HudBind> = .None
     /// The owner whose cloud versions the save dialog shows, or "".
     cloud_versions_for: str = ""
     /// The entry whose pictures the engine reads for the window, or "", and the part that it was told of.
@@ -291,8 +330,15 @@ pub fn App.set_text(mut a: App, name: str, text: str) {
     a.fields.insert(name.clone(), move f)
 }
 
+/// Whether the UI is actively capturing a controller shortcut combination.
+pub fn App.capturing_pad(a: App) -> bool { a.hud_bind is .Some(b) && b.device is .Controller }
+
+/// Whether the UI is actively capturing a keyboard shortcut combination.
+pub fn App.capturing_keys(a: App) -> bool { a.hud_bind is .Some(b) && b.device is .Keyboard }
+
 /// Something over the page owns the keyboard.
 pub fn App.covered(a: App) -> bool {
+    if a.hud_bind is .Some(_) { return true }
     if !a.dialogs.is_empty() { return true }
     if !(a.menu is .None) {
         if a.menu is .Game { if game_menu_has_rows(a) { return true } } else { return true }
@@ -301,7 +347,7 @@ pub fn App.covered(a: App) -> bool {
     if x.review is .Some(_) || x.question is .Some(_) || x.form is .Some(_) { return true }
     if a.snap.recap is .Some(r) && r.open { return true }
     if a.snap.tools.modal is .Some(_) || a.snap.execution_editor is .Some(_) || a.snap.achievements is .Some(_) || a.snap.local.pending_claim is .Some(_) { return true }
-    if a.snap.cloud.start is .Some(_) || a.snap.cloud.plan is .Some(_) { return true }
+    if hud_editor(a) is .Some(_) || a.snap.cloud.start is .Some(_) || a.snap.cloud.plan is .Some(_) { return true }
     a.snap.library is .Some(l) && (l.match_dialog is .Some(_) || l.add_dialog is .Some(_))
 }
 
@@ -348,8 +394,11 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     pictures_changes(mut a, s)
     if a.page is .Summary && s.summary is .Some(x) { a.summary_at = .Some(x.period) }
     let called = if s.raise != a.snap.raise { s.raise_game.clone() } else { "" }
+    let hud_was = if hud_editor(a) is .Some(e) { e.key.clone() } else { "" }
     let large = s.big_picture != a.snap.big_picture
     a.snap = move s
+    let hud_opened = hud_editor(a) is .Some(e) && e.key != hud_was
+    hud_changes(mut a, hud_opened)
     if large { bp_enter(mut a, true) }
     if a.menu is .Game && !game_menu_has_rows(a) { close_menu(mut a) }
     if a.menu is .SavedView(id) && !(a.snap.library is .Some(l) && l.saved_views.any(|x| x.id == id)) { close_menu(mut a) }
@@ -436,7 +485,12 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     a.touched = true
     match move msg {
         .None => {}
-        .Do(c) => { close_menu(mut a); send(mut a, move c) }
+        .Do(c) => {
+            close_menu(mut a)
+            if c is .Hud(i) && i is .Close | .SetMode(_) | .UseUserFile(_) { a.hud_bind = .None }
+            if c is .Hud(i) && i is .Open(_) | .Check { hud_asks(mut a, mut cmds) }
+            send(mut a, move c)
+        }
         .Lib(i) => {
             close_menu(mut a)
             if i is .SearchMatch | .CloseMatch | .ConfirmMatch | .MarkNoGame | .ClearMatch | .OpenMatch | .OpenMatchFor(_) { a.match_search_gen += 1u64 }
@@ -479,9 +533,10 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if back is .Some(id) { if !name.is_empty() { a.focused = name }; cmds.focus(id) }
         }
         .Show(d) => { close_menu(mut a); open(mut a, move d, mut cmds) }
-        .Hide => { if !a.dialogs.is_empty() { let gone = try { a.dialogs.pop()? } catch { NotFound => .DiscardDraft }; if gone is .Discovery { send(mut a, .Local(.DismissFound)) }; if gone is .FolderOffers { send(mut a, .Emulation(.AddFolders([]))) }; if gone is .EmulatorForm { send(mut a, .Emulation(.DiscardDraft)) } } }
+        .Hide => { a.hud_bind = .None; if !a.dialogs.is_empty() { let gone = try { a.dialogs.pop()? } catch { NotFound => .DiscardDraft }; if gone is .Discovery { send(mut a, .Local(.DismissFound)) }; if gone is .FolderOffers { send(mut a, .Emulation(.AddFolders([]))) }; if gone is .EmulatorForm { send(mut a, .Emulation(.DiscardDraft)) } } }
         .Settings(t) => {
             close_menu(mut a)
+            a.hud_bind = .None
             let shown = a.showing(.Settings)
             if shown && a.topic == t { return }
             if shown && !a.unsaved().is_empty() { a.after = .Some(t); open(mut a, .DiscardDraft, mut cmds); return }
@@ -494,6 +549,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if t is .Backups { open_backups(mut a) }
             if t is .Proton && a.snap.proton.offered { send(mut a, .Proton(.Browse)) }
+            if t is .Hud { send(mut a, .Hud(.Check)) }
             if !shown { a.set_text("settings-search", ""); open(mut a, .Settings, mut cmds) }
         }
         .Edit { name, change } => {
@@ -570,6 +626,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Palette(step) => palette_step(mut a, move step, mut cmds)
         .CloseSettings => {
             close_menu(mut a)
+            a.hud_bind = .None
             if a.unsaved().is_empty() { a.dialogs.retain(|d| !(d is .Settings)) } else { a.after = .None; open(mut a, .DiscardDraft, mut cmds) }
         }
         .Focus(name) => want(mut a, name)
@@ -608,6 +665,15 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 if a.snap.cloud.start is .Some(st) && st.state is .Looking { a.cloud_start_visible = true }
             }
         }
+        .HudWait(gen) => { if gen == a.hud_asking_gen && hud_editor(a) is .Some(e) && e.reach is .Asking { a.hud_asking = true } }
+        .HudLines { game, save } => hud_save_lines(mut a, game, save)
+        .HudBindStart { game, action, device } => hud_bind_start(mut a, game, action, device)
+        .HudBindKeys(keys) => hud_bind_keys(mut a, keys)
+        .HudBindMods(mods) => hud_bind_mods(mut a, mods)
+        .HudBindClear { game, action, device } => hud_bind_clear(mut a, game, action, device)
+        .HudBindCancel => { a.hud_bind = .None }
+        .HudBindReset(game) => hud_bind_reset(mut a, game)
+        .HudResetProfile(game) => hud_reset_profile(mut a, game)
         .StoreSignOut(id) => {
             let x: gn.contract.AccountInput = .SignOut(id.clone())
             for s in a.snap.store_accounts { if s.provider == id && s.state is .CredentialError { x = .RemoveCredential(id.clone()) } }
@@ -616,9 +682,11 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Bp(m) => bp_update(mut a, move m, mut cmds)
         .PadStatus(st) => bp_pad_status(mut a, st)
         .PadButton(btn) => {
+            if a.hud_bind is .Some(_) { return }
             if btn is .Guide && !a.bp.active { bp_enter(mut a, true) }
             else if a.bp.active { bp_update(mut a, .Action(btn), mut cmds) }
         }
+        .PadHeld(mask) => hud_pad_held(mut a, mask)
     }
 }
 
@@ -750,7 +818,7 @@ fn typed(mut a: App, name: str) {
     else if name == "palette" { a.palette_at = 0u64 }
     else if name == "backup-destination" { a.values.insert("draft-destination", "1") }
     else if name == "settings-search" {
-        if first_topic(a) is .Some(t) && t != a.topic && text != a.seen_topic && a.unsaved().is_empty() { a.topic = t; a.visit += 1u64; if t is .Backups { open_backups(mut a) }; if t is .Proton && a.snap.proton.offered { send(mut a, .Proton(.Browse)) } }
+        if first_topic(a) is .Some(t) && t != a.topic && text != a.seen_topic && a.unsaved().is_empty() { a.topic = t; a.visit += 1u64; if t is .Backups { open_backups(mut a) }; if t is .Proton && a.snap.proton.offered { send(mut a, .Proton(.Browse)) }; if t is .Hud { send(mut a, .Hud(.Check)) } }
         a.seen_topic = move text
     }
 }

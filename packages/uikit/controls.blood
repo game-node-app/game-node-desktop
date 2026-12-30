@@ -229,17 +229,17 @@ pub fn radio<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, disabled:
 pub struct Segment { pub label: str, pub icon: Option<IconName> = .None, pub icon_only: bool = false }
 
 /// A segmented control. `pad` is the inner padding of a segment: 6, 10 or 12. `fill` shares the
-/// parent's width equally.
-pub fn segments<Msg>(mut v: ui.View<Msg>, key: str, items: [Segment], active: u64, pad: f32, fill: bool, pick: |u64| -> Msg) {
-    let style = v.style(ui.Style { bg: .Some(rgb(COLOR_CANVAS)), radius: RADIUS_MD, border_w: 1.0, border: .Some(rgb(COLOR_BORDER_SUBTLE)), pad: ui.Insets.all(4.0) })
+/// parent's width equally. With `off` nothing can be picked.
+pub fn segments<Msg>(mut v: ui.View<Msg>, key: str, items: [Segment], active: u64, pad: f32, fill: bool, pick: |u64| -> Msg, off: bool = false) {
+    let style = v.style(ui.Style { bg: .Some(rgb(COLOR_CANVAS)), radius: RADIUS_MD, border_w: 1.0, border: .Some(rgb(COLOR_BORDER_SUBTLE)), pad: ui.Insets.all(4.0), opacity: if off { DIM } else { 1.0 } })
     v.row(key, ui.Box { w: if fill { .Fill } else { .Hug }, h: .Fixed { pt: 34.0 }, gap: 2.0, align: .Center, style }, |mut v| {
         for n in 0..items.len() {
             let on = n == active
             // The focus takes the pressed colours. Without them nobody sees where Tab is.
             let seg = v.style(settle(ui.Style { bg: .Some(if on { rgb(COLOR_RAISED) } else { ui.Color.clear() }), radius: RADIUS_SEGMENT, border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(rgb(COLOR_BRAND)), pad: ui.Insets.xy(pad, 0.0) }))
             v.row_ix(n, ui.Box { w: if fill { .Fill } else { .Hug }, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, justify: .Center, style: seg }, |mut v| {
-                v.on_click(pick(n))
-                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, items[n].label)
+                if !off { v.on_click(pick(n)) }
+                v.describe((if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }) | (if off { ui.DISABLED } else { 0u8 }), items[n].label)
                 if items[n].icon is .Some(name) { icon(mut v, "i", name, 16.0, rgb(if on { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_DIMMED }), 2.0) }
                 if !items[n].icon_only { txt(mut v, "t", items[n].label, Ink { size: 12.0, weight: if on { .SemiBold } else { .Regular }, color: if on { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_SECONDARY } }) }
             })

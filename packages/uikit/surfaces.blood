@@ -71,7 +71,7 @@ pub fn banner<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, tone: Tone, name: I
     let border = if tone is .Neutral { rgb(COLOR_BORDER_SUBTLE) } else { rgba(tone.color(), 0.4) }
     let text_w = width - 24.0 - 2.0 - 18.0 - 12.0 - (if side > 0.0 { side + 12.0 } else { 0.0 }) - (if dismiss is .Some(_) { 36.0 } else { 0.0 })
     v.row(key, ui.Box { h: .Hug, gap: 12.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.all(12.0), ..surface(tone.bg(), RADIUS_MD, .Some(border)) }) }, |mut v| {
-        icon(mut v, "i", name, 18.0, rgb(ink_color), 2.0)
+        spin_icon(mut v, "i", name, 18.0, rgb(ink_color))
         v.col("c", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
             if !title.is_empty() { para(mut v, "t", title, text_w, Ink { size: 13.0, weight: .SemiBold, color: COLOR_TEXT_PRIMARY }) }
             if !body.is_empty() { para(mut v, "b", body, text_w, Ink { size: 12.0, color: COLOR_TEXT_SECONDARY }) }

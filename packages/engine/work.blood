@@ -154,6 +154,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .Cloud(_) => {}
         .Emulation(j) => emulation_job(j)
         .Proton(j) => proton_job(j)
+        .Hud(j) => hud_job(j)
         // `do_job` runs these.
         .ProtonGet(_) => {}
         .Tool(j) => tool_job(j)

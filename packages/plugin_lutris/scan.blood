@@ -132,19 +132,32 @@ fn read_copy(path: str, settings: Vec<str>, home: str) -> Vec<gn.plugin.Record> 
 /// `roots` also has the folder of the settings, which has no database. The Flatpak keeps it beside the one of the data.
 /// The copy lives in `temp` for a moment, in a folder that only the user can open.
 pub fn scan(roots: Vec<str>, temp: str, home: str = "") -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { gn.plugin.Fault } {
-    for root in roots {
-        let database = gn.plugin_sdk.real_file(std.path.join(root, DATABASE))
-        if database.is_empty() { continue }
-        let mark = try { std.enc.hex_str(std.sys.Random.bytes(12u64)?) } catch { _ => fail gn.plugin.fault("unreadable", "no random name") }
-        let dir = std.path.join(temp, "gamenode-lutris-$mark")
-        try { std.sys.Fs.create_dir_mode(dir, 448u32)? } catch { std.sys.IoError { .. } => fail gn.plugin.fault("unreadable", "no place for the copy") }
-        defer drop_copy(dir)
-        copy_database(database, dir)?
-        let settings: Vec<str> = [std.path.normalize(std.path.join(root, "../../config/lutris"))]
-        for r in roots { settings.push(r.clone()) }
-        return gn.plugin.ScanAnswer { records: read_copy(std.path.join(dir, DATABASE), settings, home)?, root: .Some(root.clone()) }
-    }
-    gn.plugin.ScanAnswer {}
+    let .Some(root) = data_root(roots) else { return gn.plugin.ScanAnswer {} }
+    let dir = copy_to(root, temp)?
+    defer drop_copy(dir)
+    gn.plugin.ScanAnswer { records: read_copy(std.path.join(dir, DATABASE), settings_of(root, roots), home)?, root: .Some(root.clone()) }
+}
+
+/// The first folder with a database.
+fn data_root(roots: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    for root in roots { if !gn.plugin_sdk.real_file(std.path.join(root, DATABASE)).is_empty() { return .Some(root.clone()) } }
+    .None
+}
+
+/// The folders that can have the settings.
+fn settings_of(root: str, roots: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = [std.path.normalize(std.path.join(root, "../../config/lutris"))]
+    for r in roots { out.push(r.clone()) }
+    out
+}
+
+/// A new folder with a copy of the database. The caller drops it.
+fn copy_to(root: str, temp: str) -> str needs { std.sys.Fs, std.sys.Random } fails { gn.plugin.Fault } {
+    let mark = try { std.enc.hex_str(std.sys.Random.bytes(12u64)?) } catch { _ => fail gn.plugin.fault("unreadable", "no random name") }
+    let dir = std.path.join(temp, "gamenode-lutris-$mark")
+    try { std.sys.Fs.create_dir_mode(dir, 448u32)? } catch { std.sys.IoError { .. } => fail gn.plugin.fault("unreadable", "no place for the copy") }
+    try { copy_database(gn.plugin_sdk.real_file(std.path.join(root, DATABASE)), dir)? } catch { e => { drop_copy(dir); fail e } }
+    dir
 }
 
 fn drop_copy(dir: str) needs { std.sys.Fs } { let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false } }

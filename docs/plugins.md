@@ -88,6 +88,8 @@ The first message is the event `start`. Its `params`:
 | `owned`, `shared` | `session` | `games`: `id`, `name`, `fields` |
 | `counters` | `session` or null | `counters`: `id`, `seconds`, `last_played` |
 | `achievements` | `session`, `id`, `locale` | `known`, `achievements` |
+| `launch.get` | `id` | `variables`, `wrapper`, `windows`; see [Launch changes](#launch-changes) |
+| `launch.set` | `id`, `variables`, `wrapper` | `{}` |
 | `sign_out` | `session` | |
 
 A scan that could read only a part of its sources may name in `keep` the ids of the games that it could not read. The app leaves
@@ -249,7 +251,7 @@ the Linux packages uses it for the packages of Steam, Heroic, Lutris and GameNod
 category Game.
 
 Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
-`install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, `compat_folders`, `launch_options`, or these fields of `provider`. All of them
+`install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, `compat_folders`, `launch_options`, `launch_changes`, or these fields of `provider`. All of them
 are optional.
 
 `launch`, `install`, `uninstall` and `details` are addresses with `{id}` for the id of the game. They can also name a
@@ -266,7 +268,32 @@ characters. With another value, or without the field, the address does not open.
 | `captures` | text, empty by default | Where the store keeps pictures of the screen, below its own folder, such as `shots/*/{id}`. `*` is any folder and `{id}` is the game. The session recap and the diary of the game show them |
 | `compat_folders` | list of objects | Folders with Linux compatibility tools: `path` and `install` (false by default). A relative path is below each root of the store, or it is absolute, or it starts with `~/`. It has no `..`, and there are at most 16. `install` says that the app may add and remove versions there. Only plugins of the app may have it |
 | `launch_options` | text, empty by default | How the launch options of a game take variables on Linux, with `{variables}` at their place, such as `{variables} %command%`. The window of the game tools shows it for the user to copy. Without it, the window shows only the variable. Only plugins of the app may have it |
+| `launch_changes` | `true` or `false`, `false` by default | The plugin answers `launch.get` and `launch.set`. Only plugins of the app may have it |
 | `process_rules` | object | How the processes of a game tell its id on Linux; see below |
+
+### Launch changes
+
+With `launch_changes`, the app can put variables and a wrapper into the start of one game in the store. The app asks only
+after the user opens the window of that game or chooses a button there, never at a scan.
+
+| Field | Contents |
+|---|---|
+| `variables` | A list of pairs, such as `[["NAME", "value"]]`. At most 16; a name is `[A-Za-z_][A-Za-z0-9_]*`, and a value has at most 1,000 characters |
+| `wrapper` | One word of letters, digits, `.`, `_` and `-` that stands before the program, or empty |
+| `windows` | In the answer of `launch.get`: whether the game is a Windows program, or `null` when the store does not know |
+
+`launch.get` answers only with what the app put there, and with two empty values when there is nothing. `launch.set` takes
+the place of what the app put there before and keeps everything of the user; two empty values remove it. When a plugin
+cannot make a change, it changes nothing and answers with one of these codes:
+
+| Code | Meaning |
+|---|---|
+| `client_running` | The store must be closed first |
+| `conflict` | The start has settings of the user that do the same |
+| `sandboxed` | The store is a Flatpak |
+| `unreadable` | The plugin cannot read or safely change the file of the store |
+| `not_found` | The store does not have the game |
+| `unsupported` | The store cannot take this change |
 
 ### `process_rules`
 

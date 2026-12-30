@@ -7,6 +7,7 @@
 ///             [--pictures loading|failed|none|errors|states]
 ///             [--cloud STATE] [--rating loading|unread|unsaved]
 ///             [--update available|failed|portable|downloading|ready|installing|restart|current|off]
+///             [--hud asking|running|conflict|failed|sandboxed|unsupported|replaced|no-program|busy|open|off|file|file-gone|no-file]
 ///             [--go STEP]...
 ///
 /// `--shot FILE` draws the interface into a PNG file without a window and ends.
@@ -14,7 +15,7 @@
 namespace gn.demo
 
 fn settings(name: str) -> gn.views.Topic {
-    match name { "stores" => .Stores, "drm" => .DrmFree, "proton" => .Proton, "emulators" => .Emulators, "backups" => .Backups, "general" => .General, "big-picture" => .BigPicture, "tools" => .Tools, "plugins" => .Plugins, "about" => .About, _ => .Account }
+    match name { "stores" => .Stores, "drm" => .DrmFree, "proton" => .Proton, "hud" => .Hud, "emulators" => .Emulators, "backups" => .Backups, "general" => .General, "big-picture" => .BigPicture, "tools" => .Tools, "plugins" => .Plugins, "about" => .About, _ => .Account }
 }
 
 /// `--go bp:<screen>[:arg]` drives Big Picture screens directly for headless shots and live preview.
@@ -40,6 +41,7 @@ fn bp_step(value: str) -> gn.views.Msg {
         "match" => .Bp(.Push(.GameMatch(arg)))
         "share" => .Bp(.Push(.GameShare(arg)))
         "game-settings" => .Bp(.Push(.GameSettings { key: arg, tab: .General }))
+        "game-hud" => .Bp(.Push(.GameHud(arg)))
         "tools" => .Bp(.Push(.GameTools(arg)))
         "saves" => .Bp(.Push(.GameSaves(arg)))
         "add" => .Bp(.Push(.AddGame))
@@ -138,6 +140,12 @@ fn step(name: str, value: str) -> gn.views.Msg {
             _ => .None
         }
         }
+        // `--go hud:<key>` opens the window of MangoHud, `hud-mode:<off|default|custom>` picks in it,
+        // `hud-asking` ends the short wait before the question shows, and `hud-lines:<game|default>` saves a line that is refused.
+        "hud" => .Do(.Hud(.Open(value.clone())))
+        "hud-mode" => .Do(.Hud(.SetMode(match value { "off" => .Off, "default" => .Default, _ => .Custom })))
+        "hud-asking" => .HudWait(1u64)
+        "hud-lines" => .All([.Fill { name: "hud-$value#0", text: "fps limit 60" }, .HudLines { game: value == "game", save: true }])
         "saves" => .Show(.Saves(value.clone()))
         "licenses" => .Show(.Licenses)
         "log" => .Show(.Log)
@@ -261,6 +269,7 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--summary" => { f.scenario.summary = true }
             "--cloud" => { f.scenario.cloud = move next }
             "--pictures" => { f.scenario.pictures = move next }
+            "--hud" => { f.scenario.linux = true; f.scenario.hud = move next }
             "--insights" => { f.scenario.insights = move next }
             "--card-plain" => { f.plain = true }
             "--big-picture" => { f.start.push(.Bp(.Enter)) }
@@ -268,8 +277,9 @@ fn flags() -> Flags needs { std.sys.Env } {
                 let at = next.find(":") ?? next.len()
                 let name: str = next[0..at].clone()
                 let value: str = if at < next.len() { next[at + 1u64..next.len()].clone() } else { "" }
-                if name == "settings" && value == "proton" { f.scenario.linux = true }
+                if (name == "settings" && (value == "proton" || value == "hud")) || name == "hud" { f.scenario.linux = true }
                 if name == "bp" && (value == "proton" || value == "settings:proton") { f.scenario.linux = true }
+                if name == "bp" && (value == "settings:hud" || value.starts_with("game-hud:")) { f.scenario.linux = true }
                 f.start.push(step(name, value))
             }
             _ => {}

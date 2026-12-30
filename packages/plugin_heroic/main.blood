@@ -8,6 +8,8 @@ layer gn.plugin_sdk.Store.Heroic: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link
     fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [] }
     fn counters(session: Option<gn.plugin.Session>) -> Vec<gn.plugin.Count> fails { gn.plugin.Fault } { [] }
     fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } { gn.plugin.AchievementsAnswer { known: false } }
+    fn launch_get(id: str) -> gn.plugin.LaunchAnswer fails { gn.plugin.Fault } { launch_get(gn.plugin_sdk.Link.context().roots, id)? }
+    fn launch_set(ask: gn.plugin.LaunchSetAsk) -> () fails { gn.plugin.Fault } { launch_set(gn.plugin_sdk.Link.context().roots, ask)? }
     fn sign_out(session: gn.plugin.Session) -> () { }
 }
 

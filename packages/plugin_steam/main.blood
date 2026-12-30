@@ -35,6 +35,8 @@ layer gn.plugin_sdk.Store.Steam(extra_compat: str): gn.plugin_sdk.Store needs { 
     fn compat_set(id: str, tool: Option<str>) -> () fails { gn.plugin.Fault } {
         compat_set(gn.plugin_sdk.Link.context().roots, id, tool)?
     }
+    fn launch_get(id: str) -> gn.plugin.LaunchAnswer fails { gn.plugin.Fault } { launch_get(gn.plugin_sdk.Link.context().roots, id, extra_compat)? }
+    fn launch_set(ask: gn.plugin.LaunchSetAsk) -> () fails { gn.plugin.Fault } { launch_set(gn.plugin_sdk.Link.context().roots, ask)? }
     fn sign_out(session: gn.plugin.Session) -> () { }
 }
 

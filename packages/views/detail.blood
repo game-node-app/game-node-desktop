@@ -548,11 +548,19 @@ fn on_this_pc(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32)
         }
         if r.installed && !d.prefix.is_empty() { fact(mut v, "prefix", a.t("Detail::Wine/Proton prefix"), d.prefix, "", false, .None, .Some(.Do(.Proton(.OpenPrefix(r.key.clone())))), room - 180.0) }
         if r.installed { fact(mut v, "size", a.t("Library::Size on disk"), if r.size_bytes is .Some(b) { bytes_text(a, b) } else { "" }, a.t("Library::Unknown"), false, .None, .None, room * 0.5) }
-        if gn.contract.is_manual_key(r.key) { return }
+        if gn.contract.is_manual_key(r.key) { hud_fact(a, mut v, d, room); return }
         fact(mut v, "count", a.t("Detail::Playtime counter"), if r.playtime.source is .Store { r.provider_name.clone() } else { a.t("Detail::Internal") }, "", false, .None, .None, room * 0.5)
         if offers_tools(a, r) { fact(mut v, "tools", a.t("Detail::Game tools"), tools, a.t("Detail::None"), false, .Some(.Success), if d.running || r.running { .None } else { .Some(.Do(.Tool(.Open(r.key.clone())))) }, room * 0.6) }
         if d.running || r.running { warn(mut v, "run", a.t("Library::Running"), room) }
+        hud_fact(a, mut v, d, room)
     })
+}
+
+/// The state of MangoHud; the line opens its window.
+fn hud_fact(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
+    let .Some(h) = d.hud else { return }
+    let value = if h.missing { a.t("hud.missing") } else if h.mode is .Off { "" } else { hud_mode_text(a, h.mode) }
+    fact(mut v, "hud", a.t("hud.title"), value, a.t("hud.off"), false, .None, .Some(.Do(.Hud(.Open(d.row.key.clone())))), room * 0.6, if h.missing { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_DEFAULT })
 }
 
 fn execution(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, e: gn.contract.ExecutionView, room: f32) {

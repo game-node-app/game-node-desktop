@@ -158,3 +158,27 @@ test "the launch options of a store have a place for the variables" {
     assert why(good, false) != ""
     assert why(provider_with("\"launch_options\":\"%command%\""), true) == "launch_options"
 }
+
+test "only an official provider changes the start of a game" {
+    assert why(provider_with("\"launch_changes\":true"), false) == "provider_official"
+    assert Manifest.read(std.bytes.of_str(provider_with("\"launch_changes\":true")), true)?.provider.launch_changes
+    assert !Manifest.read(std.bytes.of_str(provider_with("")), true)?.provider.launch_changes
+}
+
+test "the parts of a changed start have limits" {
+    assert valid_launch([], "") && valid_launch([["A_1", "x y=é"], ["_b", ""]], "mangohud")
+    for name in ["", "1A", "A-B", "A B", "A=B", "é"] { assert !valid_launch([[name.clone(), "1"]], "") }
+    for wrapper in ["a b", "/usr/bin/a", "a;b", "$$a"] { assert !valid_launch([], wrapper) }
+    assert valid_launch([["A", std.text.repeat("é", 1000u64)]], "") && !valid_launch([["A", std.text.repeat("a", 1001u64)]], "")
+    assert !valid_launch([["A", "1"], ["A", "2"]], "")
+    let many: Vec<Vec<str>> = [["V$n", "1"] for n in 0u64..16u64]
+    assert valid_launch(many, "")
+    many.push(["LAST", "1"])
+    assert !valid_launch(many, "")
+}
+
+test "what a store answers about a start is a list of pairs" {
+    let a = decode<LaunchAnswer>("{\"variables\":[[\"A\",\"1\"],[\"B\",\"\"]],\"wrapper\":\"mangohud\",\"windows\":null}")?
+    assert a.variables == [["A", "1"], ["B", ""]] && a.wrapper == "mangohud" && a.windows is .None
+    assert encode(LaunchAnswer { variables: [["A", "1"]], windows: .Some(true) }) == "{\"variables\":[[\"A\",\"1\"]],\"wrapper\":\"\",\"windows\":true}"
+}

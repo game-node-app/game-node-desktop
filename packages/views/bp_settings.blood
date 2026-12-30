@@ -29,39 +29,44 @@ pub fn bp_settings_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
                     gn.uikit.bp_nav_item(mut v, "nv$n", m, ic, lbl, active, foc, .Bp(.SettingsFocus { in_nav: false, nav: n, row: 0u64 }))
                 }
             })
-            // Center setting rows (focus-scrolled).
-            let row_count = bp_settings_row_count(a, topic)
-            let row_gap = m.px(6.0)
-            // The rows with a second line are taller.
-            let ri = bp_last(row_count, a.bp.settings_row_idx)
-            let (rows_total_h, focus_top, focus_h): (f32, f32, f32) = (0.0, 0.0, m.px(76.0) + ring)
-            for n in 0..row_count {
-                let one = m.px(if bp_row_helps(a, topic, n) { 92.0 } else { 76.0 }) + ring
-                if n > 0u64 { rows_total_h += row_gap }
-                if n == ri { focus_top = rows_total_h; focus_h = one }
-                rows_total_h += one
-            }
-            let rows_scroll = bp_scroll_offset(focus_top, focus_h, rows_total_h, body_h)
-            bp_scroll_view(mut v, "rows", m, .Fill, body_h, rows_total_h, rows_scroll, row_gap, |mut v| {
-                bp_settings_topic_rows(a, mut v, m, topic)
-            })
-            // U6 · Ultrawide contextual help card.
-            if m.ultrawide {
-                let (ht, hb) = bp_setting_help(a, topic, a.bp.settings_row_idx)
-                let hst = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(12.0), pad: ui.Insets.all(m.px(32.0)) })
-                v.col("uw-help", ui.Box { w: .Fixed { pt: help_w }, h: .Hug, gap: m.px(16.0), style: hst }, |mut v| {
-                    gn.uikit.txt_fill(mut v, "t", ht, m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-                    gn.uikit.para(mut v, "b", hb, help_w - m.px(66.0), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            if topic is .Hud {
+                let content_w = m.inner_w - nav_w - gap
+                bpHudPanel(a, mut v, m, false, "", content_w, body_h)
+            } else {
+                // Center setting rows (focus-scrolled).
+                let row_count = bp_settings_row_count(a, topic)
+                let row_gap = m.px(6.0)
+                // The rows with a second line are taller.
+                let ri = bp_last(row_count, a.bp.settings_row_idx)
+                let (rows_total_h, focus_top, focus_h): (f32, f32, f32) = (0.0, 0.0, m.px(76.0) + ring)
+                for n in 0..row_count {
+                    let one = m.px(if bp_row_helps(a, topic, n) { 92.0 } else { 76.0 }) + ring
+                    if n > 0u64 { rows_total_h += row_gap }
+                    if n == ri { focus_top = rows_total_h; focus_h = one }
+                    rows_total_h += one
+                }
+                let rows_scroll = bp_scroll_offset(focus_top, focus_h, rows_total_h, body_h)
+                bp_scroll_view(mut v, "rows", m, .Fill, body_h, rows_total_h, rows_scroll, row_gap, |mut v| {
+                    bp_settings_topic_rows(a, mut v, m, topic)
                 })
+                // U6 · Ultrawide contextual help card.
+                if m.ultrawide {
+                    let (ht, hb) = bp_setting_help(a, topic, a.bp.settings_row_idx)
+                    let hst = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(12.0), pad: ui.Insets.all(m.px(32.0)) })
+                    v.col("uw-help", ui.Box { w: .Fixed { pt: help_w }, h: .Hug, gap: m.px(16.0), style: hst }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "t", ht, m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                        gn.uikit.para(mut v, "b", hb, help_w - m.px(66.0), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                    })
+                }
             }
         })
         gn.uikit.gap_v(mut v, "g1", m.px(16.0))
-        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
-            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.change") }
-            gn.uikit.BpHint { glyph: .LT, label: a.t("bp.hint.prevSection") }
-            gn.uikit.BpHint { glyph: .RT, label: a.t("bp.hint.nextSection") }
-            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
-        ])
+        let hints: Vec<gn.uikit.BpHint> = [gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.change") }]
+        if topic is .Hud && bpHudFocusedCanClear(a, false) { hints.push(gn.uikit.BpHint { glyph: .X, label: a.t("hud.key.clear") }) }
+        hints.push(gn.uikit.BpHint { glyph: .LT, label: a.t("bp.hint.prevSection") })
+        hints.push(gn.uikit.BpHint { glyph: .RT, label: a.t("bp.hint.nextSection") })
+        hints.push(gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, hints)
     })
 }
 
@@ -157,6 +162,7 @@ fn bp_settings_topic_rows(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, to
             gn.uikit.bp_setting_row(mut v, "p0", m, a.t("settings.proton.default"), "", cur, .Picker, f && ri == 0u64, .Bp(.OpenSheet(.OptionPicker(.ProtonDefault))))
             gn.uikit.bp_setting_row(mut v, "p1", m, a.t("settings.proton.get"), "", "", .Open, f && ri == 1u64, .Bp(.Push(.ProtonInstall)))
         }
+        .Hud => {}
         .Emulators => {
             gn.uikit.bp_setting_row(mut v, "e0", m, a.t("bp.add.emulatorFolder"), "", "", .Open, f && ri == 0u64, .All([.Do(.Browse(.Open { purpose: .EmulatorFolder, path: "" })), .Bp(.Push(.FileBrowser))]))
             gn.uikit.bp_setting_row(mut v, "e1", m, a.t("AppMenu::Rescan library"), "", "${a.snap.emulation.emulators.len()}", .Open, f && ri == 1u64, .Lib(.Scan))
@@ -227,7 +233,7 @@ pub fn bp_game_settings(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
                         .Proton => {
                             let pv = r.proton.version ?? a.t("bp.settings.automatic")
                             gn.uikit.bp_setting_row(mut v, "p0", m, a.t("bp.proton.version"), a.t("bp.proton.versionHelp"), pv, .Picker, a.bp.sub_idx == 0u64, .Bp(.OpenSheet(.OptionPicker(.GameProton(key.clone())))))
-                            gn.uikit.bp_setting_row(mut v, "p1", m, "MangoHud", a.t("bp.proton.mangohudHelp"), "", .Toggle(r.proton.mangohud), a.bp.sub_idx == 1u64, .Do(.Local(.Save(gn.contract.Registration { proton: gn.contract.ProtonOptions { mangohud: !r.proton.mangohud, ..r.proton.clone() }, ..r.clone() }))))
+                            gn.uikit.bp_setting_row(mut v, "p1", m, a.t("hud.title"), a.t("bp.proton.mangohudHelp"), a.t("hud.configure"), .Open, a.bp.sub_idx == 1u64, .Bp(.Push(.GameHud(key.clone()))))
                             gn.uikit.bp_setting_row(mut v, "p2", m, "GameMode", a.t("bp.proton.gamemodeHelp"), "", .Toggle(r.proton.gamemode), a.bp.sub_idx == 2u64, .Do(.Local(.Save(gn.contract.Registration { proton: gn.contract.ProtonOptions { gamemode: !r.proton.gamemode, ..r.proton.clone() }, ..r.clone() }))))
                             gn.uikit.bp_setting_row(mut v, "p3", m, a.t("settings.proton.get"), "", "", .Open, a.bp.sub_idx == 3u64, .Bp(.Push(.ProtonInstall)))
                         }

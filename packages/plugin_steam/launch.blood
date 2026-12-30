@@ -1,0 +1,279 @@
+/// The launch options of one game, in `userdata/<account>/config/localconfig.vdf`. The part of the application is one
+/// run of words directly before `%command%`:
+///
+///     <user> env GAMENODE_LAUNCH=1 NAME="value" wrapper %command% <user>
+///
+/// Everything else in the text and in the file belongs to the user and stays as it is, with each space.
+namespace gn.steam
+
+const COMMAND: str = "%command%"
+const MARK: str = "env GAMENODE_LAUNCH=1 "
+const MARK_NAME: str = "GAMENODE_LAUNCH"
+/// This file has the settings of all games, so it is larger than `config.vdf`.
+const MAX_LOCAL: u64 = 33_554_432
+const LOCAL_ROOT: str = "UserLocalConfigStore"
+const OPTIONS_KEY: str = "LaunchOptions"
+
+/// The launch options of a game: the text of the user before and after our part, and our part.
+@derive(Eq)
+struct Options {
+    before: str = ""
+    /// Ours; both are empty when there is nothing.
+    variables: Vec<Vec<str>> = []
+    wrapper: str = ""
+    /// From `%command%` on. "" when the text has none, and then `before` holds only arguments of the game.
+    after: str = ""
+}
+
+fn conflict() -> gn.plugin.Fault { gn.plugin.fault("conflict", "the launch options have another overlay or an unknown form") }
+fn odd_file() -> gn.plugin.Fault { gn.plugin.fault("unreadable", "the settings of Steam have an unknown form") }
+
+/// The words of a shell text, without its quotes. Only to look for programs and variables.
+fn rough_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for n in 0..=text.len() {
+        let ends = n == text.len() || match text.byte(n) { ' ' | '\t' | '"' | '\'' | ';' | '&' | '|' | '(' | ')' => true, _ => false }
+        if !ends { continue }
+        if n > from { out.push(text[from..n].clone()) }
+        from = n + 1u64
+    }
+    out
+}
+
+fn has_overlay(text: str) -> bool {
+    for w in rough_words(text) {
+        let program = std.path.file_name(w) ?? ""
+        if program == "mangohud" || program == "gamescope" || w.starts_with("MANGOHUD") { return true }
+    }
+    false
+}
+
+/// Our part between the mark and `%command%`; `.None` when it does not have the form that `part_text` makes.
+fn read_part(text: str) -> Option<(Vec<Vec<str>>, str)> {
+    let variables: Vec<Vec<str>> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let end = at
+        while end < text.len() && text.byte(end) != ' ' && text.byte(end) != '=' { end += 1u64 }
+        if end == text.len() { return .None }
+        let name: str = text[at..end].clone()
+        if text.byte(end) == ' ' {
+            // The wrapper is the last word.
+            if name.is_empty() || end + 1u64 != text.len() { return .None }
+            return .Some((variables, name))
+        }
+        let value = end + 1u64
+        let quoted = value < text.len() && text.byte(value) == '"'
+        if quoted { value += 1u64 }
+        end = value
+        while end < text.len() && text.byte(end) != (if quoted { '"' } else { ' ' }) { end += 1u64 }
+        let next = if quoted { end + 1u64 } else { end }
+        if next >= text.len() || text.byte(next) != ' ' { return .None }
+        variables.push([name, text[value..end].clone()])
+        at = next + 1u64
+    }
+    .Some((variables, ""))
+}
+
+/// Takes the launch options apart. Fails with `conflict` when it is not clear what belongs to the user, or when the user
+/// has an overlay there.
+fn read_options(text: str) -> Options fails { gn.plugin.Fault } {
+    let command = text.find(COMMAND) ?? text.len()
+    if command < text.len() && text[command + COMMAND.len()..text.len()].contains(COMMAND) { fail conflict() }
+    let o = Options { before: text[0u64..command].clone(), after: text[command..text.len()].clone() }
+    if o.before.contains(MARK_NAME) {
+        let from = o.before.find(MARK) ?? fail conflict()
+        if from > 0u64 && !blank(o.before.byte(from - 1u64)) || o.after.is_empty() { fail conflict() }
+        let .Some((variables, wrapper)) = read_part(o.before[from + MARK.len()..o.before.len()]) else { fail conflict() }
+        o = Options { before: o.before[0u64..from].clone(), variables, wrapper, after: o.after.clone() }
+    }
+    if o.before.contains(MARK_NAME) || o.after.contains(MARK_NAME) || has_overlay(o.before) || has_overlay(o.after) { fail conflict() }
+    o
+}
+
+/// A value that means the same for the shell, for Steam and for us, inside of quotes.
+fn safe_value(v: str) -> bool {
+    for n in 0..v.len() { let b = v.byte(n); if b < 32u8 || b == 127u8 || b == '"' || b == '\\' || b == '$' || b == '`' || b == '%' { return false } }
+    true
+}
+fn bare(v: str) -> bool {
+    for n in 0..v.len() { let b = v.byte(n); if !(std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-') { return false } }
+    !v.is_empty()
+}
+
+fn part_text(variables: Vec<Vec<str>>, wrapper: str) -> str {
+    if variables.is_empty() && wrapper.is_empty() { return "" }
+    let out = MARK.clone()
+    for v in variables { out.push(if bare(v[1]) { "${v[0]}=${v[1]} " } else { "${v[0]}=\"${v[1]}\" " }) }
+    if !wrapper.is_empty() { out.push("$wrapper ") }
+    out
+}
+
+/// The text with our part changed; "" when nothing but `%command%` remains.
+fn write_options(o: Options, variables: Vec<Vec<str>>, wrapper: str) -> str {
+    let part = part_text(variables, wrapper)
+    if part.is_empty() { return if o.before.trim().is_empty() && o.after.trim() == COMMAND { "" } else { "${o.before}${o.after}" } }
+    // Without `%command%` the text of the user is only arguments, and Steam puts them after the game.
+    if o.after.is_empty() { return if o.before.trim().is_empty() { "$part$COMMAND" } else { "$part$COMMAND ${o.before}" } }
+    // The user may have written `%command%` right after another character.
+    let space = if o.before.is_empty() || blank(o.before.byte(o.before.len() - 1u64)) { "" } else { " " }
+    "${o.before}$space$part${o.after}"
+}
+
+// --- the file ----------------------------------------------------------------------------------
+
+fn quoted(text: str) -> str { "\"${std.text.replace(std.text.replace(text, "\\", "\\\\"), "\"", "\\\"")}\"" }
+
+/// The blocks on the way, below the root. Two of the same name are a form that this does not change.
+fn child_at(v: Value, key: str) -> Option<Value> fails { gn.plugin.Fault } {
+    let found: Option<Value> = .None
+    for e in list(v) { if e.0.eq_ignore_ascii_case(key) { if found is .Some(_) { fail odd_file() }; found = .Some(e.1.clone()) } }
+    found
+}
+
+fn options_in(tree: Value, id: str) -> str fails { gn.plugin.Fault } {
+    let at = tree.clone()
+    for key in ["Software", "Valve", "Steam", "apps", id.clone()] {
+        let .Some(next) = child_at(at, key)? else { return "" }
+        if !is_block(next) { fail odd_file() }
+        at = next
+    }
+    match child_at(at, OPTIONS_KEY)? { .Some(.Text(t)) => t.clone(), .Some(_) => fail odd_file(), .None => "" }
+}
+
+/// The tree with only this one value changed. "" deletes it.
+fn with_value(v: Value, path: Vec<str>, at: u64, text: str) -> Value {
+    let out: Vec<(str, Value)> = []
+    let last = at + 1u64 == path.len()
+    let seen = false
+    for e in list(v) {
+        if !e.0.eq_ignore_ascii_case(path[at]) { out.push(e.clone()); continue }
+        seen = true
+        if !last { out.push((e.0.clone(), with_value(e.1, path, at + 1u64, text))) } else if !text.is_empty() { out.push((e.0.clone(), .Text(text.clone()))) }
+    }
+    if !seen && !text.is_empty() { out.push((path[at].clone(), if last { .Text(text.clone()) } else { with_value(.Block([]), path, at + 1u64, text) })) }
+    .Block(out)
+}
+
+fn same_tree(a: Value, b: Value) -> bool {
+    match a {
+        .Text(x) => b is .Text(y) && x == y
+        .Block(x) => {
+            let .Block(y) = b else { return false }
+            if x.len() != y.len() { return false }
+            for n in 0..x.len() { if x[n].0 != y[n].0 || !same_tree(x[n].1, y[n].1) { return false } }
+            true
+        }
+    }
+}
+
+/// The places of a key and of its value inside a block, or `.None`.
+fn find_pair(text: str, block: Span, key: str) -> Option<(u64, u64, u64)> fails { ParseError } {
+    let s = Scanner { src: std.bytes.of_str(text), at: block.value_open + 1u64 }
+    loop {
+        let (kind, word, start, _) = scan_tok(mut s)?
+        if kind != 1u8 { return .None }
+        let (value, _, from, to) = scan_tok(mut s)?
+        if value == 2u8 { let _ = scan_skip_block(mut s, 1u64)? } else if word.eq_ignore_ascii_case(key) { return .Some((start, from, to)) }
+    }
+}
+
+fn tabs(n: u64) -> str { let out = ""; for _ in 0..n { out.push("\t") }; out }
+
+/// Changes only the text of `LaunchOptions` of one game. "" deletes the key.
+fn edit_local(text: str, id: str, options: str) -> str fails { ParseError, gn.plugin.Fault } {
+    let path: Vec<str> = [LOCAL_ROOT.clone(), "Software", "Valve", "Steam", "apps", id.clone()]
+    let bytes = std.bytes.of_str(text)
+    // The deepest block that is there.
+    let depth = path.len()
+    let block = find_block_span(text, path)?
+    while block is .None && depth > 1u64 { depth -= 1u64; block = find_block_span(text, path.slice(0u64, depth))? }
+    let .Some(b) = block else { fail odd_file() }
+    if depth == path.len() {
+        if find_pair(text, b, OPTIONS_KEY)? is .Some((key, from, to)) {
+            if options.is_empty() { return "${text[0u64..line_start_before(bytes, key)]}${text[line_end_after(bytes, to)..text.len()]}" }
+            return "${text[0u64..from]}${quoted(options)}${text[to..text.len()]}"
+        }
+    }
+    if options.is_empty() { return text.clone() }
+    let new = ""
+    for n in depth..path.len() { new.push("${tabs(n)}\"${path[n]}\"\n${tabs(n)}{\n") }
+    new.push("${tabs(path.len())}\"$OPTIONS_KEY\"\t\t${quoted(options)}\n")
+    for n in depth..path.len() { new.push("${tabs(path.len() - 1u64 - (n - depth))}}\n") }
+    let at = line_start_before(bytes, b.value_close)
+    let line = if at == 0u64 || bytes[at - 1u64] == '\n' { "" } else { "\n" }
+    "${text[0u64..at]}$line$new${text[at..text.len()]}"
+}
+
+/// The file with the new launch options. It reads back with exactly this one change, or the change fails.
+fn changed_local(text: str, id: str, options: str) -> str fails { gn.plugin.Fault } {
+    let (made, was, now) = try {
+        let made = edit_local(text, id, options)?
+        (made, parse(text)?, parse(made)?)
+    } catch { gn.plugin.Fault { .. } => fail odd_file(), _ => fail odd_file() }
+    let path: Vec<str> = [LOCAL_ROOT.clone(), "Software", "Valve", "Steam", "apps", id.clone(), OPTIONS_KEY.clone()]
+    if !same_tree(with_value(.Block(was), path, 0u64, options), .Block(now)) { fail odd_file() }
+    made
+}
+
+// --- the questions -----------------------------------------------------------------------------
+
+/// The Steam that has the game, and its record.
+fn game_at(roots: Vec<str>, id: str) -> Found needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    if !is_number(id) { fail gn.plugin.fault("bad_message", "invalid app id") }
+    for r in roots {
+        let root = real(r)
+        if root.is_empty() { continue }
+        for l in all_libraries(root) { if read_game(root, join(l, "steamapps"), "appmanifest_$id.acf") is .Some(g) { return g.clone() } }
+    }
+    fail gn.plugin.fault("not_found", "the game is not installed")
+}
+
+/// The account that signed in last. Steam names it in `loginusers.vdf`; without that, the one that played last.
+fn signed_in_account(root: str) -> str needs { std.sys.Fs } {
+    let (users, _) = tree(join(root, "config/loginusers.vdf"), "users")
+    for u in list(users) {
+        if plain(u.1, "MostRecent") != "1" { continue }
+        // The number of the folder is the lower half of the long id.
+        let id = "${number(u.0) & 0xffff_ffffu64}"
+        if !real(join(root, "userdata/$id")).is_empty() { return id }
+    }
+    recent_account(root)
+}
+
+struct Local { path: str, text: str, options: Options }
+
+fn read_local(g: Found) -> Local needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    if gn.plugin_sdk.in_flatpak(g.root) { fail gn.plugin.fault("sandboxed", "Steam is a Flatpak") }
+    let account = signed_in_account(g.root)
+    if account.is_empty() { fail gn.plugin.fault("not_found", "no account of Steam") }
+    let path = join(g.root, "userdata/$account/config/localconfig.vdf")
+    let .Some(text) = gn.plugin_sdk.settings_text(path, MAX_LOCAL)? else { fail gn.plugin.fault("not_found", "no settings of the account") }
+    let all = try { parse_root(text, LOCAL_ROOT)? } catch { _ => fail odd_file() }
+    Local { path, text, options: read_options(options_in(all, g.id)?)? }
+}
+
+/// Whether Steam starts the game as a Windows program; `.None` for another tool, such as Luxtorpeda.
+fn is_windows(g: Found, extra: str) -> Option<bool> needs { std.sys.Fs } {
+    let c = Compat.read(g.root, [g.id.clone()], all_libraries(g.root), extra)
+    let (prefix, _) = small_text(join(g.steamapps, "compatdata/${g.id}/version"), 256u64)
+    match c.fields(g.id, g.depots, prefix, g.flags).lookup("execution") ?? "" { "proton" => .Some(true), "native" => .Some(false), _ => .None }
+}
+
+pub fn launch_get(roots: Vec<str>, id: str, extra: str = "") -> gn.plugin.LaunchAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let g = game_at(roots, id)?
+    let l = read_local(g)?
+    gn.plugin.LaunchAnswer { variables: l.options.variables.clone(), wrapper: l.options.wrapper.clone(), windows: is_windows(g, extra) }
+}
+
+pub fn launch_set(roots: Vec<str>, ask: gn.plugin.LaunchSetAsk) -> () needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let g = game_at(roots, ask.id)?
+    if gn.plugin_sdk.in_flatpak(g.root) { fail gn.plugin.fault("sandboxed", "Steam is a Flatpak") }
+    for v in ask.variables { if !safe_value(v[1]) { fail gn.plugin.fault("unsupported", "a value that launch options cannot hold") } }
+    if steam_running(g.root) { fail gn.plugin.fault("client_running", "Steam is open") }
+    let l = read_local(g)?
+    let made = changed_local(l.text, g.id, write_options(l.options, ask.variables, ask.wrapper))?
+    if made == l.text { return }
+    gn.plugin_sdk.replace_settings(l.path, .Some(l.text.clone()), made, MAX_LOCAL, || !steam_running(g.root))?
+}

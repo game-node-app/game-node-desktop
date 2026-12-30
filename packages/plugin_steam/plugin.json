@@ -74,6 +74,7 @@
     },
     "compat_tools": true,
     "launch_options": "{variables} %command%",
+    "launch_changes": true,
     "compat_folders": [
       {
         "path": "compatibilitytools.d",

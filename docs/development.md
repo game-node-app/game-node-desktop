@@ -297,6 +297,10 @@ The window "Game pictures" on the same Linux computer, staged build of 2026-12-2
 So the window keeps nothing itself, and what stays are the heaps that glibc has for each thread. Before the loader freed the small pictures at the close
 (`Loader.options_gone`), 23 MB stayed. Windows was not measured.
 
+The window of MangoHud, staged build of 2026-12-29 in a headless gamescope session with three games, private memory from `/proc/PID/smaps_rollup`, one run:
+87.2 MB before, 89.3 MB with the form and the preview open, 87.4 MB six seconds after the close, and 86.0 MB after ten more openings. So it keeps nothing. The game had no
+artwork, so the picture of the preview is not in these values.
+
 What keeps it low: workers, picture readers and the database exist only while there is work; the library view
 is dropped while no window shows it (`Command.Watch`); achievement lists are read on demand; at most 96
 pictures stay on the GPU when the screen does not need more (it can ask for 240), and only pictures that the screen wants now wait for a reader (`packages/app/loader.blood`);

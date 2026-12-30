@@ -72,30 +72,66 @@ fn show(o: Options, desk: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bel
     let last_w: f32 = 0.0
     let last_h: f32 = 0.0
     let tracker = GamepadTracker {}
+    let last_hud_pad: u32 = 0u32
+    let last_ui_pad: u32 = 0u32
+    let was_capturing = false
     scope {
         // The readers exist only while there are pictures to read: an app in the tray has none.
         let hands: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         while r.next(mut a, shell, |_id, a, mut v| gn.views.draw(a, mut v), gn.views.on) {
-            r.set_idle_wait_ms(if a.hidden { HIDDEN_MS } else if a.bp.active || tracker.status.connected { QUICK_MS } else { IDLE_MS })
+            let hud_pad_active = a.snap.hud is .Some(h) && h.controller_active
+            r.set_idle_wait_ms(if a.hidden { if hud_pad_active { QUICK_MS } else { HIDDEN_MS } } else if a.bp.active || tracker.status.connected || hud_pad_active { QUICK_MS } else { IDLE_MS })
             if !started && r.is_open(ui.app.MAIN) {
                 started = true
                 if o.big_picture { let _ = r.send(mut a, ui.app.MAIN, .Bp(.Enter), gn.views.on) }
                 for m in o.start { let _ = r.send(mut a, ui.app.MAIN, m.clone(), gn.views.on) }
             }
-            if !a.hidden && r.is_open(ui.app.MAIN) {
-                let (pad_changed, pad_btns) = tracker.step(Gamepad.poll(), std.sys.Clock.now())
-                if pad_changed {
-                    let _ = r.send(mut a, ui.app.MAIN, .PadStatus(tracker.status.clone()), gn.views.on)
-                    r.invalidate(ui.app.MAIN)
+            let open = !a.hidden && r.is_open(ui.app.MAIN)
+            if open || hud_pad_active {
+                let sample = Gamepad.poll()
+                let held = if sample.status.connected { sample.buttons } else { 0u32 }
+                let (pad_changed, pad_btns) = tracker.step(sample, std.sys.Clock.now())
+                let ours = open && ui.window_state(ui.main_window()).focused
+                if open {
+                    if pad_changed {
+                        let _ = r.send(mut a, ui.app.MAIN, .PadStatus(tracker.status.clone()), gn.views.on)
+                        r.invalidate(ui.app.MAIN)
+                    }
+                    let capturing = ours && a.capturing_pad()
+                    if capturing {
+                        if !was_capturing || held != last_ui_pad {
+                            last_ui_pad = held
+                            let _ = r.send(mut a, ui.app.MAIN, .PadHeld(held), gn.views.on)
+                            r.invalidate(ui.app.MAIN)
+                        }
+                    } else {
+                        last_ui_pad = held
+                        // Without the focus, the buttons are for the game or the program in front.
+                        for btn in pad_btns {
+                            if !ours { break }
+                            let _ = r.send(mut a, ui.app.MAIN, .PadButton(btn), gn.views.on)
+                            r.invalidate(ui.app.MAIN)
+                        }
+                    }
+                    was_capturing = capturing
+                    if a.take_rumble() is .Some((pct, ms)) { Gamepad.rumble(pct, ms) }
+                } else {
+                    last_ui_pad = held
+                    was_capturing = false
                 }
-                // Without the focus, the buttons are for the game or the program in front.
-                let ours = ui.window_state(ui.main_window()).focused
-                for btn in pad_btns {
-                    if !ours { break }
-                    let _ = r.send(mut a, ui.app.MAIN, .PadButton(btn), gn.views.on)
-                    r.invalidate(ui.app.MAIN)
+                if hud_pad_active {
+                    let send_mask = if ours { 0u32 } else { held }
+                    if send_mask != last_hud_pad {
+                        last_hud_pad = send_mask
+                        gn.contract.Backend.send(.Hud(.PadState(send_mask)))
+                    }
+                } else {
+                    last_hud_pad = 0u32
                 }
-                if a.take_rumble() is .Some((pct, ms)) { Gamepad.rumble(pct, ms) }
+            } else {
+                last_hud_pad = 0u32
+                last_ui_pad = 0u32
+                was_capturing = false
             }
             if a.focus_ready() { let _ = r.send(mut a, ui.app.MAIN, .FocusNow, gn.views.on); r.invalidate(ui.app.MAIN) }
             if a.hidden == watching {

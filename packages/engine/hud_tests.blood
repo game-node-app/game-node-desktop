@@ -1,0 +1,467 @@
+namespace gn.engine
+
+fn hud_mode(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, key: str, mode: gn.contract.HudMode) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    hud_send(mut c, lab, .Open(key.clone()))
+    hud_send(mut c, lab, .SetMode(mode))
+}
+
+fn hud_send(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, i: gn.contract.HudInput) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    c.handle(.Command(.Hud(i.clone())))
+    settle_all(mut c, lab)
+    c.publish()
+}
+
+fn hud_window(c: Core) -> gn.contract.HudEditor { match c.snap.hud { .Some(v) => v.editor.clone() ?? gn.contract.HudEditor { key: "closed" }, .None => gn.contract.HudEditor { key: "none" } } }
+
+fn hud_link(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Symlink } catch { _ => false } }
+fn hud_read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+const HUD_HEAD_TEXT: str = "# GameNode Desktop. Changes here are replaced.\n"
+
+test "overlay: a file of MangoHud has every value of its profile" {
+    let p = gn.contract.HudProfile {}
+    assert hud_text(p) == "${HUD_HEAD_TEXT}position=top-left\nfont_size=24\nbackground_alpha=0.5\nfps_limit=0\ntoggle_hud=F10\ntoggle_fps_limit=Control_L+F10\nfps\nframetime\nframe_timing\ngpu_stats\ncpu_stats\n"
+    let fps = hud_text(gn.contract.HudProfile { metrics: gn.contract.hud_model(.Fps), ..p.clone() })
+    assert fps.ends_with("\nfps\nframetime=0\nframe_timing=0\ngpu_stats=0\ncpu_stats=0\n")
+    assert hud_text(gn.contract.HudProfile { metrics: [], ..p.clone() }).ends_with("\nfps=0\nframetime=0\nframe_timing=0\ngpu_stats=0\ncpu_stats=0\n")
+    let full = hud_text(gn.contract.HudProfile { metrics: gn.contract.hud_model(.Detailed), ..p.clone() })
+    assert full.ends_with("\nfps\nframetime\nframe_timing\nfps_metrics=avg,0.01\ngpu_stats\ngpu_temp\ngpu_core_clock\ngpu_power\nvram\ncpu_stats\ncpu_temp\ncpu_power\nram\n")
+    // Each metric has an option of its own, and only the five that MangoHud shows by itself have a line when they are off.
+    let seen: Set<str> = Set.new()
+    for m in gn.contract.HUD_METRICS {
+        let on = hud_text(gn.contract.HudProfile { metrics: [m], ..p.clone() })
+        let off = hud_text(gn.contract.HudProfile { metrics: [x for x in gn.contract.HUD_METRICS if x != m], ..p.clone() })
+        let option = metric_option(m)
+        assert seen.insert(option.clone()) && on.contains("\n$option\n") && !off.contains("\n$option\n")
+        assert off.contains("\n$option=0\n") == shown_anyway(m)
+    }
+    let other = hud_text(gn.contract.HudProfile { position: .BottomCenter, layout: .Compact, size: 32u32, background: 100u32, fps_limit: 144u32, toggle_keys: ["Control_L", "F12"], limit_keys: ["Alt_L", "F9"], start_hidden: true, lines: ["position=top-right", "cpu_text=CPU 0"], ..p.clone() })
+    assert other.starts_with("${HUD_HEAD_TEXT}position=bottom-center\nhud_compact\nfont_size=32\nbackground_alpha=1\nfps_limit=144,0\ntoggle_hud=Control_L+F12\ntoggle_fps_limit=Alt_L+F9\nno_display\n")
+    assert hud_text_with(gn.contract.HudProfile { fps_limit: 60u32, toggle_keys: [], limit_keys: [], ..p.clone() }, true).contains("\nfps_limit=0,60\ntoggle_hud=\ntoggle_fps_limit=\n")
+    // The last value wins, so the lines of the user are at the end.
+    assert other.ends_with("\ncpu_stats\nposition=top-right\ncpu_text=CPU 0\n")
+    assert hud_text(gn.contract.HudProfile { layout: .Horizontal, ..p }).contains("\nhorizontal\n")
+    assert hud_off_text() == "${HUD_HEAD_TEXT}no_display\nfps_limit=0\ntoggle_hud=\ntoggle_fps_limit=\nfps=0\nframetime=0\nframe_timing=0\ngpu_stats=0\ncpu_stats=0\n"
+}
+
+test "overlay: a line is a name, or a name with a value" {
+    for l in ["fps", "font_size=30", "exec=echo 'a = b'", "toggle_hud=", "a-b = 1", "cpu_text=Überprüfung"] { assert gn.contract.hud_line(l) }
+    for l in ["", "=1", "two words", "two words=1", "# comment", "a.b=1", "a=\u{1}"] { assert !gn.contract.hud_line(l) }
+    assert gn.contract.bad_hud_line(["fps", "a b", "x y"]) == .Some(2u64) && gn.contract.bad_hud_line([]) is .None
+    assert gn.contract.bad_hud_line(["fps" for _ in 0u64..64u64]) is .None && gn.contract.bad_hud_line(["fps" for _ in 0u64..65u64]) == .Some(65u64)
+    assert gn.contract.hud_lines("  fps \n\n font_size=1\r\n") == ["fps", "font_size=1"]
+}
+
+test "overlay: a metric brings the one that it needs, and takes those below it away" {
+    let on = gn.contract.with_metric([], .GpuTemp, true)
+    assert on == [gn.contract.HudMetric.GpuUse, gn.contract.HudMetric.GpuTemp]
+    let detailed = gn.contract.hud_model(.Detailed)
+    let off = gn.contract.with_metric(detailed, .GpuUse, false)
+    assert off == detailed.filter(|m| !(m is .GpuUse | .GpuTemp | .GpuClock | .GpuPower))
+    assert gn.contract.with_metric(off, .CpuTemp, false).contains(.CpuUse)
+    assert gn.contract.model_of(gn.contract.HudProfile { metrics: detailed }) == .Some(.Detailed) && gn.contract.model_of(gn.contract.HudProfile { metrics: off }) is .None
+    assert clean_profile(gn.contract.HudProfile { metrics: [.CpuTemp, .Fps], size: 25u32, background: 3u32, fps_limit: 61u32 }) == gn.contract.HudProfile { metrics: [.Fps] }
+}
+
+test "overlay: the text for a store has our mark, and none when it would mean something else" {
+    assert hud_options("{variables} %command%", "/data/a b/x.conf", .Some(true)) == "env GAMENODE_LAUNCH=1 MANGOHUD_CONFIGFILE=\"/data/a b/x.conf\" MANGOHUD=1 %command%"
+    assert hud_options("{variables} %command%", "/data/x.conf", .None) == "env GAMENODE_LAUNCH=1 MANGOHUD_CONFIGFILE=\"/data/x.conf\" mangohud %command%"
+    assert hud_options("", "/data/x.conf", .None).is_empty() && hud_options("{variables}", "/da\"ta/x.conf", .None).is_empty() && hud_options("{variables}", "/50%/x.conf", .None).is_empty()
+}
+
+test "overlay: the files are ours, and the file of the user never changes" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-hud-files")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let user = "$dir/config/MangoHud/MangoHud.conf"
+        let places = HudPlaces { dir: "$dir/data/mangohud", user: user.clone() }
+        let name = hud_name("shop:1")
+        assert name.len() == 21u64 && is_hud_name(name) && name != hud_name("shop:2") && !is_hud_name("notes.conf") && !is_hud_name("MangoHud.conf")
+        let path = "${places.dir}/$name"
+        let own = HudFile { name: name.clone(), text: "own\n" }
+        let follows = HudFile { name: name.clone(), text: "own\n", follow: true }
+        // Without the file of the user the profile of GameNode counts.
+        assert hud_files(places, [follows.clone()]) == 0u64 && !hud_link(path) && hud_read(path) == "own\n"
+        std.sys.Fs.make_dir_all("$dir/config/MangoHud")?
+        std.sys.write_text(user, "mine\n")?
+        assert hud_files(places, [follows.clone()]) == 0u64 && hud_link(path) && hud_read(path) == "mine\n"
+        assert hud_files(places, [follows.clone()]) == 0u64 && hud_link(path)
+        // A text takes the place of the link, and never goes through it.
+        assert hud_files(places, [own.clone()]) == 0u64 && !hud_link(path) && hud_read(path) == "own\n" && hud_read(user) == "mine\n"
+        assert hud_files(places, [follows.clone()]) == 0u64 && hud_link(path)
+        std.sys.Fs.remove(user)?
+        assert hud_files(places, [follows.clone()]) == 0u64 && !hud_link(path) && hud_read(path) == "own\n"
+        // A start finds a link to nothing, and writes the file.
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.symlink(user, path)?
+        assert hud_have(HudStart { places: places.clone(), file: follows }) && hud_read(path) == "own\n"
+        // Files without a game go away. Others stay.
+        let old = "${places.dir}/${hud_name("shop:2")}"
+        std.sys.write_text(old, "x")?
+        std.sys.Fs.symlink(user, "$old.new")?
+        std.sys.write_text("${places.dir}/notes.txt", "x")?
+        assert hud_files(places, [own]) == 0u64 && hud_read(path) == "own\n"
+        assert !std.sys.Fs.exists(old)? && !std.sys.Fs.exists("$old.new")? && std.sys.Fs.exists("${places.dir}/notes.txt")?
+        // A folder that cannot be made is a failure, and no file.
+        std.sys.write_text("$dir/file", "x")?
+        assert hud_files(HudPlaces { dir: "$dir/file/mangohud" }, [HudFile { name, text: "x" }]) == 1u64
+    }
+}
+
+/// A computer with two games of a store that takes changes.
+fn hud_core(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Core needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = at_home(dir, lab)
+    hud_store_set(mut c, true)
+    c.setup.home = "$dir/home"
+    c.setup.places.insert("PATH", "$dir/bin")
+    hud_send(mut c, lab, .Check)
+    c
+}
+
+fn hud_store_set(mut c: Core, on: bool) { for s in mut c.stores { s.info.launch_changes = on; s.info.launch_options = "{variables} %run%" } }
+
+fn hud_program(dir: str) needs { std.sys.Fs, gn.os.Native } { p_text("$dir/bin/mangohud", "x"); let _ = gn.os.Native.chmod("$dir/bin/mangohud", 493u32) }
+
+test "overlay: the window of a game keeps its profile, activates the store and turns off" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-hud")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = hud_core(dir, lab)
+            let file = "${hud_places(c).dir}/${hud_name(PORTAL)}"
+            assert c.snap.hud is .Some(v) && v.installed == .Some(false) && v.editor is .None && v.default_count == 0u64
+            hud_program(dir)
+            hud_send(mut c, lab, .Open(PORTAL.clone()))
+            let e = hud_window(c)
+            assert e.key == PORTAL && e.store == "Shop" && e.mode is .Off && e.reach is .Missing && !e.in_store && c.snap.hud is .Some(v) && v.installed == .Some(true)
+            // Nothing is in the store, so a game that is off needs no file.
+            assert !std.sys.Fs.exists(file)?
+            // The first own profile is a copy of the default one.
+            hud_send(mut c, lab, .SetDefault(gn.contract.HudProfile { fps_limit: 60u32, ..hud_default(c) }))
+            hud_send(mut c, lab, .SetMode(.Custom))
+            assert hud_window(c).profile.fps_limit == 60u32 && hud_read(file).contains("fps_limit=60,0\n")
+            hud_send(mut c, lab, .SetProfile(gn.contract.HudProfile { fps_limit: 30u32, lines: ["font_size=40"], ..hud_window(c).profile }))
+            assert hud_read(file).contains("fps_limit=30,0\n") && hud_read(file).ends_with("\nfont_size=40\n") && hud_default(c).fps_limit == 60u32
+            // A wrong line changes nothing.
+            hud_send(mut c, lab, .SetProfile(gn.contract.HudProfile { lines: ["fps", "not an option"], ..hud_window(c).profile }))
+            assert hud_window(c).bad_line == .Some(2u64) && hud_window(c).profile.lines == ["font_size=40"]
+            hud_send(mut c, lab, .SetMode(.Default))
+            assert hud_window(c).bad_line is .None && hud_read(file).contains("fps_limit=60,0\n") && c.snap.hud is .Some(d) && d.default_count == 1u64
+            hud_send(mut c, lab, .SetDefault(gn.contract.HudProfile { fps_limit: 90u32, ..hud_default(c) }))
+            assert hud_read(file).contains("fps_limit=90,0\n")
+            hud_send(mut c, lab, .SetMode(.Custom))
+            assert hud_window(c).profile.fps_limit == 30u32 && hud_summary(c, PORTAL, true) == .Some(gn.contract.HudSummary { mode: .Custom, missing: true })
+            // The store is open, then closed.
+            assert hud_window(c).can_copy
+            std.sync.Shared.with_mutex(lab, |mut l| { l.launch_error = "client_running" })
+            hud_send(mut c, lab, .Activate)
+            assert hud_window(c).reach is .Running && !hud_window(c).busy && !hud_window(c).in_store && c.snap.hud is .Some(n) && n.done.run == 0u64
+            std.sync.Shared.with_mutex(lab, |mut l| { l.launch_error = "" })
+            hud_send(mut c, lab, .Activate)
+            assert hud_window(c).reach is .Ready && hud_window(c).in_store && c.snap.hud is .Some(m) && m.done == gn.contract.HudDone { run: 1u64, store: "Shop" }
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.launch.clone()) == gn.plugin.LaunchAnswer { variables: [["MANGOHUD_CONFIGFILE", file.clone()]], wrapper: "mangohud" }
+            assert hud_summary(c, PORTAL, true) == .Some(gn.contract.HudSummary { mode: .Custom })
+            // The game is a Windows one now: the store needs another change.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.launch.windows = .Some(true) })
+            hud_send(mut c, lab, .Check)
+            assert hud_window(c).reach is .Missing && hud_window(c).in_store
+            hud_send(mut c, lab, .Activate)
+            assert hud_window(c).reach is .Ready && std.sync.Shared.with_mutex(lab, |mut l| l.launch.wrapper.clone()).is_empty()
+            // A restart finds everything again, and writes a lost file.
+            std.sys.Fs.remove(file)?
+            let again = hud_core(dir, lab)
+            assert hud_game(again, PORTAL) == gn.store.HudGame { mode: .Custom, in_store: true } && hud_own(again, PORTAL).lines == ["font_size=40"] && hud_read(file).contains("fps_limit=30,0\n")
+            // Off hides the overlay while the store has the change.
+            hud_send(mut c, lab, .SetMode(.Off))
+            assert hud_read(file) == hud_off_text() && hud_window(c).in_store
+            hud_send(mut c, lab, .Remove)
+            assert !hud_window(c).in_store && !std.sys.Fs.exists(file)? && std.sync.Shared.with_mutex(lab, |mut l| l.launch.variables.is_empty()) && c.snap.hud is .Some(r) && r.done.removed && r.done.run == 3u64
+            hud_send(mut c, lab, .SetMode(.Custom))
+            assert hud_window(c).profile.fps_limit == 30u32
+        }
+    }
+}
+
+test "overlay: a pasted text counts, late answers stay with their game, and each code has its state" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-hud-late")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = hud_core(dir, lab)
+            let file = "${hud_places(c).dir}/${hud_name(PORTAL)}"
+            hud_mode(mut c, lab, PORTAL, .Default)
+            hud_send(mut c, lab, .CopyText)
+            // The store can have the text already, so Off keeps the file.
+            hud_send(mut c, lab, .SetMode(.Off))
+            assert hud_read(file) == hud_off_text() && !hud_window(c).in_store
+            hud_send(mut c, lab, .SetMode(.Default))
+            std.sync.Shared.with_mutex(lab, |mut l| { l.launch = gn.plugin.LaunchAnswer { variables: [["MANGOHUD_CONFIGFILE", file.clone()]], wrapper: "mangohud" } })
+            hud_send(mut c, lab, .Close)
+            assert hud_window(c).key == "closed"
+            hud_send(mut c, lab, .Open(PORTAL.clone()))
+            assert hud_window(c).reach is .Ready && hud_window(c).in_store
+            // An answer after the window closed changes the game only.
+            let late = c.hud.op
+            hud_send(mut c, lab, .Close)
+            c.handle(.Hud(.Read { op: late, key: PORTAL.clone(), answer: .Ok(gn.plugin.LaunchAnswer {}) }))
+            settle_all(mut c, lab)
+            assert !hud_game(c, PORTAL).in_store && c.hud.key.is_empty()
+            // An answer about another question changes nothing in the window.
+            hud_send(mut c, lab, .Open(PORTAL.clone()))
+            assert hud_window(c).reach is .Ready
+            c.handle(.Hud(.Read { op: late, key: "shop:20", answer: .Err("conflict") }))
+            c.handle(.Hud(.Changed { op: late, key: PORTAL.clone(), removed: false, error: "client_running", answer: .Err("unreadable") }))
+            c.publish()
+            assert hud_window(c).reach is .Ready
+            for (code, reach) in [("client_running", gn.contract.HudReach.Running), ("conflict", .Conflict), ("sandboxed", .Sandboxed), ("unsupported", .Unsupported), ("unreadable", .Failed), ("slow", .Failed)] {
+                c.handle(.Hud(.Read { op: c.hud.op, key: PORTAL.clone(), answer: .Err(code.clone()) }))
+                c.publish()
+                assert hud_window(c).reach == reach && hud_window(c).in_store
+            }
+            // While the store is asked and while it works, the window says so. The file comes before the change.
+            hud_send(mut c, lab, .SetMode(.Custom))
+            c.handle(.Command(.Hud(.Check)))
+            c.publish()
+            assert hud_window(c).reach is .Asking
+            c.handle(.Command(.Hud(.Activate)))
+            c.publish()
+            assert hud_window(c).busy && c.jobs.any(|j| j is .Hud(.Change { hud: .Some(_), .. }))
+            std.sys.Fs.remove(file)?
+            settle_all(mut c, lab)
+            assert std.sys.Fs.exists(file)?
+            // A plugin that takes the start, and a store without the question.
+            hud_store_set(mut c, false)
+            c.publish()
+            assert hud_window(c).reach is .Unsupported && !hud_window(c).can_copy && !hud_summary(c, PORTAL, true).unwrap_or(gn.contract.HudSummary { missing: true }).missing
+            // Taken out of the library: what the store still uses stays.
+            assert hud_game(c, PORTAL).in_store
+            hud_forget(mut c, PORTAL)
+            assert hud_game(c, PORTAL).mode is .Custom
+            c.hud.docs.games.insert(PORTAL.clone(), gn.store.HudGame { mode: .Custom })
+            hud_forget(mut c, PORTAL)
+            settle_all(mut c, lab)
+            assert c.hud.docs.games.is_empty() && !c.hud.docs.profiles.contains(PORTAL) && !std.sys.Fs.exists(file)?
+        }
+    }
+}
+
+test "overlay: the default profile can follow the file of the user" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-hud-user")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = hud_core(dir, lab)
+            let file = "${hud_places(c).dir}/${hud_name(PORTAL)}"
+            hud_mode(mut c, lab, PORTAL, .Default)
+            hud_send(mut c, lab, .UseUserFile(true))
+            assert c.snap.hud is .Some(v) && !v.user_file && !v.user_file_exists && v.user_file_path == "$dir/home/.config/MangoHud/MangoHud.conf"
+            p_text("$dir/home/.config/MangoHud/MangoHud.conf", "mine\n")
+            hud_send(mut c, lab, .Check)
+            hud_send(mut c, lab, .UseUserFile(true))
+            assert c.snap.hud is .Some(u) && u.user_file && u.user_file_exists && hud_link(file) && hud_read(file) == "mine\n"
+            std.sys.Fs.remove("$dir/home/.config/MangoHud/MangoHud.conf")?
+            hud_send(mut c, lab, .Check)
+            assert c.snap.hud is .Some(g) && g.user_file && !g.user_file_exists && !hud_link(file) && hud_read(file) == hud_text(gn.contract.HudProfile {})
+        }
+    }
+}
+
+test "overlay: many changes make one job, and nothing happens after a failed read" {
+    let c = Core.new(setup("/none"), 1000)
+    c.jobs = []
+    c.booted = true
+    hud_boot(mut c, .None)
+    put_hud_game(mut c, "shop:1", gn.store.HudGame { mode: .Default })
+    put_hud_profile(mut c, "", gn.contract.HudProfile { size: 18u32 })
+    hud_forget(mut c, "shop:1")
+    hud_changed(mut c)
+    c.handle(.Command(.Hud(.UseUserFile(true))))
+    assert !c.jobs.any(|j| j is .Hud(.Files { .. }) | .Hud(.Rest)) && !c.writes.any(|w| w is .Each(_)) && c.hud.docs == gn.store.HudDocs {} && hud_start(c, "shop:1") is .None
+
+    let docs = gn.store.HudDocs {}
+    for n in 0u64..40u64 { docs.games.insert("shop:$n", gn.store.HudGame { mode: .Default }) }
+    docs.games.insert("shop:off", gn.store.HudGame { in_store: true })
+    c.jobs = []
+    hud_boot(mut c, .Some(docs))
+    let first: Vec<u64> = [files.len() for j in c.jobs if j is .Hud(.Files { files, .. })]
+    assert first == [41u64]
+    // A change while the first job writes waits for its end, and then for more changes.
+    c.jobs = []
+    for size in [18u32, 24u32, 32u32] { put_hud_profile(mut c, "", gn.contract.HudProfile { size }) }
+    assert c.jobs.is_empty()
+    hud_event(mut c, .Written { failed: 0u64 })
+    put_hud_profile(mut c, "", gn.contract.HudProfile { size: 18u32 })
+    assert c.jobs.len() == 1u64 && c.jobs[0] is .Hud(.Rest)
+    hud_event(mut c, .Rested)
+    assert c.jobs.len() == 2u64 && c.jobs[1] is .Hud(.Files { files, .. }) && files.len() == 41u64 && files.filter(|f| f.text.contains("font_size=18\n")).len() == 40u64
+    hud_event(mut c, .Written { failed: 0u64 })
+    assert c.jobs.len() == 2u64
+}
+
+test "overlay: a DRM-free game starts with it, and without it when MangoHud is not installed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-hud-start")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        p_ready_launch(dir.clone())
+        p_version("$dir/versions/GE-Proton11-20-x86_64", "GE-Proton11-20-x86_64")
+        let version = Option.Some("$dir/versions/GE-Proton11-20-x86_64")
+        let (native, windows) = ("$dir/native/run", "$dir/game/Game.exe")
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            p_run_file(lab, native, "#!/bin/sh\n", true)
+            p_run_file(lab, windows, "", false)
+            let c = Core.new(p_setup(dir.clone()), 1000)
+            settle_all(mut c, lab)
+            let first = p_game("n1", "$dir/native", native)
+            first.r.arguments = ["-w"]
+            let second = p_game("w1", "$dir/game", windows, version)
+            second.r.proton.gamemode = true
+            let third = p_game("w2", "$dir/other", "$dir/other/Other.exe", version)
+            p_run_file(lab, "$dir/other/Other.exe", "", false)
+            for g in [first, second, third] {
+                c.handle(.Local(.Picked { replace: "", game: .Some(g.clone()), error: "" }))
+                settle_all(mut c, lab)
+            }
+            // Off: as before.
+            hud_play(mut c, lab, "manual:n1")
+            assert hud_lines_of(lab) == [[native.clone(), "-w"]] && hud_envs(lab).is_empty()
+            for key in ["manual:n1", "manual:w1", "manual:w2"] { hud_mode(mut c, lab, key, .Custom) }
+            hud_play(mut c, lab, "manual:n1")
+            assert hud_lines_of(lab) == [["mangohud", native.clone(), "-w"]]
+            assert hud_envs(lab) == [[("MANGOHUD_CONFIGFILE", "$dir/data/mangohud/${hud_name("manual:n1")}")]]
+            // GameMode stays outside, and Proton needs no wrapper.
+            hud_play(mut c, lab, "manual:w1")
+            let line = hud_lines_of(lab)
+            assert line.len() == 1u64 && line[0][0] == "gamemoderun" && !line[0].contains("mangohud")
+            assert p_env(hud_envs(lab)[0], "MANGOHUD") == .Some("1") && p_env(hud_envs(lab)[0], "MANGOHUD_CONFIGFILE") == .Some("$dir/data/mangohud/${hud_name("manual:w1")}")
+            // Off during the game hides the overlay. Without its file MangoHud would show another one.
+            let file = "$dir/data/mangohud/${hud_name("manual:w1")}"
+            hud_mode(mut c, lab, "manual:w1", .Off)
+            assert hud_read(file) == hud_off_text() && !hud_window(c).live
+            c.now += HUD_START + 1
+            hud_tick(mut c)
+            settle_all(mut c, lab)
+            assert !std.sys.Fs.exists(file)?
+            std.sys.Fs.remove("$dir/bin/mangohud")?
+            hud_play(mut c, lab, "manual:n1")
+            assert hud_lines_of(lab) == [[native.clone(), "-w"]] && hud_envs(lab).is_empty()
+            hud_play(mut c, lab, "manual:w2")
+            assert hud_lines_of(lab).len() == 1u64 && p_env(hud_envs(lab)[0], "MANGOHUD") is .None && p_env(hud_envs(lab)[0], "MANGOHUD_CONFIGFILE") is .None
+        }
+    }
+}
+
+fn hud_lines_of(lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Vec<Vec<str>> { std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone()) }
+fn hud_envs(lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Vec<Vec<(str, str)>> { std.sync.Shared.with_mutex(lab, |mut l| l.spawned_env.clone()) }
+
+/// Plays a game. Only its own start is in the lab then.
+fn hud_play(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, key: str) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    std.sync.Shared.with_mutex(lab, |mut l| { l.spawned = []; l.spawned_env = [] })
+    c.now += 600
+    c.handle(.Command(.Launch { key: key.clone(), kind: .Play }))
+    settle_all(mut c, lab)
+}
+
+test "overlay: a plugin that starts the game keeps the start" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-hud-plugin")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = hud_core(dir, lab)
+            hud_mode(mut c, lab, PORTAL, .Custom)
+            let m = gn.plugin.Manifest.read(std.bytes.of_str("{\"schema\":1,\"id\":\"com.example.start\",\"kind\":\"extension\",\"name\":\"Start\",\"version\":\"1.0.0\",\"api\":{\"min\":\"2.0.0\",\"max\":\"2.9.0\"},\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"abi\":\"gnu\",\"entrypoint\":\"bin/start\"}],\"license\":{\"expression\":\"MIT\",\"files\":[\"LICENSE\"]},\"permissions\":[{\"id\":\"library.read\",\"reason\":\"Shows the games\"}]}"), false)?
+            c.plugins.push(Plugin { manifest: m, exe: "/none" })
+            c.px.rights.push(gn.store.PluginRights { plugin: "com.example.start", account: c.m.account.clone(), granted: ["game.custom_launch"], launches: [gn.store.CustomLaunch { key: PORTAL.clone(), program: "p" }], places: [gn.store.Place { id: "p", kind: .Program, path: "/opt/start" }] })
+            c.publish()
+            assert custom_start(c, PORTAL) is .Some(_) && hud_window(c).reach is .Replaced && !hud_window(c).can_copy
+            // Neither the store nor the start changes.
+            hud_send(mut c, lab, .Activate)
+            assert !hud_window(c).in_store && std.sync.Shared.with_mutex(lab, |mut l| l.launch.variables.is_empty())
+        }
+    }
+}
+
+test "overlay: controller combinations toggle visibility and FPS limit independently while a game runs" {
+    provide { gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-hud-pad")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        p_ready_launch(dir.clone())
+        let native = "$dir/native/run"
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            p_run_file(lab, native, "#!/bin/sh\n", true)
+            let c = Core.new(p_setup(dir.clone()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Local(.Picked { replace: "", game: .Some(p_game("n1", "$dir/native", native)), error: "" }))
+            settle_all(mut c, lab)
+            let key = "manual:n1"
+            let file = "$dir/data/mangohud/${hud_name(key)}"
+            hud_mode(mut c, lab, key, .Custom)
+            let base = gn.contract.HudProfile {
+                fps_limit: 60u32
+                toggle_keys: ["F10"], toggle_buttons: [.Menu, .X]
+                limit_keys: ["Control_L", "F10"], limit_buttons: [.LB, .Y]
+            }
+            hud_send(mut c, lab, .SetProfile(base.clone()))
+            // No game running yet: controller_active is false.
+            assert c.snap.hud is .Some(v) && !v.controller_active
+            hud_play(mut c, lab, key)
+            c.publish()
+            assert c.snap.hud is .Some(v) && v.controller_active
+            assert hud_read(file).contains("\nfps_limit=60,0\n") && !hud_read(file).contains("\nno_display\n")
+
+            // Pressing only Menu does not fire Menu+X.
+            let menu = gn.contract.PAD_BIT_MENU
+            let toggle = gn.contract.PAD_BIT_MENU | gn.contract.PAD_BIT_X
+            let limit = gn.contract.PAD_BIT_LB | gn.contract.PAD_BIT_Y
+            hud_send(mut c, lab, .PadState(menu))
+            assert !hud_read(file).contains("\nno_display\n")
+            // Pressing Menu+X hides the overlay; holding or adding another button does not re-trigger.
+            hud_send(mut c, lab, .PadState(toggle))
+            assert hud_read(file).contains("\nno_display\n")
+            hud_send(mut c, lab, .PadState(toggle | gn.contract.PAD_BIT_A))
+            assert hud_read(file).contains("\nno_display\n")
+            // Releasing and pressing Menu+X again shows it again; saved profile is unchanged.
+            hud_send(mut c, lab, .PadState(0u32))
+            hud_send(mut c, lab, .PadState(toggle))
+            assert !hud_read(file).contains("\nno_display\n")
+            assert hud_own(c, key) == base
+
+            // LB+Y toggles the FPS limit to unlimited (0,60) and back (60,0).
+            hud_send(mut c, lab, .PadState(0u32))
+            hud_send(mut c, lab, .PadState(limit))
+            assert hud_read(file).contains("\nfps_limit=0,60\n")
+            // An explicit FPS limit edit in the UI clears the runtime override.
+            hud_send(mut c, lab, .SetProfile(gn.contract.HudProfile { fps_limit: 90u32, ..base.clone() }))
+            assert hud_read(file).contains("\nfps_limit=90,0\n")
+
+            // With no FPS limit set and no toggle controller binding, controller_active becomes false.
+            hud_send(mut c, lab, .SetProfile(gn.contract.HudProfile { fps_limit: 0u32, toggle_buttons: [], limit_buttons: [.LB, .Y] }))
+            assert c.snap.hud is .Some(v) && !v.controller_active
+        }
+    }
+}

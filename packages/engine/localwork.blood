@@ -16,8 +16,8 @@ pub enum LocalJob {
     Follow(Vec<str>)
     PickWatch(str)
     Learn { game: gn.store.LocalGame, programs: Vec<str> }
-    Launch { seq: u64, game: gn.store.LocalGame }
-    LaunchProton { seq: u64, mark: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk }
+    Launch { seq: u64, game: gn.store.LocalGame, hud: Option<HudStart> }
+    LaunchProton { seq: u64, mark: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk, hud: Option<HudStart> }
     /// `ask` comes back in `.InferFailed` when the catalog could not answer.
     Infer { api: gn.account.Api, account: str, ask: Enriched, who: Identity, ids: Vec<(u64, str)> }
     Suggest { api: gn.account.Api, title: str, years: Vec<i64> }
@@ -171,19 +171,19 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
             tell(.WatchPicked { id: random_text(16u64), path, error })
         }
         .Learn { game, programs } => tell(.Learned { id: game.r.id.clone(), revision: game.r.revision, programs: same_game(game, programs) })
-        .Launch { seq, game } => {
+        .Launch { seq, game, hud } => {
             let error: Option<gn.contract.LaunchError> = .None
             match real_game(game, false) {
                 .Some(g) => {
                     let args: Vec<str> = [g.r.executable.clone()]
                     for a in g.r.arguments { args.push(a.clone()) }
-                    try { let _ = gn.os.Desk.spawn(g.r.working_directory, args)? } catch { gn.os.DeskError.Denied => { error = .Some(.Failed) }, _ => { error = .Some(.Failed) } }
+                    try { let _ = spawn_with_hud(g.r.working_directory, args, hud_ready(hud))? } catch { gn.os.DeskError.Denied => { error = .Some(.Failed) }, _ => { error = .Some(.Failed) } }
                 }
                 .None => { error = .Some(.Incomplete) }
             }
             Inbox.put(.Launched { seq, error, pid: 0u32 })
         }
-        .LaunchProton { seq, mark, game, chosen, ask } => proton_job(.LaunchProton { seq, mark: mark.clone(), game: game.clone(), chosen: chosen.clone(), ask: ask.clone() })
+        .LaunchProton { seq, mark, game, chosen, ask, hud } => proton_job(.LaunchProton { seq, mark: mark.clone(), game: game.clone(), chosen: chosen.clone(), ask: ask.clone(), hud: hud.clone() })
         .Infer { api, account, ask, who, ids } => {
             let answer = try { Option.Some(catalog_game(api, who, ids)?) } catch { gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected(api.session_no))); Option<Option<gn.library.Game>>.None }, _ => Option<Option<gn.library.Game>>.None }
             match answer {

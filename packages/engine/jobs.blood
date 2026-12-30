@@ -84,6 +84,7 @@ pub enum Msg {
     Emulation(EmulationEvent)
     Proton(ProtonEvent)
     ProtonGet(GetEvent)
+    Hud(HudEvent)
     Tool(ToolEvent)
     Update(UpdateEvent)
     /// A line of the tray or of a second process.
@@ -172,6 +173,7 @@ pub enum Job {
     Emulation(EmulationJob)
     Proton(ProtonJob)
     ProtonGet(GetJob)
+    Hud(HudJob)
     Tool(ToolJob)
     Update(UpdateJob)
     Plugin(PluginJob)

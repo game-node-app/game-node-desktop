@@ -1,0 +1,107 @@
+namespace gn.lutris
+
+const T_CONF: str = "/data/mangohud/x.conf"
+const T_OURS: str = "    MANGOHUD_CONFIGFILE: /data/mangohud/x.conf\n    GAMENODE_LAUNCH: MANGOHUD_CONFIGFILE,mangohud"
+
+fn t_one() -> Vec<(str, str)> { [("MANGOHUD_CONFIGFILE", T_CONF.clone())] }
+fn t_edit(text: str, variables: Vec<(str, str)>, overlay: bool) -> str { try { edited(text, [], variables, overlay)? } catch { e => "! ${e.code}" } }
+
+test "the start goes into the settings of a game, and gives back the same bytes" {
+    let cases: Vec<(str, str)> = [
+        // No `system`.
+        ("game:\n  exe: /games/oak.exe\n  prefix: ~/Games/oak\n", "game:\n  exe: /games/oak.exe\n  prefix: ~/Games/oak\nsystem:\n  env:\n$T_OURS\n  mangohud: true\n")
+        ("", "system:\n  env:\n$T_OURS\n  mangohud: true\n")
+        // Empty ones, as Lutris writes them.
+        ("game: {}\nsystem: {}\nwine: {}\n", "game: {}\nsystem:\n  env:\n    MANGOHUD_CONFIGFILE: /data/mangohud/x.conf\n    GAMENODE_LAUNCH: 'MANGOHUD_CONFIGFILE,system:empty,mangohud'\n  mangohud: true\nwine: {}\n")
+        ("system:\n  env: {}\n  gamemode: true\nwine:\n  version: ge\n", "system:\n  env:\n    MANGOHUD_CONFIGFILE: /data/mangohud/x.conf\n    GAMENODE_LAUNCH: 'MANGOHUD_CONFIGFILE,mangohud,env:empty'\n  gamemode: true\n  mangohud: true\nwine:\n  version: ge\n")
+        // Other keys, own variables, comments and an own depth.
+        ("# mine\nsystem:\n    # the card\n    env:\n        DXVK_HUD: '1' # one\n        A: 'x: y'\n\n    gamemode: true\n    # the end\n\nwine:\n  Desktop: '0'\nscript:\n  list:\n  - a: 1\n", "# mine\nsystem:\n    # the card\n    env:\n        DXVK_HUD: '1' # one\n        A: 'x: y'\n        MANGOHUD_CONFIGFILE: /data/mangohud/x.conf\n        GAMENODE_LAUNCH: MANGOHUD_CONFIGFILE,mangohud\n\n    gamemode: true\n    # the end\n    mangohud: true\n\nwine:\n  Desktop: '0'\nscript:\n  list:\n  - a: 1\n")
+        // The switch was off.
+        ("system:\n  mangohud: false\n  gamescope: false\n", "system:\n  mangohud: true\n  gamescope: false\n  env:\n    MANGOHUD_CONFIGFILE: /data/mangohud/x.conf\n    GAMENODE_LAUNCH: 'MANGOHUD_CONFIGFILE,mangohud:off'\n")
+    ]
+    for (text, wanted) in cases {
+        let with = t_edit(text, t_one(), true)
+        assert with == wanted
+        // Again changes nothing, and another value does not lose how it was at first.
+        assert t_edit(with, t_one(), true) == with
+        let other = t_edit(with, [("MANGOHUD_CONFIGFILE", "/data/it's here/x.conf"), ("B", "1")], false)
+        assert other.contains("MANGOHUD_CONFIGFILE: '/data/it''s here/x.conf'\n") && other.contains("B: '1'\n")
+        assert t_edit(t_edit(other, t_one(), true), [], false) == text && t_edit(with, [], false) == text
+    }
+    // Lutris wrote the file again: sorted, and a long text in two lines.
+    let folded = "system:\n  env:\n    A: '1'\n    GAMENODE_LAUNCH: MANGOHUD_CONFIGFILE,mangohud\n    MANGOHUD_CONFIGFILE: '/data/a long folder\n      and more/x.conf'\n    Z: '2'\n  mangohud: true\n"
+    assert t_edit(folded, [], false) == "system:\n  env:\n    A: '1'\n    Z: '2'\n"
+    // A comment in our part belongs to the user.
+    assert t_edit("system:\n  env:\n    # note\n$T_OURS\n  mangohud: true\n", [], false) == "system:\n  env: {}\n    # note\n"
+}
+
+test "a form that is not known, and another overlay, change nothing" {
+    for text in ["system: {env: {A: '1'}}\n", "system:\n  env: {A: '1'}\n", "system:\n\tenv: {}\n", "system:\n", "system:\n  env:\n", "system: &a\n  gamemode: true\nb: *a\n", "system:\n  gamemode: true\nsystem:\n  env: {}\n", "'system':\n  gamemode: true\n"
+        "system:\n  env:\n    A: '1'\n    A: '2'\n", "- a\n", "text\n", "a: b\r\n", "---\na: b\n", "a: 'b\n", "system:\n  mangohud: no\n", "system:\n- a\n", "a: !b c\n"] {
+        assert t_edit(text, t_one(), true) == "! unreadable"
+    }
+    for text in ["system:\n  mangohud: true\n", "system:\n  mangohud: yes\n", "system:\n  gamescope: true\n", "system:\n  prefix_command: nice /usr/bin/mangohud\n", "system:\n  env:\n    MANGOHUD: '1'\n", "system:\n  env:\n    MANGOHUD_CONFIGFILE: /mine\n"] {
+        assert t_edit(text, t_one(), true) == "! conflict"
+    }
+    assert t_edit("system:\n  env:\n    B: '1'\n", [("B", "2")], false) == "! conflict"
+}
+
+struct Lab { roots: Vec<str>, temp: str, proc: str }
+fn t_get(l: Lab, id: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } { try { let _ = launch_get(l.roots, l.temp, id)?; "" } catch { e => e.code.clone() } }
+fn t_set(l: Lab, id: str, variables: Vec<Vec<str>>, wrapper: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    try { launch_set(l.roots, l.temp, gn.plugin.LaunchSetAsk { id: id.clone(), variables: variables.clone(), wrapper: wrapper.clone() }, l.proc)?; "" } catch { e => e.code.clone() }
+}
+
+test "Lutris gets and loses the part of the application, only while it is closed" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("lutris-launch")?
+        defer dir.close()?
+        let base = gn.plugin_sdk.real_folder(dir.path())
+        let (root, config, temp, proc) = ("$base/lutris", "$base/config", "$base/temp", "$base/proc")
+        for d in [root.clone(), temp.clone(), proc.clone(), "$config/games", "$config/runners"] { std.sys.Fs.make_dir_all(d)? }
+        let roots: Vec<str> = ["$base/none", root.clone(), config.clone()]
+        provide { sql.sqlite.Open("$root/pga.db", sql.sqlite.OpenOptions {}) } { t_library()?; let _ = sql"INSERT INTO games (id, name, runner, installed, configpath) VALUES (11, 'Flat', 'flatpak', 1, 'cfg-11')".exec()? }
+        let l = Lab { roots, temp, proc }
+        let file = "$config/games/cfg-1.yml"
+        assert t_get(l, "1") == "not_found" && t_get(l, "4") == "not_found" && t_get(l, "99") == "not_found" && t_get(l, "x") == "bad_message" && t_get(l, "3") == "unsupported" && t_get(l, "11") == "sandboxed"
+        let text = "game:\n  exe: /games/oak/oak.exe\n"
+        std.sys.write_text(file, text)?
+        std.sys.write_text("$config/games/cfg-2.yml", "game: {}\n")?
+        assert launch_get(l.roots, l.temp, "1")? == gn.plugin.LaunchAnswer { windows: .Some(true) } && launch_get(l.roots, l.temp, "2")? == gn.plugin.LaunchAnswer { windows: .Some(false) }
+
+        let windows: Vec<Vec<str>> = [["MANGOHUD_CONFIGFILE", T_CONF.clone()], ["MANGOHUD", "1"]]
+        let native: Vec<Vec<str>> = [["MANGOHUD_CONFIGFILE", T_CONF.clone()]]
+        assert t_set(l, "1", windows, "").is_empty() && t_set(l, "2", native, "mangohud").is_empty()
+        assert launch_get(l.roots, l.temp, "1")? == gn.plugin.LaunchAnswer { variables: windows.clone(), windows: .Some(true) }
+        assert launch_get(l.roots, l.temp, "2")? == gn.plugin.LaunchAnswer { variables: native.clone(), wrapper: "mangohud", windows: .Some(false) }
+        assert std.sys.Fs.read_text("$file.gamenode.bak")? == text
+        assert t_set(l, "1", native, "strace") == "unsupported" && t_set(l, "1", [["MANGOHUD", "0"]], "") == "unsupported" && t_set(l, "1", [["A", "a\nb"]], "") == "unsupported"
+
+        let with = std.sys.Fs.read_text(file)?
+        std.sys.Fs.make_dir_all("${l.proc}/7")?
+        for line in ["/usr/bin/python3\0/usr/bin/lutris\0", "python3.14\0-I\0/usr/bin/lutris\0lutris:rungameid/1\0", "lutris\0"] {
+            std.sys.write_text("${l.proc}/7/cmdline", line)?
+            assert t_set(l, "1", [], "") == "client_running" && std.sys.Fs.read_text(file)? == with
+        }
+        std.sys.write_text("${l.proc}/7/cmdline", "vim\0/home/a/lutris\0")?
+        assert t_set(l, "1", [], "").is_empty() && std.sys.Fs.read_text(file)? == text
+
+        // The switch for a runner or for all games. The one of the game wins.
+        std.sys.write_text("$config/system.yml", "system:\n  mangohud: true\n")?
+        assert t_get(l, "1") == "conflict" && t_set(l, "1", windows, "") == "conflict"
+        std.sys.write_text("$config/runners/wine.yml", "system:\n  mangohud: false\n")?
+        assert t_get(l, "1").is_empty()
+        std.sys.write_text("$config/runners/wine.yml", "system: {gamescope: true, mangohud: false}\n")?
+        assert t_get(l, "1") == "conflict"
+        std.sys.write_text("$config/runners/wine.yml", "system: [\n")?
+        assert t_get(l, "1") == "unreadable" && std.sys.Fs.read_text(file)? == text
+
+        let flat = "$base/.var/app/net.lutris.Lutris/data/lutris"
+        std.sys.Fs.make_dir_all(flat)?
+        std.sys.Fs.write("$flat/pga.db", std.sys.Fs.read("$root/pga.db")?)?
+        assert (try { let _ = launch_get([flat], l.temp, "1")?; "" } catch { e => e.code.clone() }) == "sandboxed"
+        // No copy of the database stays.
+        assert std.sys.Fs.list(l.temp)?.is_empty()
+    }
+}

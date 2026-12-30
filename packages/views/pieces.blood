@@ -101,10 +101,10 @@ fn App.grow_lines(mut a: App, field: str) {
 }
 
 /// A box with one line of text per field; Enter goes to the next line.
-fn line_box(a: App, mut v: ui.View<Msg>, key: str, name: str, label: str, w: f32) {
+fn line_box(a: App, mut v: ui.View<Msg>, key: str, name: str, label: str, w: f32, bad: bool = false) {
     let count = a.line_count(name)
     let on = a.focused.starts_with("$name#")
-    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 64.0 }, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(if on { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE }))) }) }, |mut v| {
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 64.0 }, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(if bad { gn.uikit.COLOR_DANGER } else if on { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE }))) }) }, |mut v| {
         v.scroll("s", ui.Box { h: .Fixed { pt: 62.0 }, pad: ui.Insets { left: 9.0, top: 6.0, right: 9.0, bottom: 0.0, specified: true } }, |mut v| {
             for n in 0..count {
                 v.col_ix(n, ui.Box { h: .Fixed { pt: 19.0 }, justify: .Center }, |mut v| {

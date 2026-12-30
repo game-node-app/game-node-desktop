@@ -421,3 +421,24 @@ Found and corrected: `scripts/blood-clang` added linker flags on Blood 0.0.26's 
 `blood-clang` now forwards probe calls directly to Clang.
 
 Not verified: an X11 window, interactive pointer and keyboard input in a live Linux window, and an installed AppImage/deb/rpm.
+
+## MangoHud — 2026-12-29
+
+Branch `feat/configure-mangohud`, on CachyOS with an AMD GPU and MangoHud 0.8.4. The staged release ran in a headless gamescope session with temporary home, data and
+runtime folders and closed server addresses. The "game" was a copy of `vkcube`, written into the database of that folder as a native DRM-free game.
+
+Verified:
+
+- *MangoHud…* in the menu of the game opens its window. With *Custom*, the program started with `MANGOHUD_CONFIGFILE` and the libraries of MangoHud, and the overlay showed the chosen values.
+- A change from *Basic* to *FPS only* during the game reached the same process.
+- *Off* during the game hid the overlay. With *Off* before the start, the program had no variable of MangoHud.
+- In the container of the Steam Runtime, without a game, the file of GameNode and MangoHud could be read.
+- The memory of the window: [development.md](development.md).
+
+Found and corrected: *Off* during a DRM-free game deleted its file, and MangoHud then showed its own overlay.
+
+Not verified:
+
+- Any real game, and a DRM-free Windows game with Proton.
+- Steam, Heroic and Lutris with their real files: activation, a change during the game, *Off*, removal, and the file before and after. The tests of the plugins use made-up files.
+- An emulator, the FPS limit and the toggle key in a game, and a game that rejects overlays.

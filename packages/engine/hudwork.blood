@@ -1,0 +1,124 @@
+/// The work of `hud.blood` on files and with the plugins of the stores.
+namespace gn.engine
+
+/// How long the files wait for more changes, in milliseconds.
+const HUD_REST: i64 = 150
+
+/// What the file of one game must be. With `follow` it is a link to the file of the user while that exists, so that
+/// their changes reach a running game.
+@derive(Eq)
+pub struct HudFile { pub name: str, pub text: str, pub follow: bool = false }
+
+/// `dir` is our folder, and `user` the MangoHud.conf of the user.
+@derive(Eq)
+pub struct HudPlaces { pub dir: str = "", pub user: str = "", pub path: str = "" }
+
+/// What a start by GameNode needs for the overlay.
+pub struct HudStart { pub places: HudPlaces, pub file: HudFile }
+
+pub enum HudJob {
+    /// Waits for `HUD_REST`.
+    Rest
+    /// Makes the folder hold these files and no other ones of ours.
+    Files { places: HudPlaces, files: Vec<HudFile> }
+    Look(HudPlaces)
+    /// Asks a store what it has for a game.
+    Read { op: u64, key: str, start: gn.plugin_host.Start }
+    /// Puts the overlay into the start of a game, or takes it out without `hud`. Then it asks the store again.
+    Change { op: u64, key: str, start: gn.plugin_host.Start, hud: Option<HudStart> }
+}
+
+pub enum HudEvent {
+    Rested
+    /// `failed` files could not be written.
+    Written { failed: u64 }
+    Looked { installed: bool, user_file: bool }
+    /// The answer, or the code of the failure.
+    Read { op: u64, key: str, answer: Result<gn.plugin.LaunchAnswer, str> }
+    /// `error` is the code of the change that failed, or "".
+    Changed { op: u64, key: str, removed: bool, error: str, answer: Result<gn.plugin.LaunchAnswer, str> }
+}
+
+fn tell_hud(move e: HudEvent) needs { Inbox } { Inbox.put(.Hud(move e)) }
+
+fn hud_job(j: HudJob) needs { Inbox, Stores, std.sys.Fs, std.tasks.Tasks } {
+    match j {
+        .Rest => { let _ = try { std.tasks.sleep(std.time.millis(HUD_REST))?; true } catch { _ => false }; tell_hud(.Rested) }
+        .Files { places, files } => tell_hud(.Written { failed: hud_files(places, files) })
+        .Look(places) => tell_hud(.Looked { installed: has_program(places.path, HUD_PROGRAM), user_file: proton_file(places.user) })
+        .Read { op, key, start } => tell_hud(.Read { op, key: key.clone(), answer: Stores.launch_get(start, gn.contract.store_id_of(key)) })
+        .Change { op, key, start, hud } => {
+            let error = change_start(start, gn.contract.store_id_of(key), hud)
+            tell_hud(.Changed { op, key: key.clone(), removed: hud is .None, error, answer: Stores.launch_get(start, gn.contract.store_id_of(key)) })
+        }
+    }
+}
+
+/// "", or the code of the failure. Only the store knows whether the game is a Windows program now.
+fn change_start(start: gn.plugin_host.Start, id: str, hud: Option<HudStart>) -> str needs { Stores, std.sys.Fs } {
+    let .Some(x) = hud else { return Stores.launch_set(start, id, [], "") }
+    let now = match Stores.launch_get(start, id) { .Ok(a) => a.clone(), .Err(code) => return code.clone() }
+    // The file comes first: without it MangoHud shows its own overlay.
+    if !hud_have(x) { return "file" }
+    let (variables, wrapper) = hud_parts(hud_path(x), now.windows)
+    Stores.launch_set(start, id, variables, wrapper)
+}
+
+/// The number of files that could not be written.
+fn hud_files(places: HudPlaces, files: Vec<HudFile>) -> u64 needs { std.sys.Fs } {
+    let failed: u64 = 0
+    for f in files { if !hud_put(places, f) { failed += 1u64 } }
+    for e in (std.sys.Fs.list(places.dir) ?? []) {
+        let link = e.name.ends_with(HUD_NEW) && is_hud_name(e.name[0u64..e.name.len() - HUD_NEW.len()])
+        if e.kind is .Dir || !(link || is_hud_name(e.name)) || files.any(|f| f.name == e.name) { continue }
+        let _ = try { std.sys.Fs.remove(gn.os.join(places.dir, e.name))?; true } catch { _ => false }
+    }
+    failed
+}
+
+/// The end of the name of a link that is not in its place yet.
+const HUD_NEW: str = ".new"
+
+/// Writes one file, when it is different. A rename puts it in its place: it takes the place of a link and never writes
+/// through it, so the file of the user stays as it is.
+fn hud_put(places: HudPlaces, f: HudFile) -> bool needs { std.sys.Fs } {
+    let path = gn.os.join(places.dir, f.name)
+    let kind: Option<std.sys.FileKind> = try { .Some(std.sys.Fs.stat(path)?.kind) } catch { _ => .None }
+    try {
+        if f.follow && proton_file(places.user) {
+            if kind is .Some(.Symlink) && (std.sys.Fs.read_link(path) ?? "") == places.user { return true }
+            std.sys.Fs.make_dir_all(places.dir)?
+            let new = "$path$HUD_NEW"
+            let _ = try { std.sys.Fs.remove(new)?; true } catch { _ => false }
+            std.sys.Fs.symlink(places.user, new)?
+            std.sys.Fs.rename(new, path)?
+        } else {
+            if kind is .Some(.File) && (std.sys.Fs.read_text(path) ?? "") == f.text { return true }
+            std.sys.Fs.make_dir_all(places.dir)?
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(f.text))?
+        }
+        true
+    } catch { _ => false }
+}
+
+fn hud_path(s: HudStart) -> str { gn.os.join(s.places.dir, s.file.name) }
+
+/// Whether the file of a start is there; one that is missing is written. The jobs for all files keep it up to date.
+fn hud_have(s: HudStart) -> bool needs { std.sys.Fs } { proton_file(hud_path(s)) || hud_put(s.places, s.file) }
+
+/// The file for a start by GameNode, or "" for a start without the overlay: the game is off, MangoHud is not
+/// installed, or the file cannot be written.
+fn hud_ready(s: Option<HudStart>) -> str needs { std.sys.Fs } {
+    let .Some(x) = s else { return "" }
+    if has_program(x.places.path, HUD_PROGRAM) && hud_have(x) { hud_path(x) } else { "" }
+}
+
+/// Starts a program that is not a Windows one. With the file it starts through the wrapper of MangoHud, which keeps the
+/// process id.
+fn spawn_with_hud(dir: str, args: Vec<str>, file: str) -> u32 needs { gn.os.Desk } fails { gn.os.DeskError } {
+    if file.is_empty() { return gn.os.Desk.spawn(dir, args)? }
+    let (variables, wrapper) = hud_parts(file, .None)
+    let line: Vec<str> = [wrapper]
+    for a in args { line.push(a.clone()) }
+    gn.os.Desk.spawn_with(dir, line, [(v[0].clone(), v[1].clone()) for v in variables], "")?
+}

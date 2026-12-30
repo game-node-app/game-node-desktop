@@ -1,7 +1,7 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { covers: str = "[]", artworks: str = "[]", no_picture: Vec<str> = [], no_options: bool = false, game_dir: str = "/games/Portal", more_games: Vec<(str, str, str)> = [], shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], spawned_env: Vec<Vec<(str, str)>> = [], spawned_logs: Vec<str> = [], spawned_dirs: Vec<str> = [], stopped_marks: Vec<(str, str)> = [], spawn_fails: bool = false, secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false, login_late: bool = false, limits: Vec<u64> = [], asked: Vec<str> = [], asked_args: Vec<Vec<str>> = [], helper_mode: str = "", save_file: str = "", mime: str = "", mime_missing: bool = false, pid: u32 = 1, search: str = "", hashes: Map<str, str> = Map.new(), progress: Map<str, (u32, str)> = Map.new(), arguments: Map<u32, Vec<str>> = Map.new(), asked_arguments: Vec<u32> = [], locked: bool = false, no_keyring: bool = false, waits: bool = false, long_wait: bool = false, hurried: bool = false, holds: bool = false, held: Vec<StoreJob> = [] }
+struct Lab { launch: gn.plugin.LaunchAnswer = gn.plugin.LaunchAnswer {}, launch_error: str = "", covers: str = "[]", artworks: str = "[]", no_picture: Vec<str> = [], no_options: bool = false, game_dir: str = "/games/Portal", more_games: Vec<(str, str, str)> = [], shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], spawned_env: Vec<Vec<(str, str)>> = [], spawned_logs: Vec<str> = [], spawned_dirs: Vec<str> = [], stopped_marks: Vec<(str, str)> = [], spawn_fails: bool = false, secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false, login_late: bool = false, limits: Vec<u64> = [], asked: Vec<str> = [], asked_args: Vec<Vec<str>> = [], helper_mode: str = "", save_file: str = "", mime: str = "", mime_missing: bool = false, pid: u32 = 1, search: str = "", hashes: Map<str, str> = Map.new(), progress: Map<str, (u32, str)> = Map.new(), arguments: Map<u32, Vec<str>> = Map.new(), asked_arguments: Vec<u32> = [], locked: bool = false, no_keyring: bool = false, waits: bool = false, long_wait: bool = false, hurried: bool = false, holds: bool = false, held: Vec<StoreJob> = [] }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -141,6 +141,13 @@ layer Stores.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Stores {
     fn counters(start: gn.plugin_host.Start, session: Option<StoreSession>) -> StoreCounters { StoreCounters { list: [("10", Counter { seconds: 7200, last_played: .Some(900) })] } }
     fn compat_list(start: gn.plugin_host.Start, id: str) -> Result<gn.plugin.CompatListAnswer, gn.contract.CompatError> { .Ok(gn.plugin.CompatListAnswer {}) }
     fn compat_set(start: gn.plugin_host.Start, id: str, tool: Option<str>) -> Option<gn.contract.CompatError> { .None }
+    fn launch_get(start: gn.plugin_host.Start, id: str) -> Result<gn.plugin.LaunchAnswer, str> { .Ok(std.sync.Shared.with_mutex(lab, |mut l| l.launch.clone())) }
+    fn launch_set(start: gn.plugin_host.Start, id: str, variables: Vec<Vec<str>>, wrapper: str) -> str {
+        std.sync.Shared.with_mutex(lab, |mut l| {
+            if l.launch_error.is_empty() { l.launch = gn.plugin.LaunchAnswer { variables: variables.clone(), wrapper: wrapper.clone(), windows: l.launch.windows } }
+            l.launch_error.clone()
+        })
+    }
     fn sign_out(start: gn.plugin_host.Start, session: StoreSession) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.sent.push("sign out ${session.id}")) }
 }
 

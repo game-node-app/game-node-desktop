@@ -30,7 +30,7 @@ pub enum FolderResult {
 pub struct FolderReport { pub id: str, pub path: str, pub result: FolderResult, pub games: Vec<FoundGame> = [] }
 
 /// A start that was decided. `file` and `program` are checked right before it.
-pub struct EmulatedStart { pub seq: u64, pub file: str, pub program: str, pub flatpak: bool, pub dir: str, pub args: Vec<str> }
+pub struct EmulatedStart { pub seq: u64, pub file: str, pub program: str, pub flatpak: bool, pub dir: str, pub args: Vec<str>, pub hud: Option<HudStart> = .None }
 
 pub enum EmulationJob {
     Search { places: Places, known: Vec<KnownEmulator> }
@@ -306,7 +306,7 @@ fn offers_for(root: str, known: Vec<str>) -> (Vec<gn.contract.FolderOffer>, Opti
 fn start_emulated(s: EmulatedStart) -> (Option<gn.contract.LaunchError>, u32) needs { gn.os.Desk, std.sys.Fs } {
     if !is_file(s.file) { return (.Some(.FileMissing), 0u32) }
     if !s.flatpak && !is_file(s.program) { return (.Some(.EmulatorMissing), 0u32) }
-    try { (.None, gn.os.Desk.spawn(s.dir, s.args)?) } catch { gn.os.DeskError.NotFound => (.Some(.EmulatorMissing), 0u32), gn.os.DeskError.Unsupported => (.Some(.Unsupported), 0u32), _ => (.Some(.Failed), 0u32) }
+    try { (.None, spawn_with_hud(s.dir, s.args, hud_ready(s.hud))?) } catch { gn.os.DeskError.NotFound => (.Some(.EmulatorMissing), 0u32), gn.os.DeskError.Unsupported => (.Some(.Unsupported), 0u32), _ => (.Some(.Failed), 0u32) }
 }
 
 /// The one game with this title on a console. The catalog puts the same titles first, so an answer that goes on

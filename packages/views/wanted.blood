@@ -190,6 +190,7 @@ pub fn App.wanted(a: App) -> Vec<Want> {
     if a.showing(.Discovery) { for c in a.snap.local.candidates { if c.suggestion is .Some(s) { small(mut out, s.cover_file) } } }
     for d in a.dialogs { if d is .LocalEditor(key) { big(mut out, editor_cover(a, key)) } }
     for d in a.dialogs { if d is .Pictures(key) { choice_pictures(a, key, mut out) } }
+    if hud_editor(a) is .Some(e) && !e.artwork_file.is_empty() { art(mut out, .Some(e.artwork_file.clone())) }
     if a.snap.achievements is .Some(x) {
         let shown = ach_shown(a, x)
         let first = std.num.max<f32>(0.0, a.scroll("ach") / ACH_ROW - 2.0).to_u64()

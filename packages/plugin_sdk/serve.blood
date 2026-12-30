@@ -18,6 +18,10 @@ pub shareable service Store {
     fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } { gn.plugin.AchievementsAnswer { known: false } }
     fn compat_list(id: str) -> gn.plugin.CompatListAnswer fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "compat.list") }
     fn compat_set(id: str, tool: Option<str>) -> () fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "compat.set") }
+    /// What the app put into the start of a game.
+    fn launch_get(id: str) -> gn.plugin.LaunchAnswer fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "launch.get") }
+    /// The limits are checked already. With no variables and an empty wrapper it takes away what the app put there.
+    fn launch_set(ask: gn.plugin.LaunchSetAsk) -> () fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "launch.set") }
     fn sign_out(session: gn.plugin.Session) -> () { }
 }
 
@@ -35,6 +39,13 @@ pub layer Plugin.Provider: Plugin needs { Store } {
             "achievements" => gn.plugin.encode(Store.achievements(gn.plugin.decode<gn.plugin.AchievementsAsk>(params)?)?)
             "compat.list" => gn.plugin.encode(Store.compat_list(gn.plugin.decode<gn.plugin.CompatListAsk>(params)?.id)?)
             "compat.set" => { let a = gn.plugin.decode<gn.plugin.CompatSetAsk>(params)?; Store.compat_set(a.id, a.tool)?; "{}" }
+            "launch.get" => gn.plugin.encode(Store.launch_get(gn.plugin.decode<gn.plugin.LaunchGetAsk>(params)?.id)?)
+            "launch.set" => {
+                let a = gn.plugin.decode<gn.plugin.LaunchSetAsk>(params)?
+                if !gn.plugin.valid_launch(a.variables, a.wrapper) { fail gn.plugin.fault("bad_message", "launch.set") }
+                Store.launch_set(a)?
+                "{}"
+            }
             "sign_out" => { Store.sign_out(signed_in(params)?); "{}" }
             _ => fail gn.plugin.fault("unsupported", method)
         }

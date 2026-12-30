@@ -72,6 +72,7 @@ disconnected notice).
 - **WHEN** the Search section or the on-screen keyboard is open and the user types on a physical keyboard
 - **THEN** the characters, Space and Backspace change the text
 - **AND** the prompts name the keys that work during typing
+- **AND** Escape leaves the Search section for Home
 
 #### Scenario: Artwork after a restart
 - **WHEN** the application starts again, also without a connection

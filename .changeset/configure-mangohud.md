@@ -13,3 +13,6 @@ pt: As mudanças aparecem com o jogo aberto, sem precisar abri-lo de novo.
 
 en: In Big Picture, a controller-friendly MangoHud screen edits the default profile in Settings and each game's profile from its Game Options.
 pt: Na Tela grande, uma tela de MangoHud para controle edita o perfil padrão em Configurações e o perfil de cada jogo nas Opções do jogo.
+
+en: You can set custom keyboard and controller shortcuts (including key and button combinations) independently to show/hide MangoHud and to toggle the FPS limit, reset shortcuts, or restore the full profile to defaults.
+pt: Agora você pode definir atalhos personalizados de teclado e de controle (inclusive combinações de teclas e botões) de forma independente para mostrar/ocultar o MangoHud e alternar o limite de FPS, restaurar os atalhos ou restaurar todo o perfil para os padrões.

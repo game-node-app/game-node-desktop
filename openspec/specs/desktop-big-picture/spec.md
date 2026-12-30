@@ -60,6 +60,10 @@ disconnected notice).
 - **THEN** the drawer shows the running game, elapsed time, and quick actions
 - **AND** "Close game" appears only when the running game is a stoppable DRM-free registration
 
+#### Scenario: Game Options hides install-only actions for uninstalled games
+- **WHEN** the user opens the Game Options drawer for a store game that is not installed on this PC
+- **THEN** Game tools, Save protection, and Uninstall are omitted from the drawer and `GameTools` cannot be opened for that game
+
 ### Requirement: Responsive and ultrawide layout
 Big Picture SHALL scale cleanly across 1280×800 handheld displays (6 grid columns), 1920×1080 TVs
 (8 grid columns), 4K displays, and ultrawide monitors (aspect ratio ≥ 2.0, such as 3440×1440). On

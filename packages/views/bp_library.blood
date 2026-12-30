@@ -1,0 +1,179 @@
+/// Big Picture Library screens: B3 (Cover grid), U2 (Ultrawide grid + preview pane), G5 (Empty library).
+namespace gn.views
+
+pub fn bp_library_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    let .Some(l) = a.snap.library else { return }
+    if l.total == 0u64 {
+        bp_empty_library_view(a, mut v, m, gs)
+        return
+    }
+    let chips = bp_lib_chips(a)
+    let active_scope = bp_active_lib_scope_idx(a)
+    let side_w = if m.ultrawide { m.px(560.0) } else { 0.0 }
+    let grid_w = bp_lib_width(m)
+    let g = bp_lib_grid(a, m, l)
+    let body_h = g.rows.view_h
+
+    v.col("bp-lib", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_topbar_room(mut v, m)
+        gn.uikit.gap_v(mut v, "g0", m.px(28.0))
+        // Filter strip: LT + Scope chips + RT on left; "+ Add game" + "X Sort & filter" on right.
+        v.row("strip", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }, |mut v| {
+            v.row("scopes", ui.Box { w: .Hug, h: .Hug, gap: m.px(8.0), align: .Center }, |mut v| {
+                gn.uikit.bp_glyph(mut v, "lt", m, gs, .LT)
+                for n in 0..chips.len() {
+                    let c = chips[n]
+                    let sel = n == active_scope
+                    let foc = a.bp.lib_in_strip && n == a.bp.lib_scope_idx
+                    gn.uikit.bp_choice(mut v, "sc$n", m, c.label, .Some(c.count), sel, foc, .Bp(.LibScope(n)))
+                }
+                gn.uikit.bp_glyph(mut v, "rt", m, gs, .RT)
+            })
+            v.row("right", ui.Box { w: .Hug, h: .Hug, gap: m.px(20.0), align: .Center }, |mut v| {
+                let add_foc = a.bp.lib_in_strip && a.bp.lib_scope_idx >= chips.len()
+                gn.uikit.bp_choice(mut v, "add", m, "+ ${a.t("AppMenu::Add a game")}", .None, false, add_foc, .Bp(.Push(.AddGame)))
+                v.row("sf", ui.Box { w: .Hug, h: .Hug, gap: m.px(12.0), align: .Center }, |mut v| {
+                    v.on_click(.Bp(.OpenSheet(.SortFilter)))
+                    gn.uikit.bp_glyph(mut v, "x", m, gs, .X)
+                    gn.uikit.txt(mut v, "t", a.t("bp.lib.sortFilter"), m.support_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                })
+            })
+        })
+        gn.uikit.gap_v(mut v, "g1", m.px(24.0))
+
+        // Main area: Cover grid (+ Ultrawide game preview panel U2).
+        v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h }, gap: m.px(44.0) }, |mut v| {
+            bp_library_grid(a, mut v, m, l, g, grid_w)
+            if m.ultrawide && !l.rows.is_empty() {
+                let idx = std.num.min<u64>(a.bp.lib_focus_idx, l.rows.len() - 1u64)
+                bp_ultrawide_preview(a, mut v, m, gs, l, l.rows[idx], side_w)
+            }
+        })
+        gn.uikit.gap_v(mut v, "g2", m.px(16.0))
+        let play_hint = if !l.rows.is_empty() && l.rows[std.num.min<u64>(a.bp.lib_focus_idx, l.rows.len() - 1u64)].installed { a.t("Detail::Play") } else { a.t("Library::Install") }
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: play_hint }
+            gn.uikit.BpHint { glyph: .Y, label: a.t("home.details") }
+            gn.uikit.BpHint { glyph: .Menu, label: a.t("bp.hint.gameOptions") }
+            gn.uikit.BpHint { glyph: .View, label: a.t("bp.hint.quickMenu") }
+        ])
+    })
+}
+
+fn bp_lib_width(m: gn.uikit.BpMetrics) -> f32 { if m.ultrawide { m.inner_w - m.px(560.0) - m.px(44.0) } else { m.inner_w } }
+
+/// The covers of the library, for the page and for the loader.
+fn bp_lib_grid(a: App, m: gn.uikit.BpMetrics, l: gn.contract.LibraryView) -> BpGrid {
+    let cols = bp_lib_cols(m)
+    let ring_pad = bp_ring_pad(m)
+    let gap = bp_lib_gap(m)
+    let tile_w = std.f32.floor((bp_lib_width(m) - m.px(16.0) - gap * (cols - 1u64).to_f32()) / cols.to_f32())
+    let img_w = std.num.max<f32>(90.0, tile_w - ring_pad)
+    let img_h = std.f32.round(img_w * 1.48)
+    let view_h = std.num.max<f32>(240.0, m.h - m.my - m.px(36.0) - m.px(56.0) - m.px(28.0) - (m.px(60.0) + ring_pad) - m.px(24.0) - m.px(16.0) - m.px(44.0))
+    let rows = BpRows { row_h: img_h + ring_pad + m.px(8.0) + m.pt(28.0) * 2.0 + m.px(4.0), gap: m.px(20.0), view_h, count: (l.rows.len() + cols - 1u64) / cols, focus: bp_last(l.rows.len(), a.bp.lib_focus_idx) / cols }
+    BpGrid { rows, cols, items: l.rows.len(), tile_w, img_w, img_h }
+}
+
+fn bp_lib_gap(m: gn.uikit.BpMetrics) -> f32 { std.num.max<f32>(4.0, m.px(18.0) - bp_ring_pad(m) * 0.5) }
+
+fn bp_library_grid(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, l: gn.contract.LibraryView, geo: BpGrid, grid_w: f32) {
+    let view_h = geo.rows.view_h
+    if l.rows.is_empty() {
+        v.col("empty", ui.Box { w: .Fixed { pt: grid_w }, h: .Fixed { pt: view_h }, align: .Center, justify: .Center, gap: m.px(16.0) }, |mut v| {
+            gn.uikit.txt(mut v, "t", a.t("home.noFit"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            gn.uikit.bp_button(mut v, "clr", m, a.t("Library::Clear filters"), .Secondary, true, .None, .None, false, .Bp(.ShowAllGames))
+        })
+        return
+    }
+    let focus = bp_last(l.rows.len(), a.bp.lib_focus_idx)
+    let cols = geo.cols
+    let gap = bp_lib_gap(m)
+    let (cw, ch) = (geo.img_w, geo.img_h)
+    bp_rows_view(mut v, "library", m, .Fixed { pt: grid_w }, geo.rows, |mut v, first, end| {
+        for r in first..end {
+            v.row("row$r", ui.Box { w: .Fill, h: .Hug, gap }, |mut v| {
+                for c in 0..cols {
+                    let idx = r * cols + c
+                    if idx >= l.rows.len() { break }
+                    let g = l.rows[idx]
+                    let is_f = !a.bp.lib_in_strip && idx == focus
+                    v.col("tile$idx", ui.Box { w: .Fixed { pt: geo.tile_w }, h: .Hug, gap: m.px(8.0) }, |mut v| {
+                        bp_cover_tile(a, mut v, "cov", m, g.cover_file, g.title, cw, ch, is_f, if is_f { .Bp(.Push(.Game(g.key.clone()))) } else { .Bp(.LibFocus(idx)) })
+                        v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: m.px(2.0), pad: ui.Insets.xy(m.px(8.0), 0.0) }, |mut v| {
+                            gn.uikit.txt_fill(mut v, "t", g.title, m.support_ink(if is_f { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }))
+                            v.row("sub", ui.Box { w: .Fill, h: .Hug, gap: m.px(6.0), align: .Center }, |mut v| {
+                                let ic: gn.uikit.IconName = if g.installed { .DeviceDesktop } else { .Download }
+                                let ic_col = if g.installed { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_DIMMED }
+                                gn.uikit.icon(mut v, "i", ic, m.px(16.0), gn.uikit.rgb(ic_col), 2.0)
+                                let time_lbl = if g.playtime.seconds is .Some(s) && s >= 60 { short_time(a, .Some(s)) } else { a.t("Library::Never played") }
+                                gn.uikit.txt_fill(mut v, "tm", time_lbl, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                            })
+                        })
+                    })
+                }
+            })
+        }
+    })
+}
+
+/// U2 · Ultrawide right-hand preview pane inside Library.
+fn bp_ultrawide_preview(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, l: gn.contract.LibraryView, r: gn.contract.Row, w: f32) {
+    let st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), radius: m.px(12.0), clip_children: true })
+    let art: Option<str> = if l.detail is .Some(d) && d.row.key == r.key { d.artwork_file.clone() } else { .None }
+    v.col("uw-prev", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: st }, |mut v| {
+        let art_h = m.px(260.0)
+        v.stack("top", ui.Box { w: .Fill, h: .Fixed { pt: art_h } }, |mut v| {
+            bp_hero_backdrop(a, mut v, "up", r.key, art, .None, w, art_h, false)
+        })
+        v.col("in", ui.Box { w: .Fill, h: .Fill, gap: m.px(18.0), pad: ui.Insets.all(m.px(28.0)) }, |mut v| {
+            gn.uikit.txt_fill(mut v, "title", r.title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            let st: Option<gn.contract.EntryStatus> = if r.gamenode is .Some(gn) { gn.status } else { .None }
+            let (st_lbl, _) = status_pill(a, st)
+            gn.uikit.txt_fill(mut v, "sub", "${origin_name(a, r)} · $st_lbl", m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            gn.uikit.hr(mut v, "hr")
+            bp_kv(mut v, "pt", m, a.t("Library::Playtime"), long_time(a, r.playtime.seconds))
+            bp_kv(mut v, "ls", m, a.t("Detail::Last session"), last_session(a, r.playtime.last_played_at))
+            if l.detail is .Some(d) && d.row.key == r.key && d.achievements is .Some(ac) && ac.total > 0u64 {
+                bp_kv(mut v, "ac", m, a.t("Detail::Achievements"), a.t2("bp.game.achOf", "${ac.unlocked}", "${ac.total}"))
+            }
+            v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
+            v.row("acts", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0) }, |mut v| {
+                let lbl = a.t(if r.installed { "Detail::Play" } else { "Library::Install" })
+                gn.uikit.bp_button(mut v, "play", m, lbl, .Primary, false, .Some((gs, .A)), .None, false, .Bp(.Start(r.key.clone())))
+                gn.uikit.bp_button(mut v, "det", m, a.t("home.details"), .Secondary, false, .Some((gs, .Y)), .None, false, .Bp(.Push(.Game(r.key.clone()))))
+            })
+        })
+    })
+}
+
+pub fn bp_kv(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, label: str, value: str) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }, |mut v| {
+        gn.uikit.txt(mut v, "k", label, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+        gn.uikit.txt(mut v, "v", value, m.body_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+    })
+}
+
+/// G5 · Biblioteca vazia, primeiro uso.
+pub fn bp_empty_library_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    v.col("bp-empty", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_topbar_room(mut v, m)
+        gn.uikit.gap_v(mut v, "g0", m.px(72.0))
+        gn.uikit.txt_fill(mut v, "h", a.t("bp.empty.title"), m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+        gn.uikit.gap_v(mut v, "g1", m.px(8.0))
+        gn.uikit.txt_fill(mut v, "s", a.t("bp.empty.subtitle"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+        gn.uikit.gap_v(mut v, "g2", m.px(36.0))
+        let rows_w = std.num.min<f32>(m.inner_w, m.px(1240.0))
+        v.col("opts", ui.Box { w: .Fixed { pt: rows_w }, h: .Hug, gap: m.px(12.0) }, |mut v| {
+            gn.uikit.bp_setting_row(mut v, "r0", m, a.t("Library::Connect a store"), a.t("bp.add.connectStoreHelp"), "", .Open, a.bp.sub_idx == 0u64, .Bp(.Push(.ConnectStore)))
+            gn.uikit.bp_setting_row(mut v, "r1", m, a.t("bp.add.watchFolder"), a.t("bp.add.watchFolderHelp"), "", .Open, a.bp.sub_idx == 1u64, .All([.Do(.Browse(.Open { purpose: .WatchFolder, path: "" })), .Bp(.Push(.FileBrowser))]))
+            gn.uikit.bp_setting_row(mut v, "r2", m, a.t("bp.add.chooseExe"), a.t("bp.add.chooseExeHelp"), "", .Open, a.bp.sub_idx == 2u64, .All([.Do(.Browse(.Open { purpose: .Executable, path: "" })), .Bp(.Push(.FileBrowser))]))
+            gn.uikit.bp_setting_row(mut v, "r3", m, a.t("bp.add.emulatorFolder"), a.t("bp.add.emulatorFolderHelp"), "", .Open, a.bp.sub_idx == 3u64, .All([.Do(.Browse(.Open { purpose: .EmulatorFolder, path: "" })), .Bp(.Push(.FileBrowser))]))
+        })
+        v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
+            gn.uikit.BpHint { glyph: .View, label: a.t("bp.hint.quickMenu") }
+        ])
+    })
+}

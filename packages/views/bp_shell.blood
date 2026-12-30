@@ -1,0 +1,385 @@
+/// Big Picture mode root shell, top navigation bar, keyboard bindings, and system notices.
+namespace gn.views
+
+/// Draws the entire Big Picture interface (replaces desktop chrome when `a.bp.active` is true).
+pub fn big_picture(a: App, mut v: ui.View<Msg>) {
+    let m = bp_metrics_of(a)
+    let gs = bp_glyph_style(a)
+    let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)), ..gn.uikit.arrive() })
+    v.stack("bp", ui.Box { w: .Fill, h: .Fill, style: bg }, |mut v| {
+        bp_keys(a, mut v)
+        // Each page has a key of its own, so a new one fades in and rises.
+        let page_in = v.style(gn.uikit.arrive(m.px(28.0)))
+        let depth = a.bp.routes.len()
+        v.stack("page", ui.Box.fill(), |mut v| {
+            v.stack(bp_page_key(a), ui.Box { w: .Fill, h: .Fill, style: page_in }, |mut v| {
+                if depth > 0u64 { bp_route_view(a, mut v, m, gs, a.bp.routes[depth - 1u64].clone()) }
+                else {
+                    match a.bp.tab {
+                        .Home => bp_home_view(a, mut v, m, gs)
+                        .Library => bp_library_view(a, mut v, m, gs)
+                        .Insights => bp_insights_view(a, mut v, m, gs)
+                        .Search => bp_search_view(a, mut v, m, gs)
+                    }
+                }
+            })
+        })
+        // The bar stays while the pages under it change. The pages keep its room with `bp_topbar_room`.
+        if depth == 0u64 || a.bp.routes[depth - 1u64] is .Game(_) {
+            v.col("bar", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: 0.0, specified: true } }, |mut v| { bp_topbar(a, mut v, m, gs) })
+        }
+        // Offline floating badge (G6 top-right).
+        if a.snap.connection.offline { bp_offline_badge(a, mut v, m) }
+        // Side drawers (B5/C1 QuickMenu, C2 SortFilter, D1/D2 GameOptions, D11 Status, G9 Picker, E7 About).
+        bp_sheets_overlay(a, mut v, m, gs)
+        // Fullscreen engine states & Big Picture modals (G1, G2, G3, G4, G6, G8, Confirm).
+        bp_modals_overlay(a, mut v, gn.uikit.BpMetrics { layer: 9u64, ..m }, gs)
+    })
+}
+
+/// Tells one page from another: the depth for the pages that open over a tab, or the tab and its part.
+fn bp_page_key(a: App) -> str {
+    let depth = a.bp.routes.len()
+    if depth > 0u64 { return "r$depth" }
+    match a.bp.tab {
+        .Home => if a.bp.home_zone == 2u64 { "draw" } else { "home" }
+        .Library => "library"
+        .Insights => "insights"
+        .Search => "search"
+    }
+}
+
+/// The room of the top bar in a page.
+pub fn bp_topbar_room(mut v: ui.View<Msg>, m: gn.uikit.BpMetrics) { gn.uikit.gap_v(mut v, "bp-top", m.px(56.0)) }
+
+/// Global keyboard shortcuts inside Big Picture (mirrors controller buttons 1:1).
+fn bp_keys(a: App, mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    v.key(.Up, none, .Bp(.Action(.Up)))
+    v.key(.Down, none, .Bp(.Action(.Down)))
+    v.key(.Left, none, .Bp(.Action(.Left)))
+    v.key(.Right, none, .Bp(.Action(.Right)))
+    v.key(.Enter, none, .Bp(.Action(.A)))
+    v.key(.Escape, none, .Bp(.Action(.B)))
+    v.key(.Tab, none, .Bp(.Action(.View)))
+    v.key(.PageUp, none, .Bp(.Action(.LT)))
+    v.key(.PageDown, none, .Bp(.Action(.RT)))
+    v.key(.F { n: 5u8 }, none, .Lib(.Scan))
+    v.key(.Char { ch: 'q' }, gn.uikit.ctrl(), .Quit)
+    v.key(.Enter, ui.Mods { opt: true }, .Bp(.Exit))
+
+    if bp_typing(a) {
+        for (from, to) in [(33u32, 126u32), (0xc0u32, 0xffu32)] {
+            for ch in from..=to {
+                let text = std.text.from_scalar(ch)
+                v.key(.Char { ch }, none, .Bp(.OskType(text.clone())))
+                v.key(.Char { ch }, ui.Mods { shift: true }, .Bp(.OskType(text)))
+            }
+        }
+        v.key(.Space, none, .Bp(.OskSpace))
+        v.key(.Backspace, none, .Bp(.OskBackspace))
+    } else {
+        v.key(.Backspace, none, .Bp(.Action(.B)))
+        v.key(.Char { ch: 'x' }, none, .Bp(.Action(.X)))
+        v.key(.Char { ch: 'y' }, none, .Bp(.Action(.Y)))
+        v.key(.Char { ch: 'm' }, none, .Bp(.Action(.Menu)))
+        v.key(.Char { ch: 'q' }, none, .Bp(.Action(.LB)))
+        v.key(.Char { ch: 'e' }, none, .Bp(.Action(.RB)))
+        v.key(.Char { ch: '[' }, none, .Bp(.Action(.LT)))
+        v.key(.Char { ch: ']' }, none, .Bp(.Action(.RT)))
+    }
+}
+
+/// The button for the next tab. It has no key during typing, and its room stays, so that the tabs do not move.
+fn tab_glyph(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, g: gn.uikit.BpGlyph) {
+    if gs is .Typing { gn.uikit.gap_h(mut v, key, std.num.max<f32>(20.0, m.px(32.0))) } else { gn.uikit.bp_glyph(mut v, key, m, gs, g) }
+}
+
+/// Top navigation bar (`TgBarraSuperior`: Logo, LB, 4 tabs, RB, sync, gamepad+battery, clock, avatar).
+pub fn bp_topbar(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    v.row("bp-top", ui.Box { w: .Fill, h: .Fixed { pt: m.px(56.0) }, align: .Center, justify: .SpaceBetween }, |mut v| {
+        v.row("nav", ui.Box { w: .Hug, h: .Fill, gap: m.px(32.0), align: .Center }, |mut v| {
+            gn.uikit.logo_in(mut v, "logo", m.px(109.2), m.px(42.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY))
+            gn.uikit.gap_h(mut v, "sp", m.px(8.0))
+            tab_glyph(mut v, "lb", m, gs, .LB)
+            let tabs: [(BpTab, str); 4] = [
+                (.Home, a.t("AppMenu::Home"))
+                (.Library, a.t("AppMenu::Library"))
+                (.Insights, a.t("Insights::Insights"))
+                (.Search, a.t("bp.nav.search"))
+            ]
+            for (t, label) in tabs {
+                let on = a.bp.routes.is_empty() && a.bp.tab == t
+                v.col("tab-${label}", ui.Box { w: .Hug, h: .Hug, gap: m.px(6.0), pad: ui.Insets { top: m.px(8.0), left: 0.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+                    v.on_click(.Bp(.Tab(t)))
+                    gn.uikit.txt(mut v, "l", label, m.label_ink(if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_SECONDARY }))
+                    let line = std.num.max<f32>(2.0, m.px(4.0))
+                    // One line for all tabs: it glides from the last tab to this one.
+                    if on {
+                        v.rect("u", ui.Box { w: .Fill, h: .Fixed { pt: line }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_PRIMARY)), radius: m.px(2.0), transition: gn.uikit.appear() }) })
+                        v.shared("bp-tab")
+                    } else { gn.uikit.gap_v(mut v, "off", line) }
+                })
+            }
+            tab_glyph(mut v, "rb", m, gs, .RB)
+        })
+        v.row("state", ui.Box { w: .Hug, h: .Fill, gap: m.px(28.0), align: .Center }, |mut v| {
+            let (_, sync_ic, sync_col) = sync_status(a)
+            gn.uikit.spin_icon(mut v, "sync", sync_ic, m.px(28.0), gn.uikit.rgb(sync_col))
+            if a.bp.pad.connected {
+                v.row("pad", ui.Box { w: .Hug, h: .Hug, gap: m.px(10.0), align: .Center }, |mut v| {
+                    gn.uikit.icon(mut v, "gp", .DeviceGamepad2, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_DEFAULT), 2.0)
+                    if a.bp.pad.battery is .Some(pct) {
+                        gn.uikit.icon(mut v, "bt", gn.uikit.bp_battery_icon(pct), m.px(28.0), gn.uikit.rgb(if pct <= 15u64 { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_DEFAULT }), 2.0)
+                    }
+                })
+            }
+            gn.uikit.txt(mut v, "clk", bp_clock_text(a), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            v.row("av", ui.Box { w: .Hug, h: .Hug }, |mut v| {
+                v.on_click(.Bp(.OpenSheet(.QuickMenu)))
+                avatar(a, mut v, "a", m.px(48.0))
+            })
+        })
+    })
+}
+
+/// Subpage header: the way back for the pointer, title + optional subtitle on the left, clock on the right.
+pub fn bp_sub_header(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, title: str, subtitle: str, back: Msg = .Bp(.Pop)) {
+    v.row("sub-head", ui.Box { w: .Fill, h: .Hug, gap: m.px(20.0), align: .Center, justify: .SpaceBetween }, |mut v| {
+        let side = m.px(48.0)
+        let round = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: side / 2.0 })
+        v.row("back", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: round }, |mut v| {
+            v.on_click(back.clone())
+            v.describe(0u8, a.t("Diary::Back"))
+            gn.uikit.icon(mut v, "i", .ChevronLeft, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_DEFAULT), 2.0)
+        })
+        v.col("t", ui.Box { w: .Fill, h: .Hug, gap: m.px(4.0) }, |mut v| {
+            gn.uikit.txt_fill(mut v, "h", title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            if !subtitle.is_empty() { gn.uikit.txt_fill(mut v, "s", subtitle, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
+        })
+        gn.uikit.txt(mut v, "clk", bp_clock_text(a), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+    })
+}
+
+/// Current local wall clock `HH:MM` (or 12h in English).
+pub fn bp_clock_text(a: App) -> str { time_text(a, a.snap.now) }
+
+/// Full-bleed hero artwork (`bpart:` at 1080p/1440p, fallback `art:`, or subtle ambient gradient)
+/// plus dark veils. Never stretches a low-resolution portrait cover across a wide hero banner.
+/// `under` is the artwork that was here before. It stays below while the new one loads and fades in.
+/// `who` names what the artwork is of.
+pub fn bp_hero_backdrop(a: App, mut v: ui.View<Msg>, key: str, who: str, artwork: Option<str>, under: Option<str>, w: f32, h: f32, full_height: bool) {
+    // Always there, for a game with no landscape artwork.
+    ambient(mut v, "${key}-base", w, h, ui.Style {})
+    let before = false
+    if under is .Some(f) { before = bp_artwork(a, mut v, "${key}-under", f, w, h) }
+    // Over another artwork it comes slowly, so a picture that is ready in a moment takes over without a dark flash.
+    if before { ambient(mut v, "${key}-amb-$who", w, h, ui.Style { transition: gn.uikit.appear_slowly(), ..gn.uikit.arrive() }) }
+    let drawn = false
+    if artwork is .Some(f) { drawn = bp_artwork(a, mut v, "${key}-art", f, w, h) }
+    if drawn || before {
+        // Horizontal veil: strong `#0B0B0B` at left so title and controls are crystal clear.
+        fade(mut v, "${key}-lr", w, h, gn.uikit.COLOR_CANVAS, 0.88, 0.08, false)
+        // Vertical veil: darkens top bar slightly and fades cleanly into `#0B0B0B` canvas at bottom.
+        fade(mut v, "${key}-tb", w, h, gn.uikit.COLOR_CANVAS, if full_height { 0.35 } else { 0.25 }, 1.0, true)
+    }
+}
+
+/// The dark ground of a hero while its artwork loads, or when there is none.
+fn ambient(mut v: ui.View<Msg>, key: str, w: f32, h: f32, how: ui.Style) {
+    let gradient = ui.Gradient {
+        from: gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.09, gn.uikit.COLOR_CHROME))
+        to: gn.uikit.rgb(gn.uikit.COLOR_CANVAS)
+        vertical: true
+        rim_alpha: 0.0
+    }
+    v.rect(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { gradient: .Some(gradient), ..how }) })
+}
+
+/// A wider window gets the larger copy of an artwork.
+const BP_WIDE: f32 = 1920.0
+
+/// The best size of artwork `file` that is ready. The key has the file, so another picture fades in.
+fn bp_artwork(a: App, mut v: ui.View<Msg>, key: str, file: str, w: f32, h: f32) -> bool {
+    a.w > BP_WIDE && cover_fit(a, mut v, "$key-$file", "bpart2:$file", 1.7777778, w, h) || cover_fit(a, mut v, "$key-$file", "bpart:$file", 1.7777778, w, h) || cover_fit(a, mut v, "$key-$file", wide(file), 1.7777778, w, h)
+}
+
+/// Total extra thickness (border + gap on both sides) added by `gn.uikit.bp_focus_ring`.
+pub fn bp_ring_pad(m: gn.uikit.BpMetrics) -> f32 {
+    std.num.max<f32>(2.0, std.f32.round(4.0 * m.s)) * 4.0
+}
+
+/// Computes a vertical scroll offset that keeps `[focus_top, focus_top + focus_h]` comfortably
+/// visible inside a viewport of height `view_h` (with lookahead so the next item peeks in),
+/// while never scrolling past `focus_top` so the top edge of the focused item is never clipped.
+pub fn bp_scroll_offset(focus_top: f32, focus_h: f32, total_h: f32, view_h: f32) -> f32 {
+    let max_s = std.num.max<f32>(0.0, total_h - view_h)
+    if max_s <= 0.5 { return 0.0 }
+    let margin = std.num.min<f32>(focus_h * 0.65, view_h * 0.22)
+    let want = std.num.min<f32>(focus_top, focus_top + focus_h + margin - view_h)
+    std.num.clamp<f32>(want, 0.0, max_s)
+}
+
+/// The rows of a list or a grid that draws only what is on the screen. The page and the loader of pictures work it out
+/// with the same numbers, so that the pictures that come are the ones that show.
+struct BpRows { row_h: f32, gap: f32, view_h: f32, count: u64, focus: u64 }
+
+fn BpRows.step(r: BpRows) -> f32 { r.row_h + r.gap }
+fn BpRows.total(r: BpRows) -> f32 { if r.count == 0u64 { 0.0 } else { r.count.to_f32() * r.step() - r.gap } }
+fn BpRows.want(r: BpRows) -> f32 { bp_scroll_offset(r.focus.to_f32() * r.step(), r.row_h, r.total(), r.view_h) }
+
+/// The rows on the screen while the list is at `y`.
+fn BpRows.seen(r: BpRows, y: f32) -> (u64, u64) {
+    let first = if y > r.step() { (y / r.step()).to_u64() } else { 0u64 }
+    (std.num.min<u64>(first, r.count), std.num.min<u64>(r.count, (std.num.max<f32>(0.0, y + r.view_h) / r.step()).to_u64() + 2u64))
+}
+
+/// Rows with the same number of tiles in each.
+struct BpGrid { rows: BpRows, cols: u64, items: u64, tile_w: f32, img_w: f32, img_h: f32 }
+
+/// The tiles for which pictures come: those on the screen and one row on each side.
+fn BpGrid.near(g: BpGrid) -> (u64, u64) {
+    let (first, end) = g.rows.seen(g.rows.want())
+    ((if first > 0u64 { first - 1u64 } else { 0u64 }) * g.cols, std.num.min<u64>(g.items, (end + 1u64) * g.cols))
+}
+
+/// A list with only its visible rows. `body` draws rows from the first number up to the second one.
+@inline
+fn bp_rows_view(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w: ui.Sizing, r: BpRows, body: |mut ui.View<Msg>, u64, u64| -> ()) {
+    let y = bp_glide(mut v, key, r.want())
+    let (first, end) = r.seen(y)
+    bp_scroll_view_at(mut v, key, m, w, r.view_h, r.total(), y - first.to_f32() * r.step(), y, r.gap, |mut v| { body(mut v, first, end) })
+}
+
+/// The wheel moves the focus of the list `list`, because the focus is what scrolls it. Call it after the box of the list.
+@inline
+fn bp_wheel_moves(mut v: ui.View<Msg>, list: str) {
+    v.on_input_masked(ui.InputMask.of(.Wheel), |move e| match e.kind {
+        .Wheel { dy, .. } => if dy == 0.0 { .Pass } else { .Send(.Bp(.Wheel { list: list.clone(), dy })) }
+        _ => .Pass
+    })
+}
+
+/// A layer over the whole window. It takes the pointer and the keys from what is below, so a click beside a panel does
+/// not reach the page. The dark ground is a node of its own: the UI engine sees a layer as a modal only while it does not fade.
+@inline
+fn bp_layer(a: App, mut v: ui.View<Msg>, key: str, dim: f32, body: |mut ui.View<Msg>| -> ()) {
+    if dim > 0.0 { v.rect("$key-dim", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(gn.uikit.scrim(dim)), ..gn.uikit.arrive() }) }) }
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) }) }, |mut v| {
+        bp_keys(a, mut v)
+        body(mut v)
+    })
+}
+
+/// A panel in the middle of a layer. A click beside it sends `away`.
+@inline
+fn bp_dialog(a: App, mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w: ui.Sizing, gap: f32, away: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let at = v.style(gn.uikit.arrive())
+    let card = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)), enter_with_parent: true, enter_dy: m.px(28.0) })
+    bp_layer(a, mut v, key, 0.75, |mut v| {
+        v.row("at", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: at }, |mut v| {
+            v.on_click(away.clone())
+            v.decorative()
+            v.col("card", ui.Box { w, h: .Hug, gap, style: card }, |mut v| { body(mut v) })
+        })
+    })
+}
+
+/// Computes a sliding `[first, end)` index window of at most `visible` items containing `focus`.
+pub fn bp_visible_window(total: u64, focus: u64, visible: u64) -> (u64, u64) {
+    if total == 0u64 || visible == 0u64 { return (0u64, 0u64) }
+    if total <= visible { return (0u64, total) }
+    let clamped = std.num.min<u64>(focus, total - 1u64)
+    let start = if clamped + 1u64 < visible { 0u64 } else { clamped + 1u64 - visible }
+    let max_start = total - visible
+    if start > max_start { start = max_start }
+    (start, std.num.min<u64>(total, start + visible))
+}
+
+/// The scroll offset of a list on its way to `target`. A list that draws only its visible rows takes
+/// this number for them too, so that the rows it passes are there.
+pub fn bp_glide(mut v: ui.View<Msg>, key: str, target: f32) -> f32 { std.f32.round(gn.uikit.glide(mut v, "$key-y", target)) }
+
+/// Focus-driven vertical scroll container with clipping and a subtle right-edge scroll indicator.
+/// `top_y` shifts the rendered children (equal to `bar_y` for non-virtualized lists, or the local
+/// offset inside a virtualized slice), while `bar_y` positions the scrollbar thumb along `total_h`.
+pub fn bp_scroll_view_at(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w: ui.Sizing, view_h: f32, total_h: f32, top_y: f32, bar_y: f32, gap: f32, body: |mut ui.View<Msg>| -> ()) {
+    let vh = std.num.max<f32>(80.0, view_h)
+    let needs_bar = total_h > vh + 1.0
+    let bar_space = if needs_bar { m.px(16.0) } else { 0.0 }
+    v.stack(key, ui.Box { w, h: .Fixed { pt: vh } }, |mut v| {
+        v.list("vp", ui.Box { w: .Fill, h: .Fixed { pt: vh }, style: v.style(ui.Style { clip_children: true }) }, ui.ListAt { first: 0, end: 1, anchor: 0, top: 0.0 - top_y, sticky: .None, count: 1 }, |mut v| {
+            v.col("in", ui.Box { w: .Fill, h: .Hug, gap, pad: ui.Insets { left: 0.0, top: 0.0, right: bar_space, bottom: 0.0, specified: true } }, |mut v| {
+                body(mut v)
+            })
+        })
+        if needs_bar {
+            let max_s = std.num.max<f32>(1.0, total_h - vh)
+            let thumb_h = std.num.clamp<f32>(vh * vh / total_h, m.px(32.0), vh * 0.85)
+            let thumb_y = (vh - thumb_h) * std.num.clamp<f32>(bar_y / max_s, 0.0, 1.0)
+            let bar_w = std.num.max<f32>(4.0, m.px(6.0))
+            v.row("sb", ui.Box { w: .Fill, h: .Fixed { pt: vh }, justify: .End }, |mut v| {
+                v.col("tr", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: vh }, pad: ui.Insets { left: 0.0, top: thumb_y, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+                    v.rect("th", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: thumb_h }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_TEXT_PRIMARY, 0.28)), radius: bar_w / 2.0 }) })
+                })
+            })
+        }
+    })
+    bp_wheel_moves(mut v, key)
+}
+
+pub fn bp_scroll_view(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w: ui.Sizing, view_h: f32, total_h: f32, scroll_y: f32, gap: f32, body: |mut ui.View<Msg>| -> ()) {
+    let y = bp_glide(mut v, key, scroll_y)
+    bp_scroll_view_at(mut v, key, m, w, view_h, total_h, y, y, gap, body)
+}
+
+/// Cover tile (`2:3` aspect) with zero-shift 4 px focus ring (never scales the cover!).
+pub fn bp_cover_tile(a: App, mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, file: Option<str>, title: str, w: f32, h: f32, focused: bool, msg: Msg) {
+    gn.uikit.bp_focus_ring(mut v, key, m, focused, .Hug, .Hug, |mut v| {
+        v.stack("c", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }, |mut v| {
+            v.on_click(msg.clone())
+            cover(a, mut v, "img", file, title, w, h, m.px(8.0), true, false)
+        })
+    })
+}
+
+/// Top-right offline banner (G6).
+fn bp_offline_badge(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics) {
+    let st = v.style(ui.Style {
+        bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED))
+        border_w: 1.0
+        border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))
+        radius: m.px(10.0)
+        pad: ui.Insets.xy(m.px(24.0), m.px(18.0))
+    })
+    v.row("bp-off", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .End, pad: ui.Insets { top: m.px(116.0), right: m.mx, left: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+        v.row("card", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0), align: .Center, style: st }, |mut v| {
+            gn.uikit.icon(mut v, "i", .WifiOff, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+            v.col("tx", ui.Box { w: .Hug, h: .Hug, gap: m.px(2.0) }, |mut v| {
+                gn.uikit.txt(mut v, "t", a.t("bp.state.offlineTitle"), m.body_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                gn.uikit.txt(mut v, "b", a.t("bp.state.offlineBody"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            })
+        })
+    })
+}
+
+fn bp_route_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, route: BpRoute) {
+    match route {
+        .Game(key) => bp_game_page(a, mut v, m, gs, key)
+        .GameDiary(key) => bp_game_diary(a, mut v, m, gs, key)
+        .GameAchievements(key) => bp_game_achievements(a, mut v, m, gs, key)
+        .GamePictures(key) => bp_game_pictures(a, mut v, m, gs, key)
+        .GameMatch(key) => bp_game_match(a, mut v, m, gs, key)
+        .GameShare(key) => bp_game_share(a, mut v, m, gs, key)
+        .GameSettings { key, tab } => bp_game_settings(a, mut v, m, gs, key, tab)
+        .GameTools(key) => bp_game_tools(a, mut v, m, gs, key)
+        .GameSaves(key) => bp_game_saves(a, mut v, m, gs, key)
+        .AddGame => bp_add_game(a, mut v, m, gs)
+        .FileBrowser => bp_file_browser(a, mut v, m, gs)
+        .Discoveries => bp_discoveries(a, mut v, m, gs)
+        .ConnectStore => bp_connect_store(a, mut v, m, gs)
+        .Settings(topic) => bp_settings_view(a, mut v, m, gs, topic)
+        .CloudSaves => bp_cloud_saves(a, mut v, m, gs)
+        .ProtonInstall => bp_proton_install(a, mut v, m, gs)
+    }
+}

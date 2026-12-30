@@ -3,15 +3,20 @@ namespace gn.views
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     a.float_h.store(0u32, .Relaxed)
-    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND)) }) }, |mut v| {
-        if a.page is .SignIn { signed_out(a, mut v) }
-        else if a.snap.library is .Some(_) || a.signed_in() { shell(a, mut v) }
-        // The library of a computer without an account comes in a moment.
-        else if a.snap.auth is .Starting | .SignedOut { quiet(a, mut v) }
-        else { signed_out(a, mut v) }
-        overlays(a, mut v)
-        toasts(a, mut v)
-        if !a.tip.is_empty() { gn.uikit.tooltip(mut v, "tip", a.tip_at, a.tip) }
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(if a.bp.active { gn.uikit.COLOR_CANVAS } else { gn.uikit.COLOR_BACKGROUND })) }) }, |mut v| {
+        if a.bp.active {
+            big_picture(a, mut v)
+            toasts(a, mut v)
+        } else {
+            if a.page is .SignIn { signed_out(a, mut v) }
+            else if a.snap.library is .Some(_) || a.signed_in() { shell(a, mut v) }
+            // The library of a computer without an account comes in a moment.
+            else if a.snap.auth is .Starting | .SignedOut { quiet(a, mut v) }
+            else { signed_out(a, mut v) }
+            overlays(a, mut v)
+            toasts(a, mut v)
+            if !a.tip.is_empty() { gn.uikit.tooltip(mut v, "tip", a.tip_at, a.tip) }
+        }
     })
 }
 
@@ -22,8 +27,11 @@ fn quiet(a: App, mut v: ui.View<Msg>) {
     })
 }
 
+/// A page of the desktop window fades in and rises a little.
+fn page_in(mut v: ui.View<Msg>) -> ui.StyleId { v.style(gn.uikit.arrive(8.0)) }
+
 fn shell(a: App, mut v: ui.View<Msg>) {
-    v.col("shell", ui.Box.fill(), |mut v| {
+    v.col("shell", ui.Box { w: .Fill, h: .Fill, style: v.style(gn.uikit.arrive()) }, |mut v| {
         if !a.covered() { shell_keys(a, mut v) }
         topbar(a, mut v)
         v.row("body", ui.Box { h: .Fill }, |mut v| {
@@ -43,7 +51,7 @@ fn shell(a: App, mut v: ui.View<Msg>) {
 }
 
 fn shell_keys(a: App, mut v: ui.View<Msg>) {
-    let ctrl = ui.Mods { ctrl: true }
+    let ctrl = gn.uikit.ctrl()
     v.key(.Char { ch: 'k' }, ctrl, .Show(.Palette))
     v.key(.Char { ch: ',' }, ctrl, .Settings(.Account))
     v.key(.Char { ch: 'q' }, ctrl, .Quit)
@@ -53,7 +61,7 @@ fn shell_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'h' }, ctrl, .Go(.Home))
     v.key(.F { n: 5u8 }, ui.Mods {}, .Lib(.Scan))
     let .Some(l) = a.snap.library else { return }
-    v.key(.Char { ch: 'f' }, ui.Mods { ctrl: true, shift: true }, .Open { menu: .Filters, at: ui.Rect { x: a.sidebar_width() + 270.0, y: 130.0, w: 100.0, h: 34.0 } })
+    v.key(.Char { ch: 'f' }, gn.uikit.ctrl_shift(), .Open { menu: .Filters, at: ui.Rect { x: a.sidebar_width() + 270.0, y: 130.0, w: 100.0, h: 34.0 } })
     v.key(.Char { ch: 'l' }, ctrl, .Lib(.SetView(if l.layout.view is .Grid { .List } else { .Grid })))
     v.key(.Char { ch: 'i' }, ctrl, .Lib(.SetDetailOpen(!l.layout.detail_open)))
 }

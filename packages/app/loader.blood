@@ -21,7 +21,7 @@ pub const QUICK_MS: u64 = 16
 /// How many turns in a row wait so briefly without a picture from the readers. A slow disk does not keep the loop busy.
 const QUICK_TURNS: u64 = 60
 
-struct Slot { id: ui.ImageId = ui.ImageId.none(), asked: bool = false, used: u64 = 0, failed_at: i64 = 0, option: bool = false }
+struct Slot { id: ui.ImageId = ui.ImageId.none(), asked: bool = false, used: u64 = 0, failed_at: i64 = 0, option: bool = false, gen: u64 = 0 }
 
 /// What the readers have to do. The lock is held only to move entries.
 pub struct Todo {
@@ -97,6 +97,8 @@ pub struct Loader {
     options: bool = false
     /// That window closed, and `old` has not freed them yet.
     options_gone: bool = false
+    /// Grows on each `renew`, so pixels decoded before a file changed are ignored.
+    rev: u64 = 0
 }
 
 /// Where the file of `want` is; see `gn.views.Want`.
@@ -127,7 +129,8 @@ pub fn Loader.want(mut l: Loader, d: Desk, wants: Vec<gn.views.Want>, signin: st
         if s.option { options = true }
         if s.id.is_none() && !s.asked && (s.failed_at == 0 || now - s.failed_at > PAUSE) {
             s.asked = true
-            next.push(Job { file: want.file.clone(), path: place_of(want, signin, covers), w: want.w, h: want.h, capture: want.path.starts_with("=") })
+            s.gen = l.rev
+            next.push(Job { file: want.file.clone(), path: place_of(want, signin, covers), w: want.w, h: want.h, capture: want.path.starts_with("="), gen: l.rev })
         }
         if s.asked { l.missing += 1u64 }
         l.slots.insert(want.file.clone(), s)
@@ -158,7 +161,7 @@ pub fn Loader.finished(mut l: Loader, d: Desk, now: i64) -> Vec<Picture> {
         // No slot, or not asked: the window was closed since then, or the picture came twice.
         let .Some(found) = l.slots.lookup(p.file) else { continue }
         let s = found
-        if !s.asked { continue }
+        if !s.asked || p.gen != s.gen { continue }
         s.asked = false
         let wanted = s.used == l.round
         if wanted { l.missing -= 1u64 }
@@ -201,6 +204,25 @@ pub fn Loader.old(mut l: Loader) -> Vec<(str, ui.ImageId)> {
         l.held -= 1u64
         out.push((move oldest, id))
     }
+    out
+}
+
+/// Forgets the pictures and pending reads that were made from `files`, because these files changed, and answers what
+/// to free. The next `want` reads them again.
+pub fn Loader.renew(mut l: Loader, files: Vec<str>) -> Vec<(str, ui.ImageId)> {
+    let out: Vec<(str, ui.ImageId)> = []
+    if files.is_empty() { return out }
+    l.rev += 1u64
+    let drop: Vec<str> = []
+    for (name, s) in l.slots.entries() {
+        if files.any(|f| name == f || name.ends_with(":$f")) {
+            drop.push(name.clone())
+            if !s.id.is_none() { out.push((name.clone(), s.id)) }
+            if s.asked && s.used == l.round && l.missing > 0u64 { l.missing -= 1u64 }
+        }
+    }
+    for name in drop { let _ = l.slots.remove(name) }
+    l.held -= out.len()
     out
 }
 

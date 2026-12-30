@@ -24,10 +24,9 @@ fn home_plan(w: f32, sessions: u64) -> HomePlan {
 
 fn HomePlan.width(p: HomePlan) -> f32 { p.main + (p.columns - 1u64).to_f32() * (p.side + PAD) }
 
-const DAYS_EN: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-const DAYS_PT: [str; 7] = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"]
-const DAYS_SHORT_EN: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-const DAYS_SHORT_PT: [str; 7] = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"]
+/// The name of a day of the week; 0 is Sunday.
+fn weekday_name(a: App, n: u64) -> str { a.t("weekday.$n") }
+fn weekday_short(a: App, n: u64) -> str { a.t("weekday.short.$n") }
 
 /// The number of the day of the week, `back` days ago; 0 is Sunday. Day 0 of the clock was a Thursday.
 fn weekday(a: App, back: u64) -> u64 {
@@ -46,7 +45,7 @@ fn week_bars(a: App, mut v: ui.View<Msg>, days: Vec<i64>, w: f32) {
         let back = days.len() - 1u64 - n
         let day = weekday(a, back)
         let today = back == 0u64
-        names.push(BarName { long: match a.loc { .En => DAYS_EN[day].clone(), .PtBr => DAYS_PT[day].clone() }, short: if today { a.t("Diary::Today") } else { match a.loc { .En => DAYS_SHORT_EN[day].clone(), .PtBr => DAYS_SHORT_PT[day].clone() } }, strong: today })
+        names.push(BarName { long: weekday_name(a, day), short: if today { a.t("Diary::Today") } else { weekday_short(a, day) }, strong: today })
     }
     play_bars(a, mut v, days, names, w, WEEK_BARS_H, 8.0)
 }
@@ -82,7 +81,7 @@ fn session_day(a: App, at: i64) -> str {
     let days = local_day(a, a.snap.now) - local_day(a, at)
     if days < 2 || days >= 7 { return day_text(a, at) }
     let n = weekday(a, days.to_u64())
-    match a.loc { .En => DAYS_EN[n].clone(), .PtBr => DAYS_PT[n].clone() }
+    weekday_name(a, n)
 }
 
 /// "Yesterday, 21:10 · 1 h 42 min"

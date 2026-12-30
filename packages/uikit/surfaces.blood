@@ -18,12 +18,12 @@ pub struct Nav {
 }
 
 pub fn nav_item<Msg>(mut v: ui.View<Msg>, key: str, label: str, n: Nav, move msg: Msg) {
-    let style = v.style(ui.Style {
+    let style = v.style(settle(ui.Style {
         bg: .Some(if n.active { rgb(over(COLOR_PRIMARY, SUBTLE_ALPHA, COLOR_CHROME)) } else { ui.Color.clear() })
         hover_bg: if n.active { .None } else { .Some(rgb(COLOR_RAISED)) }
         radius: RADIUS_CONTROL
         pad: ui.Insets.xy(if n.collapsed { 0.0 } else { 10.0 }, 0.0)
-    })
+    }))
     v.row(key, ui.Box { h: .Fixed { pt: 32.0 }, gap: 10.0, align: .Center, justify: if n.collapsed { .Center } else { .Start }, style }, |mut v| {
         v.on_click(move msg)
         v.describe(if n.active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, label)
@@ -157,6 +157,10 @@ pub fn check_line<Msg>(mut v: ui.View<Msg>, key: str, tone: Tone, text: str, wid
 @budget(max_heap_allocs: 0)
 fn at_box(x: f32, y: f32) -> ui.Box { ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0, specified: true } } }
 
+/// The panel of a layer rises and fades in. The layer itself must not: the UI engine sees a modal only
+/// where a layer covers the whole window and is not clear.
+fn panel_in<Msg>(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { enter_with_parent: true, ..arrive(8.0) }) }
+
 /// Opens a box at (`x`, `y`) of the window, over everything drawn before it, and ends with
 /// `layer_end`. A click outside it, or Escape, sends `close`. `dim` darkens what is below.
 /// The panel inside must have `overlay` and `blocks_input` in its style: without both, a click on
@@ -167,28 +171,37 @@ fn at_box(x: f32, y: f32) -> ui.Box { ui.Box { w: .Hug, h: .Hug, pad: ui.Insets 
 /// Layers are open groups and not closures so that their content can use closures of its own.
 pub struct Layer { back: ui.Group, at: ui.Group }
 
+/// The dark ground of a layer. It is a node of its own, so that it can fade.
+fn dim_window<Msg>(mut v: ui.View<Msg>, key: str, dim: f32) {
+    v.rect("$key-dim", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(scrim(dim)), fade_exit: true, ..arrive() }) })
+}
+
 pub fn layer<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, x: f32, y: f32, dim: f32, close: Msg) -> Layer {
-    let style = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(if dim > 0.0 { scrim(dim) } else { ui.Color.clear() }) })
+    if dim > 0.0 { dim_window(mut v, key, dim) }
+    let style = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
     let back = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style })
     v.key(.Escape, ui.Mods {}, close.clone())
     let away = v.open_col("away", ui.Box.fill())
     v.on_click(close.clone())
     v.decorative()
     v.end(move away)
-    let at = v.open_col("at", at_box(x, y))
+    let style_in = panel_in(mut v)
+    let at = v.open_col("at", ui.Box { style: style_in, ..at_box(x, y) })
     Layer { back: move back, at: move at }
 }
 
 /// A layer whose box sits in the middle of the window whatever its height is.
 pub fn layer_center<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, close: Msg) -> Layer {
-    let style = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(scrim(0.62)) })
+    dim_window(mut v, key, 0.62)
+    let style = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
     let back = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style })
     v.key(.Escape, ui.Mods {}, close.clone())
     let away = v.open_col("away", ui.Box.fill())
     v.on_click(close.clone())
     v.decorative()
     v.end(move away)
-    let at = v.open_col("at", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center })
+    let style_in = panel_in(mut v)
+    let at = v.open_col("at", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: style_in })
     Layer { back: move back, at: move at }
 }
 

@@ -73,8 +73,8 @@ fn open_diary(mut a: App, key: str) {
     send(mut a, .Diary(.Open(key.clone())))
 }
 
-/// The engine reads for the diary only while its page is on the screen.
-fn leave_diary(mut a: App) { if a.diary_open && !(a.page is .Diary) { a.diary_open = false; send(mut a, .Diary(.Close)) } }
+/// The engine reads for the diary only while its page (or a Big Picture game/diary screen) is on the screen.
+fn leave_diary(mut a: App) { if a.diary_open && !(a.page is .Diary) && !bp_needs_diary(a) { a.diary_open = false; send(mut a, .Diary(.Close)) } }
 
 /// "Today", "Yesterday" or the date.
 fn day_text(a: App, at: i64) -> str {
@@ -86,7 +86,7 @@ pub fn diary_page(a: App, mut v: ui.View<Msg>) {
     let full = std.num.max<f32>(200.0, a.w - a.sidebar_width())
     let w = std.num.min<f32>(DIARY_MAX, full - PAD * 2.0)
     if !a.covered() { v.key(.Escape, ui.Mods {}, .Go(a.before_diary)) }
-    v.col("diary", ui.Box { w: .Fixed { pt: full }, h: .Fill }, |mut v| {
+    v.col("diary", ui.Box { w: .Fixed { pt: full }, h: .Fill, style: page_in(mut v) }, |mut v| {
         v.scroll("s", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: PAD, top: 16.0, right: PAD, bottom: 32.0, specified: true } }, |mut v| {
             gn.uikit.button(mut v, "back", a.t("Diary::Back"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.ChevronLeft) }, .Go(a.before_diary))
             let .Some(x) = a.snap.diary else { return }

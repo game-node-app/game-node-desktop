@@ -59,8 +59,14 @@ const EMPTY_COVER: str = "@empty-cover.jpg"
 pub fn cover(a: App, mut v: ui.View<Msg>, key: str, file: Option<str>, title: str, w: f32, h: f32, radius: f32, big: bool, shade: bool) {
     let round = v.style(ui.Style { radius, clip_children: true, bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)) })
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: round }, |mut v| {
-        let image: Option<ui.ImageId> = if file is .Some(f) { if w < 60.0 { a.covers.lookup(thumb(f)) } else { a.covers.lookup(f) } } else { .None }
-        if image is .Some(id) { v.image_styled("i", ui.Size { w, h }, id, v.style(ui.Style { radius })) }
+        let image: Option<ui.ImageId> = if file is .Some(f) {
+            if w < 60.0 {
+                if a.covers.lookup(thumb(f)) is .Some(id) { .Some(id) } else { a.covers.lookup(f) }
+            } else {
+                if a.covers.lookup(f) is .Some(id) { .Some(id) } else { a.covers.lookup(thumb(f)) }
+            }
+        } else { .None }
+        if image is .Some(id) { v.image_styled("i", ui.Size { w, h }, id, v.style(ui.Style { radius, ..gn.uikit.arrive() })) }
         else {
             if a.covers.lookup(EMPTY_COVER) is .Some(id) { v.image_styled("e", ui.Size { w, h }, id, v.style(ui.Style { radius })) }
             let ground = v.style(ui.Style { radius, gradient: if a.covers.lookup(EMPTY_COVER) is .Some(_) { .None } else { .Some(ui.Gradient { from: gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_BRAND, 0.3, gn.uikit.COLOR_SECONDARY)), to: gn.uikit.rgb(gn.uikit.COLOR_CANVAS), vertical: true, rim_alpha: 0.0 }) } })

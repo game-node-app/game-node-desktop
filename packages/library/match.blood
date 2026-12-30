@@ -35,19 +35,24 @@ fn platforms_of(m: Machine, games: Set<u64>) -> Map<u64, Vec<u64>> {
     out
 }
 
-fn open_match(mut m: Machine) {
-    let key = only_selected(mut m)
-    if key.is_empty() || !m.actions().match_game.ok() { return }
+fn open_match_for(mut m: Machine, key: str) {
+    if key.is_empty() || search_block(m) is .Some(_) { return }
     let .Some(e) = m.entries.lookup(key) else { return }
     let platform: Option<gn.contract.MatchPlatformFilter> = match console_of(e) {
         .Some(c) => .Some(gn.contract.MatchPlatformFilter { platform: c.id.clone(), label: c.name.clone(), aliases: gn.emulation.parts(c.catalog) })
         .None => .None
     }
-    m.dialog = MatchDialog { open: true, key: move key, query: e.search_title(), platform: move platform }
+    m.dialog = MatchDialog { open: true, key: key.clone(), query: e.search_title(), platform: move platform }
     default_match(mut m)
     search_match(mut m)
     queue_covers(mut m, candidates(m.match_status(e)))
     if m.dialog.selected is .Some(id) { queue_covers(mut m, [id]) }
+}
+
+fn open_match(mut m: Machine) {
+    let key = only_selected(mut m)
+    if key.is_empty() || !m.actions().match_game.ok() { return }
+    open_match_for(mut m, key)
 }
 
 /// The search result when there is one, otherwise the stored game.

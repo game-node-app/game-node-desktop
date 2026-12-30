@@ -1,0 +1,40 @@
+namespace gn.engine
+
+test "a new folder never shows the files of the last one" {
+    let c = tray_core([])
+    c.browser = Browser { purpose: .Some(.Executable), path: "/games/one", parent: .Some("/games"), entries: [gn.contract.BrowseEntry { name: "a.exe", path: "/games/one/a.exe", kind: .Executable }] }
+    c.handle(.Command(.Browse(.Go("/games/two/deep"))))
+    assert c.browser.loading && c.browser.entries.is_empty() && c.browser.parent == .Some("/games/two")
+}
+
+test "a backslash is a separator only on Windows" {
+    assert browse_parent("/games/a\\b", false) == .Some("/games") && browse_parent("/games/a\\", false) == .Some("/games")
+    assert browse_parent("C:\\Games\\One", true) == .Some("C:\\Games")
+    assert browse_join("/games/a\\", "Game.exe", false) == "/games/a\\/Game.exe"
+    assert browse_join("C:\\Games\\", "Game.exe", true) == "C:\\Games\\Game.exe"
+}
+
+test "a second start with Big Picture asks for it each time" {
+    let c = tray_core([])
+    c.handle(.Outside("show"))
+    assert c.snap.big_picture == 0u64 && c.snap.raise == 1u64
+    c.handle(.Outside(BIG_PICTURE_LINE))
+    c.handle(.Outside(BIG_PICTURE_LINE))
+    assert c.snap.big_picture == 2u64 && c.snap.raise == 3u64
+}
+
+test "a display that comes later is in the published snapshot" {
+    let c = tray_core([])
+    c.handle(.Command(.LoadDisplays))
+    assert c.jobs.any(|j| j is .ReadDisplays)
+    c.handle(.Displays([gn.contract.DisplayInfo { id: "card1-HDMI-A-1", name: "TV", width: 3840u32, height: 2160u32 }]))
+    c.publish()
+    assert c.snap.displays.len() == 1u64 && c.snap.displays[0].name == "TV"
+}
+
+test "repeated artwork renewals are all recorded" {
+    let c = tray_core([])
+    c.handle(.Pictures(.Renewed("art-7.jpg")))
+    c.handle(.Pictures(.Renewed("art-7.jpg")))
+    assert c.snap.renewed_pictures == ["art-7.jpg", "art-7.jpg"]
+}

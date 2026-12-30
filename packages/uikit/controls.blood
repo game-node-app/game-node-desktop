@@ -117,7 +117,15 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, name: IconName, label: st
     })
 }
 
-/// `Ctrl` `K` key caps.
+/// The modifiers of a shortcut with Ctrl. `ui.Mods.cmd` is the physical Ctrl key on Linux and Windows;
+/// `ui.Mods.ctrl` is the Super or Windows key there, so a shortcut must not use it.
+@budget(max_heap_allocs: 0)
+pub fn ctrl() -> ui.Mods { ui.Mods { cmd: true } }
+
+/// The modifiers of a shortcut with Ctrl and Shift.
+@budget(max_heap_allocs: 0)
+pub fn ctrl_shift() -> ui.Mods { ui.Mods { cmd: true, shift: true } }
+
 /// The keys in `text`, separated by spaces, each as a key cap.
 pub fn kbd_text<Msg>(mut v: ui.View<Msg>, key: str, text: str) {
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, gap: 4.0, align: .Center }, |mut v| {
@@ -166,17 +174,17 @@ pub fn pill<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: Tone, name: Op
 
 /// A 34 by 20 switch without a label.
 pub fn switch_box<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, disabled: bool, move msg: Msg) {
-    let style = v.style(ui.Style {
+    let style = v.style(settle(ui.Style {
         bg: .Some(rgb(if on && !disabled { COLOR_PRIMARY } else { COLOR_SWITCH_TRACK_OFF }))
         radius: 10.0
         pad: ui.Insets.xy(3.0, 3.0)
         opacity: if disabled { DIM } else { 1.0 }
-    })
+    }))
     v.row(key, ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: if on { .End } else { .Start }, style }, |mut v| {
         if !disabled { v.on_click(move msg) }
         v.describe_switch(on)
         v.describe(if on { ui.CHECKED } else { 0u8 }, label)
-        v.rect("thumb", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: v.style(ui.Style { bg: .Some(rgb(if on && !disabled { 0xFFFFFFu32 } else { COLOR_TEXT_MUTED })), radius: 7.0 }) })
+        v.rect("thumb", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: v.style(settle(ui.Style { bg: .Some(rgb(if on && !disabled { 0xFFFFFFu32 } else { COLOR_TEXT_MUTED })), radius: 7.0 })) })
     })
 }
 
@@ -186,7 +194,7 @@ pub enum Check { Off, On, Mixed }
 /// The 16 pt check box alone; put it in a clickable row to give it a label.
 pub fn check_mark<Msg>(mut v: ui.View<Msg>, key: str, state: Check) {
     let on = !(state is .Off)
-    let style = v.style(ui.Style { bg: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_CANVAS })), radius: RADIUS_SM, border_w: 1.0, border: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_BORDER_STRONG })) })
+    let style = v.style(settle(ui.Style { bg: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_CANVAS })), radius: RADIUS_SM, border_w: 1.0, border: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_BORDER_STRONG })) }))
     v.row(key, box_fixed(16.0, 16.0, style), |mut v| {
         match state {
             .On => icon(mut v, "i", .Check, 12.0, rgb(0xFFFFFFu32), 3.0)
@@ -205,7 +213,7 @@ pub fn checkbox<Msg>(mut v: ui.View<Msg>, key: str, label: str, state: Check, di
 }
 
 pub fn radio_mark<Msg>(mut v: ui.View<Msg>, key: str, on: bool) {
-    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 8.0, border_w: if on { 5.0 } else { 1.5 }, border: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_TEXT_MUTED })) })
+    let style = v.style(settle(ui.Style { bg: .Some(ui.Color.clear()), radius: 8.0, border_w: if on { 5.0 } else { 1.5 }, border: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_TEXT_MUTED })) }))
     v.rect(key, ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style })
 }
 
@@ -228,7 +236,7 @@ pub fn segments<Msg>(mut v: ui.View<Msg>, key: str, items: [Segment], active: u6
         for n in 0..items.len() {
             let on = n == active
             // The focus takes the pressed colours. Without them nobody sees where Tab is.
-            let seg = v.style(ui.Style { bg: .Some(if on { rgb(COLOR_RAISED) } else { ui.Color.clear() }), radius: RADIUS_SEGMENT, border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(rgb(COLOR_BRAND)), pad: ui.Insets.xy(pad, 0.0) })
+            let seg = v.style(settle(ui.Style { bg: .Some(if on { rgb(COLOR_RAISED) } else { ui.Color.clear() }), radius: RADIUS_SEGMENT, border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(rgb(COLOR_BRAND)), pad: ui.Insets.xy(pad, 0.0) }))
             v.row_ix(n, ui.Box { w: if fill { .Fill } else { .Hug }, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, justify: .Center, style: seg }, |mut v| {
                 v.on_click(pick(n))
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, items[n].label)
@@ -283,7 +291,7 @@ pub fn progress_bar<Msg>(mut v: ui.View<Msg>, key: str, ratio: f32, width: f32, 
     let r = std.num.clamp<f32>(ratio, 0.0, 1.0)
     v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: height }, style: v.style(ui.Style { bg: .Some(rgb(COLOR_RAISED)), radius: height / 2.0, clip_children: true }) }, |mut v| {
         v.describe(0u8, "${(r * 100.0).to_u64()}%")
-        if r > 0.0 { v.rect("f", ui.Box { w: .Fixed { pt: width * r }, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(COLOR_PRIMARY)), radius: height / 2.0 }) }) }
+        if r > 0.0 { v.rect("f", ui.Box { w: .Fixed { pt: width * r }, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(COLOR_PRIMARY)), radius: height / 2.0 }) }); v.spring_size() }
     })
 }
 

@@ -1,0 +1,535 @@
+/// Tests for Big Picture ("Tela grande") state machine, navigation, OSK, pickers, and responsive metrics.
+namespace gn.views
+
+fn bp_test_app() -> App {
+    let row = gn.contract.Row { key: "steam:1", title: "Infinite Coast", provider: "steam", provider_name: "Steam", installed: true, owned: true }
+    let home = gn.contract.HomeView {
+        last: .Some(gn.contract.HomeGame { key: "steam:1", title: "Infinite Coast", provider: "steam", installed: true })
+    }
+    let lib = gn.contract.LibraryView {
+        total: 1u64
+        rows: [row]
+        home
+        palette: [gn.contract.PaletteEntry { key: "steam:1", title: "Infinite Coast", provider_name: "Steam", installed: true }]
+    }
+    let snap = gn.contract.Snapshot { ready: true, now: 1766500000, library: .Some(lib) }
+    let a = App { w: 1920.0, h: 1080.0 }
+    a.show(move snap)
+    a
+}
+
+fn bp_send(mut a: App, move m: Msg) {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut a, move m, mut cmds)
+    bp_watch(mut a)
+}
+
+test "bp enter exit and fullscreen sync" {
+    let a = bp_test_app()
+    assert !a.bp.active
+    bp_send(mut a, .Bp(.Enter))
+    assert a.bp.active
+    assert a.take_fullscreen_sync()
+    assert !a.take_fullscreen_sync()
+    bp_send(mut a, .Bp(.Exit))
+    assert !a.bp.active
+    assert a.take_fullscreen_sync()
+}
+
+test "bp auto enter on gamepad and disconnect modal" {
+    let a = bp_test_app()
+    a.snap.preferences.big_picture_on_gamepad = true
+    assert !a.bp.active
+    bp_send(mut a, .PadStatus(gn.contract.GamepadStatus { connected: true, kind: .PlayStation, battery: .Some(80u64), name: "DualSense" }))
+    assert a.bp.active
+    assert bp_glyph_style(a) is .PlayStation
+    // Disconnect shows G6 modal
+    bp_send(mut a, .PadStatus(gn.contract.GamepadStatus { connected: false }))
+    assert a.bp.modal is .Some(.Disconnected)
+    // Reconnect clears G6 modal
+    bp_send(mut a, .PadStatus(gn.contract.GamepadStatus { connected: true, kind: .Xbox, battery: .Some(60u64), name: "Xbox" }))
+    assert a.bp.modal is .None
+    assert bp_glyph_style(a) is .Xbox
+}
+
+test "bp tab navigation and game page flow" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    assert a.bp.tab is .Home
+    // RB cycles tabs Home -> Library -> Insights -> Search -> Home
+    bp_send(mut a, .PadButton(.RB))
+    assert a.bp.tab is .Library
+    bp_send(mut a, .PadButton(.RB))
+    assert a.bp.tab is .Insights
+    bp_send(mut a, .PadButton(.RB))
+    assert a.bp.tab is .Search
+    bp_send(mut a, .PadButton(.LB))
+    assert a.bp.tab is .Insights
+    bp_send(mut a, .PadButton(.LB))
+    assert a.bp.tab is .Library
+    // A launches/installs from Library, Y opens Game Page
+    a.out = []
+    bp_send(mut a, .PadButton(.A))
+    assert a.out.any(|c| c is .Launch { .. })
+    bp_send(mut a, .PadButton(.Y))
+    assert a.bp.routes.len() == 1u64
+    assert a.bp.routes[0] is .Game(_)
+    // Menu opens GameOptions drawer
+    bp_send(mut a, .PadButton(.Menu))
+    assert a.bp.sheets.len() == 1u64
+    assert a.bp.sheets[0] is .GameOptions(_)
+    // B closes drawer, second B returns to Library
+    bp_send(mut a, .PadButton(.B))
+    assert a.bp.sheets.is_empty()
+    bp_send(mut a, .PadButton(.B))
+    assert a.bp.routes.is_empty()
+}
+
+test "bp search inline osk and modal osk commit" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Tab(.Search)))
+    bp_send(mut a, .Bp(.OskType("inf")))
+    assert a.bp.search_text == "inf"
+    bp_send(mut a, .Bp(.OskBackspace))
+    assert a.bp.search_text == "in"
+    bp_send(mut a, .Bp(.OskClear))
+    assert a.bp.search_text.is_empty()
+
+    // Reusable OSK modal (G8) commits a diary note command
+    a.out = []
+    bp_send(mut a, .Bp(.OpenOsk { target: .DiaryNote("steam:1"), title: "Note", subtitle: "Test", text: "Great" }))
+    bp_send(mut a, .Bp(.OskSpace))
+    bp_send(mut a, .Bp(.OskType("boss")))
+    bp_send(mut a, .Bp(.OskCommit))
+    assert a.bp.modal is .None
+    assert a.out.any(|c| c is .Diary(.Write(_)))
+}
+
+test "bp option picker applies preference command" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.OpenSheet(.OptionPicker(.TextSize))))
+    assert a.bp.sheets.len() == 1u64
+    a.out = []
+    bp_send(mut a, .Bp(.PickOption("large")))
+    assert a.bp.sheets.is_empty()
+    assert a.out.any(|c| c is .Preference(.BigPictureTextSize(.Large)))
+}
+
+test "bp metrics scale for handheld 1080p ultrawide and 4k" {
+    let a = bp_test_app()
+    a.w = 1280.0
+    a.h = 800.0
+    let m720 = bp_metrics_of(a)
+    assert !m720.ultrawide
+    assert m720.grid_cols == 6u64
+
+    a.w = 1920.0
+    a.h = 1080.0
+    let m1080 = bp_metrics_of(a)
+    assert !m1080.ultrawide
+    assert m1080.grid_cols == 8u64
+
+    a.w = 3440.0
+    a.h = 1440.0
+    let muw = bp_metrics_of(a)
+    assert muw.ultrawide
+    assert muw.s > 1.3 && muw.s < 1.35
+
+    a.w = 3840.0
+    a.h = 2160.0
+    a.snap.preferences.big_picture_text_size = .Large
+    a.snap.preferences.big_picture_margin = 5u64
+    let m4k = bp_metrics_of(a)
+    assert !m4k.ultrawide
+    assert m4k.s > 1.99 && m4k.s < 2.01
+    assert m4k.mx > m1080.mx * 2.0
+}
+
+test "bp renders home library insights search and quick menu" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    let r = rig(move a)
+    assert r.has("bp")
+    r.sends(.Bp(.Tab(.Library)))
+    assert r.has("bp")
+    r.sends(.Bp(.Tab(.Insights)))
+    assert r.has("bp")
+    r.sends(.Bp(.Tab(.Search)))
+    assert r.has("bp")
+    r.sends(.Bp(.OpenSheet(.QuickMenu)))
+    assert r.has("bp")
+}
+
+test "bp library LT RT and strip arrows switch scope immediately" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Tab(.Library)))
+    // RT cycles All -> Installed and sends SetScope(.Installed)
+    a.out = []
+    bp_send(mut a, .PadButton(.RT))
+    assert a.out.any(|c| c is .Library(.SetScope(.Installed)))
+    // Reflect backend scope change in snapshot so active_lib_scope_idx tracks truth
+    if a.snap.library is .Some(l) {
+        let next = l.clone()
+        next.layout.scope = .Installed
+        a.snap.library = .Some(move next)
+    }
+    assert bp_active_lib_scope_idx(a) == 1u64
+    // LT cycles Installed -> All
+    a.out = []
+    bp_send(mut a, .PadButton(.LT))
+    assert a.out.any(|c| c is .Library(.SetScope(.All)))
+    // Move Up into filter strip, then Right -> activates Installed immediately!
+    if a.snap.library is .Some(l) {
+        let next = l.clone()
+        next.layout.scope = .All
+        a.snap.library = .Some(move next)
+    }
+    a.out = []
+    bp_send(mut a, .PadButton(.Up))
+    assert a.bp.lib_in_strip
+    bp_send(mut a, .PadButton(.Right))
+    assert a.out.any(|c| c is .Library(.SetScope(.Installed)))
+}
+
+/// The part of Insights that the engine was asked for last, if it is still open.
+fn last_part(a: App) -> Option<gn.contract.InsightsPart> {
+    let now: Option<gn.contract.InsightsPart> = .None
+    for c in a.out { if c is .Insights(x) { match x { .Open(p) => { now = .Some(p) }, .Close => { now = .None }, _ => {} } } }
+    now
+}
+
+test "bp each part of insights asks for its own data, also on the way back" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Tab(.Insights)))
+    assert last_part(a) == .Some(.Stories)
+    for (btn, part) in [(gn.contract.GamepadButton.RT, gn.contract.InsightsPart.Achievements), (.RT, .Backlog), (.LT, .Achievements), (.LT, .Stories)] {
+        bp_send(mut a, .PadButton(btn))
+        assert last_part(a) == .Some(part)
+    }
+    // From another tab of Big Picture.
+    bp_send(mut a, .Bp(.InsightsTab(.Achievements)))
+    bp_send(mut a, .Bp(.Tab(.Search)))
+    bp_send(mut a, .Bp(.InsightsTab(.Stories)))
+    assert last_part(a) == .Some(.Stories)
+}
+
+test "bp LT RT work across insights settings game settings and pictures" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    // Insights LT/RT
+    bp_send(mut a, .Bp(.Tab(.Insights)))
+    assert a.bp.insights_tab is .Stories
+    bp_send(mut a, .PadButton(.RT))
+    assert a.bp.insights_tab is .Achievements
+    bp_send(mut a, .PadButton(.LT))
+    assert a.bp.insights_tab is .Stories
+    // Settings LT/RT
+    bp_send(mut a, .Bp(.Push(.Settings(.General))))
+    bp_send(mut a, .PadButton(.RT))
+    assert a.bp.settings_nav_idx == 1u64
+    bp_send(mut a, .PadButton(.LT))
+    assert a.bp.settings_nav_idx == 0u64
+    // GamePictures LT/RT
+    bp_send(mut a, .Bp(.Push(.GamePictures("steam:1"))))
+    assert a.bp.pic_tab == 1u64
+    bp_send(mut a, .PadButton(.LT))
+    assert a.bp.pic_tab == 0u64
+    bp_send(mut a, .PadButton(.RT))
+    assert a.bp.pic_tab == 1u64
+}
+
+test "bp search wanted requests palette covers even when library rows filtered" {
+    let a = bp_test_app()
+    // Simulate Library filtered to Installed (rows empty), while palette still has all games with covers!
+    if a.snap.library is .Some(l) {
+        let next = l.clone()
+        next.rows = []
+        next.palette = [
+            gn.contract.PaletteEntry { key: "steam:99", title: "Counter-Strike", provider_name: "Steam", cover_file: .Some("99.jpg"), installed: false }
+        ]
+        a.snap.library = .Some(move next)
+    }
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Tab(.Search)))
+    let wants = a.wanted()
+    assert wants.any(|w| w.file == "99.jpg")
+}
+
+test "bp focus scroll keeps bottom drawer and proton items in view and installs on A" {
+    // Scroll math keeps bottom items inside viewport and NEVER clips row 0 even when focus_h + margin > view_h
+    let s0 = bp_scroll_offset(0.0, 92.0, 1100.0, 600.0)
+    assert s0 == 0.0
+    let s_tall_row0 = bp_scroll_offset(0.0, 963.0, 2900.0, 1079.0)
+    assert s_tall_row0 == 0.0
+    let s_end = bp_scroll_offset(1008.0, 92.0, 1100.0, 600.0)
+    assert s_end == 500.0
+
+    // Get Proton clamps focus across 12 releases and sends Proton.Install on A
+    let a = bp_test_app()
+    let rels: Vec<gn.contract.ProtonRelease> = []
+    for n in 0..12u64 {
+        let tag = "GE-Proton11-${20u64 - n}"
+        rels.push(gn.contract.ProtonRelease { source: "ge", tag: tag.clone(), name: tag, installed: false })
+    }
+    a.snap.proton.offered = true
+    a.snap.proton.sources = [gn.contract.ProtonSource { id: "ge", name: "GE-Proton", page: "", releases: rels }]
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Push(.ProtonInstall)))
+    for _ in 0..20u64 { bp_send(mut a, .PadButton(.Down)) }
+    assert a.bp.sub_idx == 11u64
+    a.out = []
+    bp_send(mut a, .PadButton(.A))
+    assert a.out.any(|c| c is .Proton(.Install { source: "ge", tag: "GE-Proton11-9" }))
+    // Renders cleanly scrolled down
+    let r = rig(move a)
+    assert r.has("bp/page/r1/bp-pget")
+}
+
+test "bp game tools lists catalog switches optiscaler and mfg unlocker and handles anticheat" {
+    let a = bp_test_app()
+    let opti = gn.contract.ToolCatalogItem { id: "optiscaler", name: "OptiScaler", kind: .Upscaler, nightly: true, config_file: "OptiScaler.ini", proxies: ["dxgi", "version"] }
+    let mfg = gn.contract.ToolCatalogItem { id: "mfg-unlocker", name: "MFG Unlocker", kind: .FrameGeneration, nightly: false, experimental: true, kept_folder: "MFG-Unlocker", proxies: ["version", "winmm"] }
+    a.snap.tools.catalog = [opti.clone(), mfg.clone()]
+    a.snap.tools.modal = .Some(gn.contract.ToolModalView {
+        entry_key: "steam:1"
+        title: "Infinite Coast"
+        active_tool_id: "optiscaler"
+        selected_proxy: "dxgi"
+        selected_version: .Some("0.7.9")
+        available_versions: [gn.contract.ToolRelease { tool_id: "optiscaler", version: "0.7.9" }]
+        tools: [gn.contract.GameToolView { tool_id: "optiscaler", name: "OptiScaler", version: "0.7.7", proxy_dll: .Some("dxgi.dll") }]
+        inspection: .Some(gn.contract.TargetInspection { entry_key: "steam:1", install_dir: "/games/ic", selected_exe: .Some("Game.exe") })
+    })
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Push(.GameTools("steam:1"))))
+    // OptiScaler has nightly -> Channel row present; Right on action row focuses Uninstall
+    let opti_rows = bp_tool_rows(a.snap.tools.modal.clone() ?? gn.contract.ToolModalView { entry_key: "", title: "" }, opti)
+    assert opti_rows.any(|r| r is .Channel)
+    assert opti_rows.any(|r| r is .ResetConfig)
+    a.out = []
+    bp_send(mut a, .PadButton(.Right))
+    assert a.bp.tool_btn_idx == 1u64
+    bp_send(mut a, .PadButton(.A))
+    assert a.out.any(|c| c is .Tool(.Uninstall))
+    // RT switches to MFG Unlocker
+    a.out = []
+    bp_send(mut a, .PadButton(.RT))
+    assert a.out.any(|c| c is .Tool(.SelectTool("mfg-unlocker")))
+    // MFG Unlocker has nightly = false, config_file = "" -> no Channel or ResetConfig row
+    if a.snap.tools.modal is .Some(tm) {
+        let next = gn.contract.ToolModalView { active_tool_id: "mfg-unlocker", selected_proxy: "version", ..tm.clone() }
+        let mfg_rows = bp_tool_rows(next.clone(), mfg)
+        assert !mfg_rows.any(|r| r is .Channel)
+        assert !mfg_rows.any(|r| r is .ResetConfig)
+        assert mfg_rows.any(|r| r is .Proxy)
+        a.snap.tools.modal = .Some(move next)
+    }
+    let r = rig(move a)
+    assert r.has("bp/page/r1/bp-tools")
+    assert r.has("bp/page/r1/bp-tools/split/tnav")
+}
+
+test "bp game pictures requests artwork o-prefix keys and cover keys and chooses tiles" {
+    let a = bp_test_app()
+    a.snap.pictures = .Some(gn.contract.PicturesView {
+        entry_key: "steam:1"
+        title: "Infinite Coast"
+        matched: true
+        cover: gn.contract.PicturePart {
+            load: .Ready
+            default_file: .Some("cov-def.jpg")
+            options: [gn.contract.PictureOption { image_id: "c1", file: .Some("cov-1.jpg") }]
+        }
+        artwork: gn.contract.PicturePart {
+            load: .Ready
+            default_file: .Some("art-def.jpg")
+            options: [gn.contract.PictureOption { image_id: "a1", file: .Some("art-1.jpg") }]
+        }
+    })
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Push(.GamePictures("steam:1"))))
+    // Default tab is Artwork -> wanted uses "o:" prefix matching pic_image(.Artwork, f)
+    let art_wants = a.wanted()
+    assert art_wants.any(|w| w.file == "o:art-def.jpg")
+    assert art_wants.any(|w| w.file == "o:art-1.jpg")
+    // Switch to Cover via LT -> wanted uses plain cover key and A picks IGDB option
+    bp_send(mut a, .PadButton(.LT))
+    assert a.bp.pic_tab == 0u64
+    let cov_wants = a.wanted()
+    assert cov_wants.any(|w| w.file == "cov-def.jpg")
+    assert cov_wants.any(|w| w.file == "cov-1.jpg")
+    a.out = []
+    bp_send(mut a, .PadButton(.Right))
+    bp_send(mut a, .PadButton(.A))
+    assert a.out.any(|c| c is .Pictures(.Choose { kind: .Cover, choice: .Igdb("c1") }))
+}
+
+test "bp game page opens diary and hides empty ultrawide side panel" {
+    let a = bp_test_app()
+    a.w = 3440.0
+    a.h = 1440.0
+    bp_send(mut a, .Bp(.Enter))
+    a.out = []
+    bp_send(mut a, .Bp(.Push(.Game("steam:1"))))
+    assert a.out.any(|c| c is .Diary(.Open("steam:1")))
+    assert bp_needs_diary(a)
+    // No diary data yet -> ultrawide side card should be omitted (no empty filler box!)
+    let r = Rig { a: move a, w: ui.Scene.open<Msg>(4096u64, 3440.0, 1440.0), shell: ui.FakeShell {} }
+    r.draws()
+    assert !r.has("bp/page/r1/bp-game/c/split/uw-side")
+    // Once real diary sessions arrive -> compact side card renders!
+    let b = bp_test_app()
+    b.w = 3440.0
+    b.h = 1440.0
+    b.snap.diary = .Some(gn.contract.DiaryView {
+        entry_key: "steam:1"
+        title: "Infinite Coast"
+        sessions: [gn.contract.DiarySession { id: "s1", started_at: 1766490000, ended_at: .Some(1766493600) }]
+    })
+    bp_send(mut b, .Bp(.Enter))
+    bp_send(mut b, .Bp(.Push(.Game("steam:1"))))
+    let r2 = Rig { a: move b, w: ui.Scene.open<Msg>(4096u64, 3440.0, 1440.0), shell: ui.FakeShell {} }
+    r2.draws()
+    assert r2.has("bp/page/r1/bp-game/c/split/uw-side")
+}
+
+test "bp game options hide tools save protection and uninstall for uninstalled games" {
+    let a = bp_test_app()
+    let inst_opts = bp_game_options(a, "steam:1")
+    assert inst_opts.any(|o| o is .GameTools)
+    assert inst_opts.any(|o| o is .SaveProtection)
+    assert inst_opts.any(|o| o is .Uninstall)
+
+    // Uninstalled store game hides Tools, Save protection, and Uninstall, and blocks pushing GameTools
+    if a.snap.library is .Some(l) {
+        let next = l.clone()
+        next.rows = [gn.contract.Row { key: "steam:2", title: "Resident Evil 4", provider: "steam", provider_name: "Steam", installed: false, owned: true }]
+        a.snap.library = .Some(move next)
+    }
+    let uninst_opts = bp_game_options(a, "steam:2")
+    assert !uninst_opts.any(|o| o is .GameTools)
+    assert !uninst_opts.any(|o| o is .SaveProtection)
+    assert !uninst_opts.any(|o| o is .Uninstall)
+    assert uninst_opts.any(|o| o is .GameDiary)
+    assert uninst_opts.any(|o| o is .GamePictures)
+    bp_send(mut a, .Bp(.Enter))
+    a.out = []
+    bp_send(mut a, .Bp(.Push(.GameTools("steam:2"))))
+    assert a.bp.routes.is_empty()
+    assert !a.out.any(|c| c is .Tool(.Open(_)))
+}
+
+/// Sends a message as the program does, with what follows each one.
+fn Rig.sends(mut r: Rig, move m: Msg) { bp_send(mut r.a, move m); r.again() }
+
+/// Draws after `ms` more milliseconds.
+fn Rig.after(mut r: Rig, mut at: u64, ms: u64) { at += ms; r.send(.Tick { now_ns: at * 1_000_000u64 }) }
+
+test "bp drawer slides in and out again, and nothing moves after that" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    let r = rig(move a)
+    let at: u64 = 1
+    r.after(mut at, 1u64)
+    r.after(mut at, 2000u64)
+    assert !r.has("bp/bp-sheets")
+    assert !r.w.wants_frame_now()
+    r.sends(.Bp(.OpenSheet(.QuickMenu)))
+    r.after(mut at, 60u64)
+    let part = place_of(r, "bp/bp-sheets/room").2
+    r.after(mut at, 2000u64)
+    r.after(mut at, 1u64)
+    let full = place_of(r, "bp/bp-sheets/room").2
+    assert part > 0.0 && part < full
+    assert !r.w.wants_frame_now()
+    // It keeps what it shows while it slides out.
+    r.sends(.Bp(.CloseSheet))
+    r.after(mut at, 60u64)
+    let left = place_of(r, "bp/bp-sheets/room").2
+    assert left > 0.0 && left < full
+    r.after(mut at, 2000u64)
+    r.after(mut at, 1u64)
+    assert !r.has("bp/bp-sheets")
+    assert !r.w.wants_frame_now()
+}
+
+test "bp line under the tabs glides from the last tab to the new one" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    let r = rig(move a)
+    let at: u64 = 1
+    r.after(mut at, 1u64)
+    r.after(mut at, 2000u64)
+    let home = "bp/bar/bp-top/nav/tab-Home/u"
+    let library = "bp/bar/bp-top/nav/tab-Library/u"
+    let from = place_of(r, home).0
+    r.sends(.Bp(.Tab(.Library)))
+    r.after(mut at, 40u64)
+    let mid = place_of(r, library).0
+    r.after(mut at, 2000u64)
+    let to = place_of(r, library).0
+    assert from > 0.0 && from < mid && mid < to
+}
+
+test "Reduce motion shows everything at its place at once" {
+    let a = bp_test_app()
+    assert a.motion() is .Full
+    a.snap.preferences.big_picture_reduce_motion = true
+    assert a.motion() is .Instant
+    bp_send(mut a, .Bp(.Enter))
+    let r = rig(move a)
+    r.w.prefer(r.a.motion())
+    let at: u64 = 1
+    r.after(mut at, 1u64)
+    r.sends(.Bp(.OpenSheet(.QuickMenu)))
+    let first = place_of(r, "bp/bp-sheets/room").2
+    r.after(mut at, 2000u64)
+    assert first > 100.0 && first == place_of(r, "bp/bp-sheets/room").2
+    r.sends(.Bp(.CloseSheet))
+    assert !r.has("bp/bp-sheets")
+}
+
+test "bp home keeps the artwork of the last game below the new one" {
+    let a = bp_test_app()
+    if a.snap.library is .Some(l) {
+        let lib = l.clone()
+        lib.home.last = .None
+        lib.home.recent = [gn.contract.HomeGame { key: "steam:$n", title: "Game $n", provider: "steam", artwork_file: if n == 2u64 { .None } else { .Some("a$n.jpg") } } for n in 1..=3u64]
+        a.snap.library = .Some(move lib)
+    }
+    bp_send(mut a, .Bp(.Enter))
+    assert a.bp.art_now == .Some("a1.jpg") && a.bp.art_before is .None
+    bp_send(mut a, .PadButton(.Right))
+    assert a.bp.art_now is .None && a.bp.art_before == .Some("a1.jpg")
+    bp_send(mut a, .PadButton(.Right))
+    // The game before had none, so an older one must not come back for a moment.
+    assert a.bp.art_now == .Some("a3.jpg") && a.bp.art_before is .None
+}
+
+test "bp the keys of the keyboard are named as they work, also while a text is typed" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    assert bp_glyph_style(a) is .Keyboard
+    let r = rig(move a)
+    r.typed('y')
+    assert !r.a.bp.routes.is_empty() && r.a.bp.routes[0] is .Game(_)
+    bp_send(mut r.a, .Bp(.Action(.B)))
+    // In the search the letters are text.
+    bp_send(mut r.a, .Bp(.Tab(.Search)))
+    r.again()
+    assert bp_glyph_style(r.a) is .Typing
+    r.typed('y')
+    r.typed('Q', true)
+    r.key(.Space)
+    r.typed(0xe7)
+    assert r.a.bp.search_text == "yQ ç" && r.a.bp.tab is .Search
+    r.key(.Backspace)
+    assert r.a.bp.search_text == "yQ "
+    // Escape leaves the search, where no letter changes the tab.
+    r.key(.Escape)
+    assert r.a.bp.active && r.a.bp.tab is .Home
+}

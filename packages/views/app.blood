@@ -8,7 +8,7 @@ namespace gn.views
 pub enum Page { Home, Library, Diary, Summary, Insights, CloudSaves, SignIn }
 
 @derive(Copy, Eq, Show)
-pub enum Topic { Account, Stores, DrmFree, Proton, Emulators, Backups, General, Tools, Plugins, About }
+pub enum Topic { Account, Stores, DrmFree, Proton, Emulators, Backups, General, BigPicture, Tools, Plugins, About }
 
 /// The open menu or popover; there is one at a time.
 @derive(Eq)
@@ -136,6 +136,12 @@ pub enum Msg {
     EditorTarget(str)
     /// The cloud window may show its search for newer saves now.
     CloudStartWait(u64)
+    /// Big Picture interface message.
+    Bp(BpMsg)
+    /// Controller connection state update from `gn.app.Gamepad`.
+    PadStatus(gn.contract.GamepadStatus)
+    /// Controller button press (edge or directional auto-repeat).
+    PadButton(gn.contract.GamepadButton)
 }
 
 pub enum PaletteStep { Up, Down, Run, Pick(u64), Hover(u64), Menu }
@@ -160,6 +166,8 @@ pub struct App {
     opened: bool = false
     /// The page behind the diary, and whether the engine still reads for a diary.
     before_diary: Page = .Home
+    /// How many of the renewed pictures the main loop has seen.
+    renewed: u64 = 0
     diary_open: bool = false
     /// The same for the summary, and its period.
     before_summary: Page = .Home
@@ -245,6 +253,8 @@ pub struct App {
     edits: u64 = 0
     /// Generation counter for debounced match-dialog search.
     match_search_gen: u64 = 0
+    /// Big Picture ("Tela grande") interface state.
+    pub bp: BpState = BpState {}
 }
 
 pub fn App.t(a: App, key: str) -> str { gn.i18n.tr(a.loc, key) }
@@ -311,9 +321,12 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
         if current && l.add_dialog is .Some(d) && d.new_collection is .Some(n) { if n.name != a.text("new-collection") { a.set_text("new-collection", n.name) } }
     }
     a.touched = true
+    let was_hidden = a.hidden
     if s.raise != a.snap.raise { a.hidden = false; a.raising = true }
     // Without a tray nobody could open the window again.
     if !s.info.background_supported { a.hidden = false }
+    // A window destroyed when closing to the tray comes back as a standard window: ask for fullscreen again.
+    if was_hidden && !a.hidden && a.bp.active { a.bp.sync_fullscreen = true; a.bp.on_display = .None }
     if s.local.picked_run != a.picked_run { a.picked_run = s.local.picked_run; a.set_text("backup-destination", s.local.picked_destination); a.values.insert("draft-destination", "1") }
     else if a.value("draft-destination") != "1" && a.text("backup-destination") != s.local.settings.destination { a.set_text("backup-destination", s.local.settings.destination) }
     if s.proton.picked_run != a.picked_proton_run {
@@ -335,7 +348,9 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     pictures_changes(mut a, s)
     if a.page is .Summary && s.summary is .Some(x) { a.summary_at = .Some(x.period) }
     let called = if s.raise != a.snap.raise { s.raise_game.clone() } else { "" }
+    let large = s.big_picture != a.snap.big_picture
     a.snap = move s
+    if large { bp_enter(mut a, true) }
     if a.menu is .Game && !game_menu_has_rows(a) { close_menu(mut a) }
     if a.menu is .SavedView(id) && !(a.snap.library is .Some(l) && l.saved_views.any(|x| x.id == id)) { close_menu(mut a) }
     if !called.is_empty() { show_in_library(mut a, called) }
@@ -347,11 +362,19 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     if a.queue_on && had_match && a.snap.library is .Some(l) && l.match_dialog is .None { next_match(mut a) }
     reveal(mut a)
     pictures_watch(mut a)
+    bp_watch(mut a)
 }
+
+/// How much the windows move: everything, or nothing with "Reduce motion".
+pub fn App.motion(a: App) -> ui.MotionPref { if a.snap.preferences.big_picture_reduce_motion { .Instant } else { .Full } }
 
 /// The page changes with the account: after a sign-out or an ended session, and after a sign-in.
 fn pages(mut a: App, s: gn.contract.Snapshot) {
-    if !a.opened && s.library is .Some(_) { a.opened = true; if a.page is .Home && !(s.preferences.start_scope is .Home) { a.page = .Library } }
+    if !a.opened && s.library is .Some(_) {
+        a.opened = true
+        if a.page is .Home && !(s.preferences.start_scope is .Home) { a.page = .Library }
+        if s.preferences.big_picture_on_start && !a.bp.active { bp_enter(mut a, true) }
+    }
     let inside = s.auth is .SignedIn(_)
     if inside && a.page is .SignIn { a.page = .Home }
     // The sign-in can also start in the settings; its page says what the browser waits for.
@@ -382,11 +405,31 @@ pub fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHo
     watch_proton(mut a)
     cloud_watch(mut a, mut cmds)
     pictures_watch(mut a)
+    bp_watch(mut a)
+    watch_displays(mut a)
     for cmd in std.mem.take(mut a.window_out) { let _ = ui.window_command(ui.main_window(), cmd) }
-    if resized { a.maximized = ui.window_state(ui.main_window()).maximized }
-    // When the program quits instead, its end saves the place.
-    if a.hidden && place is .Some(g) { send(mut a, .SaveWindow(g)) }
+    let host = ui.main_window()
+    if host == 0u64 || a.hidden { return hide_place(mut a, place) }
+    if bp_window_step(mut a) is .Some(step) {
+        match step {
+            .Cover(display) => { let _ = ui.WindowHost.fullscreen_on(host, display) }
+            .Leave => { if ui.window_state(host).fullscreen { let _ = ui.WindowHost.toggle_fullscreen(host) } }
+        }
+        a.bp.last_os_fullscreen = a.bp.active
+    } else if resized {
+        let st = ui.window_state(host)
+        a.maximized = st.maximized
+        if st.fullscreen != a.bp.last_os_fullscreen {
+            a.bp.last_os_fullscreen = st.fullscreen
+            if st.fullscreen && !a.bp.active { bp_enter(mut a, false) }
+            else if !st.fullscreen && a.bp.active { bp_exit(mut a, false) }
+        }
+    }
+    hide_place(mut a, place)
 }
+
+/// Keeps the place of a window that was closed to the tray. When the program quits instead, its end saves the place.
+fn hide_place(mut a: App, place: Option<gn.contract.WindowGeometry>) { if a.hidden && place is .Some(g) { send(mut a, .SaveWindow(g)) } }
 
 /// What a message does to the state. It does not touch the window: `on` runs `window_out`.
 fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -396,7 +439,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Do(c) => { close_menu(mut a); send(mut a, move c) }
         .Lib(i) => {
             close_menu(mut a)
-            if i is .SearchMatch | .CloseMatch | .ConfirmMatch | .MarkNoGame | .ClearMatch | .OpenMatch { a.match_search_gen += 1u64 }
+            if i is .SearchMatch | .CloseMatch | .ConfirmMatch | .MarkNoGame | .ClearMatch | .OpenMatch | .OpenMatchFor(_) { a.match_search_gen += 1u64 }
             send(mut a, .Library(move i))
         }
         .All(list) => { for m in move list { update(mut a, move m, mut cmds) } }
@@ -518,6 +561,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !(a.snap.preferences.close_to_tray && a.snap.info.background_supported) { cmds.quit(); return }
             close_menu(mut a)
             a.hidden = true
+            if a.bp.active { a.bp.sync_fullscreen = true; a.bp.on_display = .None }
         }
         .Raise => a.window_out.push(.Focus)
         .Quit => { cmds.quit() }
@@ -568,6 +612,12 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let x: gn.contract.AccountInput = .SignOut(id.clone())
             for s in a.snap.store_accounts { if s.provider == id && s.state is .CredentialError { x = .RemoveCredential(id.clone()) } }
             send(mut a, .Account(move x))
+        }
+        .Bp(m) => bp_update(mut a, move m, mut cmds)
+        .PadStatus(st) => bp_pad_status(mut a, st)
+        .PadButton(btn) => {
+            if btn is .Guide && !a.bp.active { bp_enter(mut a, true) }
+            else if a.bp.active { bp_update(mut a, .Action(btn), mut cmds) }
         }
     }
 }

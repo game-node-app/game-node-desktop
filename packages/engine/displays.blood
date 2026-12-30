@@ -1,0 +1,7 @@
+/// The displays of this computer, for the choice of the one that Big Picture covers.
+namespace gn.engine
+
+/// Reads the displays that are connected now. Slow enough for a worker once the window is open.
+pub fn displays() -> Vec<gn.contract.DisplayInfo> needs { gn.os.Native } {
+    [gn.contract.DisplayInfo { id: d.id.clone(), name: d.name.clone(), width: d.width, height: d.height, x: d.x, y: d.y, primary: d.primary } for d in gn.os.list_displays()]
+}

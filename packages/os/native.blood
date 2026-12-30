@@ -128,4 +128,16 @@ pub shareable extern service Native {
     fn copy_image(png: [u8], pixels: [u8], w: u32, h: u32) -> i32 = "gnos_copy_image"
     @target(os = "linux", os = "windows")
     fn portuguese() -> i32 = "gnos_portuguese"
+
+    /// Polls the active controller without blocking. Returns `-1` when disconnected, else bytes written to `name`.
+    @target(os = "linux", os = "windows")
+    fn gamepad_poll(mut buttons: u32, mut kind: i32, mut battery: i32, mut wired: i32, mut name: [u8]) -> i32 = "gnos_gamepad_poll"
+
+    /// Triggers a short vibration pulse (`strength_pct`: 0..100, `ms`: duration).
+    @target(os = "linux", os = "windows")
+    fn gamepad_rumble(strength_pct: u32, ms: u32) -> i32 = "gnos_gamepad_rumble"
+
+    /// Lists connected monitors as `id\tname\tw\th\tx\ty\tprimary\n` lines into `out`.
+    @target(os = "linux", os = "windows")
+    fn displays(mut out: [u8]) -> u64 = "gnos_displays"
 }

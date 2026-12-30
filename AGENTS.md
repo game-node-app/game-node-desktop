@@ -24,12 +24,16 @@
 
 - The OpenSpec specifications must always be up to date with the code. When a change alters behaviour that a
   specification describes, or adds behaviour, update the specifications in the same pull request.
-- Keep the proposal, design, delta and main specs and tasks consistent, and report the files changed.
+- A small change edits the main spec in `openspec/specs` directly. When there is a change in `openspec/changes`, keep its proposal,
+  design, delta specs and tasks consistent with the main specs. Report the files changed.
+- A specification says what the user can do and see. Do not put colours, sizes, tokens or Figma nodes in it: they are in DESIGN.md.
 
 ## Architecture guardrails (Blood)
 
 Read [docs/development.md](docs/development.md) for the build steps and the package map, and
-[DESIGN.md](DESIGN.md) before you change a screen.
+[DESIGN.md](DESIGN.md) before you change a screen. Its
+rules have a reason, and the rest describes the present app. When a rule there or here works against the user of the app, say so
+and propose a change; do not follow it in silence.
 
 - **Run Blood through `scripts/gnb`**, never at the repository root:
   `scripts/gnb check|test|build <package>`.
@@ -48,7 +52,8 @@ Read [docs/development.md](docs/development.md) for the build steps and the pack
 - **Our code is Blood**, plugins, SDK and repository tasks too (`packages/devtool`, started by `scripts/gnb`). Do not
   add Python, Node or other scripts. The protocol stays open to plugins in other languages.
 - **Controls** come from `gn.uikit`: buttons, inputs, menus, `modal`, `confirm`. Do not build focus, Escape or
-  layer behaviour again. Colours, radii and shadows come from `packages/uikit/theme.blood`.
+  layer behaviour again. Colours, radii and shadows come from `packages/uikit/theme.blood`,
+  and motion from `packages/uikit/motion.blood`. When something is missing, add it there.
 - **Texts** are in `packages/i18n/texts.json`, in English and Portuguese. **Icons** are in
   `packages/uikit/icons.json`. Run `scripts/gnb texts` or `scripts/gnb icons` after a change.
 - **`vendor/ui`** is Blood's own package with our changes. Record each change in `vendor/ui/PATCHES.md`.

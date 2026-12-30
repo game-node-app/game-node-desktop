@@ -927,6 +927,26 @@ UI_LINUX_INTERNAL void key_down(LinuxShell *s, uint32_t key) {
 }
 
 #ifdef UI_LINUX_SHELL_UNITY
+// The connector in a display's name: "card1-DP-2" of sysfs is "DP-2" for the window system.
+static const char *display_connector(const char *id) {
+    if (strncmp(id, "card", 4u) != 0) return id;
+    const char *p = id + 4;
+    while (*p >= '0' && *p <= '9') p++;
+    return p > id + 4 && *p == '-' ? p + 1 : id;
+}
+
+// The first block of the EDID that the kernel has for a display such as "card1-DP-2".
+static bool display_edid(const char *id, uint8_t out[128]) {
+    if (display_connector(id) == id || strchr(id, '/')) return false;
+    char path[192];
+    snprintf(path, sizeof(path), "/sys/class/drm/%s/edid", id);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    ssize_t n = read(fd, out, 128u);
+    close(fd);
+    return n == 128;
+}
+
 #include "wayland_linux.c"
 #include "x11_linux.c"
 #endif
@@ -935,6 +955,7 @@ UI_LINUX_INTERNAL void key_down(LinuxShell *s, uint32_t key) {
 
 static uint64_t toggle_fullscreen(LinuxShell *s) {
     if (s->is_panel) return 0;
+    s->full_display[0] = '\0';
     if (s->kind == UI_SURFACE_WAYLAND) return wayland_toggle_fullscreen(s);
     if (s->kind == UI_SURFACE_XCB) return x11_toggle_fullscreen(s);
     return 0;
@@ -2109,6 +2130,18 @@ uint64_t blood_linux_toggle_fullscreen(uint64_t host) {
     return s ? toggle_fullscreen(s) : 0;
 }
 
+uint64_t blood_ui_fullscreen_on(uint64_t host, const uint8_t *display, uint64_t display_len) {
+    BORROW_SHELL(s, host);
+    if (!s || s->is_panel || (!display && display_len > 0u)) return 0;
+    // A name that does not fit is no display that is known here.
+    size_t n = display_len < sizeof(s->full_display) ? (size_t)display_len : 0u;
+    if (n > 0u) memcpy(s->full_display, display, n);
+    s->full_display[n] = '\0';
+    if (s->kind == UI_SURFACE_WAYLAND) return wayland_fullscreen_on(s);
+    if (s->kind == UI_SURFACE_XCB) return x11_fullscreen_on(s);
+    return 0;
+}
+
 uint64_t blood_linux_font(uint64_t host, uint64_t face, const uint8_t *spec, uint64_t spec_len, uint64_t weight) {
     BORROW_SHELL(s, host);
     if (!s || !s->gpu || face > 255u) return 0;
@@ -3046,6 +3079,10 @@ uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_
     (void)host; (void)rects; (void)rects_len; (void)blocking_len; errno = ENOSYS; return 0uLL;
 }
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
+uint64_t blood_ui_fullscreen_on(uint64_t host, const uint8_t *display, uint64_t display_len) {
+    (void)host; (void)display; (void)display_len;
+    return 0uLL;
+}
 uint64_t blood_ui_main_window(void) { return 0uLL; }
 uint64_t blood_ui_window_command(uint64_t host, uint64_t command) { (void)host; (void)command; return 0u; }
 uint64_t blood_ui_window_state(uint64_t host) { (void)host; return 0u; }

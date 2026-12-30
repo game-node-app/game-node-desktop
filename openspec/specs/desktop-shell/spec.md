@@ -47,11 +47,11 @@ Every library, detail pane, match and Add to GameNode screen, menu, status and e
 - **THEN** the library toolbar, sidebar, detail pane, dialogs and errors use Brazilian Portuguese, and game titles are unchanged
 
 ### Requirement: GameNode Version 3.0 theme
-The shell SHALL use the Version 3.0 values recorded in `DESIGN.md`, bundled Roboto, and GameNode logos. The settings modal and shell dialogs follow Figma section `4987:10202`. Colors, radii and shadows SHALL come from the theme of the control package, and desktop adaptations SHALL be documented. Figma layouts SHALL guide visual treatment without adding web product features.
+The shell SHALL use one theme, described in `DESIGN.md`, with bundled Roboto and the GameNode logos. Colors, radii, shadows and motion SHALL come from the control package. Figma layouts SHALL guide visual treatment without adding web product features.
 
-#### Scenario: Review the theme against its source
-- **WHEN** the sign-in shell, library, menus, and Settings/About are reviewed
-- **THEN** their theme values can be traced to a recorded Version 3.0 source node/style, a recorded settings-modal or library-redesign source node/variable, or an explicitly documented desktop adaptation
+#### Scenario: One look without a connection
+- **WHEN** the user opens the sign-in page, the library, a menu and Settings without a network connection
+- **THEN** all of them have the same theme
 - **AND** Roboto and brand assets remain available without a network connection
 
 #### Scenario: Reference screens show later or excluded features
@@ -164,6 +164,11 @@ to select all, `Shift+S` for the sort direction, `Esc` to go back and `?` for th
 #### Scenario: Shortcut while typing
 - **WHEN** the library search has focus and the user types "f"
 - **THEN** the letter is typed and the selected game's favorite does not change
+
+#### Scenario: Ctrl shortcut while typing
+- **WHEN** the library search has focus and the user presses Ctrl+K
+- **THEN** the command palette opens
+- **AND** Ctrl+A in that field selects its text and not the games
 
 #### Scenario: Toggle the details panel
 - **WHEN** the user presses Ctrl+I with a game selected

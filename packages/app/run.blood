@@ -9,6 +9,8 @@ pub struct Options {
     pub start: Vec<gn.views.Msg> = []
     /// Starts with no window; the tray or a second start opens it.
     pub hidden: bool = false
+    /// Starts directly in Big Picture mode.
+    pub big_picture: bool = false
     /// The file with the license notices.
     pub notices: str = ""
 }
@@ -31,7 +33,7 @@ fn shell(a: gn.views.App, mut sh: ui.app.Shell<ui.app.Main, gn.views.Msg>) {
         caption_h: 48.0
         maximized: g is .Some(x) && x.maximized
     }
-    sh.window_with(ui.app.MAIN, "GameNode", ui.app.WindowSpec { kind })
+    sh.window_with(ui.app.MAIN, "GameNode", ui.app.WindowSpec { kind, motion: a.motion() })
     sh.on_close(.CloseAsked)
     sh.on_change(|info| gn.views.Msg.Changed(info))
 }
@@ -40,7 +42,7 @@ fn join(dir: str, file: str) -> str { if dir.is_empty() { file.clone() } else { 
 
 fn second() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
-pub fn run(move o: Options) -> u8 needs { ui.WindowHost, gn.contract.Backend, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } {
+pub fn run(move o: Options) -> u8 needs { ui.WindowHost, gn.contract.Backend, Gamepad, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } {
     let desk = Desk.new()
     let code: u8 = 0
     scope { code = show(o, desk, desk.todo, desk.bell, desk.done) }
@@ -49,7 +51,7 @@ pub fn run(move o: Options) -> u8 needs { ui.WindowHost, gn.contract.Backend, st
 }
 
 /// `todo`, `bell` and `done` are the parts of `desk` for the readers: a task cannot share the whole.
-fn show(o: Options, desk: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bell: std.sync.Channel<bool>, done: std.sync.Channel<Picture>) -> u8 needs { ui.WindowHost, gn.contract.Backend, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+fn show(o: Options, desk: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bell: std.sync.Channel<bool>, done: std.sync.Channel<Picture>) -> u8 needs { ui.WindowHost, gn.contract.Backend, Gamepad, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
     let a = gn.views.App { hidden: o.hidden }
     let loader = Loader {}
     a.show(gn.contract.Backend.snapshot())
@@ -69,20 +71,38 @@ fn show(o: Options, desk: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bel
     let place: Option<gn.contract.WindowGeometry> = .None
     let last_w: f32 = 0.0
     let last_h: f32 = 0.0
+    let tracker = GamepadTracker {}
     scope {
         // The readers exist only while there are pictures to read: an app in the tray has none.
         let hands: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         while r.next(mut a, shell, |_id, a, mut v| gn.views.draw(a, mut v), gn.views.on) {
-            r.set_idle_wait_ms(if a.hidden { HIDDEN_MS } else { IDLE_MS })
+            r.set_idle_wait_ms(if a.hidden { HIDDEN_MS } else if a.bp.active || tracker.status.connected { QUICK_MS } else { IDLE_MS })
             if !started && r.is_open(ui.app.MAIN) {
                 started = true
+                if o.big_picture { let _ = r.send(mut a, ui.app.MAIN, .Bp(.Enter), gn.views.on) }
                 for m in o.start { let _ = r.send(mut a, ui.app.MAIN, m.clone(), gn.views.on) }
+            }
+            if !a.hidden && r.is_open(ui.app.MAIN) {
+                let (pad_changed, pad_btns) = tracker.step(Gamepad.poll(), std.sys.Clock.now())
+                if pad_changed {
+                    let _ = r.send(mut a, ui.app.MAIN, .PadStatus(tracker.status.clone()), gn.views.on)
+                    r.invalidate(ui.app.MAIN)
+                }
+                // Without the focus, the buttons are for the game or the program in front.
+                let ours = ui.window_state(ui.main_window()).focused
+                for btn in pad_btns {
+                    if !ours { break }
+                    let _ = r.send(mut a, ui.app.MAIN, .PadButton(btn), gn.views.on)
+                    r.invalidate(ui.app.MAIN)
+                }
+                if a.take_rumble() is .Some((pct, ms)) { Gamepad.rumble(pct, ms) }
             }
             if a.focus_ready() { let _ = r.send(mut a, ui.app.MAIN, .FocusNow, gn.views.on); r.invalidate(ui.app.MAIN) }
             if a.hidden == watching {
                 watching = !a.hidden
                 gn.contract.Backend.send(.Watch(watching))
-                if a.hidden { a.snap.library = .None }
+                // The controller is not read any more, so nothing else would end a vibration.
+                if a.hidden { a.snap.library = .None; Gamepad.rumble(0u32, 0u32) }
             }
             for c in std.mem.take(mut a.out) { gn.contract.Backend.send(c.clone()) }
             let now = second()
@@ -141,6 +161,15 @@ fn notices(path: str, mut a: gn.views.App, mut asked: bool, desk: Desk) {
 fn show_text(mut a: gn.views.App, p: Picture) { if a.dialogs.any(|d| d is .Licenses) { a.notices_text = p.lines.clone() } }
 
 fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, mut loader: Loader, desk: Desk, now: i64) needs { ui.WindowHost } {
+    let renewed = a.take_renewed()
+    if !renewed.is_empty() {
+        for (file, id) in loader.renew(renewed) {
+            let _ = r.with_window(ui.app.MAIN, |mut w| w.release_image(id))
+            let _ = a.covers.remove(file)
+        }
+        loader.want(desk, a.wanted(), signin, a.snap.info.covers_directory, now)
+        r.invalidate(ui.app.MAIN)
+    }
     if a.take_changed() { loader.want(desk, a.wanted(), signin, a.snap.info.covers_directory, now) }
     let fresh = false
     for p in loader.finished(desk, now) {

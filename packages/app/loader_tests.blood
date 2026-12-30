@@ -22,7 +22,7 @@ fn Lab.read(mut x: Lab, d: Desk, count: u64) {
 
 fn made(j: Job) -> Picture {
     if j.text { return Picture { file: "", pixels: [], w: 0u32, h: 0u32, lines: ["text"] } }
-    if j.path.contains("bad") { Picture { file: j.file.clone(), pixels: [], w: 0u32, h: 0u32 } } else { Picture { file: j.file.clone(), pixels: [], w: 1u32, h: 1u32 } }
+    if j.path.contains("bad") { Picture { file: j.file.clone(), pixels: [], w: 0u32, h: 0u32, gen: j.gen } } else { Picture { file: j.file.clone(), pixels: [], w: 1u32, h: 1u32, gen: j.gen } }
 }
 
 /// The part of a turn after the events, as the main loop does it.
@@ -273,6 +273,40 @@ test "the small pictures of a closed window leave the card at once, and the othe
     x.want(d, page(0u64))
     x.turn(d)
     assert x.on_card.len() == PAGE && x.l.held == PAGE && x.l.slots.len() == PAGE && x.shows(page(0u64))
+    d.close()
+    Desk.release(move d)
+}
+
+test "a file that changed is read again, also in its other sizes" {
+    let d = Desk.new()
+    let x = Lab {}
+    let wants: Vec<gn.views.Want> = [gn.views.Want { file: "art-7.jpg", path: "art-7.jpg", w: 1u32, h: 1u32 }, gn.views.Want { file: "wide:art-7.jpg", path: "art-7.jpg", w: 9u32, h: 9u32 }, gn.views.Want { file: "art-17.jpg", path: "art-17.jpg", w: 1u32, h: 1u32 }]
+    x.want(d, wants)
+    let _ = x.settle(d)
+    assert x.shows(wants) && x.reads.len() == 3u64 && x.l.renew([]).is_empty()
+    assert x.l.renew(["art-7.jpg"]).len() == 2u64
+    x.want(d, wants)
+    let _ = x.settle(d)
+    assert x.reads.len() == 5u64 && x.reads.filter(|r| r.contains("art-17")).len() == 1u64
+    d.close()
+    Desk.release(move d)
+}
+
+test "a file that changes while a reader decodes it ignores the old pixels and reads again" {
+    let d = Desk.new()
+    let x = Lab {}
+    let wants: Vec<gn.views.Want> = [gn.views.Want { file: "art-7.jpg", path: "art-7.jpg", w: 1u32, h: 1u32 }]
+    x.want(d, wants)
+    // Reader already decoded the old file and sent it to `done`, before the UI uploaded it.
+    x.read(d, 1u64)
+    assert x.l.renew(["art-7.jpg"]).is_empty()
+    x.want(d, wants)
+    // The stale pre-renewal result must be dropped and not uploaded.
+    x.turn(d)
+    assert !x.on_card.contains("art-7.jpg")
+    // The new post-renewal read uploads cleanly.
+    let _ = x.settle(d)
+    assert x.on_card.contains("art-7.jpg") && x.reads.len() == 2u64
     d.close()
     Desk.release(move d)
 }

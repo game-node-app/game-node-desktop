@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Reunir as configurações e informações do GameNode Desktop num modal com navegação por tópicos. Os tópicos são Conta e sincronização, Lojas, Jogos DRM-free, Backups, Geral, Ferramentas, Plugins e Sobre. Cada tópico tem um painel próprio, com aplicação previsível das mudanças, acesso por teclado e um sistema visual rastreável ao Figma.
+Reunir as configurações e informações do GameNode Desktop num modal com navegação por tópicos. Os tópicos são Conta e sincronização, Lojas, Jogos DRM-free, Backups, Geral, Ferramentas, Plugins e Sobre. Cada tópico tem um painel próprio, com aplicação previsível das mudanças, acesso por teclado e o mesmo sistema visual do restante do aplicativo.
 
 ## Requirements
 
@@ -621,12 +621,12 @@ Todos os rótulos, descrições, estados, erros, alertas e toasts do modal SHALL
 - **WHEN** o aplicativo inicia com locale pt-BR e o usuário abre o modal
 - **THEN** a navegação, os títulos dos painéis, os controles e os alertas aparecem em português do Brasil, e nomes de lojas e caminhos não mudam
 
-### Requirement: Sistema visual do modal rastreável
-O modal SHALL usar apenas os tokens de estilo compartilhados do aplicativo. Isso cobre cores, tipografia Roboto embutida, espaçamentos, raios, sombras e overlay. Cada token em uso SHALL ter procedência registrada no mapa de referência do Figma em `DESIGN.md` ou numa adaptação desktop documentada. Marcações de design como "NOVO" SHALL NOT aparecer no aplicativo.
+### Requirement: Sistema visual do modal
+O modal SHALL usar os controles, as cores, a tipografia Roboto embutida, os raios, as sombras e os movimentos compartilhados do aplicativo, descritos em `DESIGN.md`. Marcações de design como "NOVO" SHALL NOT aparecer no aplicativo.
 
-#### Scenario: Revisar contra a referência
-- **WHEN** os painéis do modal são revisados contra a seção de configurações do Figma
-- **THEN** cada cor, tamanho de fonte, espaçamento e raio em uso aparece no mapa de referência com o nó ou variável de origem
+#### Scenario: Mesmo visual do restante do aplicativo
+- **WHEN** o usuário abre o modal a partir de qualquer página
+- **THEN** os controles do modal têm a mesma aparência e o mesmo comportamento dos controles das páginas
 
 #### Scenario: Funcionalidade web ausente
 - **WHEN** o modal é inspecionado

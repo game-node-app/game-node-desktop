@@ -78,6 +78,8 @@ pub enum Msg {
     Icons { list: Vec<(str, Option<str>)>, silent: Vec<str> }
     Local(LocalEvent)
     Pictures(PictureEvent)
+    Browse(BrowseEvent)
+    Displays(Vec<gn.contract.DisplayInfo>)
     Cloud(CloudEvent)
     Emulation(EmulationEvent)
     Proton(ProtonEvent)
@@ -164,6 +166,8 @@ pub enum Job {
     ReadReport { dir: str, hide: Personal, titles: bool }
     Local(LocalJob)
     Pictures(PictureJob)
+    Browse(BrowseJob)
+    ReadDisplays
     Cloud(CloudJob)
     Emulation(EmulationJob)
     Proton(ProtonJob)

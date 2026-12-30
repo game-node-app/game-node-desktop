@@ -339,6 +339,8 @@ pub struct Style {
     /// Draw keyboard focus around this shape instead of the larger action box.
     focus_for: ui.Id = ui.NO_KEY
     enter_dy: f32 = 0.0
+    /// GameNode: `fade_enter` and `enter_dy` also run when the parent is new in the same frame.
+    enter_with_parent: bool = false
     vibrancy: bool = false
     /// Clips descendants, local group marks, canvas strokes, and attached triangles to the
     /// presented bounds inset inward by `nonneg_f32(border_w)` with concentric radii.

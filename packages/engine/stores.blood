@@ -87,7 +87,7 @@ fn fill_address(address: str, id: str, fields: Map<str, str>) -> str {
     if out.contains("{") { "" } else { out }
 }
 
-pub struct StoreScan { pub records: Vec<gn.library.Record> = [], pub root: Option<str> = .None, pub folders: Option<u64> = .None, pub error: Option<str> = .None }
+pub struct StoreScan { pub records: Vec<gn.library.Record> = [], pub root: Option<str> = .None, pub folders: Option<u64> = .None, pub keep: Vec<str> = [], pub error: Option<str> = .None }
 
 /// A checked store session. `credential` is the text to keep; the store may have renewed it.
 pub struct StoreSession { pub id: str, pub name: Option<str> = .None, pub token: str = "", pub credential: str }
@@ -166,6 +166,16 @@ fn records_of(a: gn.plugin.ScanAnswer) -> Vec<gn.library.Record> {
     out
 }
 
+fn keeps_of(a: gn.plugin.ScanAnswer) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for id in a.keep {
+        if !good_id(id.clone()) || !seen.insert(id.clone()) { continue }
+        out.push(id.clone())
+    }
+    out
+}
+
 fn games_of(a: gn.plugin.OwnedAnswer) -> Vec<gn.library.CatalogRecord> { [gn.library.CatalogRecord { id: g.id.clone(), name: g.name.clone(), fields: g.fields.clone() } for g in a.games if good_id(g.id)] }
 
 fn achievement(a: gn.plugin.Achievement) -> gn.contract.AchievementRecord {
@@ -227,7 +237,7 @@ pub layer Stores.Live(names: Map<str, str>): Stores needs { gn.plugin_host.Servi
     fn scan(start: gn.plugin_host.Start, last: Map<str, Map<str, str>>) -> StoreScan {
         try {
             let a = gn.plugin.decode<gn.plugin.ScanAnswer>(ask_store(start, names, "scan", gn.plugin.encode(gn.plugin.ScanAsk { last: last.clone() }))?)?
-            StoreScan { records: records_of(a), root: a.root.clone(), folders: a.folders }
+            StoreScan { records: records_of(a.clone()), root: a.root.clone(), folders: a.folders, keep: keeps_of(a) }
         } catch { gn.plugin.Fault { code, .. } => StoreScan { error: .Some(code) } }
     }
     fn session(start: gn.plugin_host.Start, credential: str) -> StoreSession fails { gn.contract.CatalogError } {

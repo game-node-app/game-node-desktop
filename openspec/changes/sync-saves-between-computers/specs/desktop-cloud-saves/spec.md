@@ -217,6 +217,25 @@ A cloud version SHALL be restored to the places of this computer: its user folde
 - **WHEN** a restore wrote some files and then failed
 - **THEN** nothing is sent by itself, and the user chooses between the saves here, the version and the local copies
 
+### Requirement: Prefix paths keep existing letter case
+For a restore into a prefix, a folder or file that already exists with another letter case SHALL keep its existing name, also in nested folders. Two entries of one folder whose names differ only by letter case SHALL refuse the whole version with `BadName` and write nothing. A name with no existing entry SHALL keep the name of the record. Native Linux paths SHALL stay case-sensitive.
+
+#### Scenario: Existing folder in another letter case
+- **WHEN** a Windows version has `.../Game/Saves/new.sav` and the prefix already has `.../Game/saves/old.sav`
+- **THEN** the file goes to `.../Game/saves/new.sav`, the existing folder is updated, and no second folder is made
+
+#### Scenario: Two folders or files in another letter case
+- **WHEN** one folder of the prefix has two entries whose names differ only by letter case, such as `Saves` and `saves`
+- **THEN** the plan and the restore refuse the whole version with `BadName`, name the ambiguous path, write nothing and leave the saves untouched
+
+#### Scenario: New folder in a prefix
+- **WHEN** no existing entry matches a folder or file of the version
+- **THEN** it is made with the name of the record
+
+#### Scenario: Native Linux case
+- **WHEN** the saves of a native Linux version have another letter case than an existing folder
+- **THEN** the paths stay case-sensitive and the existing folder is not reused for another name
+
 ### Requirement: Registry values that stay behind
 When a version has registry values that cannot go to this system, the application SHALL say so before the restore and SHALL restore the files. A version with only registry values SHALL NOT be offered on another system. The registry files of a prefix SHALL never come from the cloud, also not for a version of the same computer.
 

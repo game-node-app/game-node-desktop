@@ -251,13 +251,29 @@ fn cloud_ready(ask: CloudRestoreAsk, zip: str) -> CloudReady needs { gn.os.Desk,
     let own_rules = [cloud_rule_path(f, here) for f in files]
     own_rules.retain(|f| !f.is_empty())
     let wanted: Map<str, bool> = Map.new()
+    let resolved_targets: Vec<str> = []
+    let file_redirects: Vec<(str, str)> = []
     for f in content.files {
         match gn.cloud.locate(f.path, here) {
             .Refused(why) => fail CloudStop { problem: if why is .BadName { .BadName } else { .NoPlace }, detail: if why is .BadName { shown_target(gn.contract.leaf_of(f.path)) } else { shown_target(f.path) } }
             .At(p) => {
-                if !cloud_may_write(own_rules, p, data, prefix) { fail CloudStop { problem: .NoPlace, detail: shown_target(p) } }
-                if wanted.contains(cloud_path_key(p, here)) { fail CloudStop { problem: .BadName, detail: shown_target(gn.contract.leaf_of(p)) } }
-                wanted.insert(cloud_path_key(p, here), true)
+                let q = if here.system is .Prefix {
+                    match cloud_fit_case(p.clone(), here.clone()) {
+                        .Ok(s) => s
+                        .Err(e) => fail CloudStop { problem: e.0, detail: shown_target(e.1) }
+                    }
+                } else { p.clone() }
+                if !cloud_may_write(own_rules, q.clone(), data, prefix) { fail CloudStop { problem: .NoPlace, detail: shown_target(q) } }
+                if wanted.contains(cloud_path_key(q.clone(), here)) { fail CloudStop { problem: .BadName, detail: shown_target(gn.contract.leaf_of(q)) } }
+                wanted.insert(cloud_path_key(q.clone(), here), true)
+                resolved_targets.push(q.clone())
+                if q != p {
+                    let source = gn.cloud.local(f.path, r.places.clone()) ?? ""
+                    if source.is_empty() { fail CloudStop { problem: .NoPlace, detail: shown_target(p) } }
+                    let already = false
+                    for pair in file_redirects.clone() { if pair.0 == source { already = true } }
+                    if !already { file_redirects.push((source, q.clone())) }
+                }
             }
         }
     }
@@ -272,9 +288,14 @@ fn cloud_ready(ask: CloudRestoreAsk, zip: str) -> CloudReady needs { gn.os.Desk,
     let .Some(cut) = gn.cloud.cut_mapping(r.mapping, r.copy) else { fail CloudStop { problem: .Damaged } }
     let .Some(mapping) = cloud_mapping_for(cut, title) else { fail CloudStop { problem: .Damaged } }
     let folder = gn.os.join(cloud_restores_root(ask.data_dir), "check-${random_text(8u64)}")
+    let redirects = gn.cloud.redirects(r.places.clone(), here.clone())
+    for pair in file_redirects { redirects.push(pair.clone()) }
+    redirects.sort_by(|a, b| {
+        if a.0.len() != b.0.len() { b.0.len().cmp(a.0.len()) } else { std.text.cmp(a.0.clone(), b.0.clone()) }
+    })
     let ready: Result<CloudReady, CloudStop> = try {
         let dir = gn.os.join(folder, "copy")
-        let from = RestoreFrom { folder: folder.clone(), copy: r.copy.clone(), redirects: gn.cloud.redirects(r.places, here), skip: registry_files.clone() }
+        let from = RestoreFrom { folder: folder.clone(), copy: r.copy.clone(), redirects: redirects.clone(), skip: registry_files.clone() }
         let rx = Exec { restore: .Some(from), ..x.clone() }
         let found: std.json.Value = try {
             check_version(rx)?
@@ -303,7 +324,7 @@ fn cloud_ready(ask: CloudRestoreAsk, zip: str) -> CloudReady needs { gn.os.Desk,
             targets.push(f.clone())
         }
         if seen != wanted.len() {
-            for f in content.files { if gn.cloud.locate(f.path, here) is .At(p) && wanted.lookup(cloud_path_key(p, here)) == .Some(true) { fail CloudStop { problem: .NoPlace, detail: shown_target(p) } } }
+            for p in resolved_targets { if wanted.lookup(cloud_path_key(p.clone(), here)) == .Some(true) { fail CloudStop { problem: .NoPlace, detail: shown_target(p) } } }
             fail CloudStop { problem: .Damaged }
         }
         let back = names_of(part(found, "registry"))
@@ -321,6 +342,80 @@ fn cloud_ready(ask: CloudRestoreAsk, zip: str) -> CloudReady needs { gn.os.Desk,
 }
 
 fn cloud_path_key(path: str, p: gn.cloud.Places) -> str { let t = gn.contract.plain_path(path); if p.system is .Windows { gn.text.lower(t) } else { t } }
+
+/// The known destination folder that holds `path`, if there is one. Folders outside it belong to the host and keep
+/// their exact letter case.
+fn cloud_case_root(path: str, p: gn.cloud.Places) -> str {
+    let roots: Vec<str> = []
+    if !p.prefix.is_empty() {
+        let prefix = gn.contract.plain_path(p.prefix.clone())
+        if path == prefix || (path.len() > prefix.len() && path.starts_with(prefix.clone()) && path.byte(prefix.len()) == '/') { roots.push(prefix) }
+    }
+    for r in [p.user.clone(), p.documents.clone(), p.game.clone(), p.chosen.clone()] { roots.push(r.clone()) }
+    for s in p.saves { roots.push(s.clone()) }
+    let best = ""
+    let best_len: u64 = 0
+    for r in roots {
+        if r.is_empty() { continue }
+        let root = gn.contract.plain_path(r.clone())
+        if root.is_empty() { continue }
+        let covers = path == root || (path.len() > root.len() && path.starts_with(root.clone()) && path.byte(root.len()) == '/')
+        if covers && root.len() > best_len { best = root.clone(); best_len = root.len() }
+    }
+    best
+}
+
+/// The path below its destination folder with each part that already exists on disk renamed to its exact letter case.
+/// Two entries of one folder that differ only by letter case make the path ambiguous. A folder that exists but cannot
+/// be listed has no safe place for the restore.
+fn cloud_fit_case(path: str, p: gn.cloud.Places) -> Result<str, (gn.contract.CloudProblem, str)> needs { std.sys.Fs } {
+    if !path.starts_with("/") { return .Ok(path.clone()) }
+    let root = cloud_case_root(path.clone(), p)
+    if root.is_empty() || path == root { return .Ok(path.clone()) }
+    let rest = path[root.len() + 1u64..path.len()].clone()
+    let out = root
+    let missing = false
+    for seg in rest.split("/") {
+        let chosen = seg.clone()
+        if !missing {
+            let parent = out.clone()
+            let listed: Option<Vec<std.sys.DirEntry>> = try { .Some(std.sys.Fs.list(parent.clone())?) } catch { _ => .None }
+            match listed {
+                .None => {
+                    if std.sys.Fs.exists(parent.clone()) ?? false { return .Err((.NoPlace, parent)) }
+                    missing = true
+                }
+                .Some(list) => {
+                    let low = gn.text.lower(seg.clone())
+                    let found: Vec<str> = []
+                    for e in list { if gn.text.lower(e.name.clone()) == low { found.push(e.name.clone()) } }
+                    if found.len() > 1u64 {
+                        found.sort_by(|a, b| std.text.cmp(a.clone(), b.clone()))
+                        return .Err((.BadName, "$parent/$seg (${std.text.join(found, ", ")})"))
+                    } else if found.len() == 1u64 {
+                        chosen = found[0].clone()
+                    } else { missing = true }
+                }
+            }
+        }
+        out = "$out/$chosen"
+    }
+    .Ok(out)
+}
+
+/// Whether a version cannot fit the letter case in a prefix, before the present saves are copied.
+fn cloud_case_problem(record: gn.cloud.Record, here: gn.cloud.Places) -> Option<(gn.contract.CloudProblem, str)> needs { std.sys.Fs } {
+    if !(here.system is .Prefix) { return .None }
+    for f in record.content.files {
+        if gn.cloud.locate(f.path.clone(), here.clone()) is .At(p) {
+            match cloud_fit_case(p, here.clone()) {
+                .Ok(_) => {}
+                .Err(e) => return .Some((e.0, shown_target(e.1)))
+            }
+        }
+    }
+    .None
+}
 
 fn registry_holds(rule: str, key: str) -> bool { gn.contract.path_holds(gn.text.lower(gn.contract.slashes(rule)), gn.text.lower(gn.contract.slashes(key))) }
 
@@ -354,6 +449,12 @@ fn cloud_restore(ask: CloudRestoreAsk, zip: str, present: Option<str>, files: Ve
         try { stopped(ready_exec(main))? } catch { LocalError { text, .. } => fail cloud_stop_of(text) }
         // The usual copy first, so that the history of this computer has the saves as they are now.
         out.inspect = cloud_inspect(ask.owner, ask.list, ask.metas, ask.base)
+        if out.inspect.ok {
+            match cloud_case_problem(ask.record.clone(), out.inspect.places.clone()) {
+                .Some((problem, detail)) => fail CloudStop { problem, detail }
+                .None => {}
+            }
+        }
         if out.inspect.ok && out.inspect.has_saves && out.inspect.changed {
             let (done, meta) = back_up_now(cloud_work(ask.owner, main), main)
             if meta is .Some(m) { out.metas.push(m) }

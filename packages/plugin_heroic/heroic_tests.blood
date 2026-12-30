@@ -199,3 +199,62 @@ test "a linked folder of Heroic is read, and two paths to it give each game once
         assert [t_line(r) for r in scan([link, real])?.records] == [t_line(r) for r in direct.records]
     }
 }
+
+test "one failed store does not stop the other stores, the other root or its prefixes" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic")?
+        defer dir.close()?
+        let base = gn.plugin_sdk.real_folder(dir.path())
+        let (one, two, three) = (std.path.join(base, "one"), std.path.join(base, "two"), std.path.join(base, "three"))
+        t_put(one, [
+            ("legendaryConfig/legendary/installed.json", "{\"Oak\":")
+            ("gog_store/installed.json", "{\"installed\":[{\"appName\":\"1207\",\"platform\":\"windows\",\"install_path\":\"$base/games/Elm\",\"is_dlc\":false}]}")
+            ("store_cache/gog_library.json", "{\"games\":[{\"app_name\":\"1207\",\"title\":\"Elm\",\"is_installed\":true,\"install\":{\"is_dlc\":false}}]}")
+        ])?
+        let (pine, gog2) = ("$base/games/Pine", "$base/games/AshTwo")
+        t_put(two, [
+            ("legendaryConfig/legendary/installed.json", "{\"Pine\":{\"title\":\"Pine\",\"install_path\":\"$pine\",\"is_dlc\":false}}")
+            ("store_cache/legendary_library.json", "{\"library\":[{\"app_name\":\"Oak\",\"title\":\"Oak Tale\",\"namespace\":\"oak-space\",\"is_installed\":false,\"install\":{}}]}")
+            ("gog_store/installed.json", "{\"installed\":[{\"appName\":\"2200\",\"platform\":\"linux\",\"install_path\":\"$gog2\",\"is_dlc\":false}]}")
+            ("config.json", "{\"defaultSettings\":{\"winePrefix\":\"$base/all\",\"wineVersion\":{\"type\":\"wine\",\"name\":\"w\"}},\"version\":\"v0\"}")
+        ])?
+        std.sys.Fs.make_dir_all("$base/all/drive_c")?
+        t_put(three, [("gog_store/installed.json", "{\"installed\":[{\"appName\":\"3300\",\"platform\":\"linux\",\"install_path\":\"$base/games/OakThree\",\"is_dlc\":false}]}")])?
+        // Unreadable Epic file: a folder at its place.
+        std.sys.Fs.make_dir_all(std.path.join(three, "legendaryConfig/legendary/installed.json"))?
+        let last: Map<str, Map<str, str>> = Map.new()
+        let oak: Map<str, str> = Map.new()
+        oak.insert("runner", "legendary"); oak.insert("category", "1001"); oak.insert("uid", "oak-space"); oak.insert("local_only", "true")
+        let fir: Map<str, str> = Map.new()
+        fir.insert("runner", "legendary"); fir.insert("category", "1001"); fir.insert("uid", "fir-space"); fir.insert("local_only", "true")
+        let ash: Map<str, str> = Map.new()
+        ash.insert("runner", "gog"); ash.insert("category", "5"); ash.insert("uid", "1300"); ash.insert("local_only", "true")
+        last.insert("Oak", oak); last.insert("Fir", fir); last.insert("Ash", ash)
+        let a = scan([one.clone(), two.clone(), three.clone()], "$base/home", last)?
+        let ids = [r.id.clone() for r in a.records]
+        assert ids.contains("1207") && ids.contains("Pine") && ids.contains("2200") && ids.contains("3300")
+        assert !ids.contains("Oak") && !ids.contains("Fir")
+        assert a.keep.contains("Oak") && a.keep.contains("Fir") && !a.keep.contains("Ash")
+        // The prefix of the healthy game was read.
+        let p = a.records.find(|r| r.id == "Pine") ?? assert false
+        assert p.fields.lookup("wine_prefix") == .Some("$base/all")
+    }
+}
+
+test "a scan where every Heroic source fails still fails with its code" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic")?
+        defer dir.close()?
+        let base = dir.path()
+        let (one, two, three) = (std.path.join(base, "one"), std.path.join(base, "two"), std.path.join(base, "three"))
+        t_put(one, [
+            ("legendaryConfig/legendary/installed.json", "{\"Oak\":")
+            ("gog_store/installed.json", "{\"games\":[]}")
+        ])?
+        t_put(two, [("nile_config/nile/installed.json", "{\"id\":\"a\"}")])?
+        let code = try { let _ = scan([one, two])?; "" } catch { gn.plugin.Fault { code, .. } => code }
+        assert code == "changed"
+        std.sys.Fs.make_dir_all(std.path.join(three, "legendaryConfig/legendary/installed.json"))?
+        assert t_code(three) == "unreadable"
+    }
+}

@@ -106,7 +106,7 @@ The prefix must exist, because Ludusavi checks it. Step 4 checks the result for 
 
 Restores run one after the other. Each one goes through: record, plan, answer of the user, present saves to the cloud (only for a conflict), download, restore. A failure ends only its own game.
 
-Known limit: a file goes to the prefix with the letter case of the other computer. When the prefix has the same folder with other letter case, Linux keeps two folders, and Wine uses one of them.
+A path that goes to a prefix uses the exact letter case of each folder and file that already exists there, also in nested folders. When a folder has two entries whose names differ only by letter case, the restore stops with `BadName`, writes nothing and leaves the saves untouched. A name with no existing entry keeps the letter case of the record. Native Linux paths are case-sensitive and keep the letter case of the record. The resolved path is used for the safety checks, the plan targets, the Ludusavi redirects and the inspection after the restore; Ludusavi gets a redirect for each file whose path changed.
 
 ### D7. Identity of a game
 

@@ -242,25 +242,93 @@ fn best(lists: Vec<Found>) -> Vec<gn.plugin.Record> needs { std.sys.Fs } {
     out
 }
 
+fn any_file(paths: Vec<str>) -> bool needs { std.sys.Fs } {
+    for p in paths {
+        if std.sys.Fs.exists(p.clone()) ?? false { return true }
+    }
+    false
+}
+
+/// The store that a game of an earlier scan belongs to, from its fields.
+fn store_key(fields: Map<str, str>) -> str {
+    let runner = fields.lookup("runner") ?? ""
+    if !runner.is_empty() { return runner.clone() }
+    let category = fields.lookup("category") ?? ""
+    if category == EPIC { "legendary".clone() } else if category == GOG { "gog".clone() } else if category == AMAZON { "nile".clone() } else { "" }
+}
+
 /// Reads every folder of Heroic that exists: the usual package and the Flatpak may both be there, and an old one may
 /// still have games that are now installed in the other. No Heroic gives no games.
-pub fn scan(roots: Vec<str>, home: str = "") -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
+///
+/// Each store of each folder is read on its own. A malformed or unreadable file of one store keeps the games that the
+/// app already knew for that store (`keep`) and lets the other stores and folders answer. If no Heroic file can be
+/// read at all, the scan fails as before.
+pub fn scan(roots: Vec<str>, home: str = "", last: Map<str, Map<str, str>> = Map.new()) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
     let lists: Vec<Found> = []
     let first: Option<str> = .None
+    let failed: Set<str> = Set.new()
+    let first_fault: Option<gn.plugin.Fault> = .None
+    let usable = false
     for place in roots {
         let root = gn.plugin_sdk.real_folder(place)
         if root.is_empty() { continue }
         if first is .None { first = .Some(root.clone()) }
         let cache = std.path.join(root, "store_cache")
         let f = Found {}
-        add_store(mut f, "legendary", EPIC, epic(root)?, shown(std.path.join(cache, "legendary_library.json"))?)
-        add_store(mut f, "gog", GOG, gog(root)?, shown(std.path.join(cache, "gog_library.json"))?)
-        add_store(mut f, "nile", AMAZON, amazon(root)?, shown(std.path.join(cache, "nile_library.json"))?)
-        for g in shown(std.path.join(root, "sideload_apps/library.json"))? {
-            if g.is_installed { add(mut f, "sideload", "", "", Place { id: text(g.app_name), name: text(g.title), dir: own_folder(g), native: is_own_native(g) }, true, false) }
+
+        let epic_files: Vec<str> = [std.path.join(root, "legendaryConfig/legendary/installed.json"), std.path.join(cache, "legendary_library.json")]
+        let epic_read: Result<(Vec<Place>, Vec<Shown>), gn.plugin.Fault> = try { .Ok((epic(root.clone())?, shown(epic_files[1].clone())?)) } catch { e => .Err(e) }
+        match epic_read {
+            .Ok((places, library)) => { if any_file(epic_files) { usable = true }; add_store(mut f, "legendary", EPIC, places, library) }
+            .Err(e) => { let _ = failed.insert("legendary".clone()); if first_fault is .None { first_fault = .Some(e) } }
         }
+
+        let gog_files: Vec<str> = [std.path.join(root, "gog_store/installed.json"), std.path.join(cache, "gog_library.json")]
+        let gog_read: Result<(Vec<Place>, Vec<Shown>), gn.plugin.Fault> = try { .Ok((gog(root.clone())?, shown(gog_files[1].clone())?)) } catch { e => .Err(e) }
+        match gog_read {
+            .Ok((places, library)) => { if any_file(gog_files) { usable = true }; add_store(mut f, "gog", GOG, places, library) }
+            .Err(e) => { let _ = failed.insert("gog".clone()); if first_fault is .None { first_fault = .Some(e) } }
+        }
+
+        let nile_files: Vec<str> = [std.path.join(root, "nile_config/nile/installed.json"), std.path.join(cache, "nile_library.json")]
+        let nile_read: Result<(Vec<Place>, Vec<Shown>), gn.plugin.Fault> = try { .Ok((amazon(root.clone())?, shown(nile_files[1].clone())?)) } catch { e => .Err(e) }
+        match nile_read {
+            .Ok((places, library)) => { if any_file(nile_files) { usable = true }; add_store(mut f, "nile", AMAZON, places, library) }
+            .Err(e) => { let _ = failed.insert("nile".clone()); if first_fault is .None { first_fault = .Some(e) } }
+        }
+
+        let sideload_file = std.path.join(root, "sideload_apps/library.json")
+        let own_read: Result<Vec<Shown>, gn.plugin.Fault> = try { .Ok(shown(sideload_file.clone())?) } catch { e => .Err(e) }
+        match own_read {
+            .Ok(games) => {
+                if any_file([sideload_file]) { usable = true }
+                for g in games {
+                    if g.is_installed { add(mut f, "sideload", "", "", Place { id: text(g.app_name), name: text(g.title), dir: own_folder(g), native: is_own_native(g) }, true, false) }
+                }
+            }
+            .Err(e) => { let _ = failed.insert("sideload".clone()); if first_fault is .None { first_fault = .Some(e) } }
+        }
+
         add_prefixes(mut f, root, home)
         lists.push(f)
     }
-    gn.plugin.ScanAnswer { records: best(lists), root: first }
+    if first_fault is .Some(f) && !usable { fail f }
+    let all = best(lists)
+    let records: Vec<gn.plugin.Record> = []
+    let keep: Vec<str> = []
+    let kept: Set<str> = Set.new()
+    if !failed.is_empty() {
+        for id in last.keys() {
+            let .Some(fields) = last.lookup(id) else { continue }
+            let key = store_key(fields)
+            if !key.is_empty() && failed.contains(key) {
+                keep.push(id.clone())
+                let _ = kept.insert(id.clone())
+            }
+        }
+    }
+    for r in all {
+        if !kept.contains(r.id.clone()) { records.push(r.clone()) }
+    }
+    gn.plugin.ScanAnswer { records, root: first, keep }
 }

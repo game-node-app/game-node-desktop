@@ -24,7 +24,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
             let s = Stores.scan(start, last)
             if s.error is .None { event(.Located { op, provider: store.clone(), install_root: s.root.clone(), library_folders: s.folders }) }
             if s.error is .Some(code) { if broken(code) { tell_plugin(.Broken { plugin: start.context.plugin_id.clone(), error: code.clone() }) } }
-            event(.Scanned { op, provider: store.clone(), records: s.records, error: s.error })
+            event(.Scanned { op, provider: store.clone(), records: s.records, keep: s.keep, error: s.error })
         }
         .Check { store, start, gen, credential } => Inbox.put(.Store(.Checked { store: store.clone(), gen, result: try { .Ok(Stores.session(start, credential)?) } catch { e => .Err(e) } }))
         .Sync { store, start, gen, op, credential, session, shared } => {

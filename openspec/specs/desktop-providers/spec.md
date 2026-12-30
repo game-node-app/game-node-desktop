@@ -683,6 +683,11 @@ installed application of the game. All its records SHALL have `local_only`.
 On Linux the Heroic plugin SHALL list the installed games of Heroic and also the games of its libraries
 that are not installed. It SHALL read the lists of games and never the files with sign-ins. Play and
 Install SHALL open the address of Heroic for that game. It SHALL have no account in the application.
+It SHALL read each store in each Heroic folder separately: a malformed or unreadable file of one store
+SHALL NOT stop the other stores or the other Heroic folder, and SHALL keep the games that the app
+already knew for the failed store, installed or only owned, with their stored fields and installed and
+owned state, while healthy stores update or remove their games normally. When no Heroic source can be
+read, the scan SHALL fail with `changed` or `unreadable` and keep the stored games.
 
 #### Scenario: Game that is not installed
 - **WHEN** a game is in a library of Heroic and is not installed
@@ -691,6 +696,14 @@ Install SHALL open the address of Heroic for that game. It SHALL have no account
 #### Scenario: Usual package and Flatpak
 - **WHEN** Heroic is installed both ways
 - **THEN** the games of both are listed, each id once
+
+#### Scenario: Failed store in one folder
+- **WHEN** one store file of Heroic is malformed or unreadable in one Heroic folder
+- **THEN** the other stores and the other Heroic folder still give their games and prefixes, and the previously known games of the failed store stay as they were
+
+#### Scenario: No readable Heroic file
+- **WHEN** no Heroic source can be read
+- **THEN** the scan fails with `changed` or `unreadable` and the stored games stay
 
 ### Requirement: Lutris
 On Linux the Lutris plugin SHALL list the installed games of Lutris, without those that Steam starts. It

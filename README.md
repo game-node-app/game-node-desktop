@@ -1,5 +1,7 @@
 # GameNode Desktop
 
+[![BloodPkg](https://bloodpkg.org/badge/game-node-app/game-node-desktop.svg)](https://bloodpkg.org/pkg/game-node-app/game-node-desktop/)
+
 **All your PC games in one light launcher.** GameNode Desktop puts the games of your stores, your emulators and your
 DRM-free folders in one library. It starts them, counts the time that you play and keeps your saves safe, also in your own cloud.
 

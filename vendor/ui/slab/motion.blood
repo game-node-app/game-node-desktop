@@ -862,9 +862,10 @@ pub fn start_tracks(decl: ui.engine.Decl, laid: ui.engine.Laid, prev: ui.engine.
             }
             .None => {
                 let parent_new = p_node != ui.NO_NODE && prev_p is .None
-                if !hand_from(decl, i, l, style.transition, prev, mut t, t_ns) && !parent_new {
+                if !hand_from(decl, i, l, style.transition, prev, mut t, t_ns) && (!parent_new || style.enter_with_parent) {
                     if style.fade_enter && !t.is_pinned(id, ui.Prop.Alpha) {
-                        t.transition(id, ui.Prop.Alpha, motion.Pose { x: 0.0, v: 0.0 }, opacity, t_ns, style.transition)
+                        // GameNode: not from zero, so that a control has its routes, and can take the focus, from its first frame.
+                        t.transition(id, ui.Prop.Alpha, motion.Pose { x: std.num.min<f32>(0.004, opacity), v: 0.0 }, opacity, t_ns, style.transition)
                     }
                     let enter_dy = style.enter_dy
                     if enter_dy != 0.0 && !t.is_pinned(id, ui.Prop.Y) {

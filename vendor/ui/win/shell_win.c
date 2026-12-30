@@ -1828,6 +1828,8 @@ static WinDpiMove win_dpi_move_begin(WinShell *s, float target_sc) {
     return m;
 }
 
+static void resize_gpu_for_shell(WinShell *s);
+
 static void win_dpi_move_end(WinShell *s, WinDpiMove m) {
     if (!m.on) return;
     if (s->resizing_programmatic_depth > 0u) s->resizing_programmatic_depth--;

@@ -205,7 +205,7 @@ fn open_card(mut v: ui.View<Msg>, key: str, w: f32, border: u32) -> ui.Group {
 pub fn settings(a: App, mut v: ui.View<Msg>) {
     let spec = gn.uikit.ModalSpec { title: a.t("settings.shell.title"), w: 960.0, h: 720.0, at: a.float("settings"), head_h: 48.0, icon: .Some(.Settings), ground: gn.uikit.COLOR_CHROME, close_label: a.t("Library::Close") }
     let m = gn.uikit.modal(mut v, "settings", spec, Msg.CloseSettings, |e| drag("settings", e))
-    let ctrl = ui.Mods { ctrl: true }
+    let ctrl = gn.uikit.ctrl()
     v.key(.Char { ch: 'f' }, ctrl, .Focus("settings-search"))
     let dirty = a.unsaved()
     if !dirty.is_empty() && !a.snap.local.busy { v.key(.Char { ch: 's' }, ctrl, .SaveDraft) }

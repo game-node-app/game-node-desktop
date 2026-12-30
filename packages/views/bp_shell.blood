@@ -65,7 +65,7 @@ fn bp_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.PageUp, none, .Bp(.Action(.LT)))
     v.key(.PageDown, none, .Bp(.Action(.RT)))
     v.key(.F { n: 5u8 }, none, .Lib(.Scan))
-    v.key(.Char { ch: 'q' }, ui.Mods { ctrl: true }, .Quit)
+    v.key(.Char { ch: 'q' }, gn.uikit.ctrl(), .Quit)
     v.key(.Enter, ui.Mods { opt: true }, .Bp(.Exit))
 
     // When on Search (B6) or OSK modal (G8), physical Backspace/Space/characters work directly!

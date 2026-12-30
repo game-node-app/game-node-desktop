@@ -117,7 +117,15 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, name: IconName, label: st
     })
 }
 
-/// `Ctrl` `K` key caps.
+/// The modifiers of a shortcut with Ctrl. `ui.Mods.cmd` is the physical Ctrl key on Linux and Windows;
+/// `ui.Mods.ctrl` is the Super or Windows key there, so a shortcut must not use it.
+@budget(max_heap_allocs: 0)
+pub fn ctrl() -> ui.Mods { ui.Mods { cmd: true } }
+
+/// The modifiers of a shortcut with Ctrl and Shift.
+@budget(max_heap_allocs: 0)
+pub fn ctrl_shift() -> ui.Mods { ui.Mods { cmd: true, shift: true } }
+
 /// The keys in `text`, separated by spaces, each as a key cap.
 pub fn kbd_text<Msg>(mut v: ui.View<Msg>, key: str, text: str) {
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, gap: 4.0, align: .Center }, |mut v| {

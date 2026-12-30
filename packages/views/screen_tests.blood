@@ -26,6 +26,14 @@ fn Rig.draws(mut r: Rig) { let _ = r.w.step_with(r.a, mut r.shell, ui.OutlineTex
 fn Rig.again(mut r: Rig) { r.w.invalidate(); r.draws() }
 fn Rig.send(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw, take); r.draws() }
 fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { r.send(.Key { key, mods }) }
+/// Ctrl with a key, as the window of Linux and Windows sends it: the bit of Ctrl is `cmd` in `ui.Mods`.
+fn Rig.chord(mut r: Rig, ch: i32, shift: bool = false) { r.host(ui.engine.EV_KEY, if shift { 3u32 } else { 1u32 }, ch, 0) }
+/// A character that the user types, as the window sends it: Shift has changed it already.
+fn Rig.typed(mut r: Rig, ch: i32, shift: bool = false) { r.host(ui.engine.EV_TEXT, if shift { 2u32 } else { 0u32 }, 0, ch) }
+fn Rig.host(mut r: Rig, kind: u32, mods: u32, a: i32, b: i32) {
+    let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: 0u64 }
+    if ev.input(0.0, 0.0) is .Some(i) { r.send(i) }
+}
 fn Rig.focus(mut r: Rig, path: str) { r.send(.Focus { id: place(path) }) }
 fn Rig.send_msg(mut r: Rig, move msg: Msg) { let cmds: ui.Cmds<Msg> = ui.Cmds.new(); update(mut r.a, move msg, mut cmds); r.again() }
 fn Rig.on(r: Rig, path: str) -> bool { r.w.focused() == place(path) }
@@ -81,7 +89,7 @@ test "the page keeps its keys and its focus while a toast is on the screen" {
     r.a.toast(a_toast())
     r.again()
     assert r.on(SEARCH)
-    r.key(.Char { ch: 'k' }, ui.Mods { ctrl: true })
+    r.chord('k')
     assert r.a.showing(.Palette)
 }
 
@@ -100,7 +108,7 @@ test "a toast can still be closed, by a click and with the keyboard" {
 
 test "a toast over an open window does not take its keyboard" {
     let r = rig(signed_app())
-    r.key(.Char { ch: ',' }, ui.Mods { ctrl: true })
+    r.chord(',')
     r.a.toast(a_toast())
     r.again()
     r.key(.Escape)
@@ -112,7 +120,7 @@ test "a toast over an open window does not take its keyboard" {
 fn open_settings() -> Rig {
     let r = rig(signed_app())
     r.focus(SEARCH)
-    r.key(.Char { ch: ',' }, ui.Mods { ctrl: true })
+    r.chord(',')
     r
 }
 
@@ -154,7 +162,7 @@ test "Tab stays inside the settings" {
 
 test "Ctrl+F asks for the search field of the settings" {
     let r = open_settings()
-    r.key(.Char { ch: 'f' }, ui.Mods { ctrl: true })
+    r.chord('f')
     assert r.a.want_focus == "settings-search"
     assert r.a.focus_ready()
 }
@@ -209,11 +217,11 @@ test "the first copy of a store game can start before its saves are known" {
 test "Ctrl+S saves the settings only when something changed" {
     let r = open_settings()
     r.a.out.clear()
-    r.key(.Char { ch: 's' }, ui.Mods { ctrl: true })
+    r.chord('s')
     assert r.a.out.is_empty()
     r.a.values.insert("draft-retention", "20")
     r.again()
-    r.key(.Char { ch: 's' }, ui.Mods { ctrl: true })
+    r.chord('s')
     assert r.a.out.any(|c| c is .Local(.SaveBackupSettings(x)) && x.retention == 20u64)
 }
 
@@ -241,11 +249,66 @@ test "Escape closes the newest dialog first" {
     assert r.a.dialogs.is_empty()
 }
 
+/// The library with one focused game, and the keyboard on no field.
+fn keys_rig() -> Rig {
+    let s = signed_snapshot()
+    s.library = .Some(gn.contract.LibraryView {
+        rows: [gn.contract.Row { key: "shop:1", title: "First", provider: "shop", installed: true }]
+        focused: .Some("shop:1")
+    })
+    let a = App { page: .Library }
+    a.show(move s)
+    a.out = []
+    rig(move a)
+}
+
+test "each shortcut with Ctrl works with the keys that the window sends" {
+    let r = keys_rig(); r.chord('k')
+    assert r.a.showing(.Palette)
+    r = keys_rig(); r.chord(',')
+    assert r.a.showing(.Settings)
+    r = keys_rig(); r.chord('h')
+    assert r.a.page is .Home
+    r = keys_rig(); r.chord('f')
+    assert r.a.want_focus == "search"
+    r = keys_rig(); r.chord('f', true)
+    assert r.a.menu is .Filters
+    r = keys_rig(); r.chord('l')
+    assert r.a.out.any(|c| c is .Library(.SetView(_)))
+    r = keys_rig(); r.chord('i')
+    assert r.a.out.any(|c| c is .Library(.SetDetailOpen(_)))
+    r = keys_rig(); r.chord('a')
+    assert r.a.out.any(|c| c is .Library(.SelectAll))
+    r = keys_rig(); r.host(ui.engine.EV_KEY, 1u32, 13, 0)
+    assert r.a.out.any(|c| c is .Launch { kind, .. } && kind is .Details)
+}
+
+test "the shortcuts that are characters work with the keys that the window sends" {
+    let r = keys_rig(); r.typed('?', true)
+    assert r.a.showing(.Shortcuts)
+    r = keys_rig(); r.typed('f')
+    assert !r.a.out.is_empty()
+    r = keys_rig(); r.typed('S', true)
+    assert !r.a.out.is_empty()
+}
+
+test "a shortcut with Ctrl works while the search has the keyboard, and Ctrl+A stays in the field" {
+    let r = keys_rig()
+    r.chord('f')
+    assert r.a.focus_ready()
+    r.send(.Focus { id: ui.Id.from_raw(r.a.field_id.load(.Relaxed)) })
+    assert r.a.focused == "search"
+    r.chord('a')
+    assert !r.a.out.any(|c| c is .Library(.SelectAll))
+    r.chord('k')
+    assert r.a.showing(.Palette)
+}
+
 test "the page has no shortcuts while a dialog is open" {
     let r = rig(signed_app())
     r.a.dialogs.push(.Shortcuts)
     r.again()
-    r.key(.Char { ch: 'k' }, ui.Mods { ctrl: true })
+    r.chord('k')
     assert !r.a.showing(.Palette)
 }
 
@@ -1908,7 +1971,7 @@ test "menu key selects the focused game after Escape, and a menu whose game leav
     r.again()
     assert r.a.menu is .None && !r.a.covered()
     r.a.out = []
-    r.key(.Char { ch: 'l' }, ui.Mods { ctrl: true })
+    r.chord('l')
     assert r.a.out.any(|c| c is .Library(.SetView(_)))
 }
 

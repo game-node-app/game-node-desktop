@@ -29,13 +29,24 @@ Every Big Picture screen, drawer, modal, and text entry flow SHALL be operable w
 (D-pad / stick directions with auto-repeat, A/B/X/Y, LB/RB, LT/RT, Menu, View, Guide) as well as
 keyboard equivalents and mouse clicks. Focus SHALL be marked by a 4 px brand-orange ring with a 4 px
 gap without scaling covers or shifting sibling layout. Every scrollable list, grid, and drawer SHALL
-automatically scroll to keep the focused item completely visible inside its viewport.
+automatically scroll to keep the focused item completely visible inside its viewport. The mouse wheel
+SHALL move the focus of the list, and each page above a main section SHALL have a Back button that a
+mouse can use. While a drawer, a question or the on-screen keyboard is open, the page below it SHALL
+NOT react to the pointer or to keys.
 
 #### Scenario: Navigate main sections, filter tabs, and scrollable lists
 - **WHEN** the user presses `RB`/`LB` in the top navigation bar
 - **THEN** focus switches between Home, Library, Insights, and Search
 - **AND** pressing `LT`/`RT` or moving horizontally across Library scope chips immediately updates the active backend scope and displayed games
 - **AND** pressing `Down` through drawers (such as Game Options) or long lists (such as Get Proton) scrolls the list smoothly so the focused item remains visible inside the viewport
+
+#### Scenario: Use only a mouse
+- **WHEN** the user opens a page such as Settings, a diary or the achievements with a mouse
+- **THEN** the wheel goes through its list, a click chooses an item, and the Back button returns to the page before
+
+#### Scenario: Click beside an open question
+- **WHEN** a drawer, a question or the on-screen keyboard is open and the user clicks on the page below it
+- **THEN** nothing on that page is activated
 
 ### Requirement: Big Picture screens, drawers, and states
 Big Picture SHALL provide controller-adapted views for Home (Continue playing rail + What do I play
@@ -73,6 +84,29 @@ disconnected notice).
 - **THEN** the characters, Space and Backspace change the text
 - **AND** the prompts name the keys that work during typing
 - **AND** Escape leaves the Search section for Home
+
+#### Scenario: Write and change notes of the diary
+- **WHEN** the user opens the diary of a game that has notes
+- **THEN** all notes are shown, the newest first, and each can be read and changed
+- **AND** closing this diary does not close or change the diary that is open in the desktop window
+
+#### Scenario: Send captures
+- **WHEN** the user opens the Share page of a game
+- **THEN** the user can choose the captures, write a caption, choose who sees them, mark a spoiler, and send
+- **AND** the page shows the progress and the reason when a capture is not sent
+
+#### Scenario: Bring a saved copy back
+- **WHEN** the user confirms that a copy of the saves replaces the present saves
+- **THEN** the app first examines the copy, and restores it only when this is complete and has no error
+- **AND** nothing is restored when the user leaves the page before that
+
+#### Scenario: Nothing to show in the Library
+- **WHEN** the scope or the filters leave no game in the Library
+- **THEN** the empty state has an action that shows all games again
+
+#### Scenario: Folder that cannot be read
+- **WHEN** the file browser cannot read a folder, or the folder has nothing to show
+- **THEN** the page says so, and the user can go to another folder
 
 #### Scenario: Return to a part of Insights
 - **WHEN** the user goes from one part of Insights to another and back
@@ -135,3 +169,10 @@ across Xbox, PlayStation, and Nintendo drivers, plus sysfs/DRM EDID) and Windows
 #### Scenario: Controller disconnect during Big Picture
 - **WHEN** a previously connected controller disconnects while Big Picture is active
 - **THEN** a non-destructive "Controller disconnected" modal informs the user and clears automatically on reconnect or keyboard dismissal
+- **AND** the drawer, question or text that was open before the notice is there again, with what the user typed
+
+#### Scenario: Big Picture on a chosen display
+- **WHEN** the user selects a display for Big Picture in Settings and opens Big Picture, or changes the selected display while Big Picture is open
+- **THEN** the fullscreen window covers that display on Wayland, X11, and Windows
+- **AND** when the chosen display is no longer connected, Big Picture opens on the window's current display
+- **AND** opening Settings reads the connected displays again so a display turned on after startup appears in the list

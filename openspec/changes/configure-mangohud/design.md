@@ -307,7 +307,7 @@ A game id from the Flatpak folder answers `sandboxed`. For all three, copies go 
 
 ### D8. Tables
 
-Migration 23 and the same shape in `FRESH_SCHEMA`:
+Migration 24 and the same shape in `FRESH_SCHEMA`:
 
 ```sql
 hud_settings(id INTEGER PRIMARY KEY CHECK (id = 1), user_file INTEGER NOT NULL DEFAULT 0)
@@ -362,7 +362,7 @@ The issue speaks of plugins. A plugin that proposes a start replaces it, cannot 
 
 ## Migration Plan
 
-Migration 23 runs once, with the usual copy of the database. An older version of the app opens no newer database, as today. Going back is by that copy; the changes in stores stay and go on to work with the last files.
+Migration 24 runs once, with the usual copy of the database. An older version of the app opens no newer database, as today. Going back is by that copy; the changes in stores stay and go on to work with the last files.
 
 ## Open Questions
 

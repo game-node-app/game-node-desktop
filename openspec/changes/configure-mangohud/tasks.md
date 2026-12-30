@@ -9,7 +9,7 @@ Set `GNB_VIEWS` as in `AGENTS.md`, and use `-k` while you work. Read `design.md`
 
 ## 2. Store and files
 
-- [x] 2.1 Add migration 23, `FRESH_SCHEMA`, the cases of `Change` and the reading at the start (D8). Tests in `store_tests.blood`: a round trip of each case, a switch that was on becomes Default with `user_file`, no switch leaves
+- [x] 2.1 Add migration 24, `FRESH_SCHEMA`, the cases of `Change` and the reading at the start (D8). Tests in `store_tests.blood`: a round trip of each case, a switch that was on becomes Default with `user_file`, no switch leaves
       `user_file` at 0, and a new and a migrated database have the same shape.
 - [x] 2.2 Write the text of a profile as a pure function (D1, D2). Tests: each metric on and off, the three models, each layout, Off, the lines of the user last, and the check of a line with its number.
 - [x] 2.3 Add the jobs for the files (D1, D3, D9). Tests: replace a link without a change of its target, a missing user file, one job for many Default games, cleaning at the start, nothing after a failed read.

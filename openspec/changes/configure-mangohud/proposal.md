@@ -43,7 +43,7 @@ MangoHud logs; recording a key by pressing it; plugins that start a game themsel
 
 ## Impact
 
-- **Packages**: `contract`, `store` (migration 23), `engine`, `plugin`, `plugin_host`, `plugin_sdk`, `plugin_steam`, `plugin_heroic`, `plugin_lutris`,
+- **Packages**: `contract`, `store` (migration 24), `engine`, `plugin`, `plugin_host`, `plugin_sdk`, `plugin_steam`, `plugin_heroic`, `plugin_lutris`,
   `views`, `mock`, `demo`, `i18n`.
 - **Files of other programs**: `localconfig.vdf` of Steam, `GamesConfig/<app>.json` of Heroic, `games/<config>.yml` of Lutris, each with a copy before the change.
 - **Guides**: `docs/proton.md` says that GameNode does not change the launch options of Steam, which stops being true. Also `docs/plugins.md`,

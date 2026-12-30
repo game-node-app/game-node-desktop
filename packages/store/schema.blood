@@ -1264,6 +1264,18 @@ const PICTURES: str = """
     UPDATE local_games SET custom_cover = NULL;
     """
 
+const BIG_PICTURE: str = """
+    -- Big Picture mode preferences, stored per PC alongside the other preferences.
+    ALTER TABLE preferences ADD COLUMN big_picture_on_start INTEGER NOT NULL DEFAULT 0 CHECK (big_picture_on_start IN (0, 1));
+    ALTER TABLE preferences ADD COLUMN big_picture_on_gamepad INTEGER NOT NULL DEFAULT 0 CHECK (big_picture_on_gamepad IN (0, 1));
+    ALTER TABLE preferences ADD COLUMN big_picture_display TEXT NOT NULL DEFAULT '';
+    ALTER TABLE preferences ADD COLUMN big_picture_text_size TEXT NOT NULL DEFAULT 'default' CHECK (big_picture_text_size IN ('default', 'large', 'extraLarge'));
+    ALTER TABLE preferences ADD COLUMN big_picture_glyphs TEXT NOT NULL DEFAULT 'auto' CHECK (big_picture_glyphs IN ('auto', 'xbox', 'playStation', 'nintendo', 'keyboard'));
+    ALTER TABLE preferences ADD COLUMN big_picture_rumble INTEGER NOT NULL DEFAULT 1 CHECK (big_picture_rumble IN (0, 1));
+    ALTER TABLE preferences ADD COLUMN big_picture_margin INTEGER NOT NULL DEFAULT 0 CHECK (big_picture_margin >= 0 AND big_picture_margin <= 10);
+    ALTER TABLE preferences ADD COLUMN big_picture_reduce_motion INTEGER NOT NULL DEFAULT 0 CHECK (big_picture_reduce_motion IN (0, 1));
+    """
+
 const OVERLAY: str = """
     -- MangoHud. These rows belong to this computer, not to an account. `user_file`: the games with the default profile
     -- use the MangoHud.conf of the user.
@@ -1309,17 +1321,6 @@ const OVERLAY: str = """
     UPDATE local_game_proton SET mangohud = 0;
     """
 
-const BIG_PICTURE: str = """
-    -- Big Picture mode preferences, stored per PC alongside the other preferences.
-    ALTER TABLE preferences ADD COLUMN big_picture_on_start INTEGER NOT NULL DEFAULT 0 CHECK (big_picture_on_start IN (0, 1));
-    ALTER TABLE preferences ADD COLUMN big_picture_on_gamepad INTEGER NOT NULL DEFAULT 0 CHECK (big_picture_on_gamepad IN (0, 1));
-    ALTER TABLE preferences ADD COLUMN big_picture_display TEXT NOT NULL DEFAULT '';
-    ALTER TABLE preferences ADD COLUMN big_picture_text_size TEXT NOT NULL DEFAULT 'default' CHECK (big_picture_text_size IN ('default', 'large', 'extraLarge'));
-    ALTER TABLE preferences ADD COLUMN big_picture_glyphs TEXT NOT NULL DEFAULT 'auto' CHECK (big_picture_glyphs IN ('auto', 'xbox', 'playStation', 'nintendo', 'keyboard'));
-    ALTER TABLE preferences ADD COLUMN big_picture_rumble INTEGER NOT NULL DEFAULT 1 CHECK (big_picture_rumble IN (0, 1));
-    ALTER TABLE preferences ADD COLUMN big_picture_margin INTEGER NOT NULL DEFAULT 0 CHECK (big_picture_margin >= 0 AND big_picture_margin <= 10);
-    ALTER TABLE preferences ADD COLUMN big_picture_reduce_motion INTEGER NOT NULL DEFAULT 0 CHECK (big_picture_reduce_motion IN (0, 1));
-    """
 
 fn migrations() -> Vec<sql.Migration> {
     [
@@ -1338,8 +1339,8 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 20, name: "facts about play", up: PLAY_FACTS.clone() }
         sql.Migration { version: 21, name: "insights seen", up: INSIGHTS_SEEN.clone() }
         sql.Migration { version: 22, name: "chosen pictures", up: PICTURES.clone() }
-        sql.Migration { version: 23, name: "overlay", up: OVERLAY.clone() }
-        sql.Migration { version: 24, name: "big picture", up: BIG_PICTURE.clone() }
+        sql.Migration { version: 23, name: "big picture", up: BIG_PICTURE.clone() }
+        sql.Migration { version: 24, name: "overlay", up: OVERLAY.clone() }
     ]
 }
 const NEWEST: i64 = 24

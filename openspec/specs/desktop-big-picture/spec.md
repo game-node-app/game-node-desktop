@@ -137,7 +137,7 @@ online) and SHALL NOT stretch portrait covers across wide hero banners.
 The database schema SHALL persist `big_picture_on_start`, `big_picture_on_gamepad`,
 `big_picture_display`, `big_picture_text_size`, `big_picture_glyphs`, `big_picture_rumble`,
 `big_picture_margin`, and `big_picture_reduce_motion` across restarts via relational columns in
-`app_preferences` (schema migration 24), editable from both desktop Settings and Big Picture
+`app_preferences` (schema migration 23), editable from both desktop Settings and Big Picture
 Settings.
 
 #### Scenario: Preferences round-trip

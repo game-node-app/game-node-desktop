@@ -996,6 +996,19 @@ fn hud_round_trip() needs { sql.Db } fails { sql.Error } {
 }
 test "the profiles of the overlay survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { hud_round_trip()? } }
 
+/// Version 23 is the shape with Big Picture preferences and no HUD tables yet.
+fn older_big_picture() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([m.clone() for m in migrations() if m.version <= 23])?
+    write([.Settings(gn.contract.Settings { preferences: gn.contract.AppPreferences { big_picture_on_start: true, big_picture_glyphs: .Nintendo } })])?
+    prepare()?
+    let s = load_start()?.settings.preferences
+    assert s.big_picture_on_start && s.big_picture_glyphs is .Nintendo
+    assert load_start()?.hud == .Some(HudDocs {})
+    assert count(sql"SELECT count(*) FROM schema_migrations WHERE version = 23 AND name = 'big picture'")? == 1
+    assert count(sql"SELECT count(*) FROM schema_migrations WHERE version = 24 AND name = 'overlay'")? == 1
+}
+test "a database from Big Picture gets the overlay tables and keeps its preferences" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_big_picture()? } }
+
 /// Version 22 had one switch in the options of Proton.
 fn older_switch(on: bool) needs { sql.Db } fails { sql.Error } {
     let _ = sql.migrate([m.clone() for m in migrations() if m.version <= 22])?

@@ -576,9 +576,9 @@ pub fn bp_select_tab(mut a: App, tab: BpTab) {
     if tab is .Insights {
         match a.bp.insights_tab {
             .Month => { open_summary(mut a, if a.bp.summary_year { .Some(month_now(a).whole_year()) } else { .None }) }
-            .Stories => { open_insights(mut a); choose_insights(mut a, .Stories) }
-            .Achievements => { open_insights(mut a); choose_insights(mut a, .Achievements) }
-            .Backlog => { open_insights(mut a); choose_insights(mut a, .Backlog) }
+            .Stories => open_insights(mut a, .Stories)
+            .Achievements => open_insights(mut a, .Achievements)
+            .Backlog => open_insights(mut a, .Backlog)
         }
     } else if tab is .Home {
         a.page = .Home

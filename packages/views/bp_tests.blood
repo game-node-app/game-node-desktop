@@ -194,6 +194,29 @@ test "bp library LT RT and strip arrows switch scope immediately" {
     assert a.out.any(|c| c is .Library(.SetScope(.Installed)))
 }
 
+/// The part of Insights that the engine was asked for last, if it is still open.
+fn last_part(a: App) -> Option<gn.contract.InsightsPart> {
+    let now: Option<gn.contract.InsightsPart> = .None
+    for c in a.out { if c is .Insights(x) { match x { .Open(p) => { now = .Some(p) }, .Close => { now = .None }, _ => {} } } }
+    now
+}
+
+test "bp each part of insights asks for its own data, also on the way back" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Tab(.Insights)))
+    assert last_part(a) == .Some(.Stories)
+    for (btn, part) in [(gn.contract.GamepadButton.RT, gn.contract.InsightsPart.Achievements), (.RT, .Backlog), (.LT, .Achievements), (.LT, .Stories)] {
+        bp_send(mut a, .PadButton(btn))
+        assert last_part(a) == .Some(part)
+    }
+    // From another tab of Big Picture.
+    bp_send(mut a, .Bp(.InsightsTab(.Achievements)))
+    bp_send(mut a, .Bp(.Tab(.Search)))
+    bp_send(mut a, .Bp(.InsightsTab(.Stories)))
+    assert last_part(a) == .Some(.Stories)
+}
+
 test "bp LT RT work across insights settings game settings and pictures" {
     let a = bp_test_app()
     bp_send(mut a, .Bp(.Enter))

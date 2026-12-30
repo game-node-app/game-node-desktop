@@ -18,7 +18,8 @@ pub fn bp_insights_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
         if a.bp.insights_tab is .Month {
             bp_summary_body(a, mut v, m, gs)
         } else {
-            let state: gn.contract.InsightsState = if a.snap.insights is .Some(x) { x.state.clone() } else { .Loading }
+            // The answer for another part is not the one of this page.
+            let state: gn.contract.InsightsState = if a.snap.insights is .Some(x) && x.part == a.insights_part { x.state.clone() } else { .Loading }
             match state {
                 .Loading => {
                     v.col("ld", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {

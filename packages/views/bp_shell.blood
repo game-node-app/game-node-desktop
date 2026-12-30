@@ -74,7 +74,7 @@ pub fn bp_topbar(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
                 (.Search, a.t("bp.nav.search"))
             ]
             for (t, label) in tabs {
-                let on = a.bp.tab == t
+                let on = a.bp.routes.is_empty() && a.bp.tab == t
                 v.col("tab-${label}", ui.Box { w: .Hug, h: .Hug, gap: m.px(6.0), pad: ui.Insets { top: m.px(8.0), left: 0.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
                     v.on_click(.Bp(.Tab(t)))
                     gn.uikit.txt(mut v, "l", label, m.label_ink(if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_SECONDARY }))
@@ -118,22 +118,89 @@ pub fn bp_sub_header(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, title: 
 /// Current local wall clock `HH:MM` (or 12h in English).
 pub fn bp_clock_text(a: App) -> str { time_text(a, a.snap.now) }
 
-/// Full-bleed hero artwork (1920px `bpart:` with fallback to `art:` or flat `#0B0B0B` canvas) plus dark veils.
-pub fn bp_hero_backdrop(a: App, mut v: ui.View<Msg>, key: str, artwork: Option<str>, cover_fallback: Option<str>, w: f32, h: f32, full_height: bool) {
+/// Full-bleed hero artwork (`bpart:` at 1080p/1440p, fallback `art:`, or subtle ambient gradient)
+/// plus dark veils. Never stretches a low-resolution portrait cover across a wide hero banner.
+pub fn bp_hero_backdrop(a: App, mut v: ui.View<Msg>, key: str, artwork: Option<str>, _cover_fallback: Option<str>, w: f32, h: f32, full_height: bool) {
     let drawn = false
     if artwork is .Some(f) {
         drawn = cover_fit(a, mut v, "${key}-bp", "bpart:$f", 1.7777778, w, h)
         if !drawn { drawn = cover_fit(a, mut v, "${key}-art", wide(f), 1.7777778, w, h) }
-    }
-    if !drawn && cover_fallback is .Some(f) {
-        drawn = cover_fit(a, mut v, "${key}-cov", f, 0.75, w, h)
     }
     if drawn {
         // Horizontal veil: strong `#0B0B0B` at left so title and controls are crystal clear.
         fade(mut v, "${key}-lr", w, h, gn.uikit.COLOR_CANVAS, 0.88, 0.08, false)
         // Vertical veil: darkens top bar slightly and fades cleanly into `#0B0B0B` canvas at bottom.
         fade(mut v, "${key}-tb", w, h, gn.uikit.COLOR_CANVAS, if full_height { 0.35 } else { 0.25 }, 1.0, true)
+    } else {
+        // Clean dark ambient gradient while artwork loads or when a game has no landscape artwork.
+        let amb = v.style(ui.Style {
+            gradient: .Some(ui.Gradient {
+                from: gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.09, gn.uikit.COLOR_CHROME))
+                to: gn.uikit.rgb(gn.uikit.COLOR_CANVAS)
+                vertical: true
+                rim_alpha: 0.0
+            })
+        })
+        v.rect("${key}-amb", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: amb })
     }
+}
+
+/// Total extra thickness (border + gap on both sides) added by `gn.uikit.bp_ring_style`.
+pub fn bp_ring_pad(m: gn.uikit.BpMetrics) -> f32 {
+    std.num.max<f32>(2.0, std.f32.round(4.0 * m.s)) * 4.0
+}
+
+/// Computes a vertical scroll offset that keeps `[focus_top, focus_top + focus_h]` comfortably
+/// visible inside a viewport of height `view_h` (with lookahead so the next item peeks in),
+/// while never scrolling past `focus_top` so the top edge of the focused item is never clipped.
+pub fn bp_scroll_offset(focus_top: f32, focus_h: f32, total_h: f32, view_h: f32) -> f32 {
+    let max_s = std.num.max<f32>(0.0, total_h - view_h)
+    if max_s <= 0.5 { return 0.0 }
+    let margin = std.num.min<f32>(focus_h * 0.65, view_h * 0.22)
+    let want = std.num.min<f32>(focus_top, focus_top + focus_h + margin - view_h)
+    std.num.clamp<f32>(want, 0.0, max_s)
+}
+
+/// Computes a sliding `[first, end)` index window of at most `visible` items containing `focus`.
+pub fn bp_visible_window(total: u64, focus: u64, visible: u64) -> (u64, u64) {
+    if total == 0u64 || visible == 0u64 { return (0u64, 0u64) }
+    if total <= visible { return (0u64, total) }
+    let clamped = std.num.min<u64>(focus, total - 1u64)
+    let start = if clamped + 1u64 < visible { 0u64 } else { clamped + 1u64 - visible }
+    let max_start = total - visible
+    if start > max_start { start = max_start }
+    (start, std.num.min<u64>(total, start + visible))
+}
+
+/// Focus-driven vertical scroll container with clipping and a subtle right-edge scroll indicator.
+/// `top_y` shifts the rendered children (equal to `bar_y` for non-virtualized lists, or the local
+/// offset inside a virtualized slice), while `bar_y` positions the scrollbar thumb along `total_h`.
+pub fn bp_scroll_view_at(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w: ui.Sizing, view_h: f32, total_h: f32, top_y: f32, bar_y: f32, gap: f32, body: |mut ui.View<Msg>| -> ()) {
+    let vh = std.num.max<f32>(80.0, view_h)
+    let needs_bar = total_h > vh + 1.0
+    let bar_space = if needs_bar { m.px(16.0) } else { 0.0 }
+    v.stack(key, ui.Box { w, h: .Fixed { pt: vh } }, |mut v| {
+        v.list("vp", ui.Box { w: .Fill, h: .Fixed { pt: vh }, style: v.style(ui.Style { clip_children: true }) }, ui.ListAt { first: 0, end: 1, anchor: 0, top: 0.0 - top_y, sticky: .None, count: 1 }, |mut v| {
+            v.col("in", ui.Box { w: .Fill, h: .Hug, gap, pad: ui.Insets { left: 0.0, top: 0.0, right: bar_space, bottom: 0.0, specified: true } }, |mut v| {
+                body(mut v)
+            })
+        })
+        if needs_bar {
+            let max_s = std.num.max<f32>(1.0, total_h - vh)
+            let thumb_h = std.num.clamp<f32>(vh * vh / total_h, m.px(32.0), vh * 0.85)
+            let thumb_y = (vh - thumb_h) * std.num.clamp<f32>(bar_y / max_s, 0.0, 1.0)
+            let bar_w = std.num.max<f32>(4.0, m.px(6.0))
+            v.row("sb", ui.Box { w: .Fill, h: .Fixed { pt: vh }, justify: .End }, |mut v| {
+                v.col("tr", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: vh }, pad: ui.Insets { left: 0.0, top: thumb_y, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+                    v.rect("th", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: thumb_h }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_TEXT_PRIMARY, 0.28)), radius: bar_w / 2.0 }) })
+                })
+            })
+        }
+    })
+}
+
+pub fn bp_scroll_view(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w: ui.Sizing, view_h: f32, total_h: f32, scroll_y: f32, gap: f32, body: |mut ui.View<Msg>| -> ()) {
+    bp_scroll_view_at(mut v, key, m, w, view_h, total_h, scroll_y, scroll_y, gap, body)
 }
 
 /// Cover tile (`2:3` aspect) with zero-shift 4 px focus ring (never scales the cover!).

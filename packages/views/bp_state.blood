@@ -31,6 +31,20 @@ pub enum BpRoute {
     ProtonInstall
 }
 
+/// Interactive rows in Big Picture Game Tools (`D6`/`D7`), shared between view and controller input.
+@derive(Copy, Eq)
+pub enum BpToolRow {
+    AntiCheatConfirm
+    Actions
+    LaunchOptions
+    Channel
+    Version
+    Proxy
+    Target
+    ResetConfig
+    Refresh
+}
+
 /// Which setting or filter the generic `OptionPicker` drawer (G9) is editing.
 @derive(Eq)
 pub enum BpPickerKind {
@@ -192,6 +206,7 @@ pub struct BpState {
     pub sub_in_side: bool = false
     pub sub_side_idx: u64 = 0
     pub sub_idx: u64 = 0
+    pub tool_btn_idx: u64 = 0
     pub ach_tab: u64 = 0
     pub ach_reveal: bool = false
     pub pic_tab: u64 = 1
@@ -332,6 +347,46 @@ pub fn bp_row_of(a: App, key: str) -> Option<gn.contract.Row> {
     .None
 }
 
+/// Cover filename for any game key, searching rows, detail, home, and full palette (even when filtered).
+pub fn bp_cover_of(a: App, key: str) -> Option<str> {
+    if bp_row_of(a, key) is .Some(r) && r.cover_file is .Some(f) { return .Some(f) }
+    if a.snap.library is .Some(l) {
+        if l.detail is .Some(d) && d.row.key == key && d.row.cover_file is .Some(f) { return .Some(f.clone()) }
+        if l.home.last is .Some(g) && g.key == key && g.cover_file is .Some(f) { return .Some(f.clone()) }
+        for g in l.home.recent { if g.key == key && g.cover_file is .Some(f) { return .Some(f.clone()) } }
+        for p in l.palette { if p.key == key && p.cover_file is .Some(f) { return .Some(f.clone()) } }
+    }
+    .None
+}
+
+/// Whether Big Picture currently displays a screen that reads `a.snap.diary`.
+pub fn bp_needs_diary(a: App) -> bool {
+    if !a.bp.active || a.bp.routes.is_empty() { return false }
+    let top = a.bp.routes[a.bp.routes.len() - 1u64].clone()
+    top is .Game(_) | .GameDiary(_)
+}
+
+/// Active Library scope chip index derived directly from backend `l.layout.scope` (never stale).
+pub fn bp_active_lib_scope_idx(a: App) -> u64 {
+    let .Some(l) = a.snap.library else { return 0u64 }
+    let chips = bp_lib_chips(a)
+    for n in 0..chips.len() {
+        if chips[n].scope == l.layout.scope { return n }
+    }
+    0u64
+}
+
+/// Flattened list of `(source_id, source_name, release)` for Get Proton (`G10`).
+pub fn bp_proton_releases(a: App) -> Vec<(str, str, gn.contract.ProtonRelease)> {
+    let out: Vec<(str, str, gn.contract.ProtonRelease)> = []
+    for src in a.snap.proton.sources {
+        for rel in src.releases {
+            out.push((src.id.clone(), src.name.clone(), rel.clone()))
+        }
+    }
+    out
+}
+
 /// Title of any game key from rows, home, or detail.
 pub fn bp_title_of(a: App, key: str) -> str {
     if bp_row_of(a, key) is .Some(r) { return r.title }
@@ -352,6 +407,38 @@ pub fn bp_running_game(a: App) -> Option<(gn.contract.RunningGame, Option<gn.con
     .Some((r.clone(), bp_row_of(a, r.key)))
 }
 
+/// Tools shown in Big Picture Game Tools sidebar (`D6`/`D7`).
+pub fn bp_tool_catalog(a: App, tm: gn.contract.ToolModalView) -> Vec<gn.contract.ToolCatalogItem> {
+    let out: Vec<gn.contract.ToolCatalogItem> = []
+    for x in a.snap.tools.catalog {
+        if tm.only_installed && tool_in_game(tm, x.id) is .None { continue }
+        out.push(x.clone())
+    }
+    out
+}
+
+/// Ordered interactive rows for the active tool in Big Picture Game Tools (`D6`/`D7`).
+pub fn bp_tool_rows(tm: gn.contract.ToolModalView, info: gn.contract.ToolCatalogItem) -> Vec<BpToolRow> {
+    let out: Vec<BpToolRow> = []
+    let have = tool_in_game(tm, info.id)
+    let installed = have is .Some(x) && x.state is .Installed | .Updating
+    let removable = installed || have is .Some(y) && y.state is .Uninstalling
+    let has_guard = tm.inspection is .Some(n) && !n.anticheat.detected.is_empty() && !tm.only_installed
+    let blocked = has_guard && !tm.anticheat_confirmed
+    if has_guard { out.push(.AntiCheatConfirm) }
+    if !tm.only_installed || removable { out.push(.Actions) }
+    if installed && !tm.launch_options.is_empty() { out.push(.LaunchOptions) }
+    if !tm.only_installed && !blocked {
+        if info.nightly { out.push(.Channel) }
+        out.push(.Version)
+        out.push(.Proxy)
+        out.push(.Target)
+        if !info.config_file.is_empty() { out.push(.ResetConfig) }
+        out.push(.Refresh)
+    }
+    out
+}
+
 /// Search matches for B6 (live filter over `l.palette`, works without overwriting desktop library search!).
 pub fn bp_search_matches(a: App) -> Vec<gn.contract.PaletteEntry> {
     let .Some(l) = a.snap.library else { return [] }
@@ -360,7 +447,7 @@ pub fn bp_search_matches(a: App) -> Vec<gn.contract.PaletteEntry> {
     for p in l.palette {
         if q.is_empty() || gn.text.fold(p.title).contains(q) {
             out.push(p.clone())
-            if out.len() >= 18u64 { break }
+            if out.len() >= 24u64 { break }
         }
     }
     out
@@ -376,8 +463,10 @@ pub fn bp_enter(mut a: App, sync_fs: bool) {
     a.bp.sheets = []
     a.bp.modal = .None
     a.bp.home_zone = 0u64
+    a.bp.lib_scope_idx = bp_active_lib_scope_idx(a)
     if sync_fs { a.bp.sync_fullscreen = true }
-    // Ensure the engine has the detail loaded for the focused home game so artwork arrives at 1920px.
+    // Ensure detail_open is true so the engine fetches full 1080p hero artwork for the focused game.
+    send(mut a, .Library(.SetDetailOpen(true)))
     if bp_home_focused(a) is .Some(g) { send(mut a, .Library(.Select { key: g.key, mode: .Replace })) }
 }
 
@@ -392,12 +481,14 @@ pub fn bp_exit(mut a: App, sync_fs: bool) {
     if sync_fs { a.bp.sync_fullscreen = true }
 }
 
-/// Opens a Game Page (B4) and asks the engine to select it (loading detail, artwork, etc.).
+/// Opens a Game Page (B4) and asks the engine to load detail, artwork, and diary (sessions/captures/achievements).
 pub fn bp_open_game(mut a: App, key: str) {
     a.bp.sheets = []
     a.bp.game_btn_idx = 0u64
     send(mut a, .Library(.Select { key: key.clone(), mode: .Replace }))
     send(mut a, .Library(.SetDetailOpen(true)))
+    a.diary_open = true
+    send(mut a, .Diary(.Open(key.clone())))
     a.bp.routes.push(.Game(key.clone()))
 }
 
@@ -415,9 +506,12 @@ pub fn bp_select_tab(mut a: App, tab: BpTab) {
         }
     } else if tab is .Home {
         a.page = .Home
+        send(mut a, .Library(.SetDetailOpen(true)))
         if bp_home_focused(a) is .Some(g) { send(mut a, .Library(.Select { key: g.key, mode: .Replace })) }
     } else if tab is .Library {
         a.page = .Library
+        a.bp.lib_scope_idx = bp_active_lib_scope_idx(a)
+        send(mut a, .Library(.SetDetailOpen(true)))
     }
 }
 
@@ -450,7 +544,7 @@ fn bp_set_lib_scope(mut a: App, idx: u64) {
     if idx < chips.len() {
         a.bp.lib_focus_idx = 0u64
         let sc = chips[idx].scope.clone()
-        if sc is .All { send(mut a, .Library(.SetStore(""))) } else { send(mut a, .Library(.SetScope(sc))) }
+        send(mut a, .Library(.SetScope(sc)))
     }
 }
 
@@ -461,7 +555,11 @@ fn bp_set_settings_focus(mut a: App, in_nav: bool, nav: u64, row: u64) {
     let list = bp_settings_topics(a)
     if nav < list.len() && !a.bp.routes.is_empty() {
         let last = a.bp.routes.len() - 1u64
-        if a.bp.routes[last] is .Settings(_) { a.bp.routes[last] = .Settings(list[nav].0) }
+        if a.bp.routes[last] is .Settings(_) {
+            let topic = list[nav].0
+            a.bp.routes[last] = .Settings(topic)
+            bp_enter_settings_topic(mut a, topic)
+        }
     }
 }
 
@@ -566,12 +664,15 @@ fn bp_push_route(mut a: App, move r: BpRoute) {
     a.bp.sub_side_idx = 0u64
     match r {
         .Game(key) => { bp_open_game(mut a, key); return }
-        .GameDiary(key) => { open_diary(mut a, key.clone()) }
+        .GameDiary(key) => {
+            a.diary_open = true
+            send(mut a, .Diary(.Open(key.clone())))
+        }
         .GameAchievements(key) => { a.bp.ach_tab = 0u64; a.bp.ach_reveal = false; send(mut a, .LoadAchievements(key.clone())) }
         .GamePictures(key) => { a.bp.pic_tab = 1u64; a.values.insert("pictures-part", "artwork"); send(mut a, .Pictures(.Open(key.clone()))); send(mut a, .Pictures(.Show(.Artwork))) }
         .GameMatch(key) => { send(mut a, .Library(.Select { key: key.clone(), mode: .Replace })); send(mut a, .Library(.OpenMatch)) }
         .GameShare(key) => { open_share(mut a, key.clone(), []) }
-        .GameTools(key) => { send(mut a, .Tool(.Open(key.clone()))) }
+        .GameTools(key) => { a.bp.tool_btn_idx = 0u64; send(mut a, .Tool(.Open(key.clone()))) }
         .GameSaves(key) => { send(mut a, .Local(.LoadHistory(registration_id(key.clone())))); send(mut a, .Cloud(.Show(saves_id(a, key.clone())))) }
         .Settings(t) => {
             let list = bp_settings_topics(a)
@@ -591,7 +692,7 @@ fn bp_pop_route(mut a: App) {
     if a.bp.routes.is_empty() { return }
     let popped = try { a.bp.routes.pop()? } catch { NotFound => return }
     match popped {
-        .GameDiary(_) => { a.page = .Home; leave_diary(mut a) }
+        .Game(_) | .GameDiary(_) => { leave_diary(mut a) }
         .GameAchievements(_) => { send(mut a, .CloseAchievements) }
         .GamePictures(_) => { send(mut a, .Pictures(.Close)) }
         .GameMatch(_) => { send(mut a, .Library(.CloseMatch)) }
@@ -1046,34 +1147,50 @@ fn bp_library_action(mut a: App, btn: gn.contract.GamepadButton) {
         return
     }
     let chips = bp_lib_chips(a)
+    let active_scope = bp_active_lib_scope_idx(a)
     let m = bp_metrics_of(a)
     let cols = if m.ultrawide { 5u64 } else { m.grid_cols }
     match btn {
         .LT => {
             if !chips.is_empty() {
-                let next = if a.bp.lib_scope_idx == 0u64 { chips.len() - 1u64 } else { a.bp.lib_scope_idx - 1u64 }
+                let next = if active_scope == 0u64 { chips.len() - 1u64 } else { active_scope - 1u64 }
+                bp_haptic(mut a, false)
                 bp_set_lib_scope(mut a, next)
             }
         }
         .RT => {
             if !chips.is_empty() {
-                let next = (a.bp.lib_scope_idx + 1u64) % chips.len()
+                let next = (active_scope + 1u64) % chips.len()
+                bp_haptic(mut a, false)
                 bp_set_lib_scope(mut a, next)
             }
         }
         .X => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.SortFilter) }
         .Left => {
-            if a.bp.lib_in_strip { if a.bp.lib_scope_idx > 0u64 { a.bp.lib_scope_idx -= 1u64 } }
-            else if a.bp.lib_focus_idx > 0u64 { a.bp.lib_focus_idx -= 1u64 }
+            if a.bp.lib_in_strip {
+                if a.bp.lib_scope_idx > 0u64 {
+                    let next = a.bp.lib_scope_idx - 1u64
+                    if next < chips.len() { bp_set_lib_scope(mut a, next) }
+                    else { a.bp.lib_scope_idx = next }
+                }
+            } else if a.bp.lib_focus_idx > 0u64 { a.bp.lib_focus_idx -= 1u64 }
         }
         .Right => {
-            if a.bp.lib_in_strip { if a.bp.lib_scope_idx < chips.len() { a.bp.lib_scope_idx += 1u64 } }
-            else if a.bp.lib_focus_idx + 1u64 < l.rows.len() { a.bp.lib_focus_idx += 1u64 }
+            if a.bp.lib_in_strip {
+                if a.bp.lib_scope_idx < chips.len() {
+                    let next = a.bp.lib_scope_idx + 1u64
+                    if next < chips.len() { bp_set_lib_scope(mut a, next) }
+                    else { a.bp.lib_scope_idx = next }
+                }
+            } else if a.bp.lib_focus_idx + 1u64 < l.rows.len() { a.bp.lib_focus_idx += 1u64 }
         }
         .Up => {
             if !a.bp.lib_in_strip {
                 if a.bp.lib_focus_idx >= cols { a.bp.lib_focus_idx -= cols }
-                else { a.bp.lib_in_strip = true }
+                else {
+                    a.bp.lib_in_strip = true
+                    a.bp.lib_scope_idx = active_scope
+                }
             }
         }
         .Down => {
@@ -1090,7 +1207,7 @@ fn bp_library_action(mut a: App, btn: gn.contract.GamepadButton) {
             }
         }
         .Y => {
-            if !a.bp.lib_in_strip && a.bp.lib_focus_idx < l.rows.len() {
+            if a.bp.lib_focus_idx < l.rows.len() {
                 bp_open_game(mut a, l.rows[a.bp.lib_focus_idx].key.clone())
             }
         }
@@ -1110,23 +1227,35 @@ fn bp_library_action(mut a: App, btn: gn.contract.GamepadButton) {
 
 const INSIGHTS_TABS: [BpInsightsTab; 4] = [.Stories, .Achievements, .Backlog, .Month]
 
+fn bp_insights_item_count(a: App) -> u64 {
+    match a.bp.insights_tab {
+        .Month => if a.snap.summary is .Some(x) { std.num.min<u64>(x.top.len(), 5u64) } else { 0u64 }
+        .Stories => if a.snap.insights is .Some(ins) && ins.state is .Stories(st) && st.eras is .Ready(list) { list.len() } else { 0u64 }
+        .Backlog => if a.snap.insights is .Some(ins) && ins.state is .Backlog(bl) && bl.forecast is .Ready(fc) { fc.list.len() } else { 0u64 }
+        .Achievements => 0u64
+    }
+}
+
 fn bp_insights_action(mut a: App, btn: gn.contract.GamepadButton) {
     let cur = INSIGHTS_TABS.find_index(|t| t == a.bp.insights_tab) ?? 0u64
+    let max_i = bp_insights_item_count(a)
     match btn {
         .LT => {
             let next = if cur == 0u64 { 3u64 } else { cur - 1u64 }
             a.bp.insights_tab = INSIGHTS_TABS[next]
             a.bp.insights_idx = 0u64
+            bp_haptic(mut a, false)
             bp_select_tab(mut a, .Insights)
         }
         .RT => {
             let next = (cur + 1u64) % 4u64
             a.bp.insights_tab = INSIGHTS_TABS[next]
             a.bp.insights_idx = 0u64
+            bp_haptic(mut a, false)
             bp_select_tab(mut a, .Insights)
         }
         .Left | .Up => { if a.bp.insights_idx > 0u64 { a.bp.insights_idx -= 1u64 } }
-        .Right | .Down => { a.bp.insights_idx += 1u64 }
+        .Right | .Down => { if a.bp.insights_idx + 1u64 < max_i { a.bp.insights_idx += 1u64 } }
         .X => {
             if a.bp.insights_tab is .Month {
                 if a.snap.summary is .Some(x) { send(mut a, .Summary(.SaveImage(summary_card(a, x)))) }
@@ -1143,6 +1272,8 @@ fn bp_insights_action(mut a: App, btn: gn.contract.GamepadButton) {
         .A => {
             if a.bp.insights_tab is .Month && a.snap.summary is .Some(x) && a.bp.insights_idx < x.top.len() {
                 bp_open_game(mut a, x.top[a.bp.insights_idx].key.clone())
+            } else if a.bp.insights_tab is .Stories && a.snap.insights is .Some(ins) && ins.state is .Stories(st) && st.eras is .Ready(list) && a.bp.insights_idx < list.len() {
+                if list[a.bp.insights_idx].kind is .Game(g) { bp_open_game(mut a, g.key.clone()) }
             }
         }
         _ => {}
@@ -1151,13 +1282,14 @@ fn bp_insights_action(mut a: App, btn: gn.contract.GamepadButton) {
 
 fn bp_search_action(mut a: App, btn: gn.contract.GamepadButton) {
     let matches = bp_search_matches(a)
+    let cols: u64 = if bp_metrics_of(a).ultrawide { 4u64 } else { 3u64 }
     if a.bp.search_zone == 1u64 {
         match btn {
             .B => { a.bp.search_zone = 0u64 }
-            .Left => { if a.bp.search_res_idx == 0u64 || a.bp.search_res_idx % 3u64 == 0u64 { a.bp.search_zone = 0u64 } else { a.bp.search_res_idx -= 1u64 } }
+            .Left => { if a.bp.search_res_idx == 0u64 || a.bp.search_res_idx % cols == 0u64 { a.bp.search_zone = 0u64 } else { a.bp.search_res_idx -= 1u64 } }
             .Right => { if a.bp.search_res_idx + 1u64 < matches.len() { a.bp.search_res_idx += 1u64 } }
-            .Up => { if a.bp.search_res_idx >= 3u64 { a.bp.search_res_idx -= 3u64 } }
-            .Down => { if !matches.is_empty() { a.bp.search_res_idx = std.num.min<u64>(a.bp.search_res_idx + 3u64, matches.len() - 1u64) } }
+            .Up => { if a.bp.search_res_idx >= cols { a.bp.search_res_idx -= cols } }
+            .Down => { if !matches.is_empty() { a.bp.search_res_idx = std.num.min<u64>(a.bp.search_res_idx + cols, matches.len() - 1u64) } }
             .A => { if a.bp.search_res_idx < matches.len() { bp_open_game(mut a, matches[a.bp.search_res_idx].key.clone()) } }
             .Y => { if a.bp.search_res_idx < matches.len() { bp_open_game(mut a, matches[a.bp.search_res_idx].key.clone()) } }
             _ => {}
@@ -1194,6 +1326,12 @@ fn bp_route_action(mut a: App, btn: gn.contract.GamepadButton) {
         .Game(key) => {
             match btn {
                 .B => bp_pop_route(mut a)
+                .LB | .RB => {
+                    let cur = BP_TABS.find_index(|t| t == a.bp.tab) ?? 0u64
+                    let next = if btn is .LB { if cur == 0u64 { 3u64 } else { cur - 1u64 } } else { (cur + 1u64) % 4u64 }
+                    bp_haptic(mut a, false)
+                    bp_select_tab(mut a, BP_TABS[next])
+                }
                 .Menu => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.GameOptions(key)) }
                 .Left => { if a.bp.game_btn_idx > 0u64 { a.bp.game_btn_idx -= 1u64 } }
                 .Right => { if a.bp.game_btn_idx < 3u64 { a.bp.game_btn_idx += 1u64 } }
@@ -1310,23 +1448,27 @@ fn bp_route_action(mut a: App, btn: gn.contract.GamepadButton) {
             }
         }
         .GameAchievements(_) => {
+            let count = if a.snap.achievements is .Some(x) {
+                x.achievements.filter(|it| if a.bp.ach_tab == 1u64 { it.unlocked } else if a.bp.ach_tab == 2u64 { !it.unlocked } else { true }).len()
+            } else { 0u64 }
             match btn {
                 .B => bp_pop_route(mut a)
                 .LT => { a.bp.ach_tab = if a.bp.ach_tab == 0u64 { 2u64 } else { a.bp.ach_tab - 1u64 }; a.bp.sub_idx = 0u64 }
                 .RT => { a.bp.ach_tab = (a.bp.ach_tab + 1u64) % 3u64; a.bp.sub_idx = 0u64 }
                 .Y => { a.bp.ach_reveal = !a.bp.ach_reveal }
                 .Left => { if a.bp.sub_idx > 0u64 { a.bp.sub_idx -= 1u64 } }
-                .Right => { a.bp.sub_idx += 1u64 }
+                .Right => { if a.bp.sub_idx + 1u64 < count { a.bp.sub_idx += 1u64 } }
                 .Up => { if a.bp.sub_idx >= 2u64 { a.bp.sub_idx -= 2u64 } }
-                .Down => { a.bp.sub_idx += 2u64 }
+                .Down => { if count > 0u64 { a.bp.sub_idx = std.num.min<u64>(a.bp.sub_idx + 2u64, count - 1u64) } }
                 _ => {}
             }
         }
         .GameDiary(key) => {
+            let count = if a.snap.diary is .Some(d) { d.sessions.len() } else { 0u64 }
             match btn {
                 .B => bp_pop_route(mut a)
                 .Up => { if a.bp.sub_idx > 0u64 { a.bp.sub_idx -= 1u64 } }
-                .Down => { a.bp.sub_idx += 1u64 }
+                .Down => { if a.bp.sub_idx + 1u64 < count { a.bp.sub_idx += 1u64 } }
                 .Y => {
                     let title = bp_title_of(a, key)
                     a.bp.modal = .Some(.Osk { target: .DiaryNote(key), title: a.t("bp.diary.writeNote"), subtitle: title, text: "", upper: false, row: 1u64, col: 0u64 })
@@ -1336,30 +1478,131 @@ fn bp_route_action(mut a: App, btn: gn.contract.GamepadButton) {
             }
         }
         .GamePictures(key) => {
+            let is_art = a.bp.pic_tab == 1u64
+            let kind: gn.contract.PictureKind = if is_art { .Artwork } else { .Cover }
+            let cols = if is_art { 3u64 } else { 5u64 }
+            let tiles = if pictures_of(a, key) is .Some(p) { pic_tiles(a, p.part(kind), kind) } else { [] }
+            let count = tiles.len()
             match btn {
                 .B => bp_pop_route(mut a)
                 .LT | .RT => {
                     a.bp.pic_tab = if a.bp.pic_tab == 0u64 { 1u64 } else { 0u64 }
                     a.bp.sub_idx = 0u64
+                    a.values.insert("pictures-part", if a.bp.pic_tab == 0u64 { "" } else { "artwork" })
                     send(mut a, .Pictures(.Show(if a.bp.pic_tab == 0u64 { .Cover } else { .Artwork })))
                 }
                 .X => {
-                    let kind: gn.contract.PictureKind = if a.bp.pic_tab == 0u64 { .Cover } else { .Artwork }
                     send(mut a, .Browse(.Open { purpose: .Picture { key, kind }, path: "" }))
                     bp_push_route(mut a, .FileBrowser)
                 }
                 .Left => { if a.bp.sub_idx > 0u64 { a.bp.sub_idx -= 1u64 } }
-                .Right => { a.bp.sub_idx += 1u64 }
-                .Up => { if a.bp.sub_idx >= 3u64 { a.bp.sub_idx -= 3u64 } }
-                .Down => { a.bp.sub_idx += 3u64 }
+                .Right => { if a.bp.sub_idx + 1u64 < count { a.bp.sub_idx += 1u64 } }
+                .Up => { if a.bp.sub_idx >= cols { a.bp.sub_idx -= cols } }
+                .Down => { if count > 0u64 { a.bp.sub_idx = std.num.min<u64>(a.bp.sub_idx + cols, count - 1u64) } }
                 .A => {
-                    let kind: gn.contract.PictureKind = if a.bp.pic_tab == 0u64 { .Cover } else { .Artwork }
-                    if a.snap.pictures is .Some(p) {
-                        let half = if kind is .Cover { p.cover } else { p.artwork }
-                        if a.bp.sub_idx == 0u64 { send(mut a, .Pictures(.Choose { kind, choice: .Default })) }
-                        else if a.bp.sub_idx - 1u64 < half.options.len() {
-                            send(mut a, .Pictures(.Choose { kind, choice: .Igdb(half.options[a.bp.sub_idx - 1u64].image_id.clone()) }))
+                    if a.bp.sub_idx < tiles.len() {
+                        send(mut a, .Pictures(.Choose { kind, choice: tiles[a.bp.sub_idx].choice.clone() }))
+                    }
+                }
+                _ => {}
+            }
+        }
+        .GameTools(_) => {
+            if btn is .B { bp_pop_route(mut a); return }
+            let .Some(tm) = a.snap.tools.modal else { return }
+            let catalog = bp_tool_catalog(a, tm)
+            let info = shown_tool(a, tm)
+            let rows = bp_tool_rows(tm, info)
+            let have = tool_in_game(tm, info.id)
+            let installed = have is .Some(x) && x.state is .Installed | .Updating
+            let removable = installed || have is .Some(y) && y.state is .Uninstalling
+            let cur_nav = catalog.find_index(|c| c.id == tm.active_tool_id) ?? 0u64
+            let focus_idx = if rows.is_empty() { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, rows.len() - 1u64) }
+            let on_actions = !a.bp.sub_in_side && focus_idx < rows.len() && rows[focus_idx] is .Actions
+            match btn {
+                .LT => {
+                    if catalog.len() > 1u64 && !tool_working(tm) {
+                        let next = if cur_nav == 0u64 { catalog.len() - 1u64 } else { cur_nav - 1u64 }
+                        bp_haptic(mut a, false)
+                        a.bp.sub_idx = 0u64
+                        a.bp.tool_btn_idx = 0u64
+                        send(mut a, .Tool(.SelectTool(catalog[next].id.clone())))
+                    }
+                }
+                .RT => {
+                    if catalog.len() > 1u64 && !tool_working(tm) {
+                        let next = (cur_nav + 1u64) % catalog.len()
+                        bp_haptic(mut a, false)
+                        a.bp.sub_idx = 0u64
+                        a.bp.tool_btn_idx = 0u64
+                        send(mut a, .Tool(.SelectTool(catalog[next].id.clone())))
+                    }
+                }
+                .Left => {
+                    if on_actions && a.bp.tool_btn_idx > 0u64 { a.bp.tool_btn_idx = 0u64 }
+                    else if catalog.len() > 1u64 { a.bp.sub_in_side = true }
+                }
+                .Right => {
+                    if a.bp.sub_in_side { a.bp.sub_in_side = false }
+                    else if on_actions && removable && !tm.only_installed && a.bp.tool_btn_idx == 0u64 { a.bp.tool_btn_idx = 1u64 }
+                }
+                .Up => {
+                    if a.bp.sub_in_side {
+                        if cur_nav > 0u64 && !tool_working(tm) {
+                            a.bp.sub_idx = 0u64
+                            a.bp.tool_btn_idx = 0u64
+                            send(mut a, .Tool(.SelectTool(catalog[cur_nav - 1u64].id.clone())))
                         }
+                    } else if a.bp.sub_idx > 0u64 {
+                        a.bp.sub_idx -= 1u64
+                        a.bp.tool_btn_idx = 0u64
+                    }
+                }
+                .Down => {
+                    if a.bp.sub_in_side {
+                        if cur_nav + 1u64 < catalog.len() && !tool_working(tm) {
+                            a.bp.sub_idx = 0u64
+                            a.bp.tool_btn_idx = 0u64
+                            send(mut a, .Tool(.SelectTool(catalog[cur_nav + 1u64].id.clone())))
+                        }
+                    } else if a.bp.sub_idx + 1u64 < rows.len() {
+                        a.bp.sub_idx += 1u64
+                        a.bp.tool_btn_idx = 0u64
+                    }
+                }
+                .A => {
+                    if a.bp.sub_in_side { a.bp.sub_in_side = false; return }
+                    if focus_idx >= rows.len() { return }
+                    bp_haptic(mut a, false)
+                    match rows[focus_idx] {
+                        .AntiCheatConfirm => send(mut a, .Tool(.ConfirmAntiCheat(!tm.anticheat_confirmed)))
+                        .Actions => {
+                            if tool_working(tm) { return }
+                            if removable && (tm.only_installed || a.bp.tool_btn_idx == 1u64) {
+                                send(mut a, .Tool(.Uninstall))
+                                return
+                            }
+                            if tm.available_versions.is_empty() && !tm.only_installed {
+                                send(mut a, .Tool(.RefreshVersions))
+                                return
+                            }
+                            let has_guard = tm.inspection is .Some(n) && !n.anticheat.detected.is_empty()
+                            if (has_guard && !tm.anticheat_confirmed) || !tm.name_taken.is_empty() { return }
+                            let exe = tool_program(tm)
+                            let next = tool_step(a, tm, info, if installed { have } else { .None }, exe)
+                            if !next.version.is_empty() { send(mut a, .Tool(.SelectVersion(next.version))) }
+                            send(mut a, .Tool(if installed { .Update } else { .Install }))
+                        }
+                        .LaunchOptions => {
+                            send(mut a, .CopyText(tm.launch_options.clone()))
+                            a.toast(Toast { id: "say-copied", title: a.t("Copied to the clipboard."), until: a.snap.now + 3 })
+                        }
+                        .Channel => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.ToolChannel)) }
+                        .Version => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.ToolVersion)) }
+                        .Proxy => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.ToolProxy)) }
+                        .Target => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.ToolTarget)) }
+                        .ResetConfig => send(mut a, .Tool(.SetResetConfig(!tm.reset_config)))
+                        .Refresh => send(mut a, .Tool(.RefreshVersions))
                     }
                 }
                 _ => {}
@@ -1368,21 +1611,23 @@ fn bp_route_action(mut a: App, btn: gn.contract.GamepadButton) {
         .GameSettings { key, tab } => {
             let tabs: [BpGameSettingsTab; 3] = [.General, .Proton, .Advanced]
             let ti = tabs.find_index(|t| t == tab) ?? 0u64
+            let max_r: u64 = match tab { .General => 4u64, .Proton => 4u64, .Advanced => 1u64 }
             match btn {
                 .B => bp_pop_route(mut a)
                 .LT => { let nt = tabs[if ti == 0u64 { 2u64 } else { ti - 1u64 }]; let last = a.bp.routes.len() - 1u64; a.bp.routes[last] = .GameSettings { key, tab: nt }; a.bp.sub_idx = 0u64 }
                 .RT => { let nt = tabs[(ti + 1u64) % 3u64]; let last = a.bp.routes.len() - 1u64; a.bp.routes[last] = .GameSettings { key, tab: nt }; a.bp.sub_idx = 0u64 }
                 .Up => { if a.bp.sub_idx > 0u64 { a.bp.sub_idx -= 1u64 } }
-                .Down => { if a.bp.sub_idx < 5u64 { a.bp.sub_idx += 1u64 } }
+                .Down => { if a.bp.sub_idx + 1u64 < max_r { a.bp.sub_idx += 1u64 } }
                 .A => bp_activate_game_setting(mut a, key, tab, a.bp.sub_idx)
                 _ => {}
             }
         }
         _ => {
+            let count = bp_misc_route_count(a, route_copy.clone())
             match btn {
                 .B => bp_pop_route(mut a)
                 .Up => { if a.bp.sub_idx > 0u64 { a.bp.sub_idx -= 1u64 } }
-                .Down => { a.bp.sub_idx += 1u64 }
+                .Down => { if a.bp.sub_idx + 1u64 < count { a.bp.sub_idx += 1u64 } }
                 .A => bp_activate_misc_route(mut a, route_copy)
                 _ => {}
             }
@@ -1636,7 +1881,10 @@ pub fn bp_picker_options(a: App, kind: BpPickerKind) -> Vec<(str, str, str, bool
         .ToolVersion => {
             let out: Vec<(str, str, str, bool)> = []
             if a.snap.tools.modal is .Some(m) {
-                for r in m.available_versions { out.push((r.version.clone(), r.version.clone(), r.published_at.clone(), m.selected_version == .Some(r.version.clone()))) }
+                for n in 0..m.available_versions.len() {
+                    let r = m.available_versions[n]
+                    out.push((r.version.clone(), tool_release_label(a, m, n), r.published_at.clone(), m.selected_version == .Some(r.version.clone())))
+                }
             }
             out
         }
@@ -1653,8 +1901,16 @@ pub fn bp_picker_options(a: App, kind: BpPickerKind) -> Vec<(str, str, str, bool
         }
         .ToolTarget => {
             let out: Vec<(str, str, str, bool)> = []
-            if a.snap.tools.modal is .Some(m) && m.inspection is .Some(n) {
-                for c in n.candidates { out.push((c.relative_exe.clone(), c.relative_exe.clone(), "", n.selected_exe == .Some(c.relative_exe.clone()))) }
+            if a.snap.tools.modal is .Some(m) {
+                let now = tool_program(m)
+                let list = if m.inspection is .Some(n) { n.candidates.clone() } else { [] }
+                if !now.is_empty() && !list.any(|c| c.relative_exe == now) {
+                    out.push((now.clone(), now.clone(), "", true))
+                }
+                for c in list {
+                    let lbl = if c.role is .Launcher { a.tp("tools.candidateLauncher", [("file", c.relative_exe.clone())]) } else { c.relative_exe.clone() }
+                    out.push((c.relative_exe.clone(), lbl, "", c.relative_exe == now))
+                }
             }
             out
         }
@@ -1783,20 +2039,20 @@ fn bp_activate_game_setting(mut a: App, key: str, tab: BpGameSettingsTab, idx: u
     }
 }
 
+fn bp_misc_route_count(a: App, route: BpRoute) -> u64 {
+    match route {
+        .GameSaves(_) => 2u64 + a.snap.local.versions.len()
+        .GameMatch(_) => if a.snap.library is .Some(l) && l.match_dialog is .Some(m) { 1u64 + m.results.len() } else { 1u64 }
+        .Discoveries => a.snap.local.candidates.len()
+        .ConnectStore => a.snap.store_accounts.len()
+        .CloudSaves => if a.snap.cloud.link is .Connected { 2u64 + a.snap.cloud.games.len() } else { 1u64 }
+        .ProtonInstall => bp_proton_releases(a).len()
+        _ => 1u64
+    }
+}
+
 fn bp_activate_misc_route(mut a: App, route: BpRoute) {
     match route {
-        .GameTools(_) => {
-            if a.snap.tools.modal is .Some(m) {
-                if a.bp.sub_idx == 0u64 {
-                    if m.inspection is .Some(n) && !n.anticheat.detected.is_empty() && !m.anticheat_confirmed {
-                        a.bp.modal = .Some(.Confirm(.AntiCheat))
-                    } else { send(mut a, .Tool(.Install)) }
-                } else if a.bp.sub_idx == 1u64 { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.ToolChannel)) }
-                else if a.bp.sub_idx == 2u64 { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.ToolVersion)) }
-                else if a.bp.sub_idx == 3u64 { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.ToolProxy)) }
-                else if a.bp.sub_idx == 4u64 { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.ToolTarget)) }
-            }
-        }
         .GameSaves(key) => {
             let owner = registration_id(key)
             if a.bp.sub_idx == 0u64 { send(mut a, .Local(.BackUp(owner))) }
@@ -1838,6 +2094,13 @@ fn bp_activate_misc_route(mut a: App, route: BpRoute) {
                 if a.bp.sub_idx == 0u64 { send(mut a, .Cloud(.Look)) }
                 else if a.bp.sub_idx == 1u64 { a.bp.modal = .Some(.Confirm(.CloudDisconnect)) }
             } else { send(mut a, .Cloud(.Connect)) }
+        }
+        .ProtonInstall => {
+            let list = bp_proton_releases(a)
+            if a.bp.sub_idx < list.len() {
+                let (src_id, _, rel) = list[a.bp.sub_idx]
+                if !rel.installed { send(mut a, .Proton(.Install { source: src_id.clone(), tag: rel.tag.clone() })) }
+            }
         }
         _ => {}
     }

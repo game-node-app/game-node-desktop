@@ -54,7 +54,7 @@ fn bp_home_hero_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
             // Cover rail: scrolls so the focused cover stays in the first position (per Figma notes).
             let cw = m.px(204.0)
             let ch = m.px(306.0)
-            let ring_pad = std.num.max<f32>(4.0, std.f32.round(8.0 * m.s)) * 2.0
+            let ring_pad = bp_ring_pad(m)
             let slot_w = cw + ring_pad
             let gap = std.num.max<f32>(8.0, m.px(16.0))
             let visible: u64 = std.num.max<u64>(4u64, ((m.inner_w + gap) / (slot_w + gap)).to_u64())

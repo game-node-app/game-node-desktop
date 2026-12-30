@@ -106,6 +106,8 @@ pub fn BpMetrics.support_ink(m: BpMetrics, color: u32 = COLOR_TEXT_SECONDARY) ->
 }
 
 /// Style for the zero-shift 4 px gap + 4 px orange focus ring wrapper.
+/// `border_w` is painted inward by `vendor/ui`, so `pad` reserves `ring + gap` on every side
+/// (giving a true `gap`-wide dark separation and exact layout delta `2 * (ring + gap) == bp_ring_pad`).
 pub fn bp_ring_style<Msg>(mut v: ui.View<Msg>, m: BpMetrics, focused: bool) -> ui.StyleId {
     let ring = std.num.max<f32>(2.0, std.f32.round(4.0 * m.s))
     let gap = std.num.max<f32>(2.0, std.f32.round(4.0 * m.s))
@@ -114,7 +116,7 @@ pub fn bp_ring_style<Msg>(mut v: ui.View<Msg>, m: BpMetrics, focused: bool) -> u
         radius: m.px(16.0)
         border_w: ring
         border: .Some(if focused { rgb(COLOR_PRIMARY) } else { ui.Color.clear() })
-        pad: ui.Insets.all(gap)
+        pad: ui.Insets.all(ring + gap)
     })
 }
 

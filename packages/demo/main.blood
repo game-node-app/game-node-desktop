@@ -60,6 +60,16 @@ fn bp_step(value: str) -> gn.views.Msg {
             let kind: gn.contract.GamepadKind = match arg { "ps" => .PlayStation, "nintendo" => .Nintendo, _ => .Xbox }
             .PadStatus(gn.contract.GamepadStatus { connected: true, kind, battery: .Some(75u64), name: "Demo Controller" })
         }
+        "btn" => {
+            let b: gn.contract.GamepadButton = match arg {
+                "a" => .A, "b" => .B, "x" => .X, "y" => .Y
+                "up" => .Up, "down" => .Down, "left" => .Left, "right" => .Right
+                "lb" => .LB, "rb" => .RB, "lt" => .LT, "rt" => .RT
+                "menu" => .Menu, "view" => .View, "guide" => .Guide
+                _ => .A
+            }
+            .PadButton(b)
+        }
         _ => .Bp(.Enter)
     }
 }

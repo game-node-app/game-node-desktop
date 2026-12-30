@@ -40,20 +40,36 @@ pub fn bp_search_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn
                 } else {
                     gn.uikit.txt_fill(mut v, "cnt", a.tn("Summary::1 game", "Summary::{} games", matches.len()), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
                     let res_w = std.num.max<f32>(m.px(420.0), m.inner_w - left_w - m.px(56.0))
-                    let ring_pad = std.num.max<f32>(4.0, std.f32.round(8.0 * m.s)) * 2.0
+                    let ring_pad = bp_ring_pad(m)
                     let gap = m.px(14.0)
-                    let tile_outer = std.f32.floor((res_w - gap * 2.0) / 3.0)
+                    let cols: u64 = if m.ultrawide { 4u64 } else { 3u64 }
+                    let avail_w = res_w - m.px(16.0)
+                    let tile_outer = std.f32.floor((avail_w - gap * (cols - 1u64).to_f32()) / cols.to_f32())
                     let cw = std.num.max<f32>(100.0, tile_outer - ring_pad)
                     let ch = std.f32.round(cw * 1.48)
-                    v.row("games", ui.Box { w: .Fill, h: .Hug, gap }, |mut v| {
-                        for n in 0..std.num.min<u64>(matches.len(), 3u64) {
-                            let p = matches[n]
-                            let is_f = a.bp.search_zone == 1u64 && a.bp.search_res_idx == n
-                            let row = bp_row_of(a, p.key)
-                            let cov: Option<str> = if row is .Some(r) { r.cover_file.clone() } else { .None }
-                            v.col("m$n", ui.Box { w: .Fixed { pt: tile_outer }, h: .Hug, gap: m.px(8.0) }, |mut v| {
-                                bp_cover_tile(a, mut v, "cv", m, cov, p.title, cw, ch, is_f, .Bp(.Push(.Game(p.key.clone()))))
-                                gn.uikit.txt_fill(mut v, "tt", p.title, m.support_ink(if is_f { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }))
+                    let row_gap = m.px(18.0)
+                    let row_h = ch + ring_pad + m.px(8.0) + m.pt(28.0)
+                    let total_rows = (matches.len() + cols - 1u64) / cols
+                    let total_h = total_rows.to_f32() * row_h + (if total_rows > 1u64 { (total_rows - 1u64).to_f32() * row_gap } else { 0.0 })
+                    let view_h = std.num.max<f32>(240.0, m.h - m.my - m.px(36.0) - m.px(56.0) - m.px(36.0) - m.pt(34.0) - m.px(20.0) - m.px(44.0))
+                    let focus_row = if a.bp.search_zone == 1u64 { std.num.min<u64>(a.bp.search_res_idx, matches.len() - 1u64) / cols } else { 0u64 }
+                    let scroll_y = bp_scroll_offset(focus_row.to_f32() * (row_h + row_gap), row_h, total_h, view_h)
+                    bp_scroll_view(mut v, "games", m, .Fill, view_h, total_h, scroll_y, row_gap, |mut v| {
+                        for r in 0..total_rows {
+                            v.row("sr$r", ui.Box { w: .Fill, h: .Hug, gap }, |mut v| {
+                                for c in 0..cols {
+                                    let n = r * cols + c
+                                    if n >= matches.len() { break }
+                                    let p = matches[n]
+                                    let is_f = a.bp.search_zone == 1u64 && a.bp.search_res_idx == n
+                                    let cov: Option<str> = if p.cover_file is .Some(f) { .Some(f.clone()) } else { bp_cover_of(a, p.key) }
+                                    v.col("m$n", ui.Box { w: .Fixed { pt: tile_outer }, h: .Hug, gap: m.px(8.0) }, |mut v| {
+                                        bp_cover_tile(a, mut v, "cv", m, cov, p.title, cw, ch, is_f, .Bp(.Push(.Game(p.key.clone()))))
+                                        v.row("tl", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(m.px(8.0), 0.0) }, |mut v| {
+                                            gn.uikit.txt_fill(mut v, "tt", p.title, m.support_ink(if is_f { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }))
+                                        })
+                                    })
+                                }
                             })
                         }
                     })
@@ -71,7 +87,7 @@ pub fn bp_search_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn
 pub fn bp_osk_grid(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, upper: bool, active: bool, cur_r: u64, cur_c: u64) {
     let kw = m.px(70.0)
     let kh = m.px(80.0)
-    let ring_pad = std.num.max<f32>(4.0, std.f32.round(8.0 * m.s)) * 2.0
+    let ring_pad = bp_ring_pad(m)
     let gap = std.num.max<f32>(2.0, m.px(12.0) - ring_pad * 0.5)
     v.col("osk", ui.Box { w: .Hug, h: .Hug, gap }, |mut v| {
         for r in 0..4u64 {

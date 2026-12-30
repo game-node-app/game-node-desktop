@@ -73,8 +73,8 @@ fn open_diary(mut a: App, key: str) {
     send(mut a, .Diary(.Open(key.clone())))
 }
 
-/// The engine reads for the diary only while its page is on the screen.
-fn leave_diary(mut a: App) { if a.diary_open && !(a.page is .Diary) { a.diary_open = false; send(mut a, .Diary(.Close)) } }
+/// The engine reads for the diary only while its page (or a Big Picture game/diary screen) is on the screen.
+fn leave_diary(mut a: App) { if a.diary_open && !(a.page is .Diary) && !bp_needs_diary(a) { a.diary_open = false; send(mut a, .Diary(.Close)) } }
 
 /// "Today", "Yesterday" or the date.
 fn day_text(a: App, at: i64) -> str {

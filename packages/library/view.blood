@@ -249,7 +249,7 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
         if !r.hidden {
             let can_install = m.provider(r.provider) is .Some(p) && p.can_install
             let action = r.primary_action(can_install)
-            v.palette.push(gn.contract.PaletteEntry { key: r.key.clone(), title: r.title.clone(), provider_name: r.provider_name.clone(), console: r.console.clone(), installed: r.installed, running: r.running, action, seconds: r.playtime.seconds })
+            v.palette.push(gn.contract.PaletteEntry { key: r.key.clone(), title: r.title.clone(), provider_name: r.provider_name.clone(), console: r.console.clone(), cover_file: r.cover_file.clone(), installed: r.installed, running: r.running, action, seconds: r.playtime.seconds })
         }
     }
     for p in m.providers { if m.scans.get_view(p.id) is .Some(s) { if s.last_error is .Some(_) { v.failed_providers.push(p.name.clone()) } } }

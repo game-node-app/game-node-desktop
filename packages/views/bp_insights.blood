@@ -83,8 +83,9 @@ fn bp_stories_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, x: gn.con
                     let cw = m.px(148.0)
                     let ch = m.px(222.0)
                     let max_n = if m.ultrawide { 12u64 } else { 9u64 }
+                    let (first, end) = bp_visible_window(list.len(), a.bp.insights_idx, max_n)
                     v.row("shelf", ui.Box { w: .Fill, h: .Hug, gap: m.px(14.0) }, |mut v| {
-                        for n in 0..std.num.min<u64>(list.len(), max_n) {
+                        for n in first..end {
                             let era = list[n]
                             let (cov, title, key): (Option<str>, str, str) = match era.kind {
                                 .Game(g) => (g.cover_file.clone(), g.title.clone(), g.key.clone())

@@ -8,13 +8,20 @@ pub fn bp_settings_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
     let nav_w = m.px(400.0)
     let help_w = if m.ultrawide { m.px(560.0) } else { 0.0 }
     let gap = m.px(48.0)
+    let ring = bp_ring_pad(m)
+    let body_h = std.num.max<f32>(240.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.px(36.0) - m.px(16.0) - m.px(44.0))
 
     v.col("bp-set", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("AppMenu::Settings"), "")
         gn.uikit.gap_v(mut v, "g0", m.px(36.0))
-        v.row("split", ui.Box { w: .Fill, h: .Fill, gap }, |mut v| {
-            // Left navigation column.
-            v.col("nav", ui.Box { w: .Fixed { pt: nav_w }, h: .Fill, gap: m.px(4.0) }, |mut v| {
+        v.row("split", ui.Box { w: .Fill, h: .Fixed { pt: body_h }, gap }, |mut v| {
+            // Left navigation column (focus-scrolled for 1280x800 & ExtraLarge text).
+            let nav_item_h = m.px(64.0) + ring
+            let nav_gap = m.px(4.0)
+            let nav_total_h = list.len().to_f32() * nav_item_h + (if list.len() > 1u64 { (list.len() - 1u64).to_f32() * nav_gap } else { 0.0 })
+            let nav_focus = std.num.min<u64>(a.bp.settings_nav_idx, if list.is_empty() { 0u64 } else { list.len() - 1u64 })
+            let nav_scroll = bp_scroll_offset(nav_focus.to_f32() * (nav_item_h + nav_gap), nav_item_h, nav_total_h, body_h)
+            bp_scroll_view(mut v, "nav", m, .Fixed { pt: nav_w }, body_h, nav_total_h, nav_scroll, nav_gap, |mut v| {
                 for n in 0..list.len() {
                     let (t, ic, lbl) = list[n]
                     let active = t == topic
@@ -22,8 +29,14 @@ pub fn bp_settings_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
                     gn.uikit.bp_nav_item(mut v, "nv$n", m, ic, lbl, active, foc, .Bp(.SettingsFocus { in_nav: false, nav: n, row: 0u64 }))
                 }
             })
-            // Center setting rows.
-            v.col("rows", ui.Box { w: .Fill, h: .Fill, gap: m.px(6.0) }, |mut v| {
+            // Center setting rows (focus-scrolled).
+            let row_count = bp_settings_row_count(a, topic)
+            let row_h_est = m.px(86.0) + ring
+            let row_gap = m.px(6.0)
+            let rows_total_h = row_count.to_f32() * row_h_est + (if row_count > 1u64 { (row_count - 1u64).to_f32() * row_gap } else { 0.0 })
+            let ri = if row_count == 0u64 { 0u64 } else { std.num.min<u64>(a.bp.settings_row_idx, row_count - 1u64) }
+            let rows_scroll = bp_scroll_offset(ri.to_f32() * (row_h_est + row_gap), row_h_est, rows_total_h, body_h)
+            bp_scroll_view(mut v, "rows", m, .Fill, body_h, rows_total_h, rows_scroll, row_gap, |mut v| {
                 bp_settings_topic_rows(a, mut v, m, topic)
             })
             // U6 · Ultrawide contextual help card.
@@ -226,29 +239,216 @@ pub fn bp_game_settings(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
     })
 }
 
-/// D6..D7 · Ferramentas do jogo.
+/// D6..D7 · Ferramentas do jogo (catalog sidebar + per-tool status, anti-cheat gate, actions & options).
 pub fn bp_game_tools(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, key: str) {
     let title = bp_title_of(a, key)
+    let prov = provider_name(a, gn.contract.provider_of(key))
+    let sub = if prov.is_empty() { title } else { "$title · $prov" }
+    let ring = bp_ring_pad(m)
+    let nav_w = m.px(400.0)
+    let gap = m.px(48.0)
+    let body_h = std.num.max<f32>(240.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(16.0) - m.px(44.0))
+
     v.col("bp-tools", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
-        bp_sub_header(a, mut v, m, a.t("bp.options.gameTools"), title)
+        bp_sub_header(a, mut v, m, a.t("tools.gameTools"), sub)
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
         if a.snap.tools.modal is .Some(tm) {
-            let inst = tm.tools.any(|t| t.tool_id == tm.active_tool_id)
-            v.col("body", ui.Box { w: .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, h: .Fill, gap: m.px(16.0) }, |mut v| {
-                v.row("act", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
-                    gn.uikit.bp_button(mut v, "go", m, a.t(if inst { "bp.tools.update" } else { "Library::Install" }), .Primary, a.bp.sub_idx == 0u64, .Some((gs, .A)), .None, false, .Do(.Tool(if inst { .Update } else { .Install })))
-                    if inst { gn.uikit.bp_button(mut v, "un", m, a.t("tools.uninstall"), .Secondary, false, .None, .None, false, .Do(.Tool(.Uninstall))) }
+            let catalog = bp_tool_catalog(a, tm)
+            let info = shown_tool(a, tm)
+            let have = tool_in_game(tm, info.id)
+            let installed = have is .Some(x) && x.state is .Installed | .Updating
+            let removable = installed || have is .Some(y) && y.state is .Uninstalling
+            let busy = tool_busy(a, tm)
+            let off = !busy.is_empty()
+            let guard = if tm.inspection is .Some(n) { n.anticheat.clone() } else { gn.contract.AntiCheatReport {} }
+            let has_guard = !guard.detected.is_empty() && !tm.only_installed
+            let blocked = has_guard && !tm.anticheat_confirmed
+            let exe = tool_program(tm)
+            let rows = bp_tool_rows(tm, info)
+            let focus_idx = if rows.is_empty() { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, rows.len() - 1u64) }
+            let right_w = std.num.min<f32>(m.inner_w - nav_w - gap, m.px(1200.0))
+
+            v.row("split", ui.Box { w: .Fill, h: .Fixed { pt: body_h }, gap }, |mut v| {
+                // Left tool selector sidebar (OptiScaler, MFG Unlocker, etc.).
+                let nav_h = m.px(64.0) + ring
+                let nav_gap = m.px(6.0)
+                let nav_total = catalog.len().to_f32() * nav_h + (if catalog.len() > 1u64 { (catalog.len() - 1u64).to_f32() * nav_gap } else { 0.0 })
+                let cur_nav = catalog.find_index(|c| c.id == tm.active_tool_id) ?? 0u64
+                let nav_scroll = bp_scroll_offset(cur_nav.to_f32() * (nav_h + nav_gap), nav_h, nav_total, body_h)
+                bp_scroll_view(mut v, "tnav", m, .Fixed { pt: nav_w }, body_h, nav_total, nav_scroll, nav_gap, |mut v| {
+                    for n in 0..catalog.len() {
+                        let x = catalog[n]
+                        let active = x.id == tm.active_tool_id
+                        let foc = a.bp.sub_in_side && active
+                        gn.uikit.bp_nav_item(mut v, "tl$n", m, tool_icon(x.kind), x.name, active, foc, .All([.Do(.Tool(.SelectTool(x.id.clone()))), .Bp(.SubSide(false)), .Bp(.SubFocus(0u64))]))
+                    }
                 })
-                let ch = if tm.selected_channel is .Nightly { a.t("updates.channel.nightly") } else { a.t("updates.channel.stable") }
-                gn.uikit.bp_setting_row(mut v, "r1", m, a.t("bp.tools.channel"), "", ch, .Picker, a.bp.sub_idx == 1u64, .Bp(.OpenSheet(.OptionPicker(.ToolChannel))))
-                gn.uikit.bp_setting_row(mut v, "r2", m, a.t("bp.tools.version"), "", tm.selected_version ?? "—", .Picker, a.bp.sub_idx == 2u64, .Bp(.OpenSheet(.OptionPicker(.ToolVersion))))
-                gn.uikit.bp_setting_row(mut v, "r3", m, a.t("bp.tools.dll"), "", "${tm.selected_proxy}.dll", .Picker, a.bp.sub_idx == 3u64, .Bp(.OpenSheet(.OptionPicker(.ToolProxy))))
-                let tgt = if tm.inspection is .Some(n) { n.selected_exe ?? "—" } else { "—" }
-                gn.uikit.bp_setting_row(mut v, "r4", m, a.t("bp.tools.program"), "", tgt, .Picker, a.bp.sub_idx == 4u64, .Bp(.OpenSheet(.OptionPicker(.ToolTarget))))
+
+                // Right tool configuration panel (focus-scrolled).
+                let row_gap = m.px(12.0)
+                let head_h = m.pt(40.0) + m.pt(34.0) * 2.0 + m.pt(28.0) + m.px(28.0) + (if has_guard { m.px(176.0) + row_gap } else { 0.0 })
+                let foot_h = (if !info.kept_folder.is_empty() { m.pt(28.0) * 2.0 + row_gap } else { 0.0 }) + (if !tm.only_installed && !blocked && picked_release(tm) is .Some(_) { m.pt(28.0) + row_gap } else { 0.0 })
+                let total_h = head_h + foot_h
+                let focus_top = head_h
+                let focus_h = m.px(76.0) + ring
+                for rn in 0..rows.len() {
+                    let rh = match rows[rn] {
+                        .AntiCheatConfirm | .LaunchOptions | .Proxy => m.px(92.0) + ring
+                        .Actions => m.px(72.0) + ring
+                        _ => m.px(76.0) + ring
+                    }
+                    if rn == focus_idx { focus_top = total_h; focus_h = rh }
+                    total_h += rh + row_gap
+                }
+                let scroll_y = if focus_idx == 0u64 { 0.0 } else { bp_scroll_offset(focus_top, focus_h, total_h, body_h) }
+                bp_scroll_view(mut v, "body", m, .Fixed { pt: right_w }, body_h, total_h, scroll_y, row_gap, |mut v| {
+                    // Tool identity + Experimental badge + description + status line.
+                    v.col("head", ui.Box { w: .Fill, h: .Hug, gap: m.px(8.0) }, |mut v| {
+                        v.row("nm", ui.Box { w: .Fill, h: .Hug, gap: m.px(14.0), align: .Center }, |mut v| {
+                            gn.uikit.txt(mut v, "t", info.name, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                            if info.experimental {
+                                let est = v.style(ui.Style { bg: .Some(gn.uikit.Tone.Warning.bg()), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_WARNING)), radius: m.px(99.0), pad: ui.Insets.xy(m.px(14.0), m.px(4.0)) })
+                                v.row("exp", ui.Box { w: .Hug, h: .Hug, align: .Center, style: est }, |mut v| {
+                                    gn.uikit.txt(mut v, "tx", a.t("tools.experimental"), m.support_ink(gn.uikit.COLOR_WARNING))
+                                })
+                            }
+                        })
+                        let about = tool_about(a, info.kind)
+                        if !about.is_empty() {
+                            gn.uikit.para(mut v, "ab", about, right_w - m.px(24.0), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY), 3u64)
+                        }
+                        let newer = have is .Some(h) && tm.selected_channel == h.channel && !tm.available_versions.is_empty() && tm.available_versions[0].version != h.version
+                        v.row("st", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0), align: .Center }, |mut v| {
+                            if have is .Some(h) {
+                                gn.uikit.icon(mut v, "ic", .CircleCheck, m.px(22.0), gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0)
+                                gn.uikit.txt(mut v, "iv", a.tp("tools.installedWithVersion", [("version", h.version.clone())]), m.support_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                                if newer { gn.uikit.txt(mut v, "up", a.t("tools.updateAvailable"), m.support_ink(gn.uikit.COLOR_WARNING)) }
+                            } else {
+                                gn.uikit.txt(mut v, "ni", a.t("tools.notInstalled"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                            }
+                        })
+                    })
+
+                    // D7 · Anti-cheat warning card.
+                    if has_guard {
+                        let card_st = v.style(ui.Style {
+                            bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME))
+                            border_w: std.num.max<f32>(1.5, m.px(2.0))
+                            border: .Some(gn.uikit.rgb(gn.uikit.COLOR_WARNING))
+                            radius: m.px(12.0)
+                            pad: ui.Insets.all(m.px(24.0))
+                        })
+                        v.row("ac-card", ui.Box { w: .Fill, h: .Hug, gap: m.px(20.0), align: .Start, style: card_st }, |mut v| {
+                            gn.uikit.icon(mut v, "ic", .AlertTriangle, m.px(32.0), gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+                            v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: m.px(6.0) }, |mut v| {
+                                gn.uikit.txt_fill(mut v, "h", a.tp("tools.antiCheatDetectedTitle", [("name", guard_names(a, guard.clone()))]), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                                gn.uikit.para(mut v, "b", a.t("tools.antiCheatBody"), right_w - m.px(120.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT), 3u64)
+                                for en in 0..std.num.min<u64>(guard.evidence.len(), 3u64) {
+                                    gn.uikit.txt_fill(mut v, "ev$en", evidence_text(a, guard.evidence[en]), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                                }
+                            })
+                        })
+                    }
+
+                    // Warnings / errors / progress.
+                    if !tm.name_taken.is_empty() {
+                        let wst = v.style(ui.Style { bg: .Some(gn.uikit.Tone.Warning.bg()), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_WARNING)), radius: m.px(10.0), pad: ui.Insets.all(m.px(18.0)) })
+                        v.row("taken", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0), align: .Center, style: wst }, |mut v| {
+                            gn.uikit.icon(mut v, "i", .AlertTriangle, m.px(24.0), gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+                            gn.uikit.para(mut v, "t", a.tp("tools.errorNameInUse", [("tool", tm.name_taken.clone())]), right_w - m.px(96.0), m.body_ink(gn.uikit.COLOR_TEXT_PRIMARY), 2u64)
+                        })
+                    }
+                    if tm.operation is .Some(op) && op is .Failed { code, other, .. } && (!(code is .NameInUse) || tm.name_taken.is_empty()) {
+                        let fst = v.style(ui.Style { bg: .Some(gn.uikit.Tone.Danger.bg()), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_DANGER)), radius: m.px(10.0), pad: ui.Insets.all(m.px(18.0)) })
+                        v.row("fail", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0), align: .Center, style: fst }, |mut v| {
+                            gn.uikit.icon(mut v, "i", .AlertTriangle, m.px(24.0), gn.uikit.rgb(gn.uikit.COLOR_DANGER), 2.0)
+                            gn.uikit.para(mut v, "t", tool_error(a, code, other), right_w - m.px(96.0), m.body_ink(gn.uikit.COLOR_TEXT_PRIMARY), 3u64)
+                        })
+                    }
+                    if off {
+                        v.row("busy", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0), align: .Center }, |mut v| {
+                            gn.uikit.spin_icon(mut v, "sp", .Loader2, m.px(24.0), gn.uikit.rgb(gn.uikit.COLOR_PRIMARY))
+                            gn.uikit.txt_fill(mut v, "tx", busy, m.body_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                        })
+                    }
+
+                    // Interactive rows (synced 1:1 with `bp_tool_rows`).
+                    for rn in 0..rows.len() {
+                        let is_f = !a.bp.sub_in_side && rn == focus_idx
+                        match rows[rn] {
+                            .AntiCheatConfirm => {
+                                gn.uikit.bp_setting_row(mut v, "tr$rn", m, a.t("tools.iUnderstandTheAntiCheatRiskAnd"), a.t("bp.tools.confirmRiskHelp"), "", .Toggle(tm.anticheat_confirmed), is_f, .All([.Bp(.SubSide(false)), .Bp(.SubFocus(rn)), .Do(.Tool(.ConfirmAntiCheat(!tm.anticheat_confirmed)))]))
+                            }
+                            .Actions => {
+                                let next = tool_step(a, tm, info, if installed { have.clone() } else { .None }, exe.clone())
+                                let can_go = !off && !blocked && tm.name_taken.is_empty() && !tm.only_installed
+                                let go_label = if tm.available_versions.is_empty() && !tm.only_installed { a.t("tools.refreshVersions") } else { next.label.clone() }
+                                let go_msg: Msg = if off { .None }
+                                    else if tm.available_versions.is_empty() && !tm.only_installed { .Do(.Tool(.RefreshVersions)) }
+                                    else if !can_go { .None }
+                                    else if next.version.is_empty() { .Do(.Tool(if installed { .Update } else { .Install })) }
+                                    else { .All([.Do(.Tool(.SelectVersion(next.version.clone()))), .Do(.Tool(if installed { .Update } else { .Install }))]) }
+                                let f_main = is_f && (!removable || a.bp.tool_btn_idx == 0u64)
+                                let f_un = is_f && removable && a.bp.tool_btn_idx == 1u64
+                                v.row("tr$rn", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0), align: .Center }, |mut v| {
+                                    if !tm.only_installed {
+                                        let kind: gn.uikit.ButtonKind = if !can_go { .Ghost } else if next.main || tm.available_versions.is_empty() { .Primary } else { .Secondary }
+                                        gn.uikit.bp_button(mut v, "go", m, go_label, kind, f_main, if f_main && can_go { .Some((gs, .A)) } else { .None }, .None, false, go_msg)
+                                    }
+                                    if removable {
+                                        gn.uikit.bp_button(mut v, "un", m, a.t("tools.uninstall"), .Secondary, f_un || (is_f && tm.only_installed), if f_un || (is_f && tm.only_installed) { .Some((gs, .A)) } else { .None }, .None, false, if off { .None } else { .Do(.Tool(.Uninstall)) })
+                                    }
+                                })
+                            }
+                            .LaunchOptions => {
+                                gn.uikit.bp_setting_row(mut v, "tr$rn", m, a.t("tools.launchOptions"), tm.launch_options.clone(), a.t("settings.about.copy"), .Open, is_f, .All([.Do(.CopyText(tm.launch_options.clone())), .Say("Copied to the clipboard.")]))
+                            }
+                            .Channel => {
+                                let ch = if tm.selected_channel is .Nightly { a.t("updates.channel.nightly") } else { a.t("updates.channel.stable") }
+                                gn.uikit.bp_setting_row(mut v, "tr$rn", m, a.t("bp.tools.channel"), "", ch, .Picker, is_f, .Bp(.OpenSheet(.OptionPicker(.ToolChannel))))
+                            }
+                            .Version => {
+                                let ver = a.t("tools.select")
+                                for vi in 0..tm.available_versions.len() {
+                                    if tm.selected_version is .Some(sv) && sv == tm.available_versions[vi].version { ver = tool_release_label(a, tm, vi) }
+                                }
+                                gn.uikit.bp_setting_row(mut v, "tr$rn", m, a.t("bp.tools.version"), "", ver, .Picker, is_f, .Bp(.OpenSheet(.OptionPicker(.ToolVersion))))
+                            }
+                            .Proxy => {
+                                gn.uikit.bp_setting_row(mut v, "tr$rn", m, a.t("bp.tools.dll"), a.t("tools.tryNextName"), "${tm.selected_proxy}.dll", .Picker, is_f, .Bp(.OpenSheet(.OptionPicker(.ToolProxy))))
+                            }
+                            .Target => {
+                                let tgt = if exe.is_empty() { a.t("tools.noExecutableSelected") } else { exe.clone() }
+                                gn.uikit.bp_setting_row(mut v, "tr$rn", m, a.t("bp.tools.program"), "", tgt, .Picker, is_f, .Bp(.OpenSheet(.OptionPicker(.ToolTarget))))
+                            }
+                            .ResetConfig => {
+                                gn.uikit.bp_setting_row(mut v, "tr$rn", m, a.tp("tools.resetConfigToDefaultsOnUpdate", [("file", info.config_file.clone())]), "", "", .Toggle(tm.reset_config), is_f, .Do(.Tool(.SetResetConfig(!tm.reset_config))))
+                            }
+                            .Refresh => {
+                                gn.uikit.bp_setting_row(mut v, "tr$rn", m, a.t("tools.refreshVersions"), "", "", .Open, is_f, .Do(.Tool(.RefreshVersions)))
+                            }
+                        }
+                    }
+
+                    // Footer notes: kept folder (e.g. MFG-Unlocker) and download size / SHA-256 verification.
+                    if !info.kept_folder.is_empty() {
+                        gn.uikit.para(mut v, "kept", a.tp("tools.keptFolder", [("folder", info.kept_folder.clone())]), right_w - m.px(24.0), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 2u64)
+                    }
+                    if !tm.only_installed && !blocked && picked_release(tm) is .Some(rel) {
+                        gn.uikit.txt_fill(mut v, "dl", download_note(a, rel), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                    }
+                })
             })
-        } else { v.spacer("sp", .Fixed { pt: 1.0 }, .Fill) }
+        } else {
+            v.col("ld", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+                gn.uikit.spin_icon(mut v, "sp", .Loader2, m.px(36.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY))
+            })
+        }
+        gn.uikit.gap_v(mut v, "g1", m.px(16.0))
         gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
             gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.change") }
+            gn.uikit.BpHint { glyph: .LT, label: a.t("bp.tools.prevTool") }
+            gn.uikit.BpHint { glyph: .RT, label: a.t("bp.tools.nextTool") }
             gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
         ])
     })
@@ -258,17 +458,25 @@ pub fn bp_game_tools(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
 pub fn bp_game_saves(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, key: str) {
     let title = bp_title_of(a, key)
     let owner = registration_id(key)
+    let ring = bp_ring_pad(m)
+    let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(56.0))
+    let count = 2u64 + a.snap.local.versions.len()
+    let row_h = m.px(92.0) + ring
+    let gap = m.px(10.0)
+    let total_h = count.to_f32() * row_h + (if count > 1u64 { (count - 1u64).to_f32() * gap } else { 0.0 })
+    let scroll_y = bp_scroll_offset(std.num.min<u64>(a.bp.sub_idx, count - 1u64).to_f32() * (row_h + gap), row_h, total_h, view_h)
     v.col("bp-saves", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("bp.options.saveProtection"), title)
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
-        v.col("body", ui.Box { w: .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, h: .Fill, gap: m.px(10.0) }, |mut v| {
-            gn.uikit.bp_setting_row(mut v, "s0", m, a.t("bp.saves.backupNow"), "", "", .Open, a.bp.sub_idx == 0u64, .Do(.Local(.BackUp(owner))))
+        bp_scroll_view(mut v, "body", m, .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, view_h, total_h, scroll_y, gap, |mut v| {
+            gn.uikit.bp_setting_row(mut v, "s0", m, a.t("bp.saves.backupNow"), "", "", .Open, a.bp.sub_idx == 0u64, .Do(.Local(.BackUp(owner.clone()))))
             gn.uikit.bp_setting_row(mut v, "s1", m, a.t("AppMenu::Cloud saves"), "", if a.snap.cloud.link is .Connected { a.t("Shell::Synced") } else { a.t("bp.settings.notConnected") }, .Open, a.bp.sub_idx == 1u64, .Bp(.Push(.CloudSaves)))
-            for n in 0..std.num.min<u64>(a.snap.local.versions.len(), 5u64) {
+            for n in 0..a.snap.local.versions.len() {
                 let ver = a.snap.local.versions[n]
                 gn.uikit.bp_setting_row(mut v, "v$n", m, ver.label, bytes_text(a, ver.bytes), a.t("bp.saves.restore"), .Open, a.bp.sub_idx == n + 2u64, .Bp(.OpenConfirm(.RestoreSave { installation: ver.installation.clone(), backup: ver.id.clone(), label: ver.label.clone() })))
             }
         })
+        v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
         gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
             gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
             gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
@@ -307,12 +515,31 @@ pub fn bp_file_browser(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: g
         .Picture { .. } => a.t("bp.pics.fromComputer")
         _ => a.t("bp.add.chooseExe")
     }
+    let ring = bp_ring_pad(m)
+    let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(56.0))
+    let nav_h = m.px(64.0) + ring
+    let nav_gap = m.px(6.0)
+    let places_total = b.places.len().to_f32() * nav_h + (if b.places.len() > 1u64 { (b.places.len() - 1u64).to_f32() * nav_gap } else { 0.0 })
+    let places_scroll = bp_scroll_offset(a.bp.sub_side_idx.to_f32() * (nav_h + nav_gap), nav_h, places_total, view_h)
+
+    let item_h = m.px(76.0) + ring
+    let item_gap = m.px(6.0)
+    let step = item_h + item_gap
+    let head_n = (if b.purpose.picks_folder() { 1u64 } else { 0u64 }) + (if b.parent is .Some(_) { 1u64 } else { 0u64 })
+    let total_rows = head_n + b.entries.len()
+    let total_h = total_rows.to_f32() * item_h + (if total_rows > 1u64 { (total_rows - 1u64).to_f32() * item_gap } else { 0.0 })
+    let focus = if total_rows == 0u64 { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, total_rows - 1u64) }
+    let scroll_y = bp_scroll_offset(focus.to_f32() * step, item_h, total_h, view_h)
+    let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
+    let vis_end = std.num.min<u64>(total_rows, ((scroll_y + view_h) / step).to_u64() + 2u64)
+    let local_scroll = scroll_y - vis_first.to_f32() * step
+
     v.col("bp-fs", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, title, b.path)
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
-        v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(48.0) }, |mut v| {
+        v.row("split", ui.Box { w: .Fill, h: .Fixed { pt: view_h }, gap: m.px(48.0) }, |mut v| {
             // Left shortcuts column.
-            v.col("places", ui.Box { w: .Fixed { pt: m.px(380.0) }, h: .Fill, gap: m.px(6.0) }, |mut v| {
+            bp_scroll_view(mut v, "places", m, .Fixed { pt: m.px(380.0) }, view_h, places_total, places_scroll, nav_gap, |mut v| {
                 for n in 0..b.places.len() {
                     let pl = b.places[n]
                     let ic: gn.uikit.IconName = match pl.icon { "home" => .Home, "download" => .Download, "database" => .Database, "package" => .Package, _ => .Folder }
@@ -320,34 +547,41 @@ pub fn bp_file_browser(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: g
                     gn.uikit.bp_nav_item(mut v, "pl$n", m, ic, pl.label, active, a.bp.sub_in_side && a.bp.sub_side_idx == n, .Do(.Browse(.Go(pl.path.clone()))))
                 }
             })
-            // Right directory listing.
-            v.col("entries", ui.Box { w: .Fill, h: .Fill, gap: m.px(6.0) }, |mut v| {
-                let row_i: u64 = 0
-                if b.purpose.picks_folder() {
-                    gn.uikit.bp_menu_item(mut v, "pick", m, .Check, a.t("bp.fs.useThisFolder"), "", !a.bp.sub_in_side && a.bp.sub_idx == row_i, false, .All([.Do(.Browse(.Choose(b.path.clone()))), .Bp(.Pop)]))
-                    row_i += 1u64
-                }
-                if b.parent is .Some(par) {
-                    gn.uikit.bp_menu_item(mut v, "up", m, .ChevronLeft, a.t("bp.fs.parentFolder"), "", !a.bp.sub_in_side && a.bp.sub_idx == row_i, false, .Do(.Browse(.Go(par))))
-                    row_i += 1u64
-                }
-                let start = if a.bp.sub_idx > row_i + 5u64 { a.bp.sub_idx - row_i - 5u64 } else { 0u64 }
-                for n in start..std.num.min<u64>(b.entries.len(), start + 7u64) {
-                    let e = b.entries[n]
-                    let cur = row_i + n
-                    let ic: gn.uikit.IconName = match e.kind { .Folder => .Folder, .Executable => if e.uninstaller { .Tool } else { .DeviceGamepad2 }, .Image => .Photo, .File => .FileText }
-                    let meta = if e.kind is .Folder {
-                        if e.items is .Some(c) { a.t1("bp.fs.items", "$c") } else { "" }
-                    } else if e.likely_game {
-                        "${a.t("bp.fs.likelyGame")} · ${bytes_text(a, e.size)}"
-                    } else if e.uninstaller {
-                        "${a.t("bp.fs.uninstaller")} · ${bytes_text(a, e.size)}"
-                    } else { bytes_text(a, e.size) }
-                    let msg: Msg = if e.kind is .Folder { .Do(.Browse(.Go(e.path.clone()))) } else { .All([.Do(.Browse(.Choose(e.path.clone()))), .Bp(.Pop)]) }
-                    gn.uikit.bp_menu_item(mut v, "e$n", m, ic, e.name, meta, !a.bp.sub_in_side && a.bp.sub_idx == cur, false, msg)
+            // Right directory listing (virtualized + focus-scrolled).
+            bp_scroll_view_at(mut v, "entries", m, .Fill, view_h, total_h, local_scroll, scroll_y, item_gap, |mut v| {
+                for row_i in vis_first..vis_end {
+                    let k = row_i
+                    if b.purpose.picks_folder() {
+                        if k == 0u64 {
+                            gn.uikit.bp_menu_item(mut v, "pick", m, .Check, a.t("bp.fs.useThisFolder"), "", !a.bp.sub_in_side && focus == row_i, false, .All([.Do(.Browse(.Choose(b.path.clone()))), .Bp(.Pop)]))
+                            continue
+                        }
+                        k -= 1u64
+                    }
+                    if b.parent is .Some(par) {
+                        if k == 0u64 {
+                            gn.uikit.bp_menu_item(mut v, "up", m, .ChevronLeft, a.t("bp.fs.parentFolder"), "", !a.bp.sub_in_side && focus == row_i, false, .Do(.Browse(.Go(par.clone()))))
+                            continue
+                        }
+                        k -= 1u64
+                    }
+                    if k < b.entries.len() {
+                        let e = b.entries[k]
+                        let ic: gn.uikit.IconName = match e.kind { .Folder => .Folder, .Executable => if e.uninstaller { .Tool } else { .DeviceGamepad2 }, .Image => .Photo, .File => .FileText }
+                        let meta = if e.kind is .Folder {
+                            if e.items is .Some(c) { a.t1("bp.fs.items", "$c") } else { "" }
+                        } else if e.likely_game {
+                            "${a.t("bp.fs.likelyGame")} · ${bytes_text(a, e.size)}"
+                        } else if e.uninstaller {
+                            "${a.t("bp.fs.uninstaller")} · ${bytes_text(a, e.size)}"
+                        } else { bytes_text(a, e.size) }
+                        let msg: Msg = if e.kind is .Folder { .Do(.Browse(.Go(e.path.clone()))) } else { .All([.Do(.Browse(.Choose(e.path.clone()))), .Bp(.Pop)]) }
+                        gn.uikit.bp_menu_item(mut v, "e$k", m, ic, e.name, meta, !a.bp.sub_in_side && focus == row_i, false, msg)
+                    }
                 }
             })
         })
+        v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
         gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
             gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
             gn.uikit.BpHint { glyph: .Y, label: a.t(if b.programs_only { "bp.fs.showAll" } else { "bp.fs.programsOnly" }) }
@@ -359,18 +593,31 @@ pub fn bp_file_browser(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: g
 
 /// C5 · Jogos descobertos.
 pub fn bp_discoveries(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    let list = a.snap.local.candidates
+    let ring = bp_ring_pad(m)
+    let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(56.0))
+    let row_h = m.px(92.0) + ring
+    let gap = m.px(8.0)
+    let total_h = list.len().to_f32() * row_h + (if list.len() > 1u64 { (list.len() - 1u64).to_f32() * gap } else { 0.0 })
+    let focus = if list.is_empty() { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, list.len() - 1u64) }
+    let scroll_y = bp_scroll_offset(focus.to_f32() * (row_h + gap), row_h, total_h, view_h)
     v.col("bp-disc", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("bp.add.discovered"), a.t("bp.add.discoveredHelp"))
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
-        v.col("list", ui.Box { w: .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, h: .Fill, gap: m.px(8.0) }, |mut v| {
-            let list = a.snap.local.candidates
-            if list.is_empty() { gn.uikit.txt(mut v, "em", a.t("bp.add.noneFound"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
-            for n in 0..std.num.min<u64>(list.len(), 7u64) {
-                let c = list[n]
-                let target = if c.selected_target is .Some(t) { t.clone() } else if !c.targets.is_empty() { c.targets[0].clone() } else { "" }
-                gn.uikit.bp_setting_row(mut v, "c$n", m, c.title, c.root, a.t("bp.add.addBtn"), .Open, a.bp.sub_idx == n, .Do(.Local(.ReviewCandidates { add: true, picks: [(c.fingerprint.clone(), target)], allow_rediscovery: false })))
-            }
-        })
+        if list.is_empty() {
+            v.col("em-w", ui.Box { w: .Fill, h: .Fixed { pt: view_h } }, |mut v| {
+                gn.uikit.txt(mut v, "em", a.t("bp.add.noneFound"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            })
+        } else {
+            bp_scroll_view(mut v, "list", m, .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, view_h, total_h, scroll_y, gap, |mut v| {
+                for n in 0..list.len() {
+                    let c = list[n]
+                    let target = if c.selected_target is .Some(t) { t.clone() } else if !c.targets.is_empty() { c.targets[0].clone() } else { "" }
+                    gn.uikit.bp_setting_row(mut v, "c$n", m, c.title, c.root, a.t("bp.add.addBtn"), .Open, focus == n, .Do(.Local(.ReviewCandidates { add: true, picks: [(c.fingerprint.clone(), target)], allow_rediscovery: false })))
+                }
+            })
+        }
+        v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
         gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
             gn.uikit.BpHint { glyph: .A, label: a.t("bp.add.addBtn") }
             gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
@@ -380,16 +627,25 @@ pub fn bp_discoveries(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn
 
 /// C8 · Conectar uma loja.
 pub fn bp_connect_store(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    let list = a.snap.store_accounts
+    let ring = bp_ring_pad(m)
+    let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(56.0))
+    let row_h = m.px(92.0) + ring
+    let gap = m.px(8.0)
+    let total_h = list.len().to_f32() * row_h + (if list.len() > 1u64 { (list.len() - 1u64).to_f32() * gap } else { 0.0 })
+    let focus = if list.is_empty() { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, list.len() - 1u64) }
+    let scroll_y = bp_scroll_offset(focus.to_f32() * (row_h + gap), row_h, total_h, view_h)
     v.col("bp-store", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("Library::Connect a store"), a.t("bp.add.connectStoreHelp"))
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
-        v.col("list", ui.Box { w: .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, h: .Fill, gap: m.px(8.0) }, |mut v| {
-            for n in 0..a.snap.store_accounts.len() {
-                let s = a.snap.store_accounts[n]
+        bp_scroll_view(mut v, "list", m, .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, view_h, total_h, scroll_y, gap, |mut v| {
+            for n in 0..list.len() {
+                let s = list[n]
                 let st = if s.state is .Connected { a.t("Connected to GameNode") } else { a.t("bp.settings.connect") }
-                gn.uikit.bp_setting_row(mut v, "s$n", m, provider_name(a, s.provider), s.account_name ?? "", st, .Open, a.bp.sub_idx == n, .Do(.Account(.Connect(s.provider.clone()))))
+                gn.uikit.bp_setting_row(mut v, "s$n", m, provider_name(a, s.provider), s.account_name ?? "", st, .Open, focus == n, .Do(.Account(.Connect(s.provider.clone()))))
             }
         })
+        v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
         gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
             gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
             gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
@@ -399,21 +655,30 @@ pub fn bp_connect_store(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
 
 /// F12 · Saves na nuvem.
 pub fn bp_cloud_saves(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    let ring = bp_ring_pad(m)
+    let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(56.0))
+    let count = if a.snap.cloud.link is .Connected { 2u64 + a.snap.cloud.games.len() } else { 1u64 }
+    let row_h = m.px(76.0) + ring
+    let gap = m.px(10.0)
+    let total_h = count.to_f32() * row_h + (if count > 1u64 { (count - 1u64).to_f32() * gap } else { 0.0 })
+    let focus = std.num.min<u64>(a.bp.sub_idx, count - 1u64)
+    let scroll_y = bp_scroll_offset(focus.to_f32() * (row_h + gap), row_h, total_h, view_h)
     v.col("bp-cloud", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("AppMenu::Cloud saves"), if a.snap.cloud.link is .Connected { a.t("Shell::Synced") } else { a.t("bp.settings.notConnected") })
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
-        v.col("body", ui.Box { w: .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, h: .Fill, gap: m.px(10.0) }, |mut v| {
+        bp_scroll_view(mut v, "body", m, .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, view_h, total_h, scroll_y, gap, |mut v| {
             if a.snap.cloud.link is .Connected {
-                gn.uikit.bp_setting_row(mut v, "c0", m, a.t("Check again"), "", "", .Open, a.bp.sub_idx == 0u64, .Do(.Cloud(.Look)))
-                gn.uikit.bp_setting_row(mut v, "c1", m, a.t("bp.cloud.disconnect"), "", "", .Open, a.bp.sub_idx == 1u64, .Bp(.OpenConfirm(.CloudDisconnect)))
-                for n in 0..std.num.min<u64>(a.snap.cloud.games.len(), 5u64) {
+                gn.uikit.bp_setting_row(mut v, "c0", m, a.t("Check again"), "", "", .Open, focus == 0u64, .Do(.Cloud(.Look)))
+                gn.uikit.bp_setting_row(mut v, "c1", m, a.t("bp.cloud.disconnect"), "", "", .Open, focus == 1u64, .Bp(.OpenConfirm(.CloudDisconnect)))
+                for n in 0..a.snap.cloud.games.len() {
                     let g = a.snap.cloud.games[n]
-                    gn.uikit.bp_setting_row(mut v, "cg$n", m, g.title, "", if g.state is .InSync { a.t("Shell::Synced") } else { a.t("bp.cloud.pending") }, .Plain, a.bp.sub_idx == n + 2u64, .None)
+                    gn.uikit.bp_setting_row(mut v, "cg$n", m, g.title, "", if g.state is .InSync { a.t("Shell::Synced") } else { a.t("bp.cloud.pending") }, .Plain, focus == n + 2u64, .None)
                 }
             } else {
-                gn.uikit.bp_setting_row(mut v, "c0", m, a.t("bp.cloud.connect"), "Google Drive", "", .Open, a.bp.sub_idx == 0u64, .Do(.Cloud(.Connect)))
+                gn.uikit.bp_setting_row(mut v, "c0", m, a.t("bp.cloud.connect"), "Google Drive", "", .Open, focus == 0u64, .Do(.Cloud(.Connect)))
             }
         })
+        v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
         gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
             gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
             gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
@@ -423,21 +688,36 @@ pub fn bp_cloud_saves(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn
 
 /// G10 · Obter Proton.
 pub fn bp_proton_install(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    let releases = bp_proton_releases(a)
+    let ring = bp_ring_pad(m)
+    let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.px(28.0) - m.px(56.0))
+    let row_h = m.px(92.0) + ring
+    let gap = m.px(8.0)
+    let step = row_h + gap
+    let total_h = releases.len().to_f32() * row_h + (if releases.len() > 1u64 { (releases.len() - 1u64).to_f32() * gap } else { 0.0 })
+    let focus = if releases.is_empty() { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, releases.len() - 1u64) }
+    let scroll_y = bp_scroll_offset(focus.to_f32() * step, row_h, total_h, view_h)
+    let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
+    let vis_end = std.num.min<u64>(releases.len(), ((scroll_y + view_h) / step).to_u64() + 2u64)
+    let local_scroll = scroll_y - vis_first.to_f32() * step
+
     v.col("bp-pget", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("settings.proton.get"), "")
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
-        v.col("list", ui.Box { w: .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, h: .Fill, gap: m.px(8.0) }, |mut v| {
-            let idx: u64 = 0
-            for src in a.snap.proton.sources {
-                for rel in src.releases {
-                    if idx >= 7u64 { break }
-                    let act: Msg = .Do(.Proton(.Install { source: src.id.clone(), tag: rel.tag.clone() }))
-                    gn.uikit.bp_setting_row(mut v, "pr$idx", m, rel.tag, src.name, if rel.installed { a.t("Library::Installed") } else { a.t("Library::Install") }, .Open, a.bp.sub_idx == idx, act)
-                    idx += 1u64
+        if releases.is_empty() {
+            v.col("em-w", ui.Box { w: .Fill, h: .Fixed { pt: view_h } }, |mut v| {
+                gn.uikit.txt(mut v, "em", a.t("bp.proton.noneAvailable"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            })
+        } else {
+            bp_scroll_view_at(mut v, "list", m, .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, view_h, total_h, local_scroll, scroll_y, gap, |mut v| {
+                for idx in vis_first..vis_end {
+                    let (src_id, src_name, rel) = releases[idx]
+                    let act: Msg = if rel.installed { .None } else { .Do(.Proton(.Install { source: src_id.clone(), tag: rel.tag.clone() })) }
+                    gn.uikit.bp_setting_row(mut v, "pr$idx", m, rel.tag, src_name, if rel.installed { a.t("Library::Installed") } else { a.t("Library::Install") }, if rel.installed { .Plain } else { .Open }, focus == idx, act)
                 }
-            }
-            if idx == 0u64 { gn.uikit.txt(mut v, "em", a.t("bp.proton.noneAvailable"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
-        })
+            })
+        }
+        v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
         gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
             gn.uikit.BpHint { glyph: .A, label: a.t("Library::Install") }
             gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }

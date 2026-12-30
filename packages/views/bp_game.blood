@@ -12,14 +12,21 @@ pub fn bp_game_page(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.u
     let fav = if row is .Some(r) { r.is_favorite } else if detail is .Some(d) { d.row.is_favorite } else { false }
     let provider_lbl = if row is .Some(r) { origin_name(a, r) } else { provider_name(a, gn.contract.provider_of(key)) }
 
+    let diary: Option<gn.contract.DiaryView> = if a.snap.diary is .Some(dy) && dy.entry_key == key { .Some(dy.clone()) } else { .None }
+    let earned: Vec<gn.contract.AchievementRecord> = if diary is .Some(dy) { dy.earned.clone() } else { [] }
+    let sessions: Vec<gn.contract.DiarySession> = if diary is .Some(dy) { dy.sessions.clone() } else { [] }
+    let notes: Vec<gn.contract.DiaryNote> = if diary is .Some(dy) { dy.notes.clone() } else { [] }
+    let has_latest_ach = detail is .Some(d) && d.achievements is .Some(ac) && ac.latest_unlock is .Some(_)
+    let show_side = m.ultrawide && (!earned.is_empty() || has_latest_ach || !sessions.is_empty() || !notes.is_empty())
+
     v.stack("bp-game", ui.Box.fill(), |mut v| {
         bp_hero_backdrop(a, mut v, "gbg", art, cov, m.w, m.h, true)
         v.col("c", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
             bp_topbar(a, mut v, m, gs)
             gn.uikit.gap_v(mut v, "g0", m.px(108.0))
-            let side_w = if m.ultrawide { m.px(640.0) } else { 0.0 }
-            let main_w = if m.ultrawide { m.inner_w - side_w - m.px(48.0) } else { m.inner_w }
-            v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(48.0) }, |mut v| {
+            let side_w = if show_side { m.px(640.0) } else { 0.0 }
+            let main_w = if show_side { m.inner_w - side_w - m.px(48.0) } else { m.inner_w }
+            v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(48.0), align: .Start }, |mut v| {
                 v.col("main", ui.Box { w: .Fixed { pt: main_w }, h: .Fill }, |mut v| {
                     gn.uikit.txt_fill(mut v, "title", title, m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
                     gn.uikit.gap_v(mut v, "gs", m.px(10.0))
@@ -61,7 +68,7 @@ pub fn bp_game_page(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.u
                     gn.uikit.gap_v(mut v, "g4", m.px(16.0))
                     let cap_w = std.f32.floor((main_w - m.px(24.0) * 3.0) / 4.0)
                     let cap_h = std.f32.round(cap_w * 0.5625)
-                    let caps: Vec<str> = if a.snap.diary is .Some(d) && d.entry_key == key { [c.file.clone() for c in d.captures] } else { [] }
+                    let caps: Vec<str> = if diary is .Some(dy) { [c.file.clone() for c in dy.captures] } else { [] }
                     if caps.is_empty() {
                         gn.uikit.txt_fill(mut v, "nocap", a.t("bp.game.noCaptures"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
                     } else {
@@ -69,25 +76,64 @@ pub fn bp_game_page(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.u
                             for n in 0..std.num.min<u64>(caps.len(), 4u64) {
                                 let cst = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: m.px(8.0), clip_children: true })
                                 v.stack("cp$n", ui.Box { w: .Fixed { pt: cap_w }, h: .Fixed { pt: cap_h }, style: cst }, |mut v| {
-                                    if a.covers.lookup("cap:${caps[n]}") is .Some(id) { v.image("i", ui.Size.new(cap_w, cap_h), id) }
+                                    if a.covers.lookup("p:${caps[n]}") is .Some(id) { v.image("i", ui.Size.new(cap_w, cap_h), id) }
                                 })
                             }
                         })
                     }
                 })
-                // U3 · Ultrawide right column: Recent achievements + Diary sessions.
-                if m.ultrawide {
-                    let panel_st = v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_CHROME, 0.9)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(12.0), pad: ui.Insets.all(m.px(28.0)) })
-                    v.col("uw-side", ui.Box { w: .Fixed { pt: side_w }, h: .Fill, gap: m.px(24.0), style: panel_st }, |mut v| {
-                        gn.uikit.txt_fill(mut v, "ah", a.t("bp.game.recentAchievements"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-                        if detail is .Some(d) && d.achievements is .Some(ac) && ac.latest_unlock is .Some(u) {
-                            gn.uikit.txt_fill(mut v, "au", u.name, m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
-                        } else {
-                            gn.uikit.txt_fill(mut v, "an", a.t("bp.game.noAchievementsYet"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                // U3 · Ultrawide right column: compact content-sized card shown only when real data exists
+                // (recent unlocked achievements with icons/dates, real play sessions, and user notes).
+                if show_side {
+                    let panel_st = v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_CHROME, 0.92)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(12.0), pad: ui.Insets.all(m.px(28.0)) })
+                    v.col("uw-side", ui.Box { w: .Fixed { pt: side_w }, h: .Hug, gap: m.px(20.0), style: panel_st }, |mut v| {
+                        let has_ach = !earned.is_empty() || has_latest_ach
+                        if has_ach {
+                            gn.uikit.txt_fill(mut v, "ah", a.t("bp.game.recentAchievements"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                            if !earned.is_empty() {
+                                v.col("alist", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0) }, |mut v| {
+                                    for n in 0..std.num.min<u64>(earned.len(), 4u64) {
+                                        let it = earned[n]
+                                        v.row("ea$n", ui.Box { w: .Fill, h: .Hug, gap: m.px(14.0), align: .Center }, |mut v| {
+                                            let ic_sz = m.px(44.0)
+                                            let ic_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: m.px(6.0), clip_children: true })
+                                            v.row("im", ui.Box { w: .Fixed { pt: ic_sz }, h: .Fixed { pt: ic_sz }, align: .Center, justify: .Center, style: ic_st }, |mut v| {
+                                                if it.icon_file is .Some(f) && a.covers.lookup("i:$f") is .Some(id) { v.image("i", ui.Size.new(ic_sz, ic_sz), id) }
+                                                else { gn.uikit.icon(mut v, "t", .Trophy, m.px(22.0), gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0) }
+                                            })
+                                            v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: m.px(2.0) }, |mut v| {
+                                                gn.uikit.txt_fill(mut v, "nm", it.name, m.body_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                                                if it.unlocked_at is .Some(at) { gn.uikit.txt_fill(mut v, "dt", date_text(a, at), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
+                                            })
+                                        })
+                                    }
+                                })
+                            } else if detail is .Some(d) && d.achievements is .Some(ac) && ac.latest_unlock is .Some(u) {
+                                v.row("lu", ui.Box { w: .Fill, h: .Hug, gap: m.px(14.0), align: .Center }, |mut v| {
+                                    gn.uikit.icon(mut v, "t", .Trophy, m.px(24.0), gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+                                    v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: m.px(2.0) }, |mut v| {
+                                        gn.uikit.txt_fill(mut v, "au", u.name, m.body_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                                        if u.unlocked_at is .Some(at) { gn.uikit.txt_fill(mut v, "ad", date_text(a, at), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
+                                    })
+                                })
+                            }
                         }
-                        gn.uikit.hr(mut v, "hr")
-                        gn.uikit.txt_fill(mut v, "dh", a.t("Diary::Game diary"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-                        gn.uikit.txt_fill(mut v, "dn", a.t("bp.game.openDiaryHint"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                        if !sessions.is_empty() {
+                            if has_ach { gn.uikit.hr(mut v, "hr-s") }
+                            gn.uikit.txt_fill(mut v, "sh", a.t("Diary::Game diary"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                            v.col("slist", ui.Box { w: .Fill, h: .Hug, gap: m.px(10.0) }, |mut v| {
+                                for n in 0..std.num.min<u64>(sessions.len(), 4u64) {
+                                    let s = sessions[n]
+                                    let dur = long_time(a, .Some(std.num.max<i64>(0, (s.ended_at ?? a.snap.now) - s.started_at)))
+                                    bp_kv(mut v, "ss$n", m, day_text(a, s.started_at), dur)
+                                }
+                            })
+                        }
+                        if !notes.is_empty() {
+                            if has_ach || !sessions.is_empty() { gn.uikit.hr(mut v, "hr-n") }
+                            gn.uikit.txt_fill(mut v, "nh", a.t("bp.diary.note"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                            gn.uikit.para(mut v, "nb", notes[0].text, side_w - m.px(58.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT), 3u64)
+                        }
                     })
                 }
             })
@@ -140,10 +186,21 @@ pub fn bp_game_achievements(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, 
             })
         } else {
             let focus = std.num.min<u64>(a.bp.sub_idx, list.len() - 1u64)
-            let start_row = if focus / 2u64 > 2u64 { focus / 2u64 - 2u64 } else { 0u64 }
-            let col_w = std.f32.floor((m.inner_w - m.px(24.0)) / 2.0)
-            v.col("grid", ui.Box { w: .Fill, h: .Fill, gap: m.px(16.0) }, |mut v| {
-                for r in start_row..std.num.min<u64>((list.len() + 1u64) / 2u64, start_row + 4u64) {
+            let focus_row = focus / 2u64
+            let ring = bp_ring_pad(m)
+            let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(24.0) - (m.px(60.0) + ring) - m.px(24.0) - m.px(52.0))
+            let row_h = m.px(116.0) + ring
+            let row_gap = m.px(16.0)
+            let step = row_h + row_gap
+            let total_rows = (list.len() + 1u64) / 2u64
+            let total_h = total_rows.to_f32() * row_h + (if total_rows > 1u64 { (total_rows - 1u64).to_f32() * row_gap } else { 0.0 })
+            let scroll_y = bp_scroll_offset(focus_row.to_f32() * step, row_h, total_h, view_h)
+            let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
+            let vis_end = std.num.min<u64>(total_rows, ((scroll_y + view_h) / step).to_u64() + 2u64)
+            let local_scroll = scroll_y - vis_first.to_f32() * step
+            let col_w = std.f32.floor((m.inner_w - m.px(16.0) - m.px(24.0)) / 2.0)
+            bp_scroll_view_at(mut v, "grid", m, .Fill, view_h, total_h, local_scroll, scroll_y, row_gap, |mut v| {
+                for r in vis_first..vis_end {
                     v.row("r$r", ui.Box { w: .Fill, h: .Hug, gap: m.px(24.0) }, |mut v| {
                         for c in 0..2u64 {
                             let idx = r * 2u64 + c
@@ -174,6 +231,7 @@ pub fn bp_game_achievements(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, 
                     })
                 }
             })
+            v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
         }
         gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
             gn.uikit.BpHint { glyph: .Y, label: a.t("bp.ach.showHidden") }
@@ -200,10 +258,15 @@ pub fn bp_game_diary(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
             let focus = std.num.min<u64>(a.bp.sub_idx, sessions.len() - 1u64)
             let cur = sessions[focus]
             let left_w = m.px(560.0)
-            v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(48.0) }, |mut v| {
-                v.col("list", ui.Box { w: .Fixed { pt: left_w }, h: .Fill, gap: m.px(8.0) }, |mut v| {
-                    let start = if focus > 5u64 { focus - 5u64 } else { 0u64 }
-                    for n in start..std.num.min<u64>(sessions.len(), start + 7u64) {
+            let ring = bp_ring_pad(m)
+            let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(56.0))
+            let item_h = m.px(76.0) + ring
+            let gap = m.px(8.0)
+            let total_h = sessions.len().to_f32() * item_h + (if sessions.len() > 1u64 { (sessions.len() - 1u64).to_f32() * gap } else { 0.0 })
+            let scroll_y = bp_scroll_offset(focus.to_f32() * (item_h + gap), item_h, total_h, view_h)
+            v.row("split", ui.Box { w: .Fill, h: .Fixed { pt: view_h }, gap: m.px(48.0) }, |mut v| {
+                bp_scroll_view(mut v, "list", m, .Fixed { pt: left_w }, view_h, total_h, scroll_y, gap, |mut v| {
+                    for n in 0..sessions.len() {
                         let s = sessions[n]
                         let dur = long_time(a, .Some(std.num.max<i64>(0, (s.ended_at ?? a.snap.now) - s.started_at)))
                         gn.uikit.bp_menu_item(mut v, "s$n", m, .Clock, date_text(a, s.started_at), dur, n == focus, false, .Bp(.SubFocus(n)))
@@ -222,6 +285,7 @@ pub fn bp_game_diary(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
                     })
                 })
             })
+            v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
         }
         gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
             gn.uikit.BpHint { glyph: .Y, label: a.t("bp.diary.writeNote") }
@@ -235,6 +299,7 @@ pub fn bp_game_diary(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
 pub fn bp_game_pictures(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, key: str) {
     let title = bp_title_of(a, key)
     let is_art = a.bp.pic_tab == 1u64
+    let kind: gn.contract.PictureKind = if is_art { .Artwork } else { .Cover }
     v.col("bp-pics", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("pictures.title"), title)
         gn.uikit.gap_v(mut v, "g0", m.px(20.0))
@@ -245,37 +310,68 @@ pub fn bp_game_pictures(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
             gn.uikit.bp_glyph(mut v, "rt", m, gs, .RT)
         })
         gn.uikit.gap_v(mut v, "g1", m.px(24.0))
-        if a.snap.pictures is .Some(p) {
-            let half = if is_art { p.artwork } else { p.cover }
+        if pictures_of(a, key) is .Some(p) {
+            let part = p.part(kind)
+            let tiles = pic_tiles(a, part, kind)
             let cols = if is_art { 3u64 } else { 5u64 }
-            let ring_pad = std.num.max<f32>(4.0, std.f32.round(8.0 * m.s)) * 2.0
+            let ring_pad = bp_ring_pad(m)
             let gap = m.px(20.0)
-            let tile_w = std.f32.floor((m.inner_w - gap * (cols - 1u64).to_f32()) / cols.to_f32())
+            let tile_w = std.f32.floor((m.inner_w - m.px(16.0) - gap * (cols - 1u64).to_f32()) / cols.to_f32())
             let img_w = tile_w - ring_pad
-            let img_h = if is_art { std.f32.round(img_w * 0.5625) } else { std.f32.round(img_w * 1.333) }
-            let count = half.options.len() + 1u64
-            let focus = std.num.min<u64>(a.bp.sub_idx, count - 1u64)
-            v.col("grid", ui.Box { w: .Fill, h: .Fill, gap: m.px(20.0) }, |mut v| {
-                for r in 0..std.num.min<u64>((count + cols - 1u64) / cols, 2u64) {
+            let img_h = if is_art { std.f32.round(img_w * 9.0 / 16.0) } else { std.f32.round(img_w * 4.0 / 3.0) }
+            let count = tiles.len()
+            let focus = if count == 0u64 { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, count - 1u64) }
+            let focus_row = focus / cols
+            let row_h = img_h + ring_pad + m.px(8.0) + m.pt(28.0)
+            let row_gap = m.px(20.0)
+            let step = row_h + row_gap
+            let total_rows = (count + cols - 1u64) / cols
+            let total_h = total_rows.to_f32() * row_h + (if total_rows > 1u64 { (total_rows - 1u64).to_f32() * row_gap } else { 0.0 })
+            let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(20.0) - (m.px(60.0) + ring_pad) - m.px(24.0) - m.px(52.0))
+            let scroll_y = bp_scroll_offset(focus_row.to_f32() * step, row_h, total_h, view_h)
+            let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
+            let vis_end = std.num.min<u64>(total_rows, ((scroll_y + view_h) / step).to_u64() + 2u64)
+            let local_scroll = scroll_y - vis_first.to_f32() * step
+            bp_scroll_view_at(mut v, "grid", m, .Fill, view_h, total_h, local_scroll, scroll_y, row_gap, |mut v| {
+                for r in vis_first..vis_end {
                     v.row("r$r", ui.Box { w: .Fill, h: .Hug, gap }, |mut v| {
                         for c in 0..cols {
                             let idx = r * cols + c
                             if idx >= count { break }
+                            let t = tiles[idx]
                             let is_f = idx == focus
-                            let lbl = if idx == 0u64 { a.t("Detail::Default") } else { "${if is_art { "Artwork" } else { "Cover" }} $idx" }
-                            let file: Option<str> = if idx == 0u64 { half.default_file.clone() } else { half.options[idx - 1u64].file.clone() }
-                            let cur = if idx == 0u64 { half.chosen is .Default } else { half.chosen == .Igdb(half.options[idx - 1u64].image_id.clone()) }
+                            let cur = t.choice == part.chosen
+                            let fetching = part.fetching == .Some(t.choice.clone())
                             v.col("p$idx", ui.Box { w: .Fixed { pt: tile_w }, h: .Hug, gap: m.px(8.0) }, |mut v| {
                                 let ring_st = gn.uikit.bp_ring_style(mut v, m, is_f)
                                 v.row("rg", ui.Box { w: .Hug, h: .Hug, style: ring_st }, |mut v| {
                                     let cst = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: m.px(8.0), clip_children: true })
                                     v.stack("box", ui.Box { w: .Fixed { pt: img_w }, h: .Fixed { pt: img_h }, style: cst }, |mut v| {
                                         v.on_click(.All([.Bp(.SubFocus(idx)), .Bp(.Action(.A))]))
-                                        if file is .Some(f) && a.covers.lookup(f) is .Some(id) { v.image("i", ui.Size.new(img_w, img_h), id) }
+                                        let img_id: Option<ui.ImageId> = if t.file is .Some(f) { a.covers.lookup(pic_image(kind, f)) } else { .None }
+                                        if img_id is .Some(id) {
+                                            v.image_styled("i", ui.Size.new(img_w, img_h), id, v.style(ui.Style { radius: m.px(8.0) }))
+                                        } else if t.waits {
+                                            v.row("ld", ui.Box { w: .Fixed { pt: img_w }, h: .Fixed { pt: img_h }, align: .Center, justify: .Center }, |mut v| {
+                                                gn.uikit.spin_icon(mut v, "sp", .Loader2, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED))
+                                            })
+                                        } else {
+                                            v.col("em", ui.Box { w: .Fixed { pt: img_w }, h: .Fixed { pt: img_h }, gap: m.px(8.0), align: .Center, justify: .Center, pad: ui.Insets.all(m.px(16.0)) }, |mut v| {
+                                                gn.uikit.icon(mut v, "ic", .Photo, m.px(32.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+                                                if t.choice is .Default && is_art {
+                                                    gn.uikit.para(mut v, "tx", a.t("pictures.coverInstead"), img_w - m.px(32.0), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 2u64)
+                                                }
+                                            })
+                                        }
+                                        if fetching {
+                                            v.row("bsy", ui.Box { w: .Fixed { pt: img_w }, h: .Fixed { pt: img_h }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SHADE, 0.55)), radius: m.px(8.0) }) }, |mut v| {
+                                                gn.uikit.spin_icon(mut v, "sp", .Loader2, m.px(32.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY))
+                                            })
+                                        }
                                     })
                                 })
                                 v.row("lb", ui.Box { w: .Fill, h: .Hug, gap: m.px(8.0), align: .Center, pad: ui.Insets.xy(m.px(8.0), 0.0) }, |mut v| {
-                                    gn.uikit.txt(mut v, "t", lbl, m.support_ink(if is_f { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }))
+                                    gn.uikit.txt(mut v, "t", t.name, m.support_ink(if is_f { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }))
                                     if cur { gn.uikit.txt(mut v, "c", a.t("bp.pics.current"), m.support_ink(gn.uikit.COLOR_SUCCESS)) }
                                 })
                             })
@@ -283,7 +379,12 @@ pub fn bp_game_pictures(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
                     })
                 }
             })
-        } else { v.spacer("sp", .Fixed { pt: 1.0 }, .Fill) }
+            v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
+        } else {
+            v.col("ld-all", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+                gn.uikit.spin_icon(mut v, "sp", .Loader2, m.px(36.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY))
+            })
+        }
         v.row("foot", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }, |mut v| {
             gn.uikit.txt(mut v, "n", a.t("bp.pics.localOnly"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
             gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
@@ -302,15 +403,23 @@ pub fn bp_game_match(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
         bp_sub_header(a, mut v, m, a.t("Change match…"), title)
         gn.uikit.gap_v(mut v, "g0", m.px(24.0))
         if a.snap.library is .Some(l) && l.match_dialog is .Some(md) {
+            let ring = bp_ring_pad(m)
+            let row_h = m.px(92.0) + ring
+            let gap = m.px(8.0)
+            let view_h = std.num.max<f32>(200.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(24.0) - (m.px(76.0) + ring) - m.px(16.0) - m.px(56.0))
+            let total_h = md.results.len().to_f32() * row_h + (if md.results.len() > 1u64 { (md.results.len() - 1u64).to_f32() * gap } else { 0.0 })
+            let res_focus = if a.bp.sub_idx > 0u64 && !md.results.is_empty() { std.num.min<u64>(a.bp.sub_idx - 1u64, md.results.len() - 1u64) } else { 0u64 }
+            let scroll_y = bp_scroll_offset(res_focus.to_f32() * (row_h + gap), row_h, total_h, view_h)
             gn.uikit.bp_setting_row(mut v, "q", m, a.t("bp.match.search"), "", md.query, .Open, a.bp.sub_idx == 0u64, .Bp(.OpenOsk { target: .MatchQuery(key.clone()), title: a.t("bp.match.search"), subtitle: md.detected_name.clone(), text: md.query.clone() }))
             gn.uikit.gap_v(mut v, "g1", m.px(16.0))
-            v.col("res", ui.Box { w: .Fill, h: .Fill, gap: m.px(8.0) }, |mut v| {
-                for n in 0..std.num.min<u64>(md.results.len(), 6u64) {
+            bp_scroll_view(mut v, "res", m, .Fill, view_h, total_h, scroll_y, gap, |mut v| {
+                for n in 0..md.results.len() {
                     let r = md.results[n]
                     let yr = if r.release_year is .Some(y) { "$y" } else { "" }
                     gn.uikit.bp_setting_row(mut v, "r$n", m, r.name, yr, "", .Plain, a.bp.sub_idx == n + 1u64, .All([.Lib(.SelectMatch(r.game_id)), .Lib(.ConfirmMatch), .Bp(.Pop)]))
                 }
             })
+            v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
         } else { v.spacer("sp", .Fixed { pt: 1.0 }, .Fill) }
         gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
             gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }

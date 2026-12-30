@@ -30,9 +30,14 @@ pub fn bp_sheets_overlay(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs:
 
 fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, sheet: BpSheet, active: bool) {
     let fi = a.bp.sheet_idx
+    let ring = bp_ring_pad(m)
+    let menu_h = m.px(76.0) + ring
+    let drawer_inner_h = std.num.max<f32>(240.0, m.h - m.px(44.0) * 2.0)
+    let s_gap = m.px(24.0)
+    let hint_h = m.px(40.0)
     match sheet {
         .QuickMenu => {
-            if bp_running_game(a) is .Some((run, row)) {
+            if bp_running_game(a) is .Some((run, _)) {
                 // B5 · Menu rápido com jogo aberto.
                 v.row("top", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }, |mut v| {
                     gn.uikit.txt(mut v, "clk", bp_clock_text(a), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
@@ -43,7 +48,7 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
                         })
                     }
                 })
-                let cov: Option<str> = if row is .Some(r) { r.cover_file.clone() } else { .None }
+                let cov = bp_cover_of(a, run.key)
                 let mins = if run.started_at is .Some(st_at) { std.num.max<i64>(1, (a.snap.now - st_at) / 60) } else { 1 }
                 v.row("run", ui.Box { w: .Fill, h: .Hug, gap: m.px(20.0), align: .Center }, |mut v| {
                     cover(a, mut v, "cv", cov, run.title, m.px(110.0), m.px(164.0), m.px(8.0), true, false)
@@ -56,7 +61,13 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
                         gn.uikit.txt_fill(mut v, "el", a.t1("bp.quick.openFor", short_time(a, .Some(mins * 60))), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
                     })
                 })
-                v.col("items", ui.Box { w: .Fill, h: .Fill, gap: m.px(6.0) }, |mut v| {
+                let gap = m.px(6.0)
+                let count: u64 = if gn.contract.is_manual_key(run.key) { 6u64 } else { 5u64 }
+                let view_h = std.num.max<f32>(160.0, drawer_inner_h - m.pt(40.0) - m.px(164.0) - hint_h - s_gap * 3.0)
+                let total_h = count.to_f32() * menu_h + count.to_f32() * gap + 1.0
+                let focus_top = fi.to_f32() * (menu_h + gap) + (if fi >= 3u64 { gap + 1.0 } else { 0.0 })
+                let scroll_y = bp_scroll_offset(focus_top, menu_h, total_h, view_h)
+                bp_scroll_view(mut v, "items", m, .Fill, view_h, total_h, scroll_y, gap, |mut v| {
                     gn.uikit.bp_menu_item(mut v, "q0", m, .PlayerPlayFilled, a.t("bp.quick.backToGame"), "", active && fi == 0u64, false, .Bp(.CloseSheet))
                     gn.uikit.bp_menu_item(mut v, "q1", m, .Notebook, a.t("bp.quick.writeDiary"), "", active && fi == 1u64, false, .Bp(.Push(.GameDiary(run.key.clone()))))
                     gn.uikit.bp_menu_item(mut v, "q2", m, .Trophy, a.t("Detail::Achievements"), "", active && fi == 2u64, false, .Bp(.Push(.GameAchievements(run.key.clone()))))
@@ -70,7 +81,12 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
             } else {
                 // C1 · Menu rápido sem jogo aberto.
                 gn.uikit.txt_fill(mut v, "h", a.t("bp.hint.quickMenu"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-                v.col("items", ui.Box { w: .Fill, h: .Fill, gap: m.px(4.0) }, |mut v| {
+                let gap = m.px(4.0)
+                let view_h = std.num.max<f32>(180.0, drawer_inner_h - m.pt(40.0) - hint_h - s_gap * 2.0)
+                let total_h = 8.0 * menu_h + 8.0 * gap + 1.0
+                let focus_top = fi.to_f32() * (menu_h + gap) + (if fi >= 6u64 { gap + 1.0 } else { 0.0 })
+                let scroll_y = bp_scroll_offset(focus_top, menu_h, total_h, view_h)
+                bp_scroll_view(mut v, "items", m, .Fill, view_h, total_h, scroll_y, gap, |mut v| {
                     gn.uikit.bp_menu_item(mut v, "c0", m, .Plus, a.t("AppMenu::Add a game"), "", active && fi == 0u64, false, .Bp(.Push(.AddGame)))
                     gn.uikit.bp_menu_item(mut v, "c1", m, .Refresh, a.t("AppMenu::Rescan library"), "", active && fi == 1u64, false, .All([.Lib(.Scan), .Bp(.CloseSheet)]))
                     gn.uikit.bp_menu_item(mut v, "c2", m, .Cloud, a.t("AppMenu::Cloud saves"), if a.snap.cloud.link is .Connected { a.t("Shell::Synced") } else { "" }, active && fi == 2u64, false, .Bp(.Push(.CloudSaves)))
@@ -93,7 +109,12 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
             })
             let sort_v = if a.snap.library is .Some(l) { sort_label(a, l.layout.sort) } else { "" }
             let grp_v = if a.snap.library is .Some(l) { group_by_label(a, l.layout.group) } else { "" }
-            v.col("rows", ui.Box { w: .Fill, h: .Fill, gap: m.px(6.0) }, |mut v| {
+            let gap = m.px(6.0)
+            let head_h = m.pt(40.0) + (if count_txt.is_empty() { 0.0 } else { m.pt(28.0) + m.px(4.0) })
+            let view_h = std.num.max<f32>(180.0, drawer_inner_h - head_h - hint_h - s_gap * 2.0)
+            let total_h = 8.0 * menu_h + 7.0 * gap
+            let scroll_y = bp_scroll_offset(fi.to_f32() * (menu_h + gap), menu_h, total_h, view_h)
+            bp_scroll_view(mut v, "rows", m, .Fill, view_h, total_h, scroll_y, gap, |mut v| {
                 gn.uikit.bp_setting_row(mut v, "f0", m, a.t("Library::Sort by"), "", sort_v, .Picker, active && fi == 0u64, .Bp(.OpenSheet(.OptionPicker(.Sort))))
                 gn.uikit.bp_setting_row(mut v, "f1", m, a.t("Library::Group by"), "", grp_v, .Picker, active && fi == 1u64, .Bp(.OpenSheet(.OptionPicker(.Group))))
                 gn.uikit.bp_setting_row(mut v, "f2", m, a.t("Library::Store"), "", a.t("Library::All"), .Picker, active && fi == 2u64, .Bp(.OpenSheet(.OptionPicker(.FilterStore))))
@@ -109,7 +130,7 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
             // D1 (store) / D2 (DRM-free) · Opções do jogo.
             let row = bp_row_of(a, key)
             let title = bp_title_of(a, key)
-            let cov: Option<str> = if row is .Some(r) { r.cover_file.clone() } else { .None }
+            let cov = bp_cover_of(a, key)
             let sub = if row is .Some(r) { "${origin_name(a, r)} · ${short_time(a, r.playtime.seconds)}" } else { "" }
             let drm = gn.contract.is_manual_key(key)
             let fav = row is .Some(r) && r.is_favorite
@@ -121,7 +142,11 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
                     if !sub.is_empty() { gn.uikit.txt_fill(mut v, "s", sub, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
                 })
             })
-            v.scroll("opts", ui.Box { w: .Fill, h: .Fill, gap: m.px(2.0) }, |mut v| {
+            let gap = m.px(2.0)
+            let view_h = std.num.max<f32>(180.0, drawer_inner_h - m.px(84.0) - hint_h - s_gap * 2.0)
+            let total_h = 11.0 * menu_h + 10.0 * gap
+            let scroll_y = bp_scroll_offset(fi.to_f32() * (menu_h + gap), menu_h, total_h, view_h)
+            bp_scroll_view(mut v, "opts", m, .Fill, view_h, total_h, scroll_y, gap, |mut v| {
                 gn.uikit.bp_menu_item(mut v, "o0", m, .Check, a.t("bp.options.statusRatingCols"), st_lbl, active && fi == 0u64, false, .Bp(.OpenSheet(.GameStatus(key.clone()))))
                 gn.uikit.bp_menu_item(mut v, "o1", m, if fav { .StarFilled } else { .Star }, a.t("bp.game.favorite"), a.t(if fav { "bp.yes" } else { "bp.no" }), active && fi == 1u64, false, .Lib(.SetFavorites { keys: [key.clone()], favorite: !fav }))
                 if drm {
@@ -154,7 +179,14 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
             let statuses: [(gn.contract.EntryStatus, gn.uikit.IconName); 5] = [
                 (.Playing, .Check), (.Finished, .Trophy), (.Planned, .Bookmark), (.Ongoing, .Infinity), (.Dropped, .X)
             ]
-            v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: m.px(4.0) }, |mut v| {
+            let col_n = if a.snap.library is .Some(l) { l.collections.len() } else { 0u64 }
+            let total_items = 6u64 + col_n
+            let gap = m.px(4.0)
+            let view_h = std.num.max<f32>(180.0, drawer_inner_h - m.pt(40.0) - m.pt(28.0) - hint_h - s_gap * 3.0)
+            let total_h = total_items.to_f32() * menu_h + (total_items + 1u64).to_f32() * gap + 2.0
+            let hr_extra = if fi >= 6u64 { (gap + 1.0) * 2.0 } else if fi >= 5u64 { gap + 1.0 } else { 0.0 }
+            let scroll_y = bp_scroll_offset(fi.to_f32() * (menu_h + gap) + hr_extra, menu_h, total_h, view_h)
+            bp_scroll_view(mut v, "list", m, .Fill, view_h, total_h, scroll_y, gap, |mut v| {
                 for n in 0..5u64 {
                     let (st, ic) = statuses[n]
                     let is_cur = cur_st == .Some(st)
@@ -165,7 +197,7 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
                 gn.uikit.bp_menu_item(mut v, "rt", m, .StarFilled, a.t("bp.game.yourRating"), stars, active && fi == 5u64, false, .Bp(.RateStep(1)))
                 gn.uikit.hr(mut v, "hr2")
                 if a.snap.library is .Some(l) {
-                    for n in 0..std.num.min<u64>(l.collections.len(), 5u64) {
+                    for n in 0..l.collections.len() {
                         let col = l.collections[n]
                         gn.uikit.bp_setting_row(mut v, "cl$n", m, col.name, "", "", .Toggle(false), active && fi == 6u64 + n, .Lib(.AddToCollection { keys: [key.clone()], collection_id: col.id.clone() }))
                     }
@@ -177,9 +209,13 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
             // G9 · Lista de opções de um ajuste.
             let opts = bp_picker_options(a, kind)
             gn.uikit.txt_fill(mut v, "h", bp_picker_title(a, kind), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-            v.col("opts", ui.Box { w: .Fill, h: .Fill, gap: m.px(6.0) }, |mut v| {
-                let start = if fi > 6u64 { fi - 6u64 } else { 0u64 }
-                for n in start..std.num.min<u64>(opts.len(), start + 8u64) {
+            let gap = m.px(6.0)
+            let view_h = std.num.max<f32>(180.0, drawer_inner_h - m.pt(40.0) - hint_h - s_gap * 2.0)
+            let total_h = opts.len().to_f32() * menu_h + (if opts.len() > 1u64 { (opts.len() - 1u64).to_f32() * gap } else { 0.0 })
+            let clamped = if opts.is_empty() { 0u64 } else { std.num.min<u64>(fi, opts.len() - 1u64) }
+            let scroll_y = bp_scroll_offset(clamped.to_f32() * (menu_h + gap), menu_h, total_h, view_h)
+            bp_scroll_view(mut v, "opts", m, .Fill, view_h, total_h, scroll_y, gap, |mut v| {
+                for n in 0..opts.len() {
                     let (val, lbl, sub, is_cur) = opts[n]
                     let ic: gn.uikit.IconName = if is_cur { .Check } else { .AdjustmentsHorizontal }
                     let right = if is_cur { a.t("bp.current") } else { sub.clone() }

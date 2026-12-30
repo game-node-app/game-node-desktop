@@ -1,0 +1,27 @@
+/// How things move. Screens take their motion from here, so that the whole app has one rhythm.
+///
+/// Everything here is a spring of the UI engine, so a change in the middle of a movement goes on from
+/// where the control is. `ui.MotionPref.Instant` ("Reduce motion") turns all of it off in one place.
+namespace gn.uikit
+
+/// A node that comes into a place that was there before: it fades in and rises by `rise` points.
+/// The nodes of a place that is new too do not move on their own.
+@budget(max_heap_allocs: 0)
+pub fn arrive(rise: f32 = 0.0) -> ui.Style { ui.Style { fade_enter: true, enter_dy: rise } }
+
+/// A picture that fades in when it is ready.
+@budget(max_heap_allocs: 0)
+pub fn appear() -> ui.Transition { .Curve(motion.SETTLE.enter) }
+
+/// Something that waits before it is really seen, such as the ground under a picture that still loads.
+@budget(max_heap_allocs: 0)
+pub fn appear_slowly() -> ui.Transition { .Curve(motion.DRIFT.enter) }
+
+/// A small part that goes to its new colour, size and place. Its place counts from its parent, so do not
+/// use this on a part whose parent follows the pointer.
+@budget(max_heap_allocs: 0)
+pub fn settle(s: ui.Style) -> ui.Style { ui.Style { animate: true, transition: .Curve(motion.SWIFT.enter), ..s } }
+
+/// A number on its way to `target`, such as a scroll offset. `draw` runs each frame until it is there, so
+/// use it only for what `draw` itself works out from the number.
+pub fn glide<Msg>(mut v: ui.View<Msg>, name: str, target: f32) -> f32 { v.spring(name, target, motion.GLIDE) }

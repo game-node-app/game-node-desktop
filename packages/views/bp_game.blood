@@ -7,7 +7,6 @@ pub fn bp_game_page(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.u
     let detail: Option<gn.contract.DetailView> = if a.snap.library is .Some(l) && l.detail is .Some(d) && d.row.key == key { .Some(d.clone()) } else { .None }
     let title = bp_title_of(a, key)
     let art: Option<str> = if detail is .Some(d) { d.artwork_file.clone() } else { .None }
-    let cov: Option<str> = if row is .Some(r) { r.cover_file.clone() } else if detail is .Some(d) { d.row.cover_file.clone() } else { .None }
     let installed = if row is .Some(r) { r.installed } else if detail is .Some(d) { d.row.installed } else { false }
     let fav = if row is .Some(r) { r.is_favorite } else if detail is .Some(d) { d.row.is_favorite } else { false }
     let provider_lbl = if row is .Some(r) { origin_name(a, r) } else { provider_name(a, gn.contract.provider_of(key)) }
@@ -20,9 +19,9 @@ pub fn bp_game_page(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.u
     let show_side = m.ultrawide && (!earned.is_empty() || has_latest_ach || !sessions.is_empty() || !notes.is_empty())
 
     v.stack("bp-game", ui.Box.fill(), |mut v| {
-        bp_hero_backdrop(a, mut v, "gbg", art, cov, m.w, m.h, true)
+        bp_hero_backdrop(a, mut v, "gbg", key, art, .None, m.w, m.h, true)
         v.col("c", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
-            bp_topbar(a, mut v, m, gs)
+            bp_topbar_room(mut v, m)
             gn.uikit.gap_v(mut v, "g0", m.px(108.0))
             let side_w = if show_side { m.px(640.0) } else { 0.0 }
             let main_w = if show_side { m.inner_w - side_w - m.px(48.0) } else { m.inner_w }
@@ -194,7 +193,7 @@ pub fn bp_game_achievements(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, 
             let step = row_h + row_gap
             let total_rows = (list.len() + 1u64) / 2u64
             let total_h = total_rows.to_f32() * row_h + (if total_rows > 1u64 { (total_rows - 1u64).to_f32() * row_gap } else { 0.0 })
-            let scroll_y = bp_scroll_offset(focus_row.to_f32() * step, row_h, total_h, view_h)
+            let scroll_y = bp_glide(mut v, "grid", bp_scroll_offset(focus_row.to_f32() * step, row_h, total_h, view_h))
             let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
             let vis_end = std.num.min<u64>(total_rows, ((scroll_y + view_h) / step).to_u64() + 2u64)
             let local_scroll = scroll_y - vis_first.to_f32() * step
@@ -208,8 +207,7 @@ pub fn bp_game_achievements(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, 
                             let it = list[idx]
                             let is_f = idx == focus
                             let st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(if is_f { gn.uikit.COLOR_SURFACE } else { gn.uikit.COLOR_CHROME })), radius: m.px(10.0), pad: ui.Insets.all(m.px(20.0)) })
-                            let ring_st = gn.uikit.bp_ring_style(mut v, m, is_f)
-                            v.row("a$idx", ui.Box { w: .Fixed { pt: col_w }, h: .Hug, style: ring_st }, |mut v| {
+                            gn.uikit.bp_focus_ring(mut v, "a$idx", m, is_f, .Fixed { pt: col_w }, .Hug, |mut v| {
                                 v.row("in", ui.Box { w: .Fill, h: .Fixed { pt: m.px(116.0) }, gap: m.px(18.0), align: .Center, style: st }, |mut v| {
                                     v.on_click(.Bp(.SubFocus(idx)))
                                     let ic_sz = m.px(72.0)
@@ -328,7 +326,7 @@ pub fn bp_game_pictures(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
             let total_rows = (count + cols - 1u64) / cols
             let total_h = total_rows.to_f32() * row_h + (if total_rows > 1u64 { (total_rows - 1u64).to_f32() * row_gap } else { 0.0 })
             let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(20.0) - (m.px(60.0) + ring_pad) - m.px(24.0) - m.px(52.0))
-            let scroll_y = bp_scroll_offset(focus_row.to_f32() * step, row_h, total_h, view_h)
+            let scroll_y = bp_glide(mut v, "grid", bp_scroll_offset(focus_row.to_f32() * step, row_h, total_h, view_h))
             let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
             let vis_end = std.num.min<u64>(total_rows, ((scroll_y + view_h) / step).to_u64() + 2u64)
             let local_scroll = scroll_y - vis_first.to_f32() * step
@@ -343,8 +341,7 @@ pub fn bp_game_pictures(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
                             let cur = t.choice == part.chosen
                             let fetching = part.fetching == .Some(t.choice.clone())
                             v.col("p$idx", ui.Box { w: .Fixed { pt: tile_w }, h: .Hug, gap: m.px(8.0) }, |mut v| {
-                                let ring_st = gn.uikit.bp_ring_style(mut v, m, is_f)
-                                v.row("rg", ui.Box { w: .Hug, h: .Hug, style: ring_st }, |mut v| {
+                                gn.uikit.bp_focus_ring(mut v, "rg", m, is_f, .Hug, .Hug, |mut v| {
                                     let cst = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: m.px(8.0), clip_children: true })
                                     v.stack("box", ui.Box { w: .Fixed { pt: img_w }, h: .Fixed { pt: img_h }, style: cst }, |mut v| {
                                         v.on_click(.All([.Bp(.SubFocus(idx)), .Bp(.Action(.A))]))

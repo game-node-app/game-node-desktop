@@ -80,7 +80,7 @@ pub fn summary_page(a: App, mut v: ui.View<Msg>) {
         if back { v.key(.Left, ui.Mods {}, .Summary(.Some(p.previous()))) }
         if next { v.key(.Right, ui.Mods {}, .Summary(.Some(p.next()))) }
     }
-    v.col("summary", ui.Box { w: .Fixed { pt: full }, h: .Fill }, |mut v| {
+    v.col("summary", ui.Box { w: .Fixed { pt: full }, h: .Fill, style: page_in(mut v) }, |mut v| {
         v.scroll("s", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: PAD, top: 16.0, right: PAD, bottom: 32.0, specified: true } }, |mut v| {
             let ready = a.snap.summary is .Some(x) && !x.loading && x.seconds >= 60
             v.row("top", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .Center }, |mut v| {

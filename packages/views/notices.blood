@@ -350,7 +350,7 @@ pub fn toasts(a: App, mut v: ui.View<Msg>) {
             let bar = if t.tone is .Neutral { gn.uikit.COLOR_BRAND } else { t.tone.color() }
             let ink = if t.tone is .Neutral { gn.uikit.COLOR_TEXT_SECONDARY } else { t.tone.color() }
             let name: gn.uikit.IconName = match t.tone { .Success => .CircleCheck, .Danger => .CircleX, .Warning => .AlertTriangle, .Brand => .Download, .Neutral => .InfoCircle }
-            let style = v.style(gn.uikit.shadow(ui.Style { blocks_input: true, pad: ui.Insets.all(12.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_OVERLAY))) }, gn.uikit.SHADOW_NOTIFICATION))
+            let style = v.style(gn.uikit.shadow(ui.Style { blocks_input: true, pad: ui.Insets.all(12.0), fade_enter: true, enter_dy: 12.0, fade_exit: true, animate: true, ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_OVERLAY))) }, gn.uikit.SHADOW_NOTIFICATION))
             let room: f32 = 380.0 - 26.0 - 41.0 - 34.0
             v.row(t.id, ui.Box { w: .Fixed { pt: 380.0 }, h: .Hug, gap: 10.0, align: .Center, style }, |mut v| {
                 v.rect("bar", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 36.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(bar)), radius: gn.uikit.RADIUS_XS }) })

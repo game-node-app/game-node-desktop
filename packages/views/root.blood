@@ -27,8 +27,11 @@ fn quiet(a: App, mut v: ui.View<Msg>) {
     })
 }
 
+/// A page of the desktop window fades in and rises a little.
+fn page_in(mut v: ui.View<Msg>) -> ui.StyleId { v.style(gn.uikit.arrive(8.0)) }
+
 fn shell(a: App, mut v: ui.View<Msg>) {
-    v.col("shell", ui.Box.fill(), |mut v| {
+    v.col("shell", ui.Box { w: .Fill, h: .Fill, style: v.style(gn.uikit.arrive()) }, |mut v| {
         if !a.covered() { shell_keys(a, mut v) }
         topbar(a, mut v)
         v.row("body", ui.Box { h: .Fill }, |mut v| {

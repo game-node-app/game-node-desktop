@@ -33,7 +33,7 @@ fn shell(a: gn.views.App, mut sh: ui.app.Shell<ui.app.Main, gn.views.Msg>) {
         caption_h: 48.0
         maximized: g is .Some(x) && x.maximized
     }
-    sh.window_with(ui.app.MAIN, "GameNode", ui.app.WindowSpec { kind })
+    sh.window_with(ui.app.MAIN, "GameNode", ui.app.WindowSpec { kind, motion: a.motion() })
     sh.on_close(.CloseAsked)
     sh.on_change(|info| gn.views.Msg.Changed(info))
 }

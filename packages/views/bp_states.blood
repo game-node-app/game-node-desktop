@@ -1,9 +1,14 @@
 /// Big Picture overlays: Side Drawers (B5, C1, C2, D1/D2, D11, G9, E7, U4) and System States/Modals (G1..G4, G6, G8, Confirm).
 namespace gn.views
 
-/// Draws right-aligned side drawers over a dark scrim (or side-by-side on ultrawide U4).
+/// Draws right-aligned side drawers over a dark scrim (or side-by-side on ultrawide U4). They slide in from
+/// the right edge and out again, so this also runs while no drawer is open.
 pub fn bp_sheets_overlay(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
-    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.55)) })
+    let live = !a.bp.sheets.is_empty()
+    let sheets = if live { a.bp.sheets.clone() } else { a.bp.sheets_before.clone() }
+    let count: u64 = if m.ultrawide && sheets.len() >= 2u64 { 2u64 } else { 1u64 }
+    let open = gn.uikit.glide(mut v, "drawer", if live { count.to_f32() } else { 0.0 })
+    if sheets.is_empty() || !live && open <= 0.001 { return }
     let drawer_w = m.px(640.0)
     let drawer_st = v.style(ui.Style {
         bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME))
@@ -11,19 +16,20 @@ pub fn bp_sheets_overlay(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs:
         border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))
         pad: ui.Insets.xy(m.px(48.0), m.px(44.0))
     })
-    v.row("bp-sheets", ui.Box { w: .Fill, h: .Fill, justify: .End, style: scrim_st }, |mut v| {
+    // The dark ground follows the drawers.
+    let dim = 0.55 * ui.clamp01(open)
+    v.row("bp-sheets", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.scrim(dim)) }) }, |mut v| {
         // Click backdrop to close top sheet.
-        v.row("bg-click", ui.Box { w: .Fill, h: .Fill }, |mut v| { v.on_click(.Bp(.CloseSheet)) })
-        // In Ultrawide (U4), when two sheets are stacked, show both side-by-side!
-        if m.ultrawide && a.bp.sheets.len() >= 2u64 {
-            let parent = a.bp.sheets[a.bp.sheets.len() - 2u64].clone()
-            v.col("s-parent", ui.Box { w: .Fixed { pt: drawer_w }, h: .Fill, gap: m.px(24.0), style: drawer_st }, |mut v| {
-                bp_sheet_body(a, mut v, m, gs, parent, false)
-            })
-        }
-        let top = a.bp.sheets[a.bp.sheets.len() - 1u64].clone()
-        v.col("s-top", ui.Box { w: .Fixed { pt: drawer_w }, h: .Fill, gap: m.px(24.0), style: drawer_st }, |mut v| {
-            bp_sheet_body(a, mut v, m, gs, top, true)
+        v.row("bg-click", ui.Box { w: .Fill, h: .Fill }, |mut v| { if live { v.on_click(.Bp(.CloseSheet)) } })
+        // Only `open` drawers of room: the rest of them is past the edge of the window.
+        v.row("room", ui.Box { w: .Fixed { pt: std.f32.round(drawer_w * open) }, h: .Fill }, |mut v| {
+            // In Ultrawide (U4), when two sheets are stacked, show both side-by-side!
+            for n in (sheets.len() - count)..sheets.len() {
+                let top = n + 1u64 == sheets.len()
+                v.col("s$n", ui.Box { w: .Fixed { pt: drawer_w }, h: .Fill, gap: m.px(24.0), style: drawer_st }, |mut v| {
+                    bp_sheet_body(a, mut v, gn.uikit.BpMetrics { layer: n + 1u64, ..m }, gs, sheets[n].clone(), live && top)
+                })
+            }
         })
     })
 }
@@ -297,11 +303,9 @@ pub fn bp_modals_overlay(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs:
 /// G1 · Abrindo o jogo.
 fn bp_launching_screen(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, x: gn.contract.LaunchStatus) {
     let title = bp_title_of(a, x.entry_key)
-    let row = bp_row_of(a, x.entry_key)
-    let cov: Option<str> = if row is .Some(r) { r.cover_file.clone() } else { .None }
-    let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)) })
+    let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)), ..gn.uikit.arrive() })
     v.stack("bp-g1", ui.Box { w: .Fill, h: .Fill, style: bg }, |mut v| {
-        bp_hero_backdrop(a, mut v, "lbg", .None, cov, m.w, m.h, true)
+        bp_hero_backdrop(a, mut v, "lbg", x.entry_key, .None, .None, m.w, m.h, true)
         v.col("in", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(56.0), specified: true } }, |mut v| {
             v.row("bot", ui.Box { w: .Fill, h: .Hug, align: .End, justify: .SpaceBetween }, |mut v| {
                 v.col("tx", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
@@ -322,8 +326,8 @@ fn bp_launch_failed_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs
     let title = bp_title_of(a, x.entry_key)
     let emu = gn.contract.is_emulated_key(x.entry_key)
     let body = launch_problem_status(a, x, emu)
-    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)) })
-    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)) })
+    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)), ..gn.uikit.arrive() })
+    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)), enter_with_parent: true, enter_dy: m.px(28.0) })
     v.row("bp-g2", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
         v.col("card", ui.Box { w: .Fixed { pt: m.px(960.0) }, h: .Hug, gap: m.px(20.0), style: card_st }, |mut v| {
             gn.uikit.txt_fill(mut v, "t", a.t1("bp.state.launchFailed", title), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
@@ -343,7 +347,7 @@ fn bp_launch_failed_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs
 /// G3 · Resumo da sessão.
 fn bp_recap_screen(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, r: gn.contract.RecapView) {
     let dur = long_time(a, .Some(std.num.max<i64>(0, r.ended_at - r.started_at)))
-    let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)) })
+    let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)), ..gn.uikit.arrive() })
     v.col("bp-g3", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true }, style: bg }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("Recap::Session recap"), "${date_text(a, r.started_at)}, ${time_text(a, r.started_at)} – ${time_text(a, r.ended_at)}")
         gn.uikit.gap_v(mut v, "g0", m.px(44.0))
@@ -376,8 +380,8 @@ fn bp_recap_screen(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.ui
 
 /// G4 · Saves mais novos na nuvem.
 fn bp_cloud_conflict_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, st: gn.contract.CloudStart) {
-    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)) })
-    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)) })
+    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)), ..gn.uikit.arrive() })
+    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)), enter_with_parent: true, enter_dy: m.px(28.0) })
     let box_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: m.px(10.0), pad: ui.Insets.all(m.px(24.0)) })
     v.row("bp-g4", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
         v.col("card", ui.Box { w: .Fixed { pt: m.px(1080.0) }, h: .Hug, gap: m.px(24.0), style: card_st }, |mut v| {
@@ -414,8 +418,8 @@ fn bp_cloud_conflict_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, g
 
 /// G6 · O controle desconectou.
 fn bp_disconnected_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics) {
-    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.7)) })
-    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)) })
+    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.7)), ..gn.uikit.arrive() })
+    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)), enter_with_parent: true, enter_dy: m.px(28.0) })
     v.row("bp-disc-m", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
         v.on_click(.Bp(.DismissDisconnected))
         v.col("card", ui.Box { w: .Fixed { pt: m.px(780.0) }, h: .Hug, gap: m.px(20.0), style: card_st }, |mut v| {
@@ -437,8 +441,8 @@ fn bp_confirm_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.u
         .CloudDisconnect => (a.t("bp.cloud.disconnect"), a.t("bp.confirm.cloudDisconnect"), a.t("bp.cloud.disconnect"), true)
         .AntiCheat => (a.t("bp.tools.anticheatTitle"), a.t("bp.tools.anticheatBody"), a.t("Library::Install"), true)
     }
-    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)) })
-    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)) })
+    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)), ..gn.uikit.arrive() })
+    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)), enter_with_parent: true, enter_dy: m.px(28.0) })
     v.row("bp-cfm", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
         v.col("card", ui.Box { w: .Fixed { pt: m.px(840.0) }, h: .Hug, gap: m.px(20.0), style: card_st }, |mut v| {
             gn.uikit.txt_fill(mut v, "t", title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))

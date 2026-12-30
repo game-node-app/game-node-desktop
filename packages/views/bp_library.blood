@@ -15,7 +15,7 @@ pub fn bp_library_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: g
     let body_h = std.num.max<f32>(240.0, m.h - m.my - m.px(36.0) - m.px(56.0) - m.px(28.0) - (m.px(60.0) + bp_ring_pad(m)) - m.px(24.0) - m.px(16.0) - m.px(44.0))
 
     v.col("bp-lib", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
-        bp_topbar(a, mut v, m, gs)
+        bp_topbar_room(mut v, m)
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
         // Filter strip: LT + Scope chips + RT on left; "+ Add game" + "X Sort & filter" on right.
         v.row("strip", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }, |mut v| {
@@ -82,7 +82,7 @@ fn bp_library_grid(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, l: gn.con
     let step = row_h + row_gap
     let total_rows = (l.rows.len() + cols - 1u64) / cols
     let total_h = total_rows.to_f32() * row_h + (if total_rows > 1u64 { (total_rows - 1u64).to_f32() * row_gap } else { 0.0 })
-    let scroll_y = bp_scroll_offset(focus_row.to_f32() * step, row_h, total_h, view_h)
+    let scroll_y = bp_glide(mut v, "grid", bp_scroll_offset(focus_row.to_f32() * step, row_h, total_h, view_h))
     // Virtualize: render only rows intersecting [scroll_y, scroll_y + view_h] with 1 row buffer.
     let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
     let vis_end = std.num.min<u64>(total_rows, ((scroll_y + view_h) / step).to_u64() + 2u64)
@@ -138,7 +138,7 @@ fn bp_ultrawide_preview(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
     v.col("uw-prev", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: st }, |mut v| {
         let art_h = m.px(260.0)
         v.stack("top", ui.Box { w: .Fill, h: .Fixed { pt: art_h } }, |mut v| {
-            bp_hero_backdrop(a, mut v, "up", art, r.cover_file, w, art_h, false)
+            bp_hero_backdrop(a, mut v, "up", r.key, art, .None, w, art_h, false)
         })
         v.col("in", ui.Box { w: .Fill, h: .Fill, gap: m.px(18.0), pad: ui.Insets.all(m.px(28.0)) }, |mut v| {
             gn.uikit.txt_fill(mut v, "title", r.title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
@@ -171,7 +171,7 @@ pub fn bp_kv(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, label: str, v
 /// G5 · Biblioteca vazia, primeiro uso.
 pub fn bp_empty_library_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
     v.col("bp-empty", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
-        bp_topbar(a, mut v, m, gs)
+        bp_topbar_room(mut v, m)
         gn.uikit.gap_v(mut v, "g0", m.px(72.0))
         gn.uikit.txt_fill(mut v, "h", a.t("bp.empty.title"), m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
         gn.uikit.gap_v(mut v, "g1", m.px(8.0))

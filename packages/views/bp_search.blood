@@ -5,7 +5,7 @@ namespace gn.views
 pub fn bp_search_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
     let matches = bp_search_matches(a)
     v.col("bp-search", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
-        bp_topbar(a, mut v, m, gs)
+        bp_topbar_room(mut v, m)
         gn.uikit.gap_v(mut v, "g0", m.px(36.0))
         let left_w = m.px(880.0)
         v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(56.0) }, |mut v| {
@@ -110,13 +110,15 @@ pub fn bp_osk_grid(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.ui
 
 /// G8 · Teclado para editar um valor (reusable centered modal over dark scrim).
 pub fn bp_osk_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, title: str, subtitle: str, text: str, upper: bool, cur_r: u64, cur_c: u64) {
-    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)) })
+    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)), ..gn.uikit.arrive() })
     let card_st = v.style(ui.Style {
         bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME))
         border_w: 1.0
         border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))
         radius: m.px(16.0)
         pad: ui.Insets.all(m.px(40.0))
+        enter_with_parent: true
+        enter_dy: m.px(28.0)
     })
     v.row("bp-osk-mod", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
         v.col("card", ui.Box { w: .Hug, h: .Hug, gap: m.px(20.0), style: card_st }, |mut v| {

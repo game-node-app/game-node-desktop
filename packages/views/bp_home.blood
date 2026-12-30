@@ -19,26 +19,23 @@ fn bp_home_hero_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
     let games = bp_home_games(a)
     let cur_idx = if games.is_empty() { 0u64 } else { std.num.min<u64>(a.bp.home_rail_idx, games.len() - 1u64) }
     let focused_game: Option<gn.contract.HomeGame> = if games.is_empty() { .None } else { .Some(games[cur_idx].clone()) }
-    let art_file: Option<str> = match focused_game {
-        .Some(g) => if g.artwork_file is .Some(f) { .Some(f.clone()) }
-            else if l.detail is .Some(d) && d.row.key == g.key { d.artwork_file.clone() }
-            else { .None }
-        .None => .None
-    }
-    let cov_file: Option<str> = match focused_game { .Some(g) => g.cover_file.clone(), .None => .None }
+    let art_file = bp_home_art(a)
+    let who: str = if focused_game is .Some(g) { g.key.clone() } else { "" }
 
     v.stack("bp-home", ui.Box.fill(), |mut v| {
-        bp_hero_backdrop(a, mut v, "hbg", art_file.clone(), cov_file.clone(), m.w, m.px(740.0), false)
+        bp_hero_backdrop(a, mut v, "hbg", who, art_file, a.bp.art_before, m.w, m.px(740.0), false)
         v.col("c", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
-            bp_topbar(a, mut v, m, gs)
+            bp_topbar_room(mut v, m)
             gn.uikit.gap_v(mut v, "g0", m.px(140.0))
             if focused_game is .Some(g) {
                 let row = bp_row_of(a, g.key)
                 let can_play = g.installed || (row is .Some(r) && r.installed)
                 let primary_label = a.t(if g.running { "Library::Running" } else if can_play { "Detail::Play" } else { "Library::Install" })
                 v.col("hero", ui.Box { w: .Fill, h: .Hug, gap: m.px(16.0) }, |mut v| {
-                    gn.uikit.txt_fill(mut v, "title", g.title, m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-                    gn.uikit.txt_fill(mut v, "sub", hero_line(a, l.home, g), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                    v.col("who-${g.key}", ui.Box { w: .Fill, h: .Hug, gap: m.px(16.0), style: v.style(gn.uikit.arrive(m.px(16.0))) }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "title", g.title, m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                        gn.uikit.txt_fill(mut v, "sub", hero_line(a, l.home, g), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                    })
                     gn.uikit.gap_v(mut v, "g1", m.px(12.0))
                     v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0), align: .Center }, |mut v| {
                         let f_play = a.bp.home_zone == 1u64 && a.bp.home_btn_idx == 0u64
@@ -58,13 +55,20 @@ fn bp_home_hero_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
             let slot_w = cw + ring_pad
             let gap = std.num.max<f32>(8.0, m.px(16.0))
             let visible: u64 = std.num.max<u64>(4u64, ((m.inner_w + gap) / (slot_w + gap)).to_u64())
-            v.row("rail", ui.Box { w: .Fill, h: .Hug, gap, align: .Center }, |mut v| {
-                let end = std.num.min<u64>(games.len(), cur_idx + visible)
-                for n in cur_idx..end {
-                    let g = games[n]
-                    let is_f = a.bp.home_zone == 0u64 && n == cur_idx
-                    bp_cover_tile(a, mut v, "c$n", m, g.cover_file, g.title, cw, ch, is_f, if is_f { .Bp(.Push(.Game(g.key.clone()))) } else { .Bp(.HomeRail(n)) })
-                }
+            // The ring stays at the first place and the covers slide under it.
+            let slide = v.style(gn.uikit.settle(ui.Style { ..gn.uikit.arrive() }))
+            v.stack("rail", ui.Box { w: .Fill, h: .Hug }, |mut v| {
+                if a.bp.home_zone == 0u64 && !games.is_empty() { gn.uikit.bp_ring(mut v, "ring", m, .Fixed { pt: slot_w }, .Fixed { pt: ch + ring_pad }) }
+                v.row("covers", ui.Box { w: .Fill, h: .Hug, gap, align: .Center }, |mut v| {
+                    let end = std.num.min<u64>(games.len(), cur_idx + visible)
+                    for n in cur_idx..end {
+                        let g = games[n]
+                        let is_f = a.bp.home_zone == 0u64 && n == cur_idx
+                        v.col("c$n", ui.Box { w: .Hug, h: .Hug, style: slide }, |mut v| {
+                            bp_cover_tile(a, mut v, "t", m, g.cover_file, g.title, cw, ch, false, if is_f { .Bp(.Push(.Game(g.key.clone()))) } else { .Bp(.HomeRail(n)) })
+                        })
+                    }
+                })
             })
             gn.uikit.gap_v(mut v, "g3", m.px(20.0))
             v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: m.px(40.0) }, align: .Center, justify: .SpaceBetween }, |mut v| {
@@ -86,7 +90,7 @@ fn bp_home_hero_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
 fn bp_home_draw_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, l: gn.contract.LibraryView) {
     let x = l.home
     v.col("bp-draw", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
-        bp_topbar(a, mut v, m, gs)
+        bp_topbar_room(mut v, m)
         gn.uikit.gap_v(mut v, "g0", m.px(36.0))
         gn.uikit.txt_fill(mut v, "title", a.t("home.whatNow"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
         gn.uikit.gap_v(mut v, "g1", m.px(24.0))
@@ -131,7 +135,7 @@ fn bp_home_draw_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
             let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), radius: m.px(12.0), clip_children: true })
             v.stack("pick", ui.Box { w: .Fixed { pt: right_w }, h: .Fixed { pt: card_h }, style: card_st }, |mut v| {
                 if x.pick is .Some(g) {
-                    bp_hero_backdrop(a, mut v, "pbg", g.artwork_file, g.cover_file, right_w, card_h, true)
+                    bp_hero_backdrop(a, mut v, "pbg", g.key, g.artwork_file, .None, right_w, card_h, true)
                     v.col("in", ui.Box { w: .Fill, h: .Fill, justify: .End, gap: m.px(16.0), pad: ui.Insets.all(m.px(44.0)) }, |mut v| {
                         gn.uikit.txt_fill(mut v, "t", g.title, m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
                         let note = if x.pick_length is .Some(sec) && sec > 0 { a.t1("bp.home.pickAbout", short_time(a, .Some(sec))) } else { provider_name(a, g.provider) }

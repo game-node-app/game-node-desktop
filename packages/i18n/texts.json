@@ -1109,7 +1109,7 @@
   "bp.settings.openOnStartLong": ["GameNode opens in fullscreen Big Picture mode automatically whenever you start the app.","O GameNode abre automaticamente em tela cheia no modo tela grande sempre que o app iniciar."],
   "bp.settings.primary": ["Primary","Principal"],
   "bp.settings.reduceMotion": ["Reduce motion","Reduzir movimento"],
-  "bp.settings.reduceMotionHelp": ["Keep focus and screen transitions instant","Mantém foco e transições de tela instantâneas"],
+  "bp.settings.reduceMotionHelp": ["Show everything at once, with no animation, in Big Picture and in the window","Mostra tudo de uma vez, sem animação, na Tela grande e na janela"],
   "bp.settings.rumble": ["Controller vibration","Vibração do controle"],
   "bp.settings.rumbleHelp": ["Subtle feedback when navigating and confirming","Resposta tátil sutil ao navegar e confirmar"],
   "bp.settings.textDefault": ["Default","Padrão"],

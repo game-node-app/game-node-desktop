@@ -5,28 +5,52 @@ namespace gn.views
 pub fn big_picture(a: App, mut v: ui.View<Msg>) {
     let m = bp_metrics_of(a)
     let gs = bp_glyph_style(a)
-    let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)) })
+    let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)), ..gn.uikit.arrive() })
     v.stack("bp", ui.Box { w: .Fill, h: .Fill, style: bg }, |mut v| {
         bp_keys(a, mut v)
-        if !a.bp.routes.is_empty() {
-            let route = a.bp.routes[a.bp.routes.len() - 1u64].clone()
-            bp_route_view(a, mut v, m, gs, route)
-        } else {
-            match a.bp.tab {
-                .Home => bp_home_view(a, mut v, m, gs)
-                .Library => bp_library_view(a, mut v, m, gs)
-                .Insights => bp_insights_view(a, mut v, m, gs)
-                .Search => bp_search_view(a, mut v, m, gs)
-            }
+        // Each page has a key of its own, so a new one fades in and rises.
+        let page_in = v.style(gn.uikit.arrive(m.px(28.0)))
+        let depth = a.bp.routes.len()
+        v.stack("page", ui.Box.fill(), |mut v| {
+            v.stack(bp_page_key(a), ui.Box { w: .Fill, h: .Fill, style: page_in }, |mut v| {
+                if depth > 0u64 { bp_route_view(a, mut v, m, gs, a.bp.routes[depth - 1u64].clone()) }
+                else {
+                    match a.bp.tab {
+                        .Home => bp_home_view(a, mut v, m, gs)
+                        .Library => bp_library_view(a, mut v, m, gs)
+                        .Insights => bp_insights_view(a, mut v, m, gs)
+                        .Search => bp_search_view(a, mut v, m, gs)
+                    }
+                }
+            })
+        })
+        // The bar stays while the pages under it change. The pages keep its room with `bp_topbar_room`.
+        if depth == 0u64 || a.bp.routes[depth - 1u64] is .Game(_) {
+            v.col("bar", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: 0.0, specified: true } }, |mut v| { bp_topbar(a, mut v, m, gs) })
         }
         // Offline floating badge (G6 top-right).
         if a.snap.connection.offline { bp_offline_badge(a, mut v, m) }
         // Side drawers (B5/C1 QuickMenu, C2 SortFilter, D1/D2 GameOptions, D11 Status, G9 Picker, E7 About).
-        if !a.bp.sheets.is_empty() { bp_sheets_overlay(a, mut v, m, gs) }
+        bp_sheets_overlay(a, mut v, m, gs)
         // Fullscreen engine states & Big Picture modals (G1, G2, G3, G4, G6, G8, Confirm).
-        bp_modals_overlay(a, mut v, m, gs)
+        bp_modals_overlay(a, mut v, gn.uikit.BpMetrics { layer: 9u64, ..m }, gs)
     })
 }
+
+/// Tells one page from another: the depth for the pages that open over a tab, or the tab and its part.
+fn bp_page_key(a: App) -> str {
+    let depth = a.bp.routes.len()
+    if depth > 0u64 { return "r$depth" }
+    match a.bp.tab {
+        .Home => if a.bp.home_zone == 2u64 { "draw" } else { "home" }
+        .Library => "library"
+        .Insights => "insights"
+        .Search => "search"
+    }
+}
+
+/// The room of the top bar in a page.
+pub fn bp_topbar_room(mut v: ui.View<Msg>, m: gn.uikit.BpMetrics) { gn.uikit.gap_v(mut v, "bp-top", m.px(56.0)) }
 
 /// Global keyboard shortcuts inside Big Picture (mirrors controller buttons 1:1).
 fn bp_keys(a: App, mut v: ui.View<Msg>) {
@@ -78,8 +102,12 @@ pub fn bp_topbar(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
                 v.col("tab-${label}", ui.Box { w: .Hug, h: .Hug, gap: m.px(6.0), pad: ui.Insets { top: m.px(8.0), left: 0.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
                     v.on_click(.Bp(.Tab(t)))
                     gn.uikit.txt(mut v, "l", label, m.label_ink(if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_SECONDARY }))
-                    let bar_st = v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.COLOR_PRIMARY) } else { ui.Color.clear() }), radius: m.px(2.0) })
-                    v.rect("u", ui.Box { w: .Fill, h: .Fixed { pt: std.num.max<f32>(2.0, m.px(4.0)) }, style: bar_st })
+                    let line = std.num.max<f32>(2.0, m.px(4.0))
+                    // One line for all tabs: it glides from the last tab to this one.
+                    if on {
+                        v.rect("u", ui.Box { w: .Fill, h: .Fixed { pt: line }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_PRIMARY)), radius: m.px(2.0), transition: gn.uikit.appear() }) })
+                        v.shared("bp-tab")
+                    } else { gn.uikit.gap_v(mut v, "off", line) }
                 })
             }
             gn.uikit.bp_glyph(mut v, "rb", m, gs, .RB)
@@ -120,32 +148,42 @@ pub fn bp_clock_text(a: App) -> str { time_text(a, a.snap.now) }
 
 /// Full-bleed hero artwork (`bpart:` at 1080p/1440p, fallback `art:`, or subtle ambient gradient)
 /// plus dark veils. Never stretches a low-resolution portrait cover across a wide hero banner.
-pub fn bp_hero_backdrop(a: App, mut v: ui.View<Msg>, key: str, artwork: Option<str>, _cover_fallback: Option<str>, w: f32, h: f32, full_height: bool) {
+/// `under` is the artwork that was here before. It stays below while the new one loads and fades in.
+/// `who` names what the artwork is of.
+pub fn bp_hero_backdrop(a: App, mut v: ui.View<Msg>, key: str, who: str, artwork: Option<str>, under: Option<str>, w: f32, h: f32, full_height: bool) {
+    // Always there, for a game with no landscape artwork.
+    ambient(mut v, "${key}-base", w, h, ui.Style {})
+    let before = false
+    if under is .Some(f) { before = bp_artwork(a, mut v, "${key}-under", f, w, h) }
+    // Over another artwork it comes slowly, so a picture that is ready in a moment takes over without a dark flash.
+    if before { ambient(mut v, "${key}-amb-$who", w, h, ui.Style { transition: gn.uikit.appear_slowly(), ..gn.uikit.arrive() }) }
     let drawn = false
-    if artwork is .Some(f) {
-        drawn = cover_fit(a, mut v, "${key}-bp", "bpart:$f", 1.7777778, w, h)
-        if !drawn { drawn = cover_fit(a, mut v, "${key}-art", wide(f), 1.7777778, w, h) }
-    }
-    if drawn {
+    if artwork is .Some(f) { drawn = bp_artwork(a, mut v, "${key}-art", f, w, h) }
+    if drawn || before {
         // Horizontal veil: strong `#0B0B0B` at left so title and controls are crystal clear.
         fade(mut v, "${key}-lr", w, h, gn.uikit.COLOR_CANVAS, 0.88, 0.08, false)
         // Vertical veil: darkens top bar slightly and fades cleanly into `#0B0B0B` canvas at bottom.
         fade(mut v, "${key}-tb", w, h, gn.uikit.COLOR_CANVAS, if full_height { 0.35 } else { 0.25 }, 1.0, true)
-    } else {
-        // Clean dark ambient gradient while artwork loads or when a game has no landscape artwork.
-        let amb = v.style(ui.Style {
-            gradient: .Some(ui.Gradient {
-                from: gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.09, gn.uikit.COLOR_CHROME))
-                to: gn.uikit.rgb(gn.uikit.COLOR_CANVAS)
-                vertical: true
-                rim_alpha: 0.0
-            })
-        })
-        v.rect("${key}-amb", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: amb })
     }
 }
 
-/// Total extra thickness (border + gap on both sides) added by `gn.uikit.bp_ring_style`.
+/// The dark ground of a hero while its artwork loads, or when there is none.
+fn ambient(mut v: ui.View<Msg>, key: str, w: f32, h: f32, how: ui.Style) {
+    let gradient = ui.Gradient {
+        from: gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.09, gn.uikit.COLOR_CHROME))
+        to: gn.uikit.rgb(gn.uikit.COLOR_CANVAS)
+        vertical: true
+        rim_alpha: 0.0
+    }
+    v.rect(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { gradient: .Some(gradient), ..how }) })
+}
+
+/// The best size of artwork `file` that is ready. The key has the file, so another picture fades in.
+fn bp_artwork(a: App, mut v: ui.View<Msg>, key: str, file: str, w: f32, h: f32) -> bool {
+    cover_fit(a, mut v, "$key-$file", "bpart:$file", 1.7777778, w, h) || cover_fit(a, mut v, "$key-$file", wide(file), 1.7777778, w, h)
+}
+
+/// Total extra thickness (border + gap on both sides) added by `gn.uikit.bp_focus_ring`.
 pub fn bp_ring_pad(m: gn.uikit.BpMetrics) -> f32 {
     std.num.max<f32>(2.0, std.f32.round(4.0 * m.s)) * 4.0
 }
@@ -171,6 +209,10 @@ pub fn bp_visible_window(total: u64, focus: u64, visible: u64) -> (u64, u64) {
     if start > max_start { start = max_start }
     (start, std.num.min<u64>(total, start + visible))
 }
+
+/// The scroll offset of a list on its way to `target`. A list that draws only its visible rows takes
+/// this number for them too, so that the rows it passes are there.
+pub fn bp_glide(mut v: ui.View<Msg>, key: str, target: f32) -> f32 { std.f32.round(gn.uikit.glide(mut v, "$key-y", target)) }
 
 /// Focus-driven vertical scroll container with clipping and a subtle right-edge scroll indicator.
 /// `top_y` shifts the rendered children (equal to `bar_y` for non-virtualized lists, or the local
@@ -200,13 +242,13 @@ pub fn bp_scroll_view_at(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w
 }
 
 pub fn bp_scroll_view(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w: ui.Sizing, view_h: f32, total_h: f32, scroll_y: f32, gap: f32, body: |mut ui.View<Msg>| -> ()) {
-    bp_scroll_view_at(mut v, key, m, w, view_h, total_h, scroll_y, scroll_y, gap, body)
+    let y = bp_glide(mut v, key, scroll_y)
+    bp_scroll_view_at(mut v, key, m, w, view_h, total_h, y, y, gap, body)
 }
 
 /// Cover tile (`2:3` aspect) with zero-shift 4 px focus ring (never scales the cover!).
 pub fn bp_cover_tile(a: App, mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, file: Option<str>, title: str, w: f32, h: f32, focused: bool, msg: Msg) {
-    let ring_st = gn.uikit.bp_ring_style(mut v, m, focused)
-    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+    gn.uikit.bp_focus_ring(mut v, key, m, focused, .Hug, .Hug, |mut v| {
         v.stack("c", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }, |mut v| {
             v.on_click(msg.clone())
             cover(a, mut v, "img", file, title, w, h, m.px(8.0), true, false)

@@ -39,6 +39,8 @@ pub struct BpMetrics {
     pub grid_cols: u64
     /// Overscan inset in points on each side.
     pub overscan: f32
+    /// 0 is the page, and each drawer or window over it has its own. The focus ring glides only inside a layer.
+    pub layer: u64 = 0
 }
 
 @budget(max_heap_allocs: 0)
@@ -105,26 +107,31 @@ pub fn BpMetrics.support_ink(m: BpMetrics, color: u32 = COLOR_TEXT_SECONDARY) ->
     Ink { size: m.pt(20.0), weight: .Regular, color, lh: m.pt(28.0) }
 }
 
-/// Style for the zero-shift 4 px gap + 4 px orange focus ring wrapper.
-/// `border_w` is painted inward by `vendor/ui`, so `pad` reserves `ring + gap` on every side
-/// (giving a true `gap`-wide dark separation and exact layout delta `2 * (ring + gap) == bp_ring_pad`).
-pub fn bp_ring_style<Msg>(mut v: ui.View<Msg>, m: BpMetrics, focused: bool) -> ui.StyleId {
-    let ring = std.num.max<f32>(2.0, std.f32.round(4.0 * m.s))
-    let gap = std.num.max<f32>(2.0, std.f32.round(4.0 * m.s))
-    v.style(ui.Style {
+/// The orange ring alone. A layer has one ring: the ring of the control that gets the focus starts from
+/// the place of the last one and glides to its own.
+pub fn bp_ring<Msg>(mut v: ui.View<Msg>, key: str, m: BpMetrics, w: ui.Sizing, h: ui.Sizing) {
+    let style = v.style(ui.Style {
         bg: .Some(ui.Color.clear())
         radius: m.px(16.0)
-        border_w: ring
-        border: .Some(if focused { rgb(COLOR_PRIMARY) } else { ui.Color.clear() })
-        pad: ui.Insets.all(ring + gap)
+        border_w: std.num.max<f32>(2.0, std.f32.round(4.0 * m.s))
+        border: .Some(rgb(COLOR_PRIMARY))
+        transition: .Curve(motion.SWIFT.enter)
     })
+    v.rect(key, ui.Box { w, h, style })
+    v.shared("bp-ring-${m.layer}")
 }
 
 /// Zero-shift 4 px gap + 4 px orange focus ring wrapper.
-/// Always reserves `8 * m.s` around its child so focus never scales or shifts neighboring items.
+/// Always reserves `8 * m.s` around its child so focus never scales or shifts neighboring items
+/// (the exact layout delta is `2 * (ring + gap) == bp_ring_pad`).
+// Inline, or the compiler takes what `body` borrows for something that `v` keeps.
+@inline
 pub fn bp_focus_ring<Msg>(mut v: ui.View<Msg>, key: str, m: BpMetrics, focused: bool, w: ui.Sizing, h: ui.Sizing, body: |mut ui.View<Msg>| -> ()) {
-    let style = bp_ring_style(mut v, m, focused)
-    v.row(key, ui.Box { w, h, align: .Center, justify: .Center, style }, |mut v| { body(mut v) })
+    let edge = std.num.max<f32>(2.0, std.f32.round(4.0 * m.s)) * 2.0
+    v.stack(key, ui.Box { w, h }, |mut v| {
+        if focused { bp_ring(mut v, "ring", m, .Fill, .Fill) }
+        v.row("in", ui.Box { w, h, align: .Center, justify: .Center, pad: ui.Insets.all(edge) }, |mut v| { body(mut v) })
+    })
 }
 
 /// Battery icon matching 0..100 percentage.
@@ -196,8 +203,7 @@ pub fn bp_button<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, la
         radius: m.px(8.0)
         pad: ui.Insets { left: m.px(24.0), right: m.px(32.0), top: 0.0, bottom: 0.0, specified: true }
     })
-    let ring_st = bp_ring_style(mut v, m, focused)
-    v.row(key, ui.Box { w: if fill { .Fill } else { .Hug }, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+    bp_focus_ring(mut v, key, m, focused, if fill { .Fill } else { .Hug }, .Hug, |mut v| {
         v.row("b", ui.Box { w: if fill { .Fill } else { .Hug }, h: .Fixed { pt: h }, gap: m.px(16.0), align: .Center, justify: .Center, style: st }, |mut v| {
             v.on_click(msg.clone())
             if glyph is .Some((gs, g)) { bp_glyph(mut v, "g", m, gs, g) }
@@ -212,16 +218,15 @@ pub fn bp_choice<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, la
     let h = m.px(60.0)
     let bg = if selected { rgb(over(COLOR_PRIMARY, SUBTLE_ALPHA, COLOR_CANVAS)) } else { rgb(COLOR_RAISED) }
     let border: Option<ui.Color> = if selected { .Some(rgb(COLOR_PRIMARY)) } else { .None }
-    let st = v.style(ui.Style {
+    let st = v.style(settle(ui.Style {
         bg: .Some(bg)
         hover_bg: .Some(rgb(if selected { over(COLOR_PRIMARY, 0.2, COLOR_CANVAS) } else { COLOR_SURFACE }))
         radius: m.px(8.0)
         border_w: if selected { std.num.max<f32>(1.5, m.px(2.0)) } else { 0.0 }
         border
         pad: ui.Insets.xy(m.px(24.0), 0.0)
-    })
-    let ring_st = bp_ring_style(mut v, m, focused)
-    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+    }))
+    bp_focus_ring(mut v, key, m, focused, .Hug, .Hug, |mut v| {
         v.row("c", ui.Box { w: .Hug, h: .Fixed { pt: h }, gap: m.px(10.0), align: .Center, justify: .Center, style: st }, |mut v| {
             v.on_click(msg.clone())
             if selected { icon(mut v, "k", .Check, m.px(24.0), rgb(COLOR_PRIMARY), 2.4) }
@@ -234,16 +239,15 @@ pub fn bp_choice<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, la
 /// Side-drawer / quick-menu item (`h = 76`, `icon 32`, `label 26`).
 pub fn bp_menu_item<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, ic: IconName, label: str, value: str, focused: bool, danger: bool, msg: Msg) {
     let h = m.px(76.0)
-    let st = v.style(ui.Style {
+    let st = v.style(settle(ui.Style {
         bg: .Some(if focused { rgb(COLOR_SURFACE) } else { ui.Color.clear() })
         hover_bg: .Some(rgb(COLOR_SURFACE))
         radius: m.px(8.0)
         pad: ui.Insets.xy(m.px(24.0), 0.0)
-    })
+    }))
     let ink_color = if danger { COLOR_DANGER } else if focused { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_DEFAULT }
     let icon_color = if danger { COLOR_DANGER } else if focused { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_SECONDARY }
-    let ring_st = bp_ring_style(mut v, m, focused)
-    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+    bp_focus_ring(mut v, key, m, focused, .Fill, .Hug, |mut v| {
         v.row("m", ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: m.px(20.0), align: .Center, style: st }, |mut v| {
             v.on_click(msg.clone())
             icon(mut v, "i", ic, m.px(30.0), rgb(icon_color), 2.0)
@@ -259,8 +263,8 @@ pub fn bp_switch<Msg>(mut v: ui.View<Msg>, key: str, m: BpMetrics, on: bool) {
     let h = m.px(38.0)
     let knob = m.px(30.0)
     let pad = (h - knob) / 2.0
-    let track_st = v.style(ui.Style { bg: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_SWITCH_TRACK_OFF })), radius: h / 2.0, pad: ui.Insets.all(pad) })
-    let knob_st = v.style(ui.Style { bg: .Some(rgb(if on { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_MUTED })), radius: knob / 2.0 })
+    let track_st = v.style(settle(ui.Style { bg: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_SWITCH_TRACK_OFF })), radius: h / 2.0, pad: ui.Insets.all(pad) }))
+    let knob_st = v.style(settle(ui.Style { bg: .Some(rgb(if on { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_MUTED })), radius: knob / 2.0 }))
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, justify: if on { .End } else { .Start }, style: track_st }, |mut v| {
         v.rect("k", ui.Box { w: .Fixed { pt: knob }, h: .Fixed { pt: knob }, style: knob_st })
     })
@@ -270,14 +274,13 @@ pub fn bp_switch<Msg>(mut v: ui.View<Msg>, key: str, m: BpMetrics, on: bool) {
 pub fn bp_setting_row<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, label: str, help: str, value: str, kind: BpRowKind, focused: bool, msg: Msg) {
     let has_help = !help.is_empty()
     let h = m.px(if has_help { 92.0 } else { 76.0 })
-    let st = v.style(ui.Style {
+    let st = v.style(settle(ui.Style {
         bg: .Some(rgb(if focused { COLOR_SURFACE } else { COLOR_CHROME }))
         hover_bg: .Some(rgb(COLOR_SURFACE))
         radius: m.px(8.0)
         pad: ui.Insets.xy(m.px(28.0), 0.0)
-    })
-    let ring_st = bp_ring_style(mut v, m, focused)
-    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+    }))
+    bp_focus_ring(mut v, key, m, focused, .Fill, .Hug, |mut v| {
         v.row("r", ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: m.px(24.0), align: .Center, style: st }, |mut v| {
             v.on_click(msg.clone())
             v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: m.px(2.0) }, |mut v| {
@@ -299,9 +302,8 @@ pub fn bp_setting_row<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetric
 pub fn bp_nav_item<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, ic: IconName, label: str, active: bool, focused: bool, msg: Msg) {
     let h = m.px(64.0)
     let bg = if active { rgb(over(COLOR_PRIMARY, SUBTLE_ALPHA, COLOR_CANVAS)) } else if focused { rgb(COLOR_SURFACE) } else { ui.Color.clear() }
-    let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(rgb(COLOR_SURFACE)), radius: m.px(8.0), pad: ui.Insets.xy(m.px(20.0), 0.0) })
-    let ring_st = bp_ring_style(mut v, m, focused)
-    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+    let st = v.style(settle(ui.Style { bg: .Some(bg), hover_bg: .Some(rgb(COLOR_SURFACE)), radius: m.px(8.0), pad: ui.Insets.xy(m.px(20.0), 0.0) }))
+    bp_focus_ring(mut v, key, m, focused, .Fill, .Hug, |mut v| {
         v.row("n", ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: m.px(18.0), align: .Center, style: st }, |mut v| {
             v.on_click(msg.clone())
             icon(mut v, "i", ic, m.px(26.0), rgb(if active { COLOR_PRIMARY } else if focused { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_SECONDARY }), 2.0)
@@ -317,8 +319,7 @@ pub fn bp_key<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: BpMetrics, label
         hover_bg: .Some(rgb(if focused { COLOR_PRIMARY_HOVER } else { COLOR_SURFACE }))
         radius: m.px(8.0)
     })
-    let ring_st = bp_ring_style(mut v, m, focused)
-    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center, style: ring_st }, |mut v| {
+    bp_focus_ring(mut v, key, m, focused, .Hug, .Hug, |mut v| {
         v.row("k", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: m.px(12.0), align: .Center, justify: .Center, style: st }, |mut v| {
             v.on_click(msg.clone())
             if glyph is .Some((gs, g)) { bp_glyph(mut v, "g", m, gs, g) }

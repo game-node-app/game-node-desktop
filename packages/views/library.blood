@@ -115,7 +115,7 @@ pub fn library_page(a: App, mut v: ui.View<Msg>) {
     if !a.covered() { library_keys(l, mut v) }
     let fit = notice_fit(a, mut v, l, w)
     let space = notice_space(fit)
-    v.stack("lib", ui.Box { w: .Fixed { pt: w }, h: .Fill }, |mut v| {
+    v.stack("lib", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: page_in(mut v) }, |mut v| {
         v.col("c", ui.Box.fill(), |mut v| {
             let used = header(a, mut v, l)
             used += toolbar(a, mut v, l, w)

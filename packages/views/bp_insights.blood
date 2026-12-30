@@ -3,7 +3,7 @@ namespace gn.views
 
 pub fn bp_insights_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
     v.col("bp-ins", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
-        bp_topbar(a, mut v, m, gs)
+        bp_topbar_room(mut v, m)
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
         v.row("sub", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0), align: .Center }, |mut v| {
             gn.uikit.bp_glyph(mut v, "lt", m, gs, .LT)

@@ -21,6 +21,7 @@ fn bp_test_app() -> App {
 fn bp_send(mut a: App, move m: Msg) {
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
     update(mut a, move m, mut cmds)
+    bp_watch(mut a)
 }
 
 test "bp enter exit and fullscreen sync" {
@@ -151,13 +152,13 @@ test "bp renders home library insights search and quick menu" {
     bp_send(mut a, .Bp(.Enter))
     let r = rig(move a)
     assert r.has("bp")
-    r.send_msg(.Bp(.Tab(.Library)))
+    r.sends(.Bp(.Tab(.Library)))
     assert r.has("bp")
-    r.send_msg(.Bp(.Tab(.Insights)))
+    r.sends(.Bp(.Tab(.Insights)))
     assert r.has("bp")
-    r.send_msg(.Bp(.Tab(.Search)))
+    r.sends(.Bp(.Tab(.Search)))
     assert r.has("bp")
-    r.send_msg(.Bp(.OpenSheet(.QuickMenu)))
+    r.sends(.Bp(.OpenSheet(.QuickMenu)))
     assert r.has("bp")
 }
 
@@ -262,7 +263,7 @@ test "bp focus scroll keeps bottom drawer and proton items in view and installs 
     assert a.out.any(|c| c is .Proton(.Install { source: "ge", tag: "GE-Proton11-9" }))
     // Renders cleanly scrolled down
     let r = rig(move a)
-    assert r.has("bp/bp-pget")
+    assert r.has("bp/page/r1/bp-pget")
 }
 
 test "bp game tools lists catalog switches optiscaler and mfg unlocker and handles anticheat" {
@@ -305,8 +306,8 @@ test "bp game tools lists catalog switches optiscaler and mfg unlocker and handl
         a.snap.tools.modal = .Some(move next)
     }
     let r = rig(move a)
-    assert r.has("bp/bp-tools")
-    assert r.has("bp/bp-tools/split/tnav")
+    assert r.has("bp/page/r1/bp-tools")
+    assert r.has("bp/page/r1/bp-tools/split/tnav")
 }
 
 test "bp game pictures requests artwork o-prefix keys and cover keys and chooses tiles" {
@@ -356,7 +357,7 @@ test "bp game page opens diary and hides empty ultrawide side panel" {
     // No diary data yet -> ultrawide side card should be omitted (no empty filler box!)
     let r = Rig { a: move a, w: ui.Scene.open<Msg>(4096u64, 3440.0, 1440.0), shell: ui.FakeShell {} }
     r.draws()
-    assert !r.has("bp/bp-game/c/split/uw-side")
+    assert !r.has("bp/page/r1/bp-game/c/split/uw-side")
     // Once real diary sessions arrive -> compact side card renders!
     let b = bp_test_app()
     b.w = 3440.0
@@ -370,7 +371,7 @@ test "bp game page opens diary and hides empty ultrawide side panel" {
     bp_send(mut b, .Bp(.Push(.Game("steam:1"))))
     let r2 = Rig { a: move b, w: ui.Scene.open<Msg>(4096u64, 3440.0, 1440.0), shell: ui.FakeShell {} }
     r2.draws()
-    assert r2.has("bp/bp-game/c/split/uw-side")
+    assert r2.has("bp/page/r1/bp-game/c/split/uw-side")
 }
 
 test "bp game options hide tools save protection and uninstall for uninstalled games" {
@@ -397,4 +398,91 @@ test "bp game options hide tools save protection and uninstall for uninstalled g
     bp_send(mut a, .Bp(.Push(.GameTools("steam:2"))))
     assert a.bp.routes.is_empty()
     assert !a.out.any(|c| c is .Tool(.Open(_)))
+}
+
+/// Sends a message as the program does, with what follows each one.
+fn Rig.sends(mut r: Rig, move m: Msg) { bp_send(mut r.a, move m); r.again() }
+
+/// Draws after `ms` more milliseconds.
+fn Rig.after(mut r: Rig, mut at: u64, ms: u64) { at += ms; r.send(.Tick { now_ns: at * 1_000_000u64 }) }
+
+test "bp drawer slides in and out again, and nothing moves after that" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    let r = rig(move a)
+    let at: u64 = 1
+    r.after(mut at, 1u64)
+    r.after(mut at, 2000u64)
+    assert !r.has("bp/bp-sheets")
+    assert !r.w.wants_frame_now()
+    r.sends(.Bp(.OpenSheet(.QuickMenu)))
+    r.after(mut at, 60u64)
+    let part = place_of(r, "bp/bp-sheets/room").2
+    r.after(mut at, 2000u64)
+    r.after(mut at, 1u64)
+    let full = place_of(r, "bp/bp-sheets/room").2
+    assert part > 0.0 && part < full
+    assert !r.w.wants_frame_now()
+    // It keeps what it shows while it slides out.
+    r.sends(.Bp(.CloseSheet))
+    r.after(mut at, 60u64)
+    let left = place_of(r, "bp/bp-sheets/room").2
+    assert left > 0.0 && left < full
+    r.after(mut at, 2000u64)
+    r.after(mut at, 1u64)
+    assert !r.has("bp/bp-sheets")
+    assert !r.w.wants_frame_now()
+}
+
+test "bp line under the tabs glides from the last tab to the new one" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    let r = rig(move a)
+    let at: u64 = 1
+    r.after(mut at, 1u64)
+    r.after(mut at, 2000u64)
+    let home = "bp/bar/bp-top/nav/tab-Home/u"
+    let library = "bp/bar/bp-top/nav/tab-Library/u"
+    let from = place_of(r, home).0
+    r.sends(.Bp(.Tab(.Library)))
+    r.after(mut at, 40u64)
+    let mid = place_of(r, library).0
+    r.after(mut at, 2000u64)
+    let to = place_of(r, library).0
+    assert from > 0.0 && from < mid && mid < to
+}
+
+test "Reduce motion shows everything at its place at once" {
+    let a = bp_test_app()
+    assert a.motion() is .Full
+    a.snap.preferences.big_picture_reduce_motion = true
+    assert a.motion() is .Instant
+    bp_send(mut a, .Bp(.Enter))
+    let r = rig(move a)
+    r.w.prefer(r.a.motion())
+    let at: u64 = 1
+    r.after(mut at, 1u64)
+    r.sends(.Bp(.OpenSheet(.QuickMenu)))
+    let first = place_of(r, "bp/bp-sheets/room").2
+    r.after(mut at, 2000u64)
+    assert first > 100.0 && first == place_of(r, "bp/bp-sheets/room").2
+    r.sends(.Bp(.CloseSheet))
+    assert !r.has("bp/bp-sheets")
+}
+
+test "bp home keeps the artwork of the last game below the new one" {
+    let a = bp_test_app()
+    if a.snap.library is .Some(l) {
+        let lib = l.clone()
+        lib.home.last = .None
+        lib.home.recent = [gn.contract.HomeGame { key: "steam:$n", title: "Game $n", provider: "steam", artwork_file: if n == 2u64 { .None } else { .Some("a$n.jpg") } } for n in 1..=3u64]
+        a.snap.library = .Some(move lib)
+    }
+    bp_send(mut a, .Bp(.Enter))
+    assert a.bp.art_now == .Some("a1.jpg") && a.bp.art_before is .None
+    bp_send(mut a, .PadButton(.Right))
+    assert a.bp.art_now is .None && a.bp.art_before == .Some("a1.jpg")
+    bp_send(mut a, .PadButton(.Right))
+    // The game before had none, so an older one must not come back for a moment.
+    assert a.bp.art_now == .Some("a3.jpg") && a.bp.art_before is .None
 }

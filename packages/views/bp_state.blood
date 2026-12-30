@@ -230,6 +230,13 @@ pub struct BpState {
     pub pic_tab: u64 = 1
     // Overlays
     pub sheet_idx: u64 = 0
+    /// The drawers that were open last: they slide out with their content after they close.
+    pub sheets_before: Vec<BpSheet> = []
+    /// The game that Home shows and its artwork, and the artwork of the game before it, which stays below until
+    /// the new one has faded in.
+    pub art_of: str = ""
+    pub art_now: Option<str> = .None
+    pub art_before: Option<str> = .None
     pub modal_idx: u64 = 0
     // Summary year toggle in E6
     pub summary_year: bool = false
@@ -317,6 +324,27 @@ pub fn bp_home_focused(a: App) -> Option<gn.contract.HomeGame> {
     if games.is_empty() { return .None }
     let idx = std.num.min<u64>(a.bp.home_rail_idx, games.len() - 1u64)
     .Some(games[idx].clone())
+}
+
+/// The artwork behind Home, once the engine knows it.
+fn bp_home_art(a: App) -> Option<str> {
+    let .Some(g) = bp_home_focused(a) else { return .None }
+    if g.artwork_file is .Some(f) { return .Some(f.clone()) }
+    if a.snap.library is .Some(l) && l.detail is .Some(d) && d.row.key == g.key { return d.artwork_file.clone() }
+    .None
+}
+
+/// Keeps what the next movement leaves from. Runs after each message and each snapshot.
+fn bp_watch(mut a: App) {
+    if !a.bp.active { return }
+    if !a.bp.sheets.is_empty() { a.bp.sheets_before = a.bp.sheets.clone() }
+    if !(a.bp.tab is .Home) { return }
+    let who: str = if bp_home_focused(a) is .Some(g) { g.key.clone() } else { "" }
+    if who != a.bp.art_of {
+        a.bp.art_of = move who
+        a.bp.art_before = std.mem.take(mut a.bp.art_now)
+    }
+    a.bp.art_now = bp_home_art(a)
 }
 
 /// All library scope chips shown in B3 (`Todos`, `Instalados`, `Favoritos`, plus collections).

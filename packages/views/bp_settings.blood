@@ -529,7 +529,7 @@ pub fn bp_file_browser(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: g
     let total_rows = head_n + b.entries.len()
     let total_h = total_rows.to_f32() * item_h + (if total_rows > 1u64 { (total_rows - 1u64).to_f32() * item_gap } else { 0.0 })
     let focus = if total_rows == 0u64 { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, total_rows - 1u64) }
-    let scroll_y = bp_scroll_offset(focus.to_f32() * step, item_h, total_h, view_h)
+    let scroll_y = bp_glide(mut v, "entries", bp_scroll_offset(focus.to_f32() * step, item_h, total_h, view_h))
     let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
     let vis_end = std.num.min<u64>(total_rows, ((scroll_y + view_h) / step).to_u64() + 2u64)
     let local_scroll = scroll_y - vis_first.to_f32() * step
@@ -696,7 +696,7 @@ pub fn bp_proton_install(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs:
     let step = row_h + gap
     let total_h = releases.len().to_f32() * row_h + (if releases.len() > 1u64 { (releases.len() - 1u64).to_f32() * gap } else { 0.0 })
     let focus = if releases.is_empty() { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, releases.len() - 1u64) }
-    let scroll_y = bp_scroll_offset(focus.to_f32() * step, row_h, total_h, view_h)
+    let scroll_y = bp_glide(mut v, "list", bp_scroll_offset(focus.to_f32() * step, row_h, total_h, view_h))
     let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
     let vis_end = std.num.min<u64>(releases.len(), ((scroll_y + view_h) / step).to_u64() + 2u64)
     let local_scroll = scroll_y - vis_first.to_f32() * step

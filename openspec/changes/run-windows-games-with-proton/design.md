@@ -57,7 +57,7 @@ late, so a running game must not depend on it.
 | `WINEPREFIX` | the prefix of the game |
 | `PROTONPATH` | the full path of the chosen version; not set for "Automatic" |
 | `GAMEID`, `STORE` | `umu-default` and `none`: no fixes of one game are guessed |
-| `MANGOHUD` | `1` with the option |
+| `MANGOHUD`, `MANGOHUD_CONFIGFILE` | `1` and the file of the game when MangoHud is on (change `configure-mangohud`, D4); a variable of the user with the same name wins |
 | `PROTON_LOG`, `PROTON_LOG_DIR`, `UMU_LOG` | with the option "log" |
 
 Arguments: `[gamemoderun,] umu-run, <program>, <arguments…>`. The user's variables come first and may not have a name of this table
@@ -153,7 +153,7 @@ The checks of save paths refuse the data directory of the app, and the default p
 One migration:
 
 - `local_game_proton`: `game_id` (key, refers to `local_games`), `proton_path` (NULL for the default), `prefix` (NULL for the default place),
-  `mangohud`, `gamemode`, `long_log`.
+  `mangohud`, `gamemode`, `long_log`. The change `configure-mangohud` moves `mangohud` to a table of its own (D8), and nothing reads this column any more.
 - `local_game_variables`: `game_id`, `position`, `name`, `value`.
 - `proton_settings`: one row, `default_path` (NULL for automatic).
 - `proton_folders`: `path`, the folders that the user added.

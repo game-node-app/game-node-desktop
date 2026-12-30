@@ -13,7 +13,7 @@ needs Heroic, Lutris or Steam to start them, and GameNode then has no DRM-free e
 - **Each game has its own prefix**, the folder with its Windows disk. Removing the game from the library keeps it.
 - **The user chooses the Proton version** among the ones on this computer: a default, and another one for a game. Without a
   choice, umu gets its own Proton at the first start.
-- **Options of a game**: prefix folder, environment variables, MangoHud, GameMode and a log.
+- **Options of a game**: prefix folder, environment variables, GameMode and a log. MangoHud has its own window (change `configure-mangohud`).
 - **Other programs in the prefix**: an installer, a configuration tool, `winecfg` or winetricks.
 - **Play time and save backups are right** for these games: they are known by a mark that GameNode gives their processes,
   not by the path of the program, which is the one of Wine.

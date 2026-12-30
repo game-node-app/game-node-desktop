@@ -31,6 +31,24 @@ pub enum BpRoute {
     ProtonInstall
 }
 
+/// Ordered options shown in the Big Picture Game Options drawer (`D1`/`D2`), shared between view and input.
+@derive(Copy, Eq)
+pub enum BpGameOption {
+    StatusRatingCols
+    Favorite
+    GameSettings
+    GameTools
+    SaveProtection
+    Achievements
+    GameDiary
+    GamePictures
+    ChangeMatch
+    HideToggle
+    Relocate
+    Uninstall
+    RemoveFromLibrary
+}
+
 /// Interactive rows in Big Picture Game Tools (`D6`/`D7`), shared between view and controller input.
 @derive(Copy, Eq)
 pub enum BpToolRow {
@@ -407,6 +425,32 @@ pub fn bp_running_game(a: App) -> Option<(gn.contract.RunningGame, Option<gn.con
     .Some((r.clone(), bp_row_of(a, r.key)))
 }
 
+/// Available options for `key` in the Big Picture Game Options drawer (`D1`/`D2`).
+/// Hides actions that require the game to be installed (Tools, Save protection, Uninstall) or do not apply.
+pub fn bp_game_options(a: App, key: str) -> Vec<BpGameOption> {
+    let row = bp_row_of(a, key)
+    let drm = gn.contract.is_manual_key(key)
+    let emu = gn.contract.is_emulated_key(key)
+    let out: Vec<BpGameOption> = [.StatusRatingCols]
+    if row is .None || (row is .Some(r) && r.status is .Matched { .. }) { out.push(.Favorite) }
+    if drm { out.push(.GameSettings) }
+    if row is .Some(r) && offers_tools(a, r) && !r.running { out.push(.GameTools) }
+    if row is .Some(r) && has_saves(a, r) { out.push(.SaveProtection) }
+    let has_ach = !drm && !(a.snap.library is .Some(l) && l.detail is .Some(d) && d.row.key == key && !d.achievement_backend)
+    if has_ach { out.push(.Achievements) }
+    out.push(.GameDiary)
+    out.push(.GamePictures)
+    out.push(.ChangeMatch)
+    out.push(.HideToggle)
+    if drm { out.push(.Relocate) }
+    else if !emu && row is .Some(r) && r.installed {
+        let can_uninstall = !(a.snap.library is .Some(l) && l.detail is .Some(d) && d.row.key == key && l.actions.uninstall == gn.contract.Availability.Disabled(.NoUninstallRule))
+        if can_uninstall { out.push(.Uninstall) }
+    }
+    out.push(.RemoveFromLibrary)
+    out
+}
+
 /// Tools shown in Big Picture Game Tools sidebar (`D6`/`D7`).
 pub fn bp_tool_catalog(a: App, tm: gn.contract.ToolModalView) -> Vec<gn.contract.ToolCatalogItem> {
     let out: Vec<gn.contract.ToolCatalogItem> = []
@@ -672,7 +716,11 @@ fn bp_push_route(mut a: App, move r: BpRoute) {
         .GamePictures(key) => { a.bp.pic_tab = 1u64; a.values.insert("pictures-part", "artwork"); send(mut a, .Pictures(.Open(key.clone()))); send(mut a, .Pictures(.Show(.Artwork))) }
         .GameMatch(key) => { send(mut a, .Library(.Select { key: key.clone(), mode: .Replace })); send(mut a, .Library(.OpenMatch)) }
         .GameShare(key) => { open_share(mut a, key.clone(), []) }
-        .GameTools(key) => { a.bp.tool_btn_idx = 0u64; send(mut a, .Tool(.Open(key.clone()))) }
+        .GameTools(key) => {
+            if bp_row_of(a, key) is .Some(row) && !offers_tools(a, row) && !(a.snap.tools.modal is .Some(tm) && tm.entry_key == key) { return }
+            a.bp.tool_btn_idx = 0u64
+            send(mut a, .Tool(.Open(key.clone())))
+        }
         .GameSaves(key) => { send(mut a, .Local(.LoadHistory(registration_id(key.clone())))); send(mut a, .Cloud(.Show(saves_id(a, key.clone())))) }
         .Settings(t) => {
             let list = bp_settings_topics(a)
@@ -1660,7 +1708,7 @@ fn bp_sheet_item_count(a: App, sheet: BpSheet) -> u64 {
     match sheet {
         .QuickMenu => if bp_running_game(a) is .Some(_) { 6u64 } else { 8u64 }
         .SortFilter => 8u64
-        .GameOptions(_) => 11u64
+        .GameOptions(key) => bp_game_options(a, key).len()
         .GameStatus(_) => {
             let col_n = if a.snap.library is .Some(l) { l.collections.len() } else { 0u64 }
             6u64 + col_n
@@ -1699,29 +1747,38 @@ fn bp_activate_sheet(mut a: App, move sheet: BpSheet, idx: u64, mut cmds: ui.Cmd
             if idx < 8u64 { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(pickers[idx].clone())) }
         }
         .GameOptions(key) => {
-            let drm = gn.contract.is_manual_key(key)
-            if idx == 0u64 { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.GameStatus(key)) }
-            else if idx == 1u64 {
-                let fav = if bp_row_of(a, key) is .Some(r) { !r.is_favorite } else { true }
-                send(mut a, .Library(.SetFavorites { keys: [key], favorite: fav }))
-            } else if idx == 2u64 {
-                if drm { bp_push_route(mut a, .GameSettings { key, tab: .General }) }
-                else { bp_push_route(mut a, .GameTools(key)) }
-            } else if idx == 3u64 { bp_push_route(mut a, .GameSaves(key)) }
-            else if idx == 4u64 { bp_push_route(mut a, .GameAchievements(key)) }
-            else if idx == 5u64 { bp_push_route(mut a, .GameDiary(key)) }
-            else if idx == 6u64 { bp_push_route(mut a, .GamePictures(key)) }
-            else if idx == 7u64 { bp_push_route(mut a, .GameMatch(key)) }
-            else if idx == 8u64 {
-                let hidden = if bp_row_of(a, key) is .Some(r) { !r.hidden } else { true }
-                send(mut a, .Library(.SetHidden { keys: [key], hidden }))
-                bp_pop_sheet(mut a)
-            } else if idx == 9u64 {
-                if drm { send(mut a, .Browse(.Open { purpose: .Relocate(registration_id(key)), path: "" })); bp_push_route(mut a, .FileBrowser) }
-                else { send(mut a, .Launch { key, kind: .Uninstall }); bp_pop_sheet(mut a) }
-            } else if idx == 10u64 {
-                a.bp.modal_idx = 0u64
-                a.bp.modal = .Some(.Confirm(.RemoveGame(key)))
+            let opts = bp_game_options(a, key)
+            if idx >= opts.len() { return }
+            match opts[idx] {
+                .StatusRatingCols => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.GameStatus(key)) }
+                .Favorite => {
+                    let fav = if bp_row_of(a, key) is .Some(r) { !r.is_favorite } else { true }
+                    send(mut a, .Library(.SetFavorites { keys: [key], favorite: fav }))
+                }
+                .GameSettings => bp_push_route(mut a, .GameSettings { key, tab: .General })
+                .GameTools => bp_push_route(mut a, .GameTools(key))
+                .SaveProtection => bp_push_route(mut a, .GameSaves(key))
+                .Achievements => bp_push_route(mut a, .GameAchievements(key))
+                .GameDiary => bp_push_route(mut a, .GameDiary(key))
+                .GamePictures => bp_push_route(mut a, .GamePictures(key))
+                .ChangeMatch => bp_push_route(mut a, .GameMatch(key))
+                .HideToggle => {
+                    let hidden = if bp_row_of(a, key) is .Some(r) { !r.hidden } else { true }
+                    send(mut a, .Library(.SetHidden { keys: [key], hidden }))
+                    bp_pop_sheet(mut a)
+                }
+                .Relocate => {
+                    send(mut a, .Browse(.Open { purpose: .Relocate(registration_id(key)), path: "" }))
+                    bp_push_route(mut a, .FileBrowser)
+                }
+                .Uninstall => {
+                    send(mut a, .Launch { key, kind: .Uninstall })
+                    bp_pop_sheet(mut a)
+                }
+                .RemoveFromLibrary => {
+                    a.bp.modal_idx = 0u64
+                    a.bp.modal = .Some(.Confirm(.RemoveGame(key)))
+                }
             }
         }
         .GameStatus(key) => {

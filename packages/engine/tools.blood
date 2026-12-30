@@ -27,12 +27,17 @@ fn tool_boot(mut c: Core, lists: Vec<gn.store.ToolList>) {
     c.long.push(.Tool(.Load(c.setup.paths.clone())))
 }
 
-/// Game tools are libraries for Windows programs. On Linux a game that runs without Wine cannot use them.
+/// Game tools are libraries for installed Windows programs. Uninstalled games, emulated games,
+/// and native Linux games cannot use them.
 fn takes_tools(c: Core, key: str) -> bool {
     if gn.contract.is_emulated_key(key) { return false }
-    if c.setup.windows { return true }
-    if gn.contract.is_manual_key(key) { return active_game(c, gn.contract.store_id_of(key)) is .Some(g) && gn.contract.runs_with_proton(g.r.executable, false) }
-    !(c.m.entries.get_view(key) is .Some(e) && e.field("execution") == "native")
+    if gn.contract.is_manual_key(key) {
+        if c.setup.windows { return active_game(c, gn.contract.store_id_of(key)) is .Some(_) }
+        return active_game(c, gn.contract.store_id_of(key)) is .Some(g) && gn.contract.runs_with_proton(g.r.executable, false)
+    }
+    let .Some(e) = c.m.entries.get_view(key) else { return false }
+    if !e.installed { return false }
+    c.setup.windows || e.field("execution") != "native"
 }
 
 /// What the store of this game needs in its launch options for the installed tools and the selected one. The app itself
@@ -115,9 +120,13 @@ fn refresh_old(mut c: Core, tool: str, channel: gn.contract.ToolChannel) {
 
 fn open_tools(mut c: Core, key: str) {
     if c.tools.modal is .Some(m) { if busy_tool(m) { return } }
+    let mine = if gn.contract.is_manual_key(key) { active_game(c, gn.contract.store_id_of(key)) } else { Option<gn.store.LocalGame>.None }
+    if mine is .None {
+        let .Some(e) = c.m.entries.get_view(key) else { return }
+        if !e.installed { return }
+    }
     if !takes_tools(c, key) && !has_tool(c, key) { return }
     let (title, root, chosen) = ("", "", "")
-    let mine = if gn.contract.is_manual_key(key) { active_game(c, gn.contract.store_id_of(key)) } else { Option<gn.store.LocalGame>.None }
     if mine is .Some(g) { title = g.r.title.clone(); root = g.r.root.clone(); chosen = g.r.executable.clone() }
     else if c.m.entries.get_view(key) is .Some(e) { title = match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }; root = e.install_dir.clone() }
     if root.trim().is_empty() { return }

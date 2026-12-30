@@ -151,7 +151,10 @@ fn proton_input(mut c: Core, i: gn.contract.ProtonInput) {
 /// The prefix that the details of a game show and `OpenPrefix` opens, or "" when the game has none.
 fn prefix_shown(c: Core, key: str) -> str {
     if c.setup.windows { return "" }
-    if !gn.contract.is_manual_key(key) { return store_wine(c, key.clone()) }
+    if !gn.contract.is_manual_key(key) {
+        if !(c.m.entries.get_view(key) is .Some(e) && e.installed) { return "" }
+        return store_wine(c, key.clone())
+    }
     let .Some(g) = game_of(c, gn.contract.store_id_of(key)) else { return "" }
     if g.r.removed || !gn.contract.runs_with_proton(g.r.executable.clone(), false) { return "" }
     prefix_of(c.setup.paths.data_dir(), g.r.clone())

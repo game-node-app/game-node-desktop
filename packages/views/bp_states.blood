@@ -127,14 +127,16 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
             bp_drawer_hints(a, mut v, m, gs, true)
         }
         .GameOptions(key) => {
-            // D1 (store) / D2 (DRM-free) · Opções do jogo.
+            // D1 (store) / D2 (DRM-free) · Opções do jogo (only lists actions applicable to this game's state).
             let row = bp_row_of(a, key)
             let title = bp_title_of(a, key)
             let cov = bp_cover_of(a, key)
             let sub = if row is .Some(r) { "${origin_name(a, r)} · ${short_time(a, r.playtime.seconds)}" } else { "" }
-            let drm = gn.contract.is_manual_key(key)
             let fav = row is .Some(r) && r.is_favorite
+            let hidden = row is .Some(r) && r.hidden
             let st_lbl = if row is .Some(r) && r.gamenode is .Some(gn) && gn.status is .Some(s) { a.t(status_key(s)) } else { "" }
+            let opts = bp_game_options(a, key)
+            let clamped = if opts.is_empty() { 0u64 } else { std.num.min<u64>(fi, opts.len() - 1u64) }
             v.row("ghd", ui.Box { w: .Fill, h: .Hug, gap: m.px(16.0), align: .Center }, |mut v| {
                 cover(a, mut v, "cv", cov, title, m.px(56.0), m.px(84.0), m.px(6.0), false, false)
                 v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: m.px(4.0) }, |mut v| {
@@ -144,28 +146,27 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
             })
             let gap = m.px(2.0)
             let view_h = std.num.max<f32>(180.0, drawer_inner_h - m.px(84.0) - hint_h - s_gap * 2.0)
-            let total_h = 11.0 * menu_h + 10.0 * gap
-            let scroll_y = bp_scroll_offset(fi.to_f32() * (menu_h + gap), menu_h, total_h, view_h)
+            let total_h = opts.len().to_f32() * menu_h + (if opts.len() > 1u64 { (opts.len() - 1u64).to_f32() * gap } else { 0.0 })
+            let scroll_y = bp_scroll_offset(clamped.to_f32() * (menu_h + gap), menu_h, total_h, view_h)
             bp_scroll_view(mut v, "opts", m, .Fill, view_h, total_h, scroll_y, gap, |mut v| {
-                gn.uikit.bp_menu_item(mut v, "o0", m, .Check, a.t("bp.options.statusRatingCols"), st_lbl, active && fi == 0u64, false, .Bp(.OpenSheet(.GameStatus(key.clone()))))
-                gn.uikit.bp_menu_item(mut v, "o1", m, if fav { .StarFilled } else { .Star }, a.t("bp.game.favorite"), a.t(if fav { "bp.yes" } else { "bp.no" }), active && fi == 1u64, false, .Lib(.SetFavorites { keys: [key.clone()], favorite: !fav }))
-                if drm {
-                    gn.uikit.bp_menu_item(mut v, "o2", m, .Settings, a.t("bp.gameSettings.title"), "", active && fi == 2u64, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .General })))
-                } else {
-                    gn.uikit.bp_menu_item(mut v, "o2", m, .Tool, a.t("bp.options.gameTools"), "", active && fi == 2u64, false, .Bp(.Push(.GameTools(key.clone()))))
+                for n in 0..opts.len() {
+                    let is_f = active && clamped == n
+                    match opts[n] {
+                        .StatusRatingCols => gn.uikit.bp_menu_item(mut v, "o$n", m, .Check, a.t("bp.options.statusRatingCols"), st_lbl, is_f, false, .Bp(.OpenSheet(.GameStatus(key.clone()))))
+                        .Favorite => gn.uikit.bp_menu_item(mut v, "o$n", m, if fav { .StarFilled } else { .Star }, a.t("bp.game.favorite"), a.t(if fav { "bp.yes" } else { "bp.no" }), is_f, false, .Lib(.SetFavorites { keys: [key.clone()], favorite: !fav }))
+                        .GameSettings => gn.uikit.bp_menu_item(mut v, "o$n", m, .Settings, a.t("bp.gameSettings.title"), "", is_f, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .General })))
+                        .GameTools => gn.uikit.bp_menu_item(mut v, "o$n", m, .Tool, a.t("bp.options.gameTools"), "", is_f, false, .Bp(.Push(.GameTools(key.clone()))))
+                        .SaveProtection => gn.uikit.bp_menu_item(mut v, "o$n", m, .ShieldCheck, a.t("bp.options.saveProtection"), "", is_f, false, .Bp(.Push(.GameSaves(key.clone()))))
+                        .Achievements => gn.uikit.bp_menu_item(mut v, "o$n", m, .Trophy, a.t("Detail::Achievements"), "", is_f, false, .Bp(.Push(.GameAchievements(key.clone()))))
+                        .GameDiary => gn.uikit.bp_menu_item(mut v, "o$n", m, .Notebook, a.t("Diary::Game diary"), "", is_f, false, .Bp(.Push(.GameDiary(key.clone()))))
+                        .GamePictures => gn.uikit.bp_menu_item(mut v, "o$n", m, .Photo, a.t("pictures.title"), "", is_f, false, .Bp(.Push(.GamePictures(key.clone()))))
+                        .ChangeMatch => gn.uikit.bp_menu_item(mut v, "o$n", m, .Link, a.t("Change match…"), "", is_f, false, .Bp(.Push(.GameMatch(key.clone()))))
+                        .HideToggle => gn.uikit.bp_menu_item(mut v, "o$n", m, if hidden { .Eye } else { .EyeOff }, a.t(if hidden { "Library::Show in library" } else { "bp.options.hide" }), "", is_f, false, .All([.Lib(.SetHidden { keys: [key.clone()], hidden: !hidden }), .Bp(.CloseSheet)]))
+                        .Relocate => gn.uikit.bp_menu_item(mut v, "o$n", m, .FolderSearch, a.t("bp.options.relocate"), "", is_f, false, .All([.Do(.Browse(.Open { purpose: .Relocate(registration_id(key.clone())), path: "" })), .Bp(.Push(.FileBrowser))]))
+                        .Uninstall => gn.uikit.bp_menu_item(mut v, "o$n", m, .ExternalLink, a.t("Library::Uninstall in the store…"), "", is_f, false, .All([.Do(.Launch { key: key.clone(), kind: .Uninstall }), .Bp(.CloseSheet)]))
+                        .RemoveFromLibrary => gn.uikit.bp_menu_item(mut v, "o$n", m, .Trash, a.t("Detail::Remove from library…"), "", is_f, true, .Bp(.OpenConfirm(.RemoveGame(key.clone()))))
+                    }
                 }
-                gn.uikit.bp_menu_item(mut v, "o3", m, .ShieldCheck, a.t("bp.options.saveProtection"), "", active && fi == 3u64, false, .Bp(.Push(.GameSaves(key.clone()))))
-                gn.uikit.bp_menu_item(mut v, "o4", m, .Trophy, a.t("Detail::Achievements"), "", active && fi == 4u64, false, .Bp(.Push(.GameAchievements(key.clone()))))
-                gn.uikit.bp_menu_item(mut v, "o5", m, .Notebook, a.t("Diary::Game diary"), "", active && fi == 5u64, false, .Bp(.Push(.GameDiary(key.clone()))))
-                gn.uikit.bp_menu_item(mut v, "o6", m, .Photo, a.t("pictures.title"), "", active && fi == 6u64, false, .Bp(.Push(.GamePictures(key.clone()))))
-                gn.uikit.bp_menu_item(mut v, "o7", m, .Link, a.t("Change match…"), "", active && fi == 7u64, false, .Bp(.Push(.GameMatch(key.clone()))))
-                gn.uikit.bp_menu_item(mut v, "o8", m, .EyeOff, a.t("bp.options.hide"), "", active && fi == 8u64, false, .All([.Lib(.SetHidden { keys: [key.clone()], hidden: true }), .Bp(.CloseSheet)]))
-                if drm {
-                    gn.uikit.bp_menu_item(mut v, "o9", m, .FolderSearch, a.t("bp.options.relocate"), "", active && fi == 9u64, false, .All([.Do(.Browse(.Open { purpose: .Relocate(registration_id(key.clone())), path: "" })), .Bp(.Push(.FileBrowser))]))
-                } else {
-                    gn.uikit.bp_menu_item(mut v, "o9", m, .ExternalLink, a.t("tools.uninstall"), "", active && fi == 9u64, false, .All([.Do(.Launch { key: key.clone(), kind: .Uninstall }), .Bp(.CloseSheet)]))
-                }
-                gn.uikit.bp_menu_item(mut v, "o10", m, .Trash, a.t("Detail::Remove from library…"), "", active && fi == 10u64, true, .Bp(.OpenConfirm(.RemoveGame(key.clone()))))
             })
             bp_drawer_hints(a, mut v, m, gs, false)
         }

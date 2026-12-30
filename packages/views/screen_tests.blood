@@ -1329,6 +1329,25 @@ test "game tools are offered for Windows programs, or when a tool is there" {
     assert more > 0u64 && more + 1u64 == more_tool
 }
 
+test "uninstalled games hide game tools and wine prefix in desktop details and menus" {
+    let s = system_snapshot(false)
+    let row = gn.contract.Row { key: "shop:2", title: "Uninstalled", provider: "shop", installed: false }
+    if s.library.clone() is .Some(l) {
+        s.library = .Some(gn.contract.LibraryView {
+            rows: [row.clone()], selected: ["shop:2"]
+            detail: .Some(gn.contract.DetailView { row: row.clone(), install_dir: "/games/old", prefix: "/prefixes/old" })
+            ..l.clone()
+        })
+    }
+    let a = system_app(move s)
+    a.page = .Library
+    let r = rig(move a)
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.draws()
+    assert !r.has("shell/body/detail/in/one/body/pc/rows/tools")
+    assert !r.has("shell/body/detail/in/one/body/pc/rows/prefix")
+}
+
 /// The rows of both menus, and whether the details offer the prefix. A click there asks for the prefix of the game.
 fn prefix_places(prefix: str) -> (u64, u64, bool) {
     let s = system_snapshot(false)

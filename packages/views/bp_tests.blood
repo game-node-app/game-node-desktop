@@ -372,3 +372,29 @@ test "bp game page opens diary and hides empty ultrawide side panel" {
     r2.draws()
     assert r2.has("bp/bp-game/c/split/uw-side")
 }
+
+test "bp game options hide tools save protection and uninstall for uninstalled games" {
+    let a = bp_test_app()
+    let inst_opts = bp_game_options(a, "steam:1")
+    assert inst_opts.any(|o| o is .GameTools)
+    assert inst_opts.any(|o| o is .SaveProtection)
+    assert inst_opts.any(|o| o is .Uninstall)
+
+    // Uninstalled store game hides Tools, Save protection, and Uninstall, and blocks pushing GameTools
+    if a.snap.library is .Some(l) {
+        let next = l.clone()
+        next.rows = [gn.contract.Row { key: "steam:2", title: "Resident Evil 4", provider: "steam", provider_name: "Steam", installed: false, owned: true }]
+        a.snap.library = .Some(move next)
+    }
+    let uninst_opts = bp_game_options(a, "steam:2")
+    assert !uninst_opts.any(|o| o is .GameTools)
+    assert !uninst_opts.any(|o| o is .SaveProtection)
+    assert !uninst_opts.any(|o| o is .Uninstall)
+    assert uninst_opts.any(|o| o is .GameDiary)
+    assert uninst_opts.any(|o| o is .GamePictures)
+    bp_send(mut a, .Bp(.Enter))
+    a.out = []
+    bp_send(mut a, .Bp(.Push(.GameTools("steam:2"))))
+    assert a.bp.routes.is_empty()
+    assert !a.out.any(|c| c is .Tool(.Open(_)))
+}

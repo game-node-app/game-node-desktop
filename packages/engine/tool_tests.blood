@@ -229,6 +229,13 @@ test "on Linux game tools are for Windows programs, and a tool that is there can
     open_at(mut c, "/games/x")
     assert c.tools.modal is .Some(_) && c.jobs.any(|j| j is .Tool(.Inspect { .. }))
     c.handle(.Command(.Tool(.Close)))
+    // An uninstalled store game never opens the tools modal, even if a stale folder string remained.
+    let gone = gn.library.Entry { key: "shop:77", provider: "shop", store_id: "77", installed: false, install_dir: "/games/x" }
+    c.m.entries.insert("shop:77", gone)
+    c.jobs = []
+    c.long = []
+    c.handle(.Command(.Tool(.Open("shop:77"))))
+    assert c.tools.modal is .None && tool_jobs(c) == 0u64
     // The same game as a native program.
     let native = gn.library.Entry { key: "shop:77", provider: "shop", store_id: "77", installed: true, install_dir: "/games/x" }
     native.fields.insert("execution", "native")

@@ -218,6 +218,9 @@ Use what `gn.uikit` has before you create something new.
 - **Game pictures** (`views/pictures.blood`) is a `modal` of 880×640 px without a footer, because a choice applies at once. Covers are 3:4 with
   their name below; artworks are 16:9, and only the default, the picture of the user and a current choice have a tag inside. The selected
   picture has the brand border and a check. A picture that downloads has a veil, and the former one stays selected until the end.
+- **MangoHud** (`views/hud.blood`) is a `modal` of 880×640 px without a footer. The mode is at the top, and the state of the store is a `callout` below it with one main action.
+  The controls are at the left and the preview at the right; below 760 px the preview goes above them. The preview has the colours of MangoHud, not of this
+  document, and a screen reader hears one picture.
 - **A grid of choices** is one stop for Tab; the arrow keys, Home and End move inside it. Mark the other tiles with `View.skip_tab`.
 - **Covers** decode in a worker. A missing cover shows a placeholder with the title, and the layout does not
   move when the picture arrives.

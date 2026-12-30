@@ -11,7 +11,8 @@ store start with the program of that store, as before.
 | `python3` 3.10 or newer | Every start: the start program [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) is written in Python | Play says which package to install |
 | User namespaces | The container of the Steam Runtime. Most distributions have them on | The start fails, and *Open log* shows why |
 | `tar`, and `xz` for Proton-CachyOS | To install a version from *Settings > Proton* | The page names the missing program |
-| `mangohud`, `gamemoderun` | Only for the options with these names | The option is off and says so |
+| `mangohud` | The [overlay](#mangohud) with FPS and hardware use | GameNode says that it is not installed. A game that GameNode starts opens without it |
+| `gamemoderun` | Only for the option with this name | The option is off and says so |
 
 umu-launcher 1.4.4 comes with the app (GPL-3.0; `licenses/umu-GPL-3.0.txt`). It is a separate program and not changed.
 
@@ -21,7 +22,7 @@ umu-launcher 1.4.4 comes with the app (GPL-3.0; `licenses/umu-GPL-3.0.txt`). It 
 2. *Settings > Proton*: choose the default version, or install one. *Automatic* lets umu download a version of its own.
 3. Play. The first start of a game makes its prefix, and the first start of all downloads the Steam Runtime.
 
-*Game settings* has the version of one game, and in its parts *Proton* and *Advanced* the prefix folder, variables, MangoHud, GameMode, the detailed
+*Game settings* has the version of one game, and in its parts *Proton* and *Advanced* the prefix folder, variables, the way to [MangoHud](#mangohud), GameMode, the detailed
 log, and the tools that run in the prefix: another `.exe`, `.msi` or `.bat`, the settings of Wine, and components of winetricks by name.
 
 The details and the menus of a game open its prefix in the file manager. This also works for a store game whose plugin gives `wine_prefix`.
@@ -29,12 +30,42 @@ The details and the menus of a game open its prefix in the file manager. This al
 **A game that comes as an installer**: add the installer, play it, then use *Locate executable* and choose the installed game inside the
 prefix. The game keeps its prefix.
 
+## MangoHud
+
+[MangoHud](https://github.com/flightlessmango/MangoHud) shows FPS, temperatures and hardware use over a game. GameNode does not install it: take the package `mangohud` of
+your distribution. Tested with version 0.8.4.
+
+- *Settings > MangoHud* has the default profile. It can also use your own `~/.config/MangoHud/MangoHud.conf`, which GameNode never changes.
+- *MangoHud…* in the menu of a game, or its line in the details, has the setting of that game: off, the default profile, or its own profile.
+- A change of a profile reaches a running game in about half a second.
+
+**Games that GameNode starts** (DRM-free games and emulators) need nothing else.
+
+**Games of Steam, Heroic and Lutris** need *Activate* once for each game, because the store starts them. Close the store first: it writes its settings from memory. GameNode changes
+only the game that you activate, and only its own part. It keeps a copy of the file next to it, with `.gamenode.bak` at the end of the name. A store in a Flatpak does not work yet.
+
+| Store | File | What GameNode adds |
+|---|---|---|
+| Steam | `userdata/<account>/config/localconfig.vdf`, launch options of the game | `env GAMENODE_LAUNCH=1 MANGOHUD_CONFIGFILE="…"` and `MANGOHUD=1` (Windows game) or `mangohud` (native game), directly before `%command%` |
+| Heroic | `GamesConfig/<game>.json` | The MangoHud switch of the game, and the variables `MANGOHUD_CONFIGFILE` and `GAMENODE_LAUNCH` |
+| Lutris | `games/<game>.yml` | The MangoHud switch in `system`, and the same two variables in its `env` |
+
+**To remove it**, choose *Off* and then *Remove from …* with the store closed. Do this before you uninstall GameNode or MangoHud. Without MangoHud, a native game of a
+store does not start while the text is there.
+
+**To remove it by hand** in Steam: open *Properties > General* of the game and delete the text from `env GAMENODE_LAUNCH=1` to just before `%command%`. Delete `%command%` too when nothing else is there.
+In Heroic and Lutris, turn off the MangoHud switch of the game and delete the two variables.
+
+**Online games**: some games with protection against cheats do not accept a program that draws over them. GameNode turns MangoHud on for no game by itself. Read the
+rules of the game before you turn it on.
+
 ## Folders
 
 | Folder | Contents |
 |---|---|
 | `~/.local/share/gamenode/prefixes/<id>` | The prefix of a game: its `C:` drive, registry and often its saves. Removing the game from the library does not delete it |
 | `~/.local/share/gamenode/logs/proton/<id>.log` | The output of the last start of a game |
+| `~/.local/share/gamenode/mangohud/` | One MangoHud file for each game that has it on. GameNode replaces changes that you make there |
 | `~/.local/share/gamenode/umu/` | The copy of umu-launcher that starts the games |
 | `~/.local/share/gamenode/proton/` | Versions from *Settings > Proton*, when no store shares a folder for them |
 | `~/.local/share/Steam/compatibilitytools.d` | The same when Steam is there. Steam also uses these versions after it starts again |
@@ -99,8 +130,8 @@ Proton Experimental does not know it. The need for it comes from reports of user
 variable of yours with the same name wins.
 
 For Steam, the text for OptiScaler as `winmm.dll` is `WINEDLLOVERRIDES="winmm=n,b" %command%`, and for MFG Unlocker as `version.dll`
-`PROTON_NVIDIA_NVCUDA=1 WINEDLLOVERRIDES="version=n,b" %command%`. With several tools, the text has what all of them need. GameNode does not change the launch options of Steam: Steam keeps them in a
-file that it writes itself while it runs. When you remove the tool, you can also remove the text.
+`PROTON_NVIDIA_NVCUDA=1 WINEDLLOVERRIDES="version=n,b" %command%`. With several tools, the text has what all of them need. GameNode does not put this text there: only *Activate* in the window of [MangoHud](#mangohud) changes
+the launch options, and it keeps this text. When you remove the tool, you can also remove the text.
 
 A `WINEDLLOVERRIDES` in the variables of a DRM-free game stays, and what it says about a library wins.
 

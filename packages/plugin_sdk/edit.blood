@@ -1,0 +1,48 @@
+/// Changes of a file that belongs to another program.
+namespace gn.plugin_sdk
+
+/// The text of a settings file; `.None` when it is not there. A link is followed. A file that is larger than `max`, not
+/// text, or no usual file is `unreadable`.
+pub fn settings_text(path: str, max: u64) -> Option<str> needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let there = try { std.sys.Fs.stat(path)?; true } catch { e => if e.kind is .NotFound { false } else { fail gn.plugin.fault("unreadable", "the settings could not be read") } }
+    if !there { return .None }
+    try { .Some(std.sys.Fs.read_regular_bounded(path, max)?.to_str()?) } catch { _ => fail gn.plugin.fault("unreadable", "the settings could not be read") }
+}
+
+/// Puts `after` in the place of `before`, which is `.None` for a new file. The former text goes to a copy next to the
+/// file, with the end `.gamenode.bak`. Right before the rename the file must still be `before` and `closed` must hold:
+/// a program that is open would write its own settings again.
+pub fn replace_settings(path: str, before: Option<str>, after: str, max: u64, closed: || -> bool) -> () needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    // The rename would take the place of a link, not of the file.
+    let target = if before is .None { path.clone() } else { real_file(path) }
+    if target.is_empty() { fail gn.plugin.fault("unreadable", "the settings could not be read") }
+    if !closed() { fail gn.plugin.fault("client_running", "the program is open") }
+    let mode: u32 = try { (std.sys.Fs.stat(target)?.mode & 0o777u16).to_u32() } catch { _ => 0o600u32 }
+    if before is .Some(old) { put_text("$target.gamenode.bak", old, mode, || true)? }
+    put_text(target, after, mode, || same_text(target, before, max) && closed())?
+}
+
+fn same_text(path: str, before: Option<str>, max: u64) -> bool needs { std.sys.Fs } { try { settings_text(path, max)? == before } catch { _ => false } }
+
+fn put_text(path: str, text: str, mode: u32, ready: || -> bool) -> () needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let file = try { std.sys.AtomicFile.create(path, mode)? } catch { _ => fail gn.plugin.fault("unreadable", "the settings could not be written") }
+    let written = try { file.write_all(std.bytes.of_str(text))?; true } catch { _ => false }
+    if !written { file.abort(); fail gn.plugin.fault("unreadable", "the settings could not be written") }
+    if !ready() { file.abort(); fail gn.plugin.fault("client_running", "the program changed its settings") }
+    try { file.commit_durable(.Ordered)? } catch { _ => fail gn.plugin.fault("unreadable", "the settings could not be written") }
+}
+
+/// The command lines of the programs that run. `proc` is `/proc`.
+pub fn command_lines(proc: str = "/proc") -> Vec<Vec<str>> needs { std.sys.Fs } {
+    let out: Vec<Vec<str>> = []
+    for e in (std.sys.Fs.list(proc) ?? []) {
+        if e.name.is_empty() || !std.text.is_ascii_digit(e.name.byte(0u64)) { continue }
+        let line = try { std.sys.Fs.read_text(std.path.join(proc, "${e.name}/cmdline"))? } catch { _ => continue }
+        let words: Vec<str> = [w.clone() for w in line.split("\0") if !w.is_empty()]
+        if !words.is_empty() { out.push(words) }
+    }
+    out
+}
+
+/// The path of a store in a Flatpak. Its programs do not see the files and programs of this computer.
+pub fn in_flatpak(path: str) -> bool { path.contains("/.var/app/") }

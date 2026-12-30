@@ -39,6 +39,7 @@
     "uid_field": "uid",
     "icon": "device-gamepad",
     "launch": "lutris:rungameid/{id}",
+    "launch_changes": true,
     "process_rules": {
       "paths": [
         "/"

@@ -1,0 +1,133 @@
+namespace gn.steam
+
+const CONF: str = "/data/a b/x.conf"
+const PART: str = "env GAMENODE_LAUNCH=1 MANGOHUD_CONFIGFILE=\"/data/a b/x.conf\" MANGOHUD=1 "
+const NATIVE: str = "env GAMENODE_LAUNCH=1 MANGOHUD_CONFIGFILE=\"/data/a b/x.conf\" mangohud "
+
+fn windows_part() -> Vec<Vec<str>> { [["MANGOHUD_CONFIGFILE", CONF.clone()], ["MANGOHUD", "1"]] }
+
+/// The text after our part came, and after it went away again.
+fn there_and_back(text: str) -> (str, str) fails { gn.plugin.Fault } {
+    let with = write_options(read_options(text)?, windows_part(), "")
+    let again = read_options(with)?
+    assert again.variables == windows_part() && again.wrapper.is_empty()
+    // The same change again changes nothing.
+    assert write_options(again, windows_part(), "") == with
+    (with, write_options(again, [], ""))
+}
+
+fn options_code(text: str) -> str { try { let _ = read_options(text)?; "" } catch { e => e.code.clone() } }
+
+test "launch options keep the text of the user around our part" {
+    assert there_and_back("")? == ("$PART%command%", "")
+    assert there_and_back("%command%")? == ("$PART%command%", "")
+    assert there_and_back("-novid  -w 1")? == ("$PART%command% -novid  -w 1", "%command% -novid  -w 1")
+    for text in ["DXVK_ASYNC=1  %command%  -novid ", "gamemoderun %command%", "A=\"x y\" B='\\' %command% \"C:\\dir\\\"", "WINEDLLOVERRIDES=\"winmm=n,b\" PROTON_LOG=1 %command%", "env A=1 %command%"] {
+        let (with, back) = there_and_back(text)?
+        let cut = text.find(COMMAND) ?? 0u64
+        assert with == "${text[0u64..cut]}$PART${text[cut..text.len()]}" && back == text
+    }
+    // The change between a Windows and a native game takes the place of the former part.
+    assert write_options(read_options("A=1 $PART%command% -b")?, [["MANGOHUD_CONFIGFILE", CONF.clone()]], "mangohud") == "A=1 $NATIVE%command% -b"
+    assert read_options("A=1 $NATIVE%command%")? == Options { before: "A=1 ", variables: [["MANGOHUD_CONFIGFILE", CONF.clone()]], wrapper: "mangohud", after: "%command%" }
+    assert write_options(read_options("x\"%command%\"")?, [], "strace") == "x\" env GAMENODE_LAUNCH=1 strace %command%\""
+}
+
+test "launch options that are not clear are left alone" {
+    for text in [
+        "mangohud %command%", "/usr/bin/mangohud %command%", "\"/opt/my tools/mangohud\" %command%", "MANGOHUD=1 %command%", "env 'MANGOHUD_CONFIG=fps' %command%", "gamescope -W 1920 -- %command%", "sh -c 'x;mangohud %command%'"
+        "%command% %command%", "$PART$PART%command%", "${PART}gamemoderun nice %command%", "$PART", "xenv GAMENODE_LAUNCH=1 %command%", "GAMENODE_LAUNCH=1 %command%", "env GAMENODE_LAUNCH=1 A=\"x %command%"
+        "%command% env GAMENODE_LAUNCH=1", "MANGOHUD=0 $PART%command%"
+    ] { assert options_code(text) == "conflict" }
+    for text in ["", "-mangohudless", "A=mangohudson %command%", "%command% --gamescopes"] { assert options_code(text).is_empty() }
+    for v in ["a\"b", "a\\b", "a$$b", "a`b", "50%", "a\nb"] { assert !safe_value(v) }
+    assert safe_value(CONF) && safe_value("/home/josé/x")
+}
+
+const LOCAL_TEXT: str = "\"UserLocalConfigStore\"\n{\n\t\"friends\"\n\t{\n\t\t\"name\"\t\t\"a \\\"b\\\" \\\\ c\"\n\t}\n\t\"Software\"\n\t{\n\t\t\"valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"Apps\"\n\t\t\t\t{\n\t\t\t\t\t\"10\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LastPlayed\"\t\t\"1700000000\"\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"X=\\\"C:\\\\d\\\" %command%\"\n\t\t\t\t\t\t\"cloud\"\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\t\"LaunchOptions\"\t\t\"other\"\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t\t\"20\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LastPlayed\"\t\t\"5\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n"
+
+fn local_options(text: str, id: str) -> str { try { options_in(parse_root(text, LOCAL_ROOT)?, id)? } catch { _ => "failed" } }
+fn local_code(text: str, id: str, options: str) -> str { try { let _ = changed_local(text, id, options)?; "" } catch { e => e.code.clone() } }
+
+test "only the launch options of one game change in the file" {
+    assert local_options(LOCAL_TEXT, "10") == "X=\"C:\\d\" %command%" && local_options(LOCAL_TEXT, "20").is_empty() && local_options(LOCAL_TEXT, "30").is_empty()
+    // A key that is there: the former text gives back the same bytes.
+    let one = changed_local(LOCAL_TEXT, "10", "$PART%command%")?
+    assert one == std.text.replace(LOCAL_TEXT, "X=\\\"C:\\\\d\\\" %command%", "env GAMENODE_LAUNCH=1 MANGOHUD_CONFIGFILE=\\\"/data/a b/x.conf\\\" MANGOHUD=1 %command%")
+    assert changed_local(one, "10", "X=\"C:\\d\" %command%")? == LOCAL_TEXT
+    // No key: it comes at the end of its block, and goes away without a trace.
+    let two = changed_local(LOCAL_TEXT, "20", "%command%")?
+    assert two.contains("\"5\"\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"%command%\"\n\t\t\t\t\t}\n") && changed_local(two, "20", "")? == LOCAL_TEXT
+    // No section of the game, and no section at all.
+    let three = changed_local(LOCAL_TEXT, "30", "a")?
+    assert three.contains("\n\t\t\t\t\t\"30\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"a\"\n\t\t\t\t\t}\n\t\t\t\t}\n") && local_options(three, "30") == "a" && local_options(three, "10") == local_options(LOCAL_TEXT, "10")
+    assert changed_local("\"UserLocalConfigStore\"\n{\n}\n", "30", "a")? == "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n\t\t\t\t\t\"30\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"a\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n"
+    assert local_options(changed_local("\"UserLocalConfigStore\" { \"Software\" { } }", "30", "a \"b\" \\")?, "30") == "a \"b\" \\"
+    for bad in ["", "\"Other\" { }", "\"UserLocalConfigStore\" {", "\"UserLocalConfigStore\" { \"Software\" \"text\" }"] { assert local_code(bad, "10", "a") == "unreadable" }
+    // The same section two times: nobody knows which one Steam reads.
+    let double = "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { \"10\" { } } \"Apps\" { } } } } }"
+    assert local_options(double, "10") == "failed" && local_code(double, "10", "a") == "unreadable"
+}
+
+fn get_code(roots: Vec<str>, id: str) -> str needs { std.sys.Fs } { try { let _ = launch_get(roots, id)?; "" } catch { e => e.code.clone() } }
+fn set_code(roots: Vec<str>, id: str, variables: Vec<Vec<str>>) -> str needs { std.sys.Fs } { try { launch_set(roots, gn.plugin.LaunchSetAsk { id: id.clone(), variables: variables.clone() })?; "" } catch { e => e.code.clone() } }
+
+test "Steam gets and loses the part of the application, only while it is closed" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-steam-launch")?
+        defer dir.close()?
+        let root = "${dir.path()}/steam"
+        let roots: Vec<str> = ["${dir.path()}/none", root.clone()]
+        for id in ["10", "20"] {
+            place(root, "steamapps/appmanifest_$id.acf", "\"AppState\" { \"appid\" \"$id\" \"name\" \"G\" \"installdir\" \"G$id\" \"StateFlags\" \"4\" \"InstalledDepots\" { \"${id}1\" { } } }")?
+            std.sys.Fs.make_dir_all("$root/steamapps/common/G$id")?
+        }
+        std.sys.Fs.make_dir_all("$root/appcache")?
+        std.sys.Fs.write("$root/appcache/appinfo.vdf", appinfo_file([
+            (10u64, "\"appinfo\" { \"common\" { \"type\" \"Game\" \"oslist\" \"windows\" } \"depots\" { \"101\" { \"config\" { \"oslist\" \"windows\" } } } }")
+            (20u64, "\"appinfo\" { \"common\" { \"type\" \"Game\" \"oslist\" \"windows,linux\" } \"depots\" { \"201\" { \"config\" { \"oslist\" \"linux\" } } } }")
+        ])?)?
+        assert get_code(roots, "10") == "not_found" && get_code(roots, "99") == "not_found" && get_code(roots, "../1") == "bad_message"
+        let file = "$root/userdata/77/config/localconfig.vdf"
+        place(root, "userdata/77/config/localconfig.vdf", LOCAL_TEXT)?
+        place(root, "userdata/88/config/localconfig.vdf", "\"UserLocalConfigStore\"\n{\n}\n")?
+        assert launch_get(roots, "10")?.windows == .Some(true) && launch_get(roots, "20")? == gn.plugin.LaunchAnswer { windows: .Some(false) }
+
+        assert set_code(roots, "10", windows_part()).is_empty()
+        assert launch_get(roots, "10")? == gn.plugin.LaunchAnswer { variables: windows_part(), windows: .Some(true) }
+        assert std.sys.Fs.read_text("$file.gamenode.bak")? == LOCAL_TEXT
+        assert set_code(roots, "10", [["A", "50%"]]) == "unsupported"
+
+        // Steam is open: this process has the name of Steam.
+        let with = std.sys.Fs.read_text(file)?
+        std.sys.Fs.make_dir_all("$root/steam-bin")?
+        std.sys.Fs.copy_file_with("/bin/sleep", "$root/steam-bin/steam", std.sys.CopyOptions { mode: .Preserve })?
+        let command = std.sys.command("$root/steam-bin/steam")
+        command.args.push("30")
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false })?
+        defer child.abort()
+        place(root, "steam.pid", "${child.pid()}\n")?
+        assert set_code(roots, "10", []) == "client_running" && std.sys.Fs.read_text(file)? == with && launch_get(roots, "10")?.variables == windows_part()
+        std.sys.Fs.remove("$root/steam.pid")?
+
+        assert set_code(roots, "10", []).is_empty() && std.sys.Fs.read_text(file)? == LOCAL_TEXT
+        // The account that signed in last, although another one played last. 76561197960265728 + 88.
+        place(root, "config/loginusers.vdf", "\"users\" { \"76561197960265805\" { \"MostRecent\" \"0\" } \"76561197960265816\" { \"MostRecent\" \"1\" } }")?
+        assert set_code(roots, "10", windows_part()).is_empty() && std.sys.Fs.read_text(file)? == LOCAL_TEXT && std.sys.Fs.read_text("$root/userdata/88/config/localconfig.vdf")?.contains("GAMENODE_LAUNCH")
+        std.sys.Fs.remove("$root/config/loginusers.vdf")?
+
+        // A file as large as the ones of people with many games, and one that is too large.
+        let big = "\"UserLocalConfigStore\"\n{\n\t\"filler\"\t\t\"${std.text.repeat("x", 9_000_000u64)}\"\n${LOCAL_TEXT[LOCAL_TEXT.find("\t\"Software\"")?..LOCAL_TEXT.len()]}"
+        std.sys.write_text(file, big)?
+        assert set_code(roots, "10", windows_part()).is_empty() && set_code(roots, "10", []).is_empty() && std.sys.Fs.read_text(file)? == big
+        std.sys.write_text(file, std.text.repeat("x", MAX_LOCAL + 1u64))?
+        assert get_code(roots, "10") != ""
+
+        // The Flatpak does not see our files.
+        let flat = "${dir.path()}/.var/app/com.valvesoftware.Steam/.local/share/Steam"
+        place(flat, "steamapps/appmanifest_30.acf", "\"AppState\" { \"appid\" \"30\" \"name\" \"G\" \"installdir\" \"G30\" }")?
+        std.sys.Fs.make_dir_all("$flat/steamapps/common/G30")?
+        assert get_code([flat.clone()], "30") == "sandboxed" && set_code([flat], "30", []) == "sandboxed"
+    }
+}

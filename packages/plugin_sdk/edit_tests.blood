@@ -1,0 +1,45 @@
+namespace gn.plugin_sdk
+
+fn edit_code(path: str, before: Option<str>, after: str, closed: || -> bool) -> str needs { std.sys.Fs } { try { replace_settings(path, before, after, 100u64, closed)?; "" } catch { e => e.code.clone() } }
+
+test "a settings file changes at once, with a copy, and only when nobody else changes it" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-edit")?
+        defer dir.close()?
+        let (file, link) = ("${dir.path()}/a.conf", "${dir.path()}/link.conf")
+        assert settings_text(file, 100u64)? is .None
+        assert edit_code(file, .None, "one", || true).is_empty() && !std.sys.Fs.exists("$file.gamenode.bak")?
+        assert std.sys.Fs.stat(file)?.mode & 0o777u16 == 0o600u16
+        std.sys.Fs.symlink(file, link)?
+        assert edit_code(link, .Some("one"), "two", || true).is_empty()
+        assert std.sys.Fs.stat(link)?.kind is .Symlink && std.sys.Fs.read_text(file)? == "two" && std.sys.Fs.read_text("$file.gamenode.bak")? == "one"
+        assert std.sys.Fs.stat(file)?.mode & 0o777u16 == 0o600u16 && std.sys.Fs.stat("$file.gamenode.bak")?.mode & 0o777u16 == 0o600u16
+        // The program opens, before or during the work.
+        assert edit_code(file, .Some("two"), "three", || false) == "client_running"
+        let asked: u64 = 0
+        assert edit_code(file, .Some("two"), "three", || { asked += 1u64; asked < 2u64 }) == "client_running"
+        // Another text, or a file that came in the meantime.
+        assert edit_code(file, .Some("one"), "three", || true) == "client_running" && edit_code(file, .None, "three", || true) == "client_running"
+        assert std.sys.Fs.read_text(file)? == "two"
+        // Nothing stays behind.
+        assert std.sys.Fs.list(dir.path())?.len() == 3u64
+        std.sys.Fs.write(file, Vec.filled<u8>(101u64, 'a'))?
+        assert (try { let _ = settings_text(file, 100u64)?; "" } catch { e => e.code.clone() }) == "unreadable"
+    }
+}
+
+test "the programs that run have their command lines" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-proc")?
+        defer dir.close()?
+        for (id, line) in [("7", "python3\0/usr/bin/lutris\0"), ("8", ""), ("self", "x\0")] {
+            std.sys.Fs.make_dir_all("${dir.path()}/$id")?
+            std.sys.write_text("${dir.path()}/$id/cmdline", line)?
+        }
+        assert command_lines(dir.path()) == [["python3", "/usr/bin/lutris"]]
+        assert !command_lines().is_empty()
+        assert in_flatpak("/home/a/.var/app/org.shop/data") && !in_flatpak("/home/a/.config/shop")
+    }
+}

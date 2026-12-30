@@ -1,0 +1,102 @@
+namespace gn.heroic
+
+const T_CONF: str = "/data/mangohud/x.conf"
+
+fn t_vars(windows: bool) -> Vec<Vec<str>> { if windows { [["MANGOHUD_CONFIGFILE", T_CONF.clone()], ["MANGOHUD", "1"]] } else { [["MANGOHUD_CONFIGFILE", T_CONF.clone()]] } }
+
+struct Lab { base: str, root: str, proc: str }
+
+fn t_lab(base: str) -> Lab needs { std.sys.Fs } fails { std.sys.IoError } {
+    let l = Lab { base: base.clone(), root: "$base/heroic", proc: "$base/proc" }
+    t_put(l.root, t_whole())?
+    std.sys.Fs.make_dir_all(l.proc)?
+    l
+}
+fn t_set(l: Lab, id: str, variables: Vec<Vec<str>>, wrapper: str = "") -> str needs { std.sys.Fs } { try { launch_set([l.root.clone()], gn.plugin.LaunchSetAsk { id: id.clone(), variables: variables.clone(), wrapper: wrapper.clone() }, l.proc)?; "" } catch { e => e.code.clone() } }
+fn t_get(l: Lab, id: str) -> str needs { std.sys.Fs } { try { let _ = launch_get([l.root.clone()], id)?; "" } catch { e => e.code.clone() } }
+fn t_file(l: Lab, id: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("${l.root}/GamesConfig/$id.json") ?? "" }
+fn t_pretty(text: str) -> str { std.json.format_pretty(text) ?? "bad" }
+
+test "a game without a file gets one, and the switch fits the kind of the game" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic-launch")?
+        defer dir.close()?
+        let l = t_lab(gn.plugin_sdk.real_folder(dir.path()))?
+        assert launch_get([l.root.clone()], "Oak")? == gn.plugin.LaunchAnswer { windows: .Some(true) }
+        assert launch_get([l.root.clone()], "1207")? == gn.plugin.LaunchAnswer { windows: .Some(false) }
+        assert t_get(l, "none") == "not_found" && t_get(l, "../config") == "bad_message" && t_get(l, "Fir") == "not_found"
+        // Another launcher installed this one, and Heroic starts it.
+        assert launch_get([l.root.clone()], "Far")?.windows == .Some(true)
+        // To take away what is not there makes no file.
+        assert t_set(l, "Oak", []).is_empty() && t_file(l, "Oak").is_empty()
+
+        assert t_set(l, "Oak", t_vars(true)).is_empty()
+        assert t_file(l, "Oak") == t_pretty("{\"Oak\":{\"showMangohud\":true,\"enviromentOptions\":[{\"key\":\"MANGOHUD_CONFIGFILE\",\"value\":\"$T_CONF\"},{\"key\":\"GAMENODE_LAUNCH\",\"value\":\"MANGOHUD_CONFIGFILE,mangohud\"}]},\"version\":\"v0\",\"explicit\":true}").trim()
+        assert launch_get([l.root.clone()], "Oak")? == gn.plugin.LaunchAnswer { variables: t_vars(true), windows: .Some(true) }
+        let first = t_file(l, "Oak")
+        assert t_set(l, "Oak", t_vars(true)).is_empty() && t_file(l, "Oak") == first
+        assert t_set(l, "Oak", []).is_empty() && t_file(l, "Oak") == t_pretty("{\"Oak\":{},\"version\":\"v0\",\"explicit\":true}").trim()
+
+        assert t_set(l, "1207", t_vars(false), "mangohud").is_empty()
+        assert launch_get([l.root.clone()], "1207")? == gn.plugin.LaunchAnswer { variables: t_vars(false), wrapper: "mangohud", windows: .Some(false) }
+        assert t_set(l, "1207", t_vars(false), "strace") == "unsupported" && t_set(l, "1207", [["MANGOHUD", "0"]]) == "unsupported"
+    }
+}
+
+test "the settings of the user stay, and the variables of all games keep their effect" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic-launch")?
+        defer dir.close()?
+        let l = t_lab(gn.plugin_sdk.real_folder(dir.path()))?
+        t_put(l.root, [("config.json", "{\"defaultSettings\":{\"showMangohud\":false,\"enviromentOptions\":[{\"key\":\"A\",\"value\":\"1\"}],\"gamescope\":{\"enableUpscaling\":false}}}")])?
+        // No list: a copy of the one of all games. Without ours it goes away again.
+        let own = t_pretty("{\"Oak\":{\"winePrefix\":\"/p\",\"new field\":{\"x\":[1.50,null]},\"showMangohud\":false,\"useGameMode\":true},\"version\":\"v0\",\"explicit\":true}").trim()
+        t_put(l.root, [("GamesConfig/Oak.json", own.clone())])?
+        assert t_set(l, "Oak", t_vars(true)).is_empty()
+        assert t_file(l, "Oak") == t_pretty("{\"Oak\":{\"winePrefix\":\"/p\",\"new field\":{\"x\":[1.50,null]},\"showMangohud\":true,\"useGameMode\":true,\"enviromentOptions\":[{\"key\":\"A\",\"value\":\"1\"},{\"key\":\"MANGOHUD_CONFIGFILE\",\"value\":\"$T_CONF\"},{\"key\":\"GAMENODE_LAUNCH\",\"value\":\"MANGOHUD_CONFIGFILE,mangohud:off\"}]},\"version\":\"v0\",\"explicit\":true}").trim()
+        assert std.sys.Fs.read_text("${l.root}/GamesConfig/Oak.json.gamenode.bak")? == own
+        // A second change knows how the switch was at first.
+        assert t_set(l, "Oak", t_vars(false), "mangohud").is_empty() && t_set(l, "Oak", []).is_empty() && t_file(l, "Oak") == own
+        // A list of the game stays, with fields that nobody knows.
+        let list = t_pretty("{\"Oak\":{\"enviromentOptions\":[{\"key\":\"B\",\"value\":\"2\",\"note\":7}]},\"version\":\"v0\"}").trim()
+        t_put(l.root, [("GamesConfig/Oak.json", list.clone())])?
+        assert t_set(l, "Oak", t_vars(true)).is_empty() && t_file(l, "Oak").contains("\"note\": 7") && !t_file(l, "Oak").contains("\"A\"")
+        assert t_set(l, "Oak", [["B", "3"]]) == "conflict"
+        assert t_set(l, "Oak", []).is_empty() && t_file(l, "Oak") == list
+    }
+}
+
+test "another overlay, an unknown form, a Flatpak and an open Heroic change nothing" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic-launch")?
+        defer dir.close()?
+        let l = t_lab(gn.plugin_sdk.real_folder(dir.path()))?
+        for (text, code) in [
+            ("{\"Oak\":{\"showMangohud\":true}}", "conflict"), ("{\"Oak\":{\"gamescope\":{\"enableLimiter\":true}}}", "conflict"), ("{\"Oak\":{\"wrapperOptions\":[{\"exe\":\"/usr/bin/gamescope\",\"args\":\"--\"}]}}", "conflict")
+            ("{\"Oak\":{\"enviromentOptions\":[{\"key\":\"MANGOHUD_CONFIG\",\"value\":\"fps\"}]}}", "conflict")
+            ("{\"Oak\":{\"enviromentOptions\":\"A=1\"}}", "unreadable"), ("{\"Oak\":[]}", "unreadable"), ("{\"Oak\":{},\"version\":\"v1\"}", "unreadable"), ("{", "unreadable"), ("[]", "unreadable")
+        ] {
+            t_put(l.root, [("GamesConfig/Oak.json", text.clone())])?
+            assert t_get(l, "Oak") == code && t_set(l, "Oak", t_vars(true)) == code && t_file(l, "Oak") == text
+        }
+        // The switch of all games counts for a game that has none of its own.
+        t_put(l.root, [("config.json", "{\"defaultSettings\":{\"showMangohud\":true}}"), ("GamesConfig/Oak.json", "{\"Oak\":{}}")])?
+        assert t_get(l, "Oak") == "conflict"
+        t_put(l.root, [("GamesConfig/Oak.json", "{\"Oak\":{\"showMangohud\":false}}")])?
+        assert t_get(l, "Oak").is_empty()
+
+        for (line, open) in [("electron43\0/usr/lib/heroic-games-launcher/app.asar\0", true), ("/opt/Heroic/heroic\0", true), ("/home/a/Heroic-2.15.0.AppImage\0--no-sandbox\0", true), ("/games/Heroic/Oak/oak\0", false), ("gamenode-plugin-heroic\0", false)] {
+            t_put(l.proc, [("7/cmdline", line.clone())])?
+            t_put(l.root, [("GamesConfig/Oak.json", "{\"Oak\":{\"showMangohud\":false}}")])?
+            let before = t_file(l, "Oak")
+            assert t_set(l, "Oak", t_vars(true)) == (if open { "client_running" } else { "" }) && (t_file(l, "Oak") == before) == open
+        }
+
+        let flat = Lab { root: "${l.base}/.var/app/com.heroicgameslauncher.hgl/config/heroic", ..l }
+        t_put(flat.root, t_whole())?
+        assert t_get(flat, "Oak") == "sandboxed" && t_set(flat, "Oak", []) == "sandboxed"
+    }
+}

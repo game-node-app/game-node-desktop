@@ -40,6 +40,7 @@
     "icon": "swords",
     "launch": "heroic://launch?appName={id}&runner={runner}",
     "install": "heroic://launch?appName={id}&runner={runner}",
+    "launch_changes": true,
     "compat_folders": [
       {
         "path": "tools/proton"

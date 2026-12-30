@@ -1,0 +1,347 @@
+/// The start of one game: the part `system` of `games/<name>.yml` in the settings of Lutris.
+///
+///     system:
+///       env:
+///         MANGOHUD_CONFIGFILE: /path/x.conf
+///         GAMENODE_LAUNCH: MANGOHUD_CONFIGFILE,mangohud
+///       mangohud: true
+///
+/// `GAMENODE_LAUNCH` says what belongs to the application. Only these lines change; each other line, with its comments,
+/// stays as it is. A form that this does not know is refused.
+namespace gn.lutris
+
+const MARK: str = "GAMENODE_LAUNCH"
+const OVERLAY: str = "mangohud"
+/// In the mark: the switch was in the file before, and off; `env` or `system` was there, and empty.
+const OVERLAY_OFF: str = "mangohud:off"
+const ENV_EMPTY: str = "env:empty"
+const SYSTEM_EMPTY: str = "system:empty"
+const MAX_SETTINGS: u64 = 1_048_576
+
+fn odd() -> gn.plugin.Fault { gn.plugin.fault("unreadable", "the settings of the game have an unknown form") }
+fn conflict() -> gn.plugin.Fault { gn.plugin.fault("conflict", "the game has another overlay") }
+
+// --- what the file says ------------------------------------------------------------------------
+
+/// `plain` is a text without quotes, which can be a number or a switch.
+@derive(Eq)
+enum Tree { Text { text: str, plain: bool }, List(Vec<Tree>), Block(Vec<(str, Tree)>) }
+
+fn tree_of(doc: yaml.Doc, id: yaml.NodeId) -> Tree fails { gn.plugin.Fault } {
+    if doc.anchor(id) is .Some(_) || doc.tag(id) is .Some(_) { fail odd() }
+    match doc.kind(id) {
+        .Scalar => .Text { text: std.text.from_utf8_slice(doc.as_bytes(id)) ?? fail odd(), plain: doc.scalar_style(id) is .Plain }
+        .Seq => {
+            let out: Vec<Tree> = []
+            for n in 0..doc.child_count(id) { out.push(tree_of(doc, doc.at(id, n) ?? fail odd())?) }
+            .List(out)
+        }
+        .Map => {
+            let out: Vec<(str, Tree)> = []
+            let at = doc.first_child(id)
+            while at is .Some(k) {
+                let .Text { text, .. } = tree_of(doc, k)? else { fail odd() }
+                let v = doc.next_child(id, k) ?? fail odd()
+                for e in out { if e.0 == text { fail odd() } }
+                out.push((text.clone(), tree_of(doc, v)?))
+                at = doc.next_child(id, v)
+            }
+            .Block(out)
+        }
+        _ => fail odd()
+    }
+}
+
+/// The whole file. An empty one has no settings.
+fn read_tree(text: str) -> Tree fails { gn.plugin.Fault } {
+    let doc = try { yaml.Doc.parse(text)? } catch { _ => fail odd() }
+    let .Some(top) = doc.root_id() else { return .Block([]) }
+    let t = tree_of(doc, top)?
+    match t { .Block(_) => t, .Text { text, plain } => if text.is_empty() && plain { .Block([]) } else { fail odd() }, .List(_) => fail odd() }
+}
+
+fn field(t: Tree, key: str) -> Option<Tree> { if t is .Block(all) { for e in all { if e.0 == key { return .Some(e.1.clone()) } } }; .None }
+
+/// The fields of a block that may be absent. `.None` for something else, also for a key without a value.
+fn fields_at(t: Tree, key: str) -> Vec<(str, Tree)> fails { gn.plugin.Fault } {
+    match field(t, key) { .None => [], .Some(.Block(all)) => all.clone(), .Some(_) => fail odd() }
+}
+
+/// Whether Lutris takes a value as "on". It reads YAML 1.1, which has more words for "off".
+fn is_on(t: Option<Tree>) -> bool {
+    match t {
+        .None => false
+        .Some(.Text { text, plain }) => if !plain { !text.is_empty() } else { match std.text.lower(text) { "" | "~" | "null" | "false" | "no" | "off" | "0" => false, _ => true } }
+        .Some(.List(all)) => !all.is_empty()
+        .Some(.Block(all)) => !all.is_empty()
+    }
+}
+
+struct Own { marks: Vec<str> = [], variables: Vec<(str, str)> = [], switch_on: bool = false }
+
+/// The value of the first level that has one.
+fn said(levels: Vec<Tree>, key: str) -> Option<Tree> { for l in levels { if field(l, key) is .Some(v) { return .Some(v) } }; .None }
+
+/// What the application has in a file, after a look for overlays of the user. `below` are the settings that count when
+/// the game does not say it: the ones of its runner, then the ones of all games.
+fn read_own(file: Tree, below: Vec<Tree>) -> Own fails { gn.plugin.Fault } {
+    let system: Tree = .Block(fields_at(file, "system")?)
+    let own = Own {}
+    let env = fields_at(system, "env")?
+    for e in env { if e.0 == MARK { let .Text { text, .. } = e.1 else { fail odd() }; own.marks = text.split(",") } }
+    for e in env {
+        if e.0 == MARK { continue }
+        if own.marks.contains(e.0) { let .Text { text, .. } = e.1 else { fail odd() }; own.variables.push((e.0.clone(), text.clone())) }
+        else if e.0.starts_with("MANGOHUD") { fail conflict() }
+    }
+    let levels: Vec<Tree> = [system]
+    for b in below { levels.push(.Block(fields_at(b, "system")?)) }
+    own.switch_on = is_on(said(levels, OVERLAY))
+    if own.switch_on && !(own.marks.contains(OVERLAY) || own.marks.contains(OVERLAY_OFF)) { fail conflict() }
+    if is_on(said(levels, "gamescope")) { fail conflict() }
+    if said(levels, "prefix_command") is .Some(.Text { text, .. }) {
+        for w in std.text.split_whitespace(text) { let p = std.path.file_name(w) ?? ""; if p == OVERLAY || p == "gamescope" { fail conflict() } }
+    }
+    own
+}
+
+/// All that belongs to the user: the top, `system` and `env`, each without the rest.
+fn of_user(file: Tree, own: Own) -> (Vec<(str, Tree)>, Vec<(str, Tree)>, Vec<(str, Tree)>) fails { gn.plugin.Fault } {
+    let system = fields_at(file, "system")?
+    let .Block(top) = file else { fail odd() }
+    let first: Vec<(str, Tree)> = [e.clone() for e in top if e.0 != "system"]
+    let second: Vec<(str, Tree)> = [e.clone() for e in system if e.0 != "env" && e.0 != OVERLAY]
+    let third: Vec<(str, Tree)> = [e.clone() for e in fields_at(.Block(system), "env")? if e.0 != MARK && !own.marks.contains(e.0)]
+    (first, second, third)
+}
+
+// --- the lines ---------------------------------------------------------------------------------
+
+/// A key with its lines, from `at` to before `end`. `rest` is the text after the colon.
+struct Entry { at: u64, end: u64, rest: str }
+
+fn indent_of(line: str) -> u64 { let n: u64 = 0; while n < line.len() && line.byte(n) == ' ' { n += 1u64 }; n }
+fn is_blank_line(line: str) -> bool { let t = line.trim(); t.is_empty() || t.starts_with("#") }
+
+/// The entries of a block between two lines, and how far they are from the start of the line.
+fn entries_in(lines: Vec<str>, from: u64, to: u64) -> (u64, Vec<(str, Entry)>) {
+    let out: Vec<(str, Entry)> = []
+    let depth = std.u64.MAX
+    for n in from..to {
+        if is_blank_line(lines[n]) { continue }
+        let d = indent_of(lines[n])
+        if depth == std.u64.MAX { depth = d }
+        // A list may be as far as its key.
+        if d != depth || lines[n][d..lines[n].len()].starts_with("-") { continue }
+        let colon = lines[n].find(":") ?? continue
+        out.push((lines[n][d..colon].clone(), Entry { at: n, end: to, rest: lines[n][colon + 1u64..lines[n].len()].trim() }))
+    }
+    // Empty lines and comments before the next key are not of this one, except the ones that are further in.
+    for n in 0..out.len() {
+        if n + 1u64 < out.len() { out[n].1.end = out[n + 1u64].1.at }
+        while out[n].1.end > out[n].1.at + 1u64 && is_blank_line(lines[out[n].1.end - 1u64]) && indent_of(lines[out[n].1.end - 1u64]) <= depth { out[n].1.end -= 1u64 }
+    }
+    (depth, out)
+}
+
+fn entry(list: Vec<(str, Entry)>, key: str) -> Option<Entry> { for e in list { if e.0 == key { return .Some(e.1.clone()) } }; .None }
+
+fn spaces(n: u64) -> str { let out = ""; for _ in 0..n { out.push(" ") }; out }
+
+/// The lines with `new` in the place of the ones from `from` to before `to`.
+fn put_lines(lines: Vec<str>, from: u64, to: u64, new: Vec<str>) -> Vec<str> {
+    let out = lines.slice(0u64, from)
+    for l in new { out.push(l.clone()) }
+    for n in to..lines.len() { out.push(lines[n].clone()) }
+    out
+}
+
+/// A text as a value of YAML. Quotes keep `1` and `yes` a text.
+fn scalar(text: str) -> str {
+    let plain = text.starts_with("/") || text.starts_with("GAMENODE") || text.starts_with("MANGOHUD_")
+    for n in 0..text.len() { let b = text.byte(n); if !(std.text.is_ascii_alnum(b) || b == '/' || b == '.' || b == '_' || b == '-' || b == ',') { plain = false } }
+    if plain { text.clone() } else { "'${std.text.replace(text, "'", "''")}'" }
+}
+
+/// Takes the lines of the application away.
+fn take_out(lines: Vec<str>, own: Own) -> Vec<str> fails { gn.plugin.Fault } {
+    if own.marks.is_empty() { return lines.clone() }
+    let out = lines.clone()
+    for key in own.variables.map(|v| v.0.clone()) { out = without(out, key)? }
+    out = without(out, MARK)?
+    let s = entry(entries_in(out, 0u64, out.len()).1, "system") ?? fail odd()
+    let (depth, inside) = entries_in(out, s.at + 1u64, s.end)
+    let e = entry(inside, "env") ?? fail odd()
+    if entries_in(out, e.at + 1u64, e.end).1.is_empty() {
+        // A comment of the user in there needs its key.
+        let empty = own.marks.contains(ENV_EMPTY) || e.end > e.at + 1u64
+        out = put_lines(out, e.at, e.at + 1u64, if empty { ["${spaces(depth)}env: {}"] } else { [] })
+    }
+    let again = entry(entries_in(out, 0u64, out.len()).1, "system") ?? fail odd()
+    if own.marks.contains(OVERLAY) || own.marks.contains(OVERLAY_OFF) {
+        if entry(entries_in(out, again.at + 1u64, again.end).1, OVERLAY) is .Some(m) {
+            if m.end != m.at + 1u64 { fail odd() }
+            out = put_lines(out, m.at, m.end, if own.marks.contains(OVERLAY_OFF) { ["${spaces(depth)}$OVERLAY: false"] } else { [] })
+        }
+    }
+    let last = entry(entries_in(out, 0u64, out.len()).1, "system") ?? fail odd()
+    if entries_in(out, last.at + 1u64, last.end).1.is_empty() {
+        let empty = own.marks.contains(SYSTEM_EMPTY) || last.end > last.at + 1u64
+        out = put_lines(out, last.at, last.at + 1u64, if empty { ["system: {}"] } else { [] })
+    }
+    out
+}
+
+/// The lines without one variable of `system: env:`.
+fn without(lines: Vec<str>, key: str) -> Vec<str> fails { gn.plugin.Fault } {
+    let s = entry(entries_in(lines, 0u64, lines.len()).1, "system") ?? fail odd()
+    let e = entry(entries_in(lines, s.at + 1u64, s.end).1, "env") ?? fail odd()
+    let v = entry(entries_in(lines, e.at + 1u64, e.end).1, key) ?? fail odd()
+    put_lines(lines, v.at, v.end, [])
+}
+
+/// Puts the lines of the application in. There are none of it before.
+fn put_in(lines: Vec<str>, variables: Vec<(str, str)>, overlay: bool) -> Vec<str> fails { gn.plugin.Fault } {
+    let marks: Vec<str> = [v.0.clone() for v in variables]
+    let out = lines.clone()
+    let s = Entry { at: out.len(), end: out.len(), rest: "" }
+    match entry(entries_in(out, 0u64, out.len()).1, "system") {
+        .Some(x) => {
+            s = x.clone()
+            if x.rest == "{}" { marks.push(SYSTEM_EMPTY.clone()); out = put_lines(out, x.at, x.at + 1u64, ["system:"]) } else if !x.rest.is_empty() { fail odd() }
+        }
+        .None => { out.push("system:"); s.end = out.len() }
+    }
+    let (found, inside) = entries_in(out, s.at + 1u64, s.end)
+    let depth = if found == std.u64.MAX { 2u64 } else { found }
+    if depth == 0u64 { fail odd() }
+    if overlay {
+        let line = "${spaces(depth)}$OVERLAY: true"
+        match entry(inside, OVERLAY) {
+            .Some(m) => {
+                if m.rest != "false" || m.end != m.at + 1u64 { fail odd() }
+                marks.push(OVERLAY_OFF.clone())
+                out = put_lines(out, m.at, m.end, [line])
+            }
+            .None => { marks.push(OVERLAY.clone()); out = put_lines(out, s.end, s.end, [line]) }
+        }
+    }
+    let further = depth + 2u64
+    let at = s.end
+    let new: Vec<str> = []
+    match entry(inside, "env") {
+        .Some(e) => {
+            at = e.end
+            if e.rest == "{}" { marks.push(ENV_EMPTY.clone()); out = put_lines(out, e.at, e.at + 1u64, ["${spaces(depth)}env:"]) }
+            else if !e.rest.is_empty() { fail odd() }
+            let (d, list) = entries_in(out, e.at + 1u64, e.end)
+            if !list.is_empty() { further = d }
+        }
+        .None => new.push("${spaces(depth)}env:")
+    }
+    for v in variables { new.push("${spaces(further)}${v.0}: ${scalar(v.1)}") }
+    new.push("${spaces(further)}$MARK: ${scalar(std.text.join(marks, ","))}")
+    put_lines(out, at, at, new)
+}
+
+/// The file with another start. It reads back with exactly this change, or the change fails.
+fn edited(text: str, below: Vec<Tree>, variables: Vec<(str, str)>, overlay: bool) -> str fails { gn.plugin.Fault } {
+    let was = read_tree(text)?
+    let own = read_own(was, below)?
+    let user = of_user(was, own)?
+    // A variable of the user would lose its value.
+    for e in user.2 { if variables.any(|v| v.0 == e.0) { fail conflict() } }
+    if own.marks.is_empty() && variables.is_empty() && !overlay { return text.clone() }
+    if text.contains("\r") || text.contains("\t") || text.starts_with("---") || text.contains("\n---") || text.contains("\n...") { fail odd() }
+    let lines = text.split("\n")
+    // The part after the last line break is no line.
+    let tail = lines.pop() ?? ""
+    if !tail.is_empty() { lines.push(tail) }
+    lines = take_out(lines, own)?
+    if !variables.is_empty() || overlay { lines = put_in(lines, variables, overlay)? }
+    let made = std.text.join(lines, "\n")
+    if !lines.is_empty() { made.push("\n") }
+
+    let now = read_tree(made)?
+    let new = read_own(now, below)?
+    let same = of_user(now, new)?
+    let off = own.marks.contains(OVERLAY_OFF)
+    let switched = field(.Block(fields_at(now, "system")?), OVERLAY)
+    let before = field(.Block(fields_at(was, "system")?), OVERLAY)
+    let right = if overlay { is_on(switched) } else if own.marks.contains(OVERLAY) { switched is .None } else if off { !is_on(switched) && switched is .Some(_) } else { switched == before }
+    if same != user || new.variables != variables || !right { fail odd() }
+    made
+}
+
+// --- the questions -----------------------------------------------------------------------------
+
+/// Lutris is a program of Python.
+fn is_open(proc: str) -> bool needs { std.sys.Fs } {
+    for line in gn.plugin_sdk.command_lines(proc) {
+        for n in 0..std.num.min(line.len(), 4u64) {
+            if (std.path.file_name(line[n]) ?? "") != "lutris" { continue }
+            if n == 0u64 || (std.path.file_name(line[0]) ?? "").starts_with("python") { return true }
+        }
+    }
+    false
+}
+
+@derive(sql.Row)
+struct StartRow { runner: Option<str>, configpath: Option<str> }
+
+/// Where the start of a game is, and the settings that count below its own.
+struct Start { path: str, text: str, below: Vec<Tree>, windows: bool }
+
+fn start_row(file: str, id: i64) -> Option<StartRow> needs { std.sys.Fs, std.sys.Clock } fails { gn.plugin.Fault } {
+    let rows = try { provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } { sql"SELECT runner, configpath FROM games WHERE installed = 1 AND id = ${id}".query_as<StartRow>()? } } catch { _ => fail gn.plugin.fault("changed", "the database is not the one that this plugin knows") }
+    if rows.is_empty() { .None } else { .Some(rows[0].clone()) }
+}
+
+fn sandboxed() -> gn.plugin.Fault { gn.plugin.fault("sandboxed", "the game starts in a Flatpak") }
+
+fn find_start(roots: Vec<str>, temp: str, id: str) -> Start needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { gn.plugin.Fault } {
+    let number = std.num.parse_i64(id) ?? fail gn.plugin.fault("bad_message", "invalid id")
+    let .Some(root) = data_root(roots) else { fail gn.plugin.fault("not_found", "no Lutris") }
+    if gn.plugin_sdk.in_flatpak(root) { fail sandboxed() }
+    let dir = copy_to(root, temp)?
+    defer drop_copy(dir)
+    let .Some(g) = start_row(std.path.join(dir, DATABASE), number)? else { fail gn.plugin.fault("not_found", "the game is not installed") }
+    let (runner, name) = (text(g.runner), text(g.configpath))
+    if runner == "flatpak" { fail sandboxed() }
+    if runner == "steam" || runner.is_empty() || runner.contains("/") { fail gn.plugin.fault("unsupported", "another program starts the game") }
+    if name.is_empty() || name.contains("/") { fail gn.plugin.fault("not_found", "the game has no settings") }
+    for place in settings_of(root, roots) {
+        let path = std.path.join(place, "games/$name.yml")
+        let .Some(source) = gn.plugin_sdk.settings_text(path, MAX_SETTINGS)? else { continue }
+        if gn.plugin_sdk.in_flatpak(path) { fail sandboxed() }
+        let below: Vec<Tree> = []
+        for file in ["runners/$runner.yml", "system.yml"] { if gn.plugin_sdk.settings_text(std.path.join(place, file), MAX_SETTINGS)? is .Some(t) { below.push(read_tree(t)?) } }
+        return Start { path, text: source, below, windows: runner == "wine" }
+    }
+    fail gn.plugin.fault("not_found", "the game has no settings")
+}
+
+pub fn launch_get(roots: Vec<str>, temp: str, id: str) -> gn.plugin.LaunchAnswer needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { gn.plugin.Fault } {
+    let s = find_start(roots, temp, id)?
+    let own = read_own(read_tree(s.text)?, s.below)?
+    let a = gn.plugin.LaunchAnswer { variables: [[v.0.clone(), v.1.clone()] for v in own.variables], windows: .Some(s.windows) }
+    // The switch is the variable for a Windows program, and the wrapper for any other.
+    if own.switch_on { if s.windows { a.variables.push(["MANGOHUD", "1"]) } else { a.wrapper = OVERLAY.clone() } }
+    a
+}
+
+pub fn launch_set(roots: Vec<str>, temp: str, ask: gn.plugin.LaunchSetAsk, proc: str = "/proc") -> () needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { gn.plugin.Fault } {
+    let s = find_start(roots, temp, ask.id)?
+    if !(ask.wrapper.is_empty() || ask.wrapper == OVERLAY) { fail gn.plugin.fault("unsupported", "only the wrapper mangohud") }
+    let overlay = !ask.wrapper.is_empty()
+    let variables: Vec<(str, str)> = []
+    for v in ask.variables {
+        if v[0] == MARK { fail gn.plugin.fault("bad_message", "a variable of the plugin") }
+        for n in 0..v[1].len() { let b = v[1].byte(n); if b < 32u8 || b == 127u8 { fail gn.plugin.fault("unsupported", "a value that the settings cannot hold") } }
+        if v[0] != "MANGOHUD" { variables.push((v[0].clone(), v[1].clone())) } else if v[1] == "1" { overlay = true } else { fail gn.plugin.fault("unsupported", "only MANGOHUD=1") }
+    }
+    if is_open(proc) { fail gn.plugin.fault("client_running", "Lutris is open") }
+    let made = edited(s.text, s.below, variables, overlay)?
+    if made == s.text { return }
+    gn.plugin_sdk.replace_settings(s.path, .Some(s.text.clone()), made, MAX_SETTINGS, || !is_open(proc))?
+}

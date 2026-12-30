@@ -202,6 +202,40 @@ pub struct CompatSetAsk {
     pub tool: Option<str> = .None
 }
 
+/// `launch.get` and `launch.set`: what the app adds to the start of one game in the store.
+@derive(std.Json)
+pub struct LaunchGetAsk { pub id: str }
+
+@derive(Eq, std.Json)
+pub struct LaunchAnswer {
+    /// Only what the app put there, as pairs of a name and a value. Both are empty when there is nothing.
+    pub variables: Vec<Vec<str>> = []
+    pub wrapper: str = ""
+    /// Whether the game is a Windows program; `.None` when the store does not know.
+    pub windows: Option<bool> = .None
+}
+
+/// Takes the place of what the app put there before. Both empty remove it.
+@derive(std.Json)
+pub struct LaunchSetAsk { pub id: str, pub variables: Vec<Vec<str>> = [], pub wrapper: str = "" }
+
+fn variable_name(s: str) -> bool {
+    for n in 0..s.len() { let c = s.byte(n); if !(std.text.is_ascii_alnum(c) || c == '_') { return false } }
+    !s.is_empty() && !std.text.is_ascii_digit(s.byte(0u64))
+}
+
+/// Whether the parts of `launch.set` keep the limits: 16 variables, values of 1,000 characters, a wrapper of one word.
+pub fn valid_launch(variables: Vec<Vec<str>>, wrapper: str) -> bool {
+    if variables.len() > 16u64 || wrapper.len() > 128u64 { return false }
+    for n in 0..variables.len() {
+        let v = variables[n]
+        if v.len() != 2u64 || !variable_name(v[0]) || v[0].len() > 128u64 || std.text.char_count(v[1]) > 1000u64 { return false }
+        for i in 0..n { if variables[i][0] == v[0] { return false } }
+    }
+    for n in 0..wrapper.len() { let c = wrapper.byte(n); if !(std.text.is_ascii_alnum(c) || c == '.' || c == '_' || c == '-') { return false } }
+    true
+}
+
 /// The codes a store answers with when its account or server does not work.
 pub const STORE_CODES: [str; 8] = ["unreachable", "rate_limited", "server", "expired", "privacy", "changed", "invalid_credential", "shared_unavailable"]
 

@@ -195,6 +195,8 @@ pub struct Provider {
     pub compat_folders: Vec<CompatFolder> = []
     /// How the launch options of a game take variables on Linux, with `{variables}` at their place.
     pub launch_options: str = ""
+    /// The plugin answers `launch.get` and `launch.set`.
+    pub launch_changes: bool = false
     pub icon_hosts: Vec<str> = []
     pub exclude_ids: Vec<str> = []
     /// Games with an anti-cheat: the app offers no tool that changes their files.
@@ -436,7 +438,7 @@ pub fn Manifest.read(bytes: [u8], official: bool) -> Manifest fails { Bad } {
     if !official {
         if p.login is .Some(_) { fail no("provider_official", "login") }
         if !p.launch.is_empty() || !p.install.is_empty() || !p.uninstall.is_empty() || !p.details.is_empty() || !p.achievements_page.is_empty() { fail no("provider_official", "addresses") }
-        if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || p.linux_appimage is .Some(_) || p.compat_tools || !p.compat_folders.is_empty() || !p.launch_options.is_empty() || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.category_field is .Some(_) || p.shared_label is .Some(_) || !p.captures.is_empty() { fail no("provider_official", "store") }
+        if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || p.linux_appimage is .Some(_) || p.compat_tools || !p.compat_folders.is_empty() || !p.launch_options.is_empty() || p.launch_changes || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.category_field is .Some(_) || p.shared_label is .Some(_) || !p.captures.is_empty() { fail no("provider_official", "store") }
     }
     if !p.launch_options.is_empty() && !p.launch_options.contains("{variables}") { fail no("launch_options", "") }
     if p.compat_folders.len() > 16u64 { fail no("compat_folders", "") }

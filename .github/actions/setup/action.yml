@@ -114,7 +114,17 @@ runs:
           tar -xzf "$dir/xwin.tar.gz" -C "$dir" "$name/xwin"
           mkdir -p "$HOME/.local/bin"
           install -m 755 "$dir/$name/xwin" "$HOME/.local/bin/xwin"
-          "$HOME/.local/bin/xwin" --accept-license --arch x86_64 splat --output "$HOME/.cache/xwin"
+          for attempt in 1 2 3; do
+            rm -rf "$HOME/.cache/xwin" "$dir/cache/unpack"
+            if "$HOME/.local/bin/xwin" --accept-license --http-retry 5 --cache-dir "$dir/cache" --arch x86_64 splat --output "$HOME/.cache/xwin"; then
+              return 0
+            fi
+            if (( attempt < 3 )); then
+              echo "xwin splat failed (attempt $attempt/3); retrying..." >&2
+              sleep $(( attempt * 5 ))
+            fi
+          done
+          return 1
         }
 
         start "Install system packages ($SYSTEM_DEPS)" install_apt

@@ -45,6 +45,13 @@ Set `GNB_VIEWS` as in `AGENTS.md`, and use `-k` while you work. Read `design.md`
 - [x] 6.2 Correct "Options of a Windows game" in `openspec/changes/run-windows-games-with-proton`, which names the MangoHud switch: MangoHud is now configured in its own window.
 - [x] 6.3 Add a note in `.changeset` with `release: minor`, in both languages. `scripts/gnb change-check main` passes.
 
+## 8. Big Picture (Tela grande)
+
+- [x] 8.1 Add the Big Picture route `GameHud(key)` and the Settings topic `Hud`, opened from Game Options, Game Settings and the Proton row, closing the engine window on pop, exit or tab change. Tests in `views/bp_tests.blood`.
+- [x] 8.2 Draw the controller screen in `views/bp_hud.blood`: 16:9 stage with the shared preview, mode deck or source row, grouped metric toggles, pickers, state actions, status card, facts strip and ultrawide details card. Add picker titles, option sources, controller and click handling.
+- [x] 8.3 Add demo steps and scenarios (`--go bp:settings:hud`, `--go bp:game-hud:<key>`), compare 1280×800, 1920×1080 and 3440×1440 screenshots, and keep the texts in `packages/i18n/texts.json`.
+- [x] 8.4 Update `DESIGN.md`, this design, the proposal and the `desktop-big-picture` delta spec.
+
 ## 7. The whole
 
 - [x] 7.1 Run once: the full tests of the changed packages, `scripts/gnb check gamenode`, `scripts/gnb plugin-test`, `texts --check`, `icons --check` and `openspec validate configure-mangohud --strict`.

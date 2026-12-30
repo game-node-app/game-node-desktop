@@ -99,6 +99,17 @@ New topic in Library after Proton, icon `Cpu`, Linux only, found by the search o
 3. Preview 664×190, flat `COLOR_SURFACE`, with its line below.
 4. The profile form. With "My MangoHud.conf", 3 and 4 are not shown, and the help of the card names the file (07).
 
+### Big Picture
+
+In Big Picture, MangoHud is reached from **Settings > MangoHud** for the default profile and from **Game Options > MangoHud** for one installed game; the Game Settings row of Proton opens the same game screen.
+
+- The screen has no tabs. At the left is a 16:9 stage with the artwork of the game or the ambient gradient, the same example overlay as the preview, and a caption with the mode or "Live". Below it is the status card of the current store state, or three facts: position, layout and show or hide.
+- At the right, a game shows a deck of three cards for Off, Default profile and Custom; Settings shows the source row of the default profile. Under it, focus-scrolled controls follow the order of the sections: preset, metric toggles with their colour dot and switch, position, layout, size, background, FPS limit, start hidden, toggle key, and the action rows of the current state (copy text, check again, activate or remove).
+- The left column of the stage also takes the game artwork when loaded; all preview work is drawing only. A profile change sends the same `Hud` commands as the desktop window.
+- On ultrawide a third card, "Overlay details", lists the example values of the profile and a summary of its position, layout, size, limit, key and start hidden.
+- Controller: `Up`/`Down` move between the deck or source row and the controls; `Left`/`Right` and `A` change the focused value or mode; clicking a mode card picks it; `LT`/`RT` change the Settings topic; `B` goes back. Leaving Big Picture or the game screen closes the engine window.
+- The default-profile screen uses the existing `hud.*` texts, with four layout texts in `bp.hud.*`: `bp.hud.ledger`, `bp.hud.live`, `bp.hud.mixed`, `bp.hud.preset`.
+
 ### Preview
 
 Text and rectangles in `draw`, no image work. Rows in the order of MangoHud: Time, GPU, CPU, cores, VRAM, RAM, Battery, FPS, AVG and 1%, Wine, graph, Resolution. Example values are constants. Text sizes 9/12/15 for
@@ -211,6 +222,10 @@ Keys of `texts.json`. `{}` is the store, unless noted. Reuse the existing keys f
 | `hud.moreLabel` | One option per line | Uma opção por linha |
 | `hud.moreText` | These options win over the choices above. | Estas opções valem mais do que as escolhas acima. |
 | `hud.badLine` ({} = line) | Line {} is not an option. Use name or name=value. | A linha {} não é uma opção. Use nome ou nome=valor. |
+| `bp.hud.ledger` | Overlay details | Detalhes do painel |
+| `bp.hud.live` | Live | Ao vivo |
+| `bp.hud.mixed` | Mixed | Misto |
+| `bp.hud.preset` | Preset | Predefinição |
 
 The pictures say "na Steam"; the program says "em Steam", because the core does not know the gender of a store name. This table wins.
 

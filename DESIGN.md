@@ -236,6 +236,8 @@ Use what `gn.uikit` has before you create something new.
 - **MangoHud** (`views/hud.blood`) is a `modal` of 880×640 px without a footer. The mode is at the top, and the state of the store is a `callout` below it with one main action.
   The controls are at the left and the preview at the right; below 760 px the preview goes above them. The preview has the colours of MangoHud, not of this
   document, and a screen reader hears one picture.
+- **MangoHud in Big Picture** (`views/bp_hud.blood`) reuses the preview inside a 16:9 stage, with the controls at the right and a details card on
+  ultrawide; it is described in section 12.
 - **A grid of choices** is one stop for Tab; the arrow keys, Home and End move inside it. Mark the other tiles with `View.skip_tab`.
 - **Covers** decode in a worker. A missing cover shows a placeholder with the title, and the layout does not
   move when the picture arrives.
@@ -368,3 +370,9 @@ contract (`packages/uikit/big_picture.blood` and `packages/views/bp_*.blood`).
   with a subtle right-edge scroll indicator whenever content overflows.
 - **Controller-only scope:** Window-only actions (open folder, open prefix, copy report) are omitted.
   "Close game" appears in the Quick Menu only for stoppable DRM-free games.
+- **MangoHud screens (`bp_hud.blood`):** in Big Picture, **Settings → MangoHud** changes the default profile and **Game Options → MangoHud** opens the
+  screen of one game. The left column is a 16:9 stage with the game artwork or ambient gradient, the scaled MangoHud preview, the live badge or mode
+  caption, a status card for the store state, or three facts under the stage. The right column is the mode deck (Off, Default profile, Custom) for a
+  game, or the source row for the default profile, followed by focus-scrolled sections: preset, metric toggles in groups, pickers for position, layout,
+  size, background, FPS limit and toggle key, start hidden, and the store actions of the current state. On ultrawide a third card lists the overlay
+  details and a summary of the profile. `A` changes the focused value, `B` goes back, `LT`/`RT` change the Settings topic; there is no tab strip.

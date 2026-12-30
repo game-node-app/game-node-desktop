@@ -66,13 +66,15 @@ typedef struct {
     int lt_max;
     int rt_min;
     int rt_max;
-    int has_lt_abs;
-    int has_rt_abs;
+    int lt_code;
+    int rt_code;
+    int lt_down;
+    int rt_down;
     int64_t last_scan_ms;
     int64_t last_batt_ms;
 } LinuxGamepad;
 
-static LinuxGamepad g_pad = { .fd = -1, .ff_id = -1, .battery = -1 };
+static LinuxGamepad g_pad = { .fd = -1, .ff_id = -1, .battery = -1, .lt_code = -1, .rt_code = -1 };
 
 static int64_t now_ms(void) {
     struct timespec ts;
@@ -92,6 +94,8 @@ static void gp_close(void) {
     g_pad.fd = -1;
     g_pad.ff_id = -1;
     g_pad.battery = -1;
+    g_pad.lt_code = -1;
+    g_pad.rt_code = -1;
     g_pad.last_scan_ms = scan;
 }
 
@@ -205,27 +209,57 @@ static int try_open_event(const char *ev_name) {
     if (TEST_BIT(ABS_X, absbits) && ioctl(fd, EVIOCGABS(ABS_X), &ai) == 0 && ai.maximum > ai.minimum) {
         g_pad.lx_min = ai.minimum;
         g_pad.lx_max = ai.maximum;
-        g_pad.lx = ai.value;
     } else {
         g_pad.lx_min = -32768;
         g_pad.lx_max = 32767;
     }
+    /* Start sticks centered so Bluetooth HID drivers that report 0 on 0..65535 before the first
+     * input event do not latch a phantom Left/Up press. */
+    g_pad.lx = (int)(((int64_t)g_pad.lx_min + (int64_t)g_pad.lx_max) / 2);
+
     if (TEST_BIT(ABS_Y, absbits) && ioctl(fd, EVIOCGABS(ABS_Y), &ai) == 0 && ai.maximum > ai.minimum) {
         g_pad.ly_min = ai.minimum;
         g_pad.ly_max = ai.maximum;
-        g_pad.ly = ai.value;
     } else {
         g_pad.ly_min = -32768;
         g_pad.ly_max = 32767;
     }
-    if (TEST_BIT(ABS_Z, absbits) && ioctl(fd, EVIOCGABS(ABS_Z), &ai) == 0 && ai.maximum > ai.minimum) {
-        g_pad.has_lt_abs = 1;
+    g_pad.ly = (int)(((int64_t)g_pad.ly_min + (int64_t)g_pad.ly_max) / 2);
+
+    g_pad.lt_code = -1;
+    g_pad.rt_code = -1;
+    g_pad.lt_down = 0;
+    g_pad.rt_down = 0;
+
+    /* Trigger axis mapping across Linux drivers:
+     * 1. Bluetooth Xbox One/Series, hid-microsoft, xpadneo, and many 8BitDo controllers expose
+     *    triggers on ABS_BRAKE (LT) and ABS_GAS (RT), while ABS_Z/ABS_RZ carry the right stick!
+     * 2. Standard kernel gamepad drivers (xpad, xone, hid-playstation DualSense/DS4, Steam Deck)
+     *    expose the right stick on ABS_RX/ABS_RY and the triggers on ABS_Z (LT) / ABS_RZ (RT).
+     * 3. Controllers with digital triggers only (e.g. Switch Pro) use BTN_TL2/BTN_TR2 in map_key. */
+    if (TEST_BIT(ABS_BRAKE, absbits) && ioctl(fd, EVIOCGABS(ABS_BRAKE), &ai) == 0 && ai.maximum > ai.minimum) {
+        g_pad.lt_code = ABS_BRAKE;
         g_pad.lt_min = ai.minimum;
         g_pad.lt_max = ai.maximum;
         g_pad.lt = ai.minimum;
     }
-    if (TEST_BIT(ABS_RZ, absbits) && ioctl(fd, EVIOCGABS(ABS_RZ), &ai) == 0 && ai.maximum > ai.minimum) {
-        g_pad.has_rt_abs = 1;
+    if (TEST_BIT(ABS_GAS, absbits) && ioctl(fd, EVIOCGABS(ABS_GAS), &ai) == 0 && ai.maximum > ai.minimum) {
+        g_pad.rt_code = ABS_GAS;
+        g_pad.rt_min = ai.minimum;
+        g_pad.rt_max = ai.maximum;
+        g_pad.rt = ai.minimum;
+    }
+    int has_rstick_rxy = TEST_BIT(ABS_RX, absbits) && TEST_BIT(ABS_RY, absbits);
+    if (g_pad.lt_code < 0 && has_rstick_rxy && TEST_BIT(ABS_Z, absbits) &&
+        ioctl(fd, EVIOCGABS(ABS_Z), &ai) == 0 && ai.maximum > ai.minimum) {
+        g_pad.lt_code = ABS_Z;
+        g_pad.lt_min = ai.minimum;
+        g_pad.lt_max = ai.maximum;
+        g_pad.lt = ai.minimum;
+    }
+    if (g_pad.rt_code < 0 && has_rstick_rxy && TEST_BIT(ABS_RZ, absbits) &&
+        ioctl(fd, EVIOCGABS(ABS_RZ), &ai) == 0 && ai.maximum > ai.minimum) {
+        g_pad.rt_code = ABS_RZ;
         g_pad.rt_min = ai.minimum;
         g_pad.rt_max = ai.maximum;
         g_pad.rt = ai.minimum;
@@ -246,12 +280,16 @@ static void gp_scan(void) {
     closedir(dir);
 }
 
-static uint32_t map_key(uint16_t code) {
+static uint32_t map_key(uint16_t code, int kind) {
     switch (code) {
         case BTN_SOUTH: return GP_BIT_A;
         case BTN_EAST: return GP_BIT_B;
-        case BTN_WEST: return GP_BIT_X;
-        case BTN_NORTH: return GP_BIT_Y;
+        /* Linux evdev quirk: Xbox drivers (xpad, xone, xpadneo, hid-microsoft, hid-generic)
+         * map face buttons by label so Xbox X (left) is BTN_X == BTN_NORTH (0x133) and
+         * Xbox Y (top) is BTN_Y == BTN_WEST (0x134). PlayStation (hid-playstation) and
+         * Nintendo (hid-nintendo) follow the positional spec (BTN_WEST = left, BTN_NORTH = top). */
+        case BTN_X: return (kind == GP_KIND_XBOX) ? GP_BIT_X : GP_BIT_Y;
+        case BTN_Y: return (kind == GP_KIND_XBOX) ? GP_BIT_Y : GP_BIT_X;
         case BTN_DPAD_UP: return GP_BIT_UP;
         case BTN_DPAD_DOWN: return GP_BIT_DOWN;
         case BTN_DPAD_LEFT: return GP_BIT_LEFT;
@@ -261,8 +299,10 @@ static uint32_t map_key(uint16_t code) {
         case BTN_TL2: return GP_BIT_LT;
         case BTN_TR2: return GP_BIT_RT;
         case BTN_START: return GP_BIT_MENU;
-        case BTN_SELECT: return GP_BIT_VIEW;
-        case BTN_MODE: return GP_BIT_GUIDE;
+        case BTN_SELECT:
+        case KEY_BACK: return GP_BIT_VIEW;
+        case BTN_MODE:
+        case KEY_HOMEPAGE: return GP_BIT_GUIDE;
         default: return 0u;
     }
 }
@@ -279,10 +319,12 @@ static int axis_dir(int val, int mn, int mx) {
     return 0;
 }
 
-static int trigger_on(int val, int mn, int mx) {
+static int trigger_next(int prev, int val, int mn, int mx) {
     int64_t span = (int64_t)mx - (int64_t)mn;
     if (span <= 0) return 0;
-    return ((int64_t)val - (int64_t)mn) > (span * 45) / 100;
+    int64_t rel = (int64_t)val - (int64_t)mn;
+    if (prev) return rel > (span * 20) / 100;
+    return rel > (span * 35) / 100;
 }
 
 int32_t gnos_gamepad_poll(uint32_t *buttons, int32_t *kind, int32_t *battery, int32_t *wired,
@@ -307,7 +349,7 @@ int32_t gnos_gamepad_poll(uint32_t *buttons, int32_t *kind, int32_t *battery, in
         ssize_t n = read(g_pad.fd, &ev, sizeof(ev));
         if (n == (ssize_t)sizeof(ev)) {
             if (ev.type == EV_KEY) {
-                uint32_t bit = map_key(ev.code);
+                uint32_t bit = map_key(ev.code, g_pad.kind);
                 if (bit != 0u) {
                     if (ev.value != 0) g_pad.btn_bits |= bit;
                     else g_pad.btn_bits &= ~bit;
@@ -317,8 +359,8 @@ int32_t gnos_gamepad_poll(uint32_t *buttons, int32_t *kind, int32_t *battery, in
                 else if (ev.code == ABS_HAT0Y) g_pad.hat_y = ev.value;
                 else if (ev.code == ABS_X) g_pad.lx = ev.value;
                 else if (ev.code == ABS_Y) g_pad.ly = ev.value;
-                else if (ev.code == ABS_Z) g_pad.lt = ev.value;
-                else if (ev.code == ABS_RZ) g_pad.rt = ev.value;
+                else if (g_pad.lt_code >= 0 && ev.code == (uint16_t)g_pad.lt_code) g_pad.lt = ev.value;
+                else if (g_pad.rt_code >= 0 && ev.code == (uint16_t)g_pad.rt_code) g_pad.rt = ev.value;
             }
             continue;
         }
@@ -344,8 +386,14 @@ int32_t gnos_gamepad_poll(uint32_t *buttons, int32_t *kind, int32_t *battery, in
     if (g_pad.hat_x > 0 || sx > 0) mask |= GP_BIT_RIGHT;
     if (g_pad.hat_y < 0 || sy < 0) mask |= GP_BIT_UP;
     if (g_pad.hat_y > 0 || sy > 0) mask |= GP_BIT_DOWN;
-    if (g_pad.has_lt_abs && trigger_on(g_pad.lt, g_pad.lt_min, g_pad.lt_max)) mask |= GP_BIT_LT;
-    if (g_pad.has_rt_abs && trigger_on(g_pad.rt, g_pad.rt_min, g_pad.rt_max)) mask |= GP_BIT_RT;
+    if (g_pad.lt_code >= 0) {
+        g_pad.lt_down = trigger_next(g_pad.lt_down, g_pad.lt, g_pad.lt_min, g_pad.lt_max);
+        if (g_pad.lt_down) mask |= GP_BIT_LT;
+    }
+    if (g_pad.rt_code >= 0) {
+        g_pad.rt_down = trigger_next(g_pad.rt_down, g_pad.rt, g_pad.rt_min, g_pad.rt_max);
+        if (g_pad.rt_down) mask |= GP_BIT_RT;
+    }
 
     *buttons = mask;
     *kind = g_pad.kind;

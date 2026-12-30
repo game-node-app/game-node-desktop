@@ -133,8 +133,8 @@ int32_t gnos_gamepad_poll(uint32_t *buttons, int32_t *kind, int32_t *battery, in
     if ((b & 0x0008u) || st.Gamepad.sThumbLX > 18000) mask |= GP_BIT_RIGHT;
     if (b & 0x0100u) mask |= GP_BIT_LB;
     if (b & 0x0200u) mask |= GP_BIT_RB;
-    if (st.Gamepad.bLeftTrigger > 110) mask |= GP_BIT_LT;
-    if (st.Gamepad.bRightTrigger > 110) mask |= GP_BIT_RT;
+    if (st.Gamepad.bLeftTrigger > 90) mask |= GP_BIT_LT;
+    if (st.Gamepad.bRightTrigger > 90) mask |= GP_BIT_RT;
     if (b & 0x0010u) mask |= GP_BIT_MENU;
     if (b & 0x0020u) mask |= GP_BIT_VIEW;
     if (b & 0x0400u) mask |= GP_BIT_GUIDE;

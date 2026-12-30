@@ -68,9 +68,15 @@ fn bp_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'q' }, gn.uikit.ctrl(), .Quit)
     v.key(.Enter, ui.Mods { opt: true }, .Bp(.Exit))
 
-    // When on Search (B6) or OSK modal (G8), physical Backspace/Space/characters work directly!
-    let typing = a.bp.modal is .Some(.Osk { .. }) || (a.bp.routes.is_empty() && a.bp.sheets.is_empty() && a.bp.tab is .Search)
-    if typing {
+    if bp_typing(a) {
+        for (from, to) in [(33u32, 126u32), (0xc0u32, 0xffu32)] {
+            for ch in from..=to {
+                let text = std.text.from_scalar(ch)
+                v.key(.Char { ch }, none, .Bp(.OskType(text.clone())))
+                v.key(.Char { ch }, ui.Mods { shift: true }, .Bp(.OskType(text)))
+            }
+        }
+        v.key(.Space, none, .Bp(.OskSpace))
         v.key(.Backspace, none, .Bp(.OskBackspace))
     } else {
         v.key(.Backspace, none, .Bp(.Action(.B)))
@@ -84,13 +90,18 @@ fn bp_keys(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// The button for the next tab. It has no key during typing, and its room stays, so that the tabs do not move.
+fn tab_glyph(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, g: gn.uikit.BpGlyph) {
+    if gs is .Typing { gn.uikit.gap_h(mut v, key, std.num.max<f32>(20.0, m.px(32.0))) } else { gn.uikit.bp_glyph(mut v, key, m, gs, g) }
+}
+
 /// Top navigation bar (`TgBarraSuperior`: Logo, LB, 4 tabs, RB, sync, gamepad+battery, clock, avatar).
 pub fn bp_topbar(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
     v.row("bp-top", ui.Box { w: .Fill, h: .Fixed { pt: m.px(56.0) }, align: .Center, justify: .SpaceBetween }, |mut v| {
         v.row("nav", ui.Box { w: .Hug, h: .Fill, gap: m.px(32.0), align: .Center }, |mut v| {
             gn.uikit.logo_in(mut v, "logo", m.px(109.2), m.px(42.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY))
             gn.uikit.gap_h(mut v, "sp", m.px(8.0))
-            gn.uikit.bp_glyph(mut v, "lb", m, gs, .LB)
+            tab_glyph(mut v, "lb", m, gs, .LB)
             let tabs: [(BpTab, str); 4] = [
                 (.Home, a.t("AppMenu::Home"))
                 (.Library, a.t("AppMenu::Library"))
@@ -110,7 +121,7 @@ pub fn bp_topbar(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
                     } else { gn.uikit.gap_v(mut v, "off", line) }
                 })
             }
-            gn.uikit.bp_glyph(mut v, "rb", m, gs, .RB)
+            tab_glyph(mut v, "rb", m, gs, .RB)
         })
         v.row("state", ui.Box { w: .Hug, h: .Fill, gap: m.px(28.0), align: .Center }, |mut v| {
             let (_, sync_ic, sync_col) = sync_status(a)

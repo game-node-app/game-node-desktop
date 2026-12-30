@@ -6,7 +6,11 @@
 namespace gn.uikit
 
 @derive(Copy, Eq, Show)
-pub enum BpGlyphStyle { Xbox, PlayStation, Nintendo, Keyboard }
+pub enum BpGlyphStyle {
+    Xbox, PlayStation, Nintendo, Keyboard
+    /// The keyboard while the letters go to a text: buttons that are letters have another key, or none.
+    Typing
+}
 
 @derive(Copy, Eq, Show)
 pub enum BpGlyph { A, B, X, Y, LB, RB, LT, RT, Menu, View }
@@ -165,25 +169,35 @@ fn glyph_label(style: BpGlyphStyle, g: BpGlyph) -> (str, bool, Option<IconName>)
             .LB => ("Q", true, .None), .RB => ("E", true, .None), .LT => ("[", true, .None), .RT => ("]", true, .None)
             .Menu => ("M", false, .None), .View => ("Tab", true, .None)
         }
+        .Typing => match g {
+            .A => ("Enter", true, .None), .B => ("Esc", true, .None), .X => ("Backspace", true, .None), .Y => ("Space", true, .None)
+            .LT => ("PgUp", true, .None), .RT => ("PgDn", true, .None), .View => ("Tab", true, .None)
+            .LB | .RB | .Menu => ("", false, .None)
+        }
     }
 }
 
-/// Controller or keyboard glyph badge (`32x32` circle for face/system buttons, `48x32` pill for bumpers/triggers).
+/// A controller button is a light circle or pill. A key of the keyboard is a dark square cap with a line, so that the
+/// key `Y` does not look like the button Y.
 pub fn bp_glyph<Msg>(mut v: ui.View<Msg>, key: str, m: BpMetrics, style: BpGlyphStyle, g: BpGlyph) {
     let (text, wide, ic) = glyph_label(style, g)
+    if text.is_empty() && ic is .None { return }
     let h = std.num.max<f32>(20.0, m.px(32.0))
-    let w = if wide {
-        if style is .Keyboard && text.len() > 2u64 { std.num.max<f32>(m.px(56.0), measure(mut v, text, Ink { size: m.px(16.0), weight: .Bold }) + m.px(16.0)) }
-        else { std.num.max<f32>(32.0, m.px(48.0)) }
-    } else { h }
+    if style is .Keyboard | .Typing {
+        let ink = Ink { size: std.num.max<f32>(11.0, m.px(if text.len() > 2u64 { 15.0 } else { 18.0 })), weight: .Bold, color: COLOR_TEXT_PRIMARY, lh: h }
+        let w = std.num.max<f32>(h, measure(mut v, text, ink) + m.px(16.0))
+        let cap = v.style(ui.Style { bg: .Some(rgb(COLOR_CANVAS)), radius: m.px(6.0), border_w: std.num.max<f32>(1.0, m.px(2.0)), border: .Some(rgb(COLOR_TEXT_SECONDARY)) })
+        v.row(key, box_fixed(w, h, cap), |mut v| { txt(mut v, "t", text, ink) })
+        return
+    }
+    let w = if wide { std.num.max<f32>(32.0, m.px(48.0)) } else { h }
     let rad = if wide { m.px(8.0) } else { h / 2.0 }
     let st = v.style(ui.Style { bg: .Some(rgb(COLOR_TEXT_PRIMARY)), radius: rad })
     v.row(key, box_fixed(w, h, st), |mut v| {
         if ic is .Some(name) {
             icon(mut v, "i", name, std.num.max<f32>(12.0, m.px(18.0)), rgb(COLOR_CANVAS), 2.4)
         } else {
-            let sz = if wide { m.px(if style is .Keyboard && text.len() > 2u64 { 15.0 } else { 18.0 }) } else { m.px(20.0) }
-            txt(mut v, "t", text, Ink { size: std.num.max<f32>(11.0, sz), weight: .Bold, color: COLOR_CANVAS, lh: h })
+            txt(mut v, "t", text, Ink { size: std.num.max<f32>(11.0, m.px(if wide { 18.0 } else { 20.0 })), weight: .Bold, color: COLOR_CANVAS, lh: h })
         }
     })
 }

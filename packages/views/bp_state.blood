@@ -246,20 +246,24 @@ pub struct BpState {
 
 pub const BP_TABS: [BpTab; 4] = [.Home, .Library, .Insights, .Search]
 
-/// Effective controller glyph style (resolves `Auto` from connected controller or falls back to Keyboard).
+/// The letters of the keyboard go to a text: the search or the on-screen keyboard.
+fn bp_typing(a: App) -> bool { a.bp.modal is .Some(.Osk { .. }) || (a.bp.routes.is_empty() && a.bp.sheets.is_empty() && a.bp.tab is .Search) }
+
+/// Effective controller glyph style (resolves `Auto` from connected controller or falls back to the keyboard).
 pub fn bp_glyph_style(a: App) -> gn.uikit.BpGlyphStyle {
+    let keys: gn.uikit.BpGlyphStyle = if bp_typing(a) { .Typing } else { .Keyboard }
     match a.snap.preferences.big_picture_glyphs {
         .Xbox => .Xbox
         .PlayStation => .PlayStation
         .Nintendo => .Nintendo
-        .Keyboard => .Keyboard
+        .Keyboard => keys
         .Auto => if a.bp.pad.connected {
             match a.bp.pad.kind {
                 .PlayStation => .PlayStation
                 .Nintendo => .Nintendo
                 .Xbox | .None => .Xbox
             }
-        } else { .Keyboard }
+        } else { keys }
     }
 }
 

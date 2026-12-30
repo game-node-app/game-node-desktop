@@ -486,3 +486,24 @@ test "bp home keeps the artwork of the last game below the new one" {
     // The game before had none, so an older one must not come back for a moment.
     assert a.bp.art_now == .Some("a3.jpg") && a.bp.art_before is .None
 }
+
+test "bp the keys of the keyboard are named as they work, also while a text is typed" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    assert bp_glyph_style(a) is .Keyboard
+    let r = rig(move a)
+    r.typed('y')
+    assert !r.a.bp.routes.is_empty() && r.a.bp.routes[0] is .Game(_)
+    bp_send(mut r.a, .Bp(.Action(.B)))
+    // In the search the letters are text.
+    bp_send(mut r.a, .Bp(.Tab(.Search)))
+    r.again()
+    assert bp_glyph_style(r.a) is .Typing
+    r.typed('y')
+    r.typed('Q', true)
+    r.key(.Space)
+    r.typed(0xe7)
+    assert r.a.bp.search_text == "yQ ç" && r.a.bp.tab is .Search
+    r.key(.Backspace)
+    assert r.a.bp.search_text == "yQ "
+}

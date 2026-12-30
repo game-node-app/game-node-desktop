@@ -65,7 +65,17 @@ pub fn Machine.cover_of(m: Machine, key: str) -> Option<str> {
 }
 
 /// The host looked for the default artwork of a game by itself.
-pub fn Machine.artwork_found(mut m: Machine, game_id: u64, found: bool) { m.artwork_known.insert(game_id, found) }
+pub fn Machine.artwork_found(mut m: Machine, game_id: u64, found: bool) { m.artwork_known.insert(game_id, found); let _ = m.artwork_checked.insert(game_id) }
+
+/// The default artworks that earlier runs left on this computer. They show without a question to GameNode.
+pub fn Machine.artworks_here(mut m: Machine, games: Vec<u64>) { for id in games { if !m.artwork_known.contains(id) { m.artwork_known.insert(id, true) } } }
+
+/// The game of a default artwork; `.None` for each other file.
+pub fn artwork_game(file: str) -> Option<u64> {
+    if !file.starts_with("art-") || !file.ends_with(".jpg") || file.len() < 9u64 { return .None }
+    let id = std.num.parse_u64(file[4..file.len() - 4u64]) ?? 0u64
+    if id > 0u64 && artwork_file(id) == file { .Some(id) } else { .None }
+}
 
 /// The id of a picture at IGDB. It becomes part of an address and of the name of a file.
 pub fn good_image_id(id: str) -> bool {

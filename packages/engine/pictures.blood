@@ -64,6 +64,7 @@ fn pictures_boot(mut c: Core, saved: Option<Vec<gn.library.ChosenPicture>>) {
         if !files.is_empty() { c.jobs.push(.Pictures(.Look { covers: covers.clone(), files: files.clone() })) }
         used = .Some(files)
     }
+    c.jobs.push(.Pictures(.Defaults { covers: covers.clone() }))
     c.jobs.push(.Pictures(.Clean { covers, used, before: c.now }))
 }
 
@@ -344,6 +345,7 @@ fn pictures_event(mut c: Core, e: PictureEvent) {
             c.pictures.halves[n].own = file.clone()
             choose_picture(mut c, c.pictures.key.clone(), c.pictures.game, kind, .Some(gn.library.Picture { file: file.clone() }))
         }
+        .DefaultsHere(games) => c.m.artworks_here(games)
         .Lost(files) => pictures_lost(mut c, files)
         .Back(file) => picture_back(mut c, file)
     }

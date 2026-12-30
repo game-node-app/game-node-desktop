@@ -307,6 +307,14 @@ test "a file that two games use stays, and without the choices no file goes" {
             settle_all(mut d, lab)
             assert p_files(dir) == ["7.jpg", "9.jpg", "art-7.jpg", "local-g-1.png", one.clone()]
 
+            // The artworks that are here are known from the start.
+            run_job(.Pictures(.Defaults { covers: "$dir/covers" }))
+            assert d.m.default_artwork(7u64) == .Some("art-7.jpg")
+            std.sys.Fs.write("$dir/covers/art-8.jpg", p_png(3u8))?
+            let g = Core.new(setup(dir), later)
+            settle_all(mut g, lab)
+            assert g.m.default_artwork(8u64) == .Some("art-8.jpg") && g.m.default_artwork(9u64) is .None
+
             // The data could not be read: no choice is known, and no file goes.
             let e = Core.new(setup(dir), later)
             e.writes.clear()
@@ -412,5 +420,32 @@ test "the wall of the sign-in page has no picture of the user" {
         let wall = mural(temp.path())
         wall.sort()
         assert wall == ["7.jpg", "pick-co1.jpg"]
+    }
+}
+
+fn low_byte(n: u32) -> u8 { (n & 255u32).to_u8() }
+
+/// A JPEG file with only the marker that has the size.
+fn p_jpeg(w: u32, h: u32) -> Vec<u8> {
+    [0xffu8, 0xd8u8, 0xffu8, 0xc0u8, 0u8, 11u8, 8u8, low_byte(h >> 8u32), low_byte(h), low_byte(w >> 8u32), low_byte(w), 1u8, 1u8, 0x11u8, 0u8, 0xffu8, 0xd9u8]
+}
+
+test "only an artwork in the small size of older versions is fetched again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-artwork-size")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(p_lab())
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.net.Http.Lab(lab) } {
+            let dir = temp.path().clone()
+            assert picture_size(p_jpeg(1172u32, 1080u32)) == (1172u32, 1080u32)
+            let api = gn.account.Api {}
+            for (w, h, asks) in [(1920u32, 1080u32, false), (1172u32, 1080u32, false), (900u32, 1080u32, false), (940u32, 529u32, true)] {
+                std.sys.Fs.write("$dir/art-7.jpg", p_jpeg(w, h))?
+                let before = p_asked(lab, "game/repository/7")
+                let (found, _) = ensure_default_artwork(api, dir, 7u64)
+                assert found && (p_asked(lab, "game/repository/7") > before) == asks
+            }
+        }
     }
 }

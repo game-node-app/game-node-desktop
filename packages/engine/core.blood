@@ -87,6 +87,7 @@ pub struct Core {
     pub emulation: Emulation = Emulation {}
     pub proton: Proton = Proton {}
     pub getter: Getter = Getter {}
+    pub hud: Hud = Hud {}
     pub tools: Tools = Tools {}
     copies: Copies = Copies {}
     pub updates: Updates = Updates {}
@@ -246,6 +247,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Emulation(e) => { emulation_event(mut c, e); c.dirty = true }
         .Proton(e) => { proton_event(mut c, e); c.dirty = true }
         .ProtonGet(e) => { get_event(mut c, e); c.dirty = true }
+        .Hud(e) => { hud_event(mut c, e); c.dirty = true }
         .Tool(e) => { tool_event(mut c, e); c.dirty = true }
         .Update(e) => { update_event(mut c, e); c.dirty = true }
         .Outside(line) => { outside(mut c, line); c.dirty = true }
@@ -294,6 +296,7 @@ pub fn Core.tick(mut c: Core) {
     pictures_tick(mut c)
     emulation_tick(mut c)
     get_tick(mut c)
+    hud_tick(mut c)
     tool_tick(mut c)
     c.m.learn_more()
     copies_tick(mut c)
@@ -341,6 +344,7 @@ fn boot(mut c: Core, b: Boot) {
     proton_boot(mut c, proton_default, proton_folders)
     emulation_boot(mut c, b.data.emulation)
     tool_boot(mut c, b.data.tools)
+    hud_boot(mut c, b.data.hud)
     update_boot(mut c, b.data.later, b.data.later_until)
     cloud_boot(mut c, b.data.cloud)
     c.auth.start()
@@ -476,7 +480,7 @@ fn save_small(mut c: Core, move x: gn.store.Change) {
 fn command(mut c: Core, move x: gn.contract.Command) {
     match move x {
         .Library(input) => {
-            if input is .RemoveEntry { key, allow_rediscovery } { if gn.contract.is_manual_key(key) { local_input(mut c, .Remove { id: gn.contract.store_id_of(key), allow_rediscovery }); return }; if gn.contract.is_emulated_key(key) { remove_emulated(mut c, gn.contract.store_id_of(key)); return } }
+            if input is .RemoveEntry { key, allow_rediscovery } { if gn.contract.is_manual_key(key) { local_input(mut c, .Remove { id: gn.contract.store_id_of(key), allow_rediscovery }); return }; if gn.contract.is_emulated_key(key) { remove_emulated(mut c, gn.contract.store_id_of(key)); return }; if !allow_rediscovery { hud_forget(mut c, key) } }
             if input.is_text_edit() { c.snap.edits += 1u64 }
             let shown = input is .Select { .. } | .SetDetailOpen(_)
             c.m.apply(input)
@@ -489,6 +493,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .Cloud(input) => cloud_input(mut c, input)
         .Emulation(input) => emulation_input(mut c, input)
         .Proton(input) => proton_input(mut c, input)
+        .Hud(input) => hud_input(mut c, input)
         .Tool(input) => tool_input(mut c, input)
         .Update(input) => update_input(mut c, input)
         .Account(input) => account_input(mut c, input)
@@ -891,6 +896,7 @@ pub fn Core.publish(mut c: Core) {
     pictures_publish(mut c)
     emulation_publish(mut c)
     proton_publish(mut c)
+    hud_publish(mut c)
     c.m.discovery_scanning = c.snap.local.discovery_scanning
     plugin_names(mut c)
     // Nobody looks at the rows while the app rests in the tray, and a large library has many.
@@ -899,7 +905,7 @@ pub fn Core.publish(mut c: Core) {
             let next = move v
             for p in mut next.providers { p.can_install = c.m.provider(p.id) is .Some(x) && x.can_install; p.can_uninstall = c.m.provider(p.id) is .Some(y) && y.can_uninstall }
             next.detail = match move std.mem.take(mut next.detail) {
-                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_offered(c, d.row.key), achievements: ach_summary(c, d.row.key), rating: rating_view(c, d.row), emulated: emulated_detail(c, d.row.key), prefix: prefix_shown(c, d.row.key), ..d })
+                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_offered(c, d.row.key), achievements: ach_summary(c, d.row.key), rating: rating_view(c, d.row), emulated: emulated_detail(c, d.row.key), prefix: prefix_shown(c, d.row.key), hud: hud_summary(c, d.row.key, d.row.installed), ..d })
                 .None => .None
             }
             if next.home.last is .Some(g) { next.home.last_session = last_session(c, g.key) }

@@ -44,7 +44,6 @@ pub struct Proton {
     pub detail: str = ""
     picked_prefix: Option<(str, str)> = .None
     picked_run: u64 = 0
-    mangohud: bool = false
     gamemode: bool = false
 }
 
@@ -193,12 +192,11 @@ fn cancel_start(mut c: Core, key: str) {
 
 fn proton_event(mut c: Core, e: ProtonEvent) {
     match e {
-        .Looked { versions, places, folders, mangohud, gamemode } => {
+        .Looked { versions, places, folders, gamemode } => {
             c.proton.versions = versions.clone()
             c.proton.places = places.clone()
             let info: Vec<FolderInfo> = folders.filter(|f| c.proton.folders.any(|p| same_text(p.clone(), f.path.clone())))
             c.proton.folder_info = info
-            c.proton.mangohud = mangohud
             c.proton.gamemode = gamemode
             c.proton.looking = false
             c.proton.looked = true
@@ -340,7 +338,6 @@ fn proton_publish(mut c: Core) {
         v.folders.push(gn.contract.ProtonFolder { path: f.clone(), available: info.available, versions: info.count })
     }
     v.prefixes = gn.os.join(c.setup.paths.data_dir(), "prefixes")
-    v.mangohud = c.proton.mangohud
     v.gamemode = c.proton.gamemode
     v.problem = c.proton.problem.clone()
     v.detail = c.proton.detail.clone()

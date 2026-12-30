@@ -1,0 +1,206 @@
+namespace gn.contract
+
+// MangoHud, the overlay with FPS and the use of the hardware: the profiles, the mode of a game and its window.
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum HudMode { Off, Default, Custom }
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum HudMetric { Fps, Frametime, Graph, Lows, GpuUse, GpuTemp, GpuClock, GpuPower, Vram, CpuUse, CpuTemp, CpuPower, Cores, Ram, Battery, Resolution, Time, Wine }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum HudPosition { TopLeft, TopCenter, TopRight, MiddleLeft, MiddleRight, BottomLeft, BottomCenter, BottomRight }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum HudLayout { Vertical, Horizontal, Compact }
+
+/// The key that shows or hides the overlay.
+@derive(Copy, Eq, Show, std.Json)
+pub enum HudKey { ShiftF12, ShiftHome, CtrlF12, Pause }
+
+/// A ready choice of metrics.
+@derive(Copy, Eq, Show)
+pub enum HudModel { Fps, Basic, Detailed }
+
+pub const HUD_METRICS: [HudMetric; 18] = [.Fps, .Frametime, .Graph, .Lows, .GpuUse, .GpuTemp, .GpuClock, .GpuPower, .Vram, .CpuUse, .CpuTemp, .CpuPower, .Cores, .Ram, .Battery, .Resolution, .Time, .Wine]
+/// The sizes of the text, small to large.
+pub const HUD_SIZES: [u32; 3] = [18u32, 24u32, 32u32]
+/// The strengths of the background, in percent.
+pub const HUD_BACKGROUNDS: [u32; 5] = [0u32, 25u32, 50u32, 75u32, 100u32]
+/// The limits of FPS; 0 is no limit.
+pub const HUD_LIMITS: [u32; 11] = [0u32, 30u32, 40u32, 45u32, 60u32, 72u32, 90u32, 120u32, 144u32, 165u32, 240u32]
+/// The most lines with other options.
+pub const HUD_LINES: u64 = 64
+
+/// What MangoHud shows and how. The metrics keep the order of `HUD_METRICS`.
+@derive(Eq)
+pub struct HudProfile {
+    pub metrics: Vec<HudMetric> = hud_model(.Basic)
+    pub position: HudPosition = .TopLeft
+    pub layout: HudLayout = .Vertical
+    pub size: u32 = 24
+    pub background: u32 = 50
+    pub fps_limit: u32 = 0
+    pub toggle_key: HudKey = .ShiftF12
+    pub start_hidden: bool = false
+    /// Other options of MangoHud, one in each line. They win over the choices above.
+    pub lines: Vec<str> = []
+}
+
+pub fn hud_model(m: HudModel) -> Vec<HudMetric> {
+    match m {
+        .Fps => [.Fps]
+        .Basic => [.Fps, .Frametime, .Graph, .GpuUse, .CpuUse]
+        .Detailed => [.Fps, .Frametime, .Graph, .Lows, .GpuUse, .GpuTemp, .GpuClock, .GpuPower, .Vram, .CpuUse, .CpuTemp, .CpuPower, .Ram]
+    }
+}
+
+/// The model with exactly these metrics.
+pub fn model_of(p: HudProfile) -> Option<HudModel> {
+    for m in [HudModel.Fps, HudModel.Basic, HudModel.Detailed] { if hud_model(m) == p.metrics { return .Some(m) } }
+    .None
+}
+
+/// The metric that this one needs.
+pub fn metric_parent(m: HudMetric) -> Option<HudMetric> {
+    match m {
+        .Frametime => .Some(.Fps)
+        .GpuTemp => .Some(.GpuUse)
+        .GpuClock => .Some(.GpuUse)
+        .GpuPower => .Some(.GpuUse)
+        .CpuTemp => .Some(.CpuUse)
+        .CpuPower => .Some(.CpuUse)
+        _ => .None
+    }
+}
+
+/// The metrics after one of them changed: a metric brings the one that it needs, and takes those below it away.
+pub fn with_metric(list: Vec<HudMetric>, m: HudMetric, on: bool) -> Vec<HudMetric> {
+    let out: Vec<HudMetric> = []
+    for x in HUD_METRICS {
+        let keep = list.contains(x)
+        if x == m { keep = on }
+        else if on && metric_parent(m) == Option.Some(x) { keep = true }
+        else if !on && metric_parent(x) == Option.Some(m) { keep = false }
+        if keep { out.push(x) }
+    }
+    out
+}
+
+/// The text of the user as lines: without empty ones and without space around them.
+pub fn hud_lines(text: str) -> Vec<str> { [l.trim() for l in text.lines() if !l.trim().is_empty()] }
+
+/// Whether a line is `name` or `name=value`.
+pub fn hud_line(l: str) -> bool {
+    let end = l.find("=") ?? l.len()
+    let name = l[0u64..end].trim()
+    if name.is_empty() || l.len() > 1000u64 { return false }
+    for i in 0u64..name.len() {
+        let b = name.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-') { return false }
+    }
+    for i in 0u64..l.len() { if l.byte(i) < 32u8 && l.byte(i) != 9u8 || l.byte(i) == 127u8 { return false } }
+    true
+}
+
+/// The number of the first line that is no option, from 1.
+pub fn bad_hud_line(lines: Vec<str>) -> Option<u64> {
+    for i in 0u64..lines.len() { if i >= HUD_LINES || !hud_line(lines[i]) { return .Some(i + 1u64) } }
+    .None
+}
+
+/// What the window of a game knows about the way to the overlay.
+@derive(Copy, Eq, Show)
+pub enum HudReach {
+    /// GameNode starts the game itself.
+    Direct
+    /// The store is asked.
+    Asking
+    /// The store has the change.
+    Ready
+    /// The store does not have the change.
+    Missing
+    /// The store must be closed first.
+    Running
+    /// The start in the store has an overlay of the user.
+    Conflict
+    Failed
+    /// The store or the emulator is a Flatpak.
+    Sandboxed
+    /// The store cannot change a start.
+    Unsupported
+    /// A plugin starts the game.
+    Replaced
+}
+
+/// The state of one game, for its pages.
+@derive(Copy, Eq, Show)
+pub struct HudSummary {
+    pub mode: HudMode = .Off
+    /// A store starts the game, and it does not have the change yet.
+    pub missing: bool = false
+}
+
+/// The open window of one game.
+@derive(Eq)
+pub struct HudEditor {
+    pub key: str
+    pub title: str = ""
+    /// The name of the store that starts the game, or of the emulator in a Flatpak; "" when GameNode starts it.
+    pub store: str = ""
+    pub mode: HudMode = .Off
+    /// The profile of the game. Before the first Custom it is the default profile.
+    pub profile: HudProfile = HudProfile {}
+    pub reach: HudReach = .Direct
+    pub in_store: bool = false
+    /// The store works on a change.
+    pub busy: bool = false
+    /// The game runs with the overlay.
+    pub live: bool = false
+    /// There is a text for the launch options of the store.
+    pub can_copy: bool = false
+    pub bad_line: Option<u64> = .None
+    pub artwork_file: str = ""
+}
+
+/// How the last change in a store ended well. `run` grows with each one.
+@derive(Eq)
+pub struct HudDone { pub run: u64 = 0, pub store: str = "", pub removed: bool = false }
+
+@derive(Eq)
+pub struct HudView {
+    /// MangoHud is on this computer; `.None` before the first look.
+    pub installed: Option<bool> = .None
+    pub default_profile: HudProfile = HudProfile {}
+    /// The games with the default profile use the file of the user.
+    pub user_file: bool = false
+    pub user_file_path: str = ""
+    pub user_file_exists: bool = false
+    /// The games that use the default profile.
+    pub default_count: u64 = 0
+    /// Games of stores that may not open while MangoHud is not installed.
+    pub may_fail: u64 = 0
+    pub bad_line: Option<u64> = .None
+    /// The DRM-free games that are not off, by their keys, for Game settings.
+    pub local: Vec<(str, HudMode)> = []
+    pub editor: Option<HudEditor> = .None
+    pub done: HudDone = HudDone {}
+}
+
+pub enum HudInput {
+    Open(str)
+    Close
+    SetMode(HudMode)
+    /// The profile of the game in the window.
+    SetProfile(HudProfile)
+    SetDefault(HudProfile)
+    UseUserFile(bool)
+    /// Puts the start with the overlay into the store.
+    Activate
+    /// Takes it out of the store.
+    Remove
+    /// Copies the text for the launch options of the store.
+    CopyText
+    /// Looks for MangoHud and asks the store again.
+    Check
+}

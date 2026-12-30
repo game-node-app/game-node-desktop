@@ -1264,6 +1264,51 @@ const PICTURES: str = """
     UPDATE local_games SET custom_cover = NULL;
     """
 
+const OVERLAY: str = """
+    -- MangoHud. These rows belong to this computer, not to an account. `user_file`: the games with the default profile
+    -- use the MangoHud.conf of the user.
+    CREATE TABLE hud_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        user_file INTEGER NOT NULL DEFAULT 0 CHECK (user_file IN (0, 1))
+    ) STRICT;
+
+    -- The owner is '' for the default profile, and the entry key for the profile of a game.
+    CREATE TABLE hud_profiles (
+        owner TEXT PRIMARY KEY NOT NULL,
+        position TEXT NOT NULL CHECK (position IN ('TopLeft', 'TopCenter', 'TopRight', 'MiddleLeft', 'MiddleRight', 'BottomLeft', 'BottomCenter', 'BottomRight')),
+        layout TEXT NOT NULL CHECK (layout IN ('Vertical', 'Horizontal', 'Compact')),
+        size INTEGER NOT NULL CHECK (size IN (18, 24, 32)),
+        background INTEGER NOT NULL CHECK (background IN (0, 25, 50, 75, 100)),
+        fps_limit INTEGER NOT NULL CHECK (fps_limit IN (0, 30, 40, 45, 60, 72, 90, 120, 144, 165, 240)),
+        toggle_key TEXT NOT NULL CHECK (toggle_key IN ('ShiftF12', 'ShiftHome', 'CtrlF12', 'Pause')),
+        start_hidden INTEGER NOT NULL CHECK (start_hidden IN (0, 1))
+    ) STRICT;
+    CREATE TABLE hud_metrics (
+        owner TEXT NOT NULL REFERENCES hud_profiles (owner) ON DELETE CASCADE,
+        metric TEXT NOT NULL CHECK (metric IN ('Fps', 'Frametime', 'Graph', 'Lows', 'GpuUse', 'GpuTemp', 'GpuClock', 'GpuPower', 'Vram', 'CpuUse', 'CpuTemp', 'CpuPower', 'Cores', 'Ram', 'Battery', 'Resolution', 'Time', 'Wine')),
+        PRIMARY KEY (owner, metric)
+    ) STRICT;
+    CREATE TABLE hud_lines (
+        owner TEXT NOT NULL REFERENCES hud_profiles (owner) ON DELETE CASCADE,
+        place INTEGER NOT NULL CHECK (place >= 0),
+        line TEXT NOT NULL CHECK (line <> ''),
+        PRIMARY KEY (owner, place)
+    ) STRICT;
+
+    -- A game without a row is off. `in_store` is the last known answer of its store.
+    CREATE TABLE hud_games (
+        entry_key TEXT PRIMARY KEY NOT NULL CHECK (entry_key <> ''),
+        mode TEXT NOT NULL CHECK (mode IN ('Off', 'Default', 'Custom')),
+        in_store INTEGER NOT NULL DEFAULT 0 CHECK (in_store IN (0, 1))
+    ) STRICT;
+
+    -- The former switch used the file of the user, so these games go on with it.
+    INSERT INTO hud_games (entry_key, mode) SELECT 'manual:' || game_id, 'Default' FROM local_game_proton WHERE mangohud = 1;
+    INSERT INTO hud_settings (id, user_file) SELECT 1, 1 WHERE EXISTS (SELECT 1 FROM hud_games);
+    -- The column stays without use.
+    UPDATE local_game_proton SET mangohud = 0;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
@@ -1281,9 +1326,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 20, name: "facts about play", up: PLAY_FACTS.clone() }
         sql.Migration { version: 21, name: "insights seen", up: INSIGHTS_SEEN.clone() }
         sql.Migration { version: 22, name: "chosen pictures", up: PICTURES.clone() }
+        sql.Migration { version: 23, name: "overlay", up: OVERLAY.clone() }
     ]
 }
-const NEWEST: i64 = 22
+const NEWEST: i64 = 23
 
 /// Consolidated schema at version `NEWEST` for brand-new empty databases.
 /// Avoids replaying all 16 historical migrations (including table drop/rebuild cycles) on fresh databases
@@ -2219,6 +2265,41 @@ const FRESH_SCHEMA: str = """
         image_id TEXT,
         file TEXT NOT NULL CHECK (file <> ''),
         PRIMARY KEY (entry_key, kind)
+    ) STRICT;
+
+    CREATE TABLE hud_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        user_file INTEGER NOT NULL DEFAULT 0 CHECK (user_file IN (0, 1))
+    ) STRICT;
+
+    CREATE TABLE hud_profiles (
+        owner TEXT PRIMARY KEY NOT NULL,
+        position TEXT NOT NULL CHECK (position IN ('TopLeft', 'TopCenter', 'TopRight', 'MiddleLeft', 'MiddleRight', 'BottomLeft', 'BottomCenter', 'BottomRight')),
+        layout TEXT NOT NULL CHECK (layout IN ('Vertical', 'Horizontal', 'Compact')),
+        size INTEGER NOT NULL CHECK (size IN (18, 24, 32)),
+        background INTEGER NOT NULL CHECK (background IN (0, 25, 50, 75, 100)),
+        fps_limit INTEGER NOT NULL CHECK (fps_limit IN (0, 30, 40, 45, 60, 72, 90, 120, 144, 165, 240)),
+        toggle_key TEXT NOT NULL CHECK (toggle_key IN ('ShiftF12', 'ShiftHome', 'CtrlF12', 'Pause')),
+        start_hidden INTEGER NOT NULL CHECK (start_hidden IN (0, 1))
+    ) STRICT;
+
+    CREATE TABLE hud_metrics (
+        owner TEXT NOT NULL REFERENCES hud_profiles (owner) ON DELETE CASCADE,
+        metric TEXT NOT NULL CHECK (metric IN ('Fps', 'Frametime', 'Graph', 'Lows', 'GpuUse', 'GpuTemp', 'GpuClock', 'GpuPower', 'Vram', 'CpuUse', 'CpuTemp', 'CpuPower', 'Cores', 'Ram', 'Battery', 'Resolution', 'Time', 'Wine')),
+        PRIMARY KEY (owner, metric)
+    ) STRICT;
+
+    CREATE TABLE hud_lines (
+        owner TEXT NOT NULL REFERENCES hud_profiles (owner) ON DELETE CASCADE,
+        place INTEGER NOT NULL CHECK (place >= 0),
+        line TEXT NOT NULL CHECK (line <> ''),
+        PRIMARY KEY (owner, place)
+    ) STRICT;
+
+    CREATE TABLE hud_games (
+        entry_key TEXT PRIMARY KEY NOT NULL CHECK (entry_key <> ''),
+        mode TEXT NOT NULL CHECK (mode IN ('Off', 'Default', 'Custom')),
+        in_store INTEGER NOT NULL DEFAULT 0 CHECK (in_store IN (0, 1))
     ) STRICT;
     """
 

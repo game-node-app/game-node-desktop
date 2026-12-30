@@ -133,6 +133,8 @@ pub struct Snapshot {
     pub cloud: CloudView = CloudView {}
     pub emulation: EmulationView = EmulationView {}
     pub proton: ProtonView = ProtonView {}
+    /// MangoHud; `.None` on Windows.
+    pub hud: Option<HudView> = .None
     pub tools: ToolsView = ToolsView {}
     pub updates: UpdateView = UpdateView {}
     pub store_accounts: Vec<StoreAccountView> = []

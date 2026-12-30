@@ -1,0 +1,46 @@
+/// MangoHud: the default profile, the mode and the profile of each game, and what a store has. They belong to the
+/// computer, so a sign-in changes nothing here.
+namespace gn.store
+
+@derive(sql.Row)
+struct HudProfileRow { owner: str, position: str, layout: str, size: u32, background: u32, fps_limit: u32, toggle_key: str, start_hidden: bool }
+@derive(sql.Row)
+struct HudGameRow { entry_key: str, mode: str, in_store: bool }
+
+/// The former profile of the owner goes away with its lists.
+fn save_hud_profile(tx: sql.Tx, owner: str, p: gn.contract.HudProfile) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"DELETE FROM hud_profiles WHERE owner = ${owner}")?
+    run(tx, sql"INSERT INTO hud_profiles (owner, position, layout, size, background, fps_limit, toggle_key, start_hidden) VALUES (${owner}, ${word(p.position)}, ${word(p.layout)}, ${p.size}, ${p.background}, ${p.fps_limit}, ${word(p.toggle_key)}, ${p.start_hidden})")?
+    for m in p.metrics { run(tx, sql"INSERT OR IGNORE INTO hud_metrics (owner, metric) VALUES (${owner}, ${word(m)})")? }
+    for n in 0..p.lines.len() { run(tx, sql"INSERT INTO hud_lines (owner, place, line) VALUES (${owner}, ${n}, ${p.lines[n]})")? }
+}
+
+/// A game that is off and has nothing in a store keeps no row. Its own profile stays for the next time.
+fn save_hud_game(tx: sql.Tx, key: str, g: HudGame) needs { sql.Db } fails { sql.Error } {
+    if g.mode is .Off && !g.in_store {
+        run(tx, sql"DELETE FROM hud_games WHERE entry_key = ${key}")?
+        return
+    }
+    run(tx, sql"INSERT INTO hud_games (entry_key, mode, in_store) VALUES (${key}, ${word(g.mode)}, ${g.in_store}) ON CONFLICT (entry_key) DO UPDATE SET mode = excluded.mode, in_store = excluded.in_store")?
+}
+
+fn forget_hud_game(tx: sql.Tx, key: str) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"DELETE FROM hud_games WHERE entry_key = ${key}")?
+    if !key.is_empty() { run(tx, sql"DELETE FROM hud_profiles WHERE owner = ${key}")? }
+}
+
+fn load_hud(tx: sql.Tx) -> HudDocs needs { sql.Db } fails { sql.Error } {
+    let metrics = lines_of(tx.query_as<Line>(sql"SELECT owner, metric AS value FROM hud_metrics ORDER BY owner")?)
+    let lines = lines_of(tx.query_as<Line>(sql"SELECT owner, line AS value FROM hud_lines ORDER BY owner, place")?)
+    let out = HudDocs { user_file: tx.scalar<i64>(sql"SELECT count(*) FROM hud_settings WHERE user_file = 1")? > 0 }
+    for r in tx.query_as<HudProfileRow>(sql"SELECT * FROM hud_profiles ORDER BY owner")? {
+        let words = metrics.lookup(r.owner) ?? []
+        out.profiles.insert(r.owner.clone(), gn.contract.HudProfile {
+            metrics: [m for m in gn.contract.HUD_METRICS if words.contains(word(m))]
+            position: unword<gn.contract.HudPosition>(r.position)?, layout: unword<gn.contract.HudLayout>(r.layout)?, size: r.size, background: r.background, fps_limit: r.fps_limit
+            toggle_key: unword<gn.contract.HudKey>(r.toggle_key)?, start_hidden: r.start_hidden, lines: lines.lookup(r.owner) ?? []
+        })
+    }
+    for r in tx.query_as<HudGameRow>(sql"SELECT * FROM hud_games ORDER BY entry_key")? { out.games.insert(r.entry_key.clone(), HudGame { mode: unword<gn.contract.HudMode>(r.mode)?, in_store: r.in_store }) }
+    out
+}

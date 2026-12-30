@@ -147,7 +147,7 @@ pub fn link_button(mut v: ui.View<Msg>, key: str, label: str, size: f32, off: bo
 }
 
 /// One line of a list of facts. With `msg` the whole line is a button.
-pub fn fact(mut v: ui.View<Msg>, key: str, label: str, value: str, empty: str, last: bool, pill: Option<gn.uikit.Tone>, move msg: Option<Msg>, room: f32) {
+pub fn fact(mut v: ui.View<Msg>, key: str, label: str, value: str, empty: str, last: bool, pill: Option<gn.uikit.Tone>, move msg: Option<Msg>, room: f32, color: u32 = gn.uikit.COLOR_TEXT_DEFAULT) {
     let button = msg is .Some(_)
     v.col(key, ui.Box { h: .Hug, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: if button { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) } else { .None } }) }, |mut v| {
         if move msg is .Some(m) { v.on_click(move m) }
@@ -156,7 +156,7 @@ pub fn fact(mut v: ui.View<Msg>, key: str, label: str, value: str, empty: str, l
             gn.uikit.flex(mut v, "f")
             if value.is_empty() { gn.uikit.txt(mut v, "v", empty, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
             else if pill is .Some(tone) { gn.uikit.pill(mut v, "v", value, tone) }
-            else { gn.uikit.txt_max(mut v, "v", value, room, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_DEFAULT }) }
+            else { gn.uikit.txt_max(mut v, "v", value, room, gn.uikit.Ink { size: 13.0, weight: .Medium, color }) }
             if button { gn.uikit.icon(mut v, "c", .ChevronRight, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0) }
         })
         if !last { gn.uikit.hr(mut v, "h") }

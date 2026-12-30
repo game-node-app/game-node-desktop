@@ -349,6 +349,14 @@ pub struct SavedAccount { pub id: str, pub name: Option<str> = .None, pub verifi
 /// The releases of a tool in one channel.
 pub struct ToolList { pub tool: str, pub channel: gn.contract.ToolChannel, pub releases: Vec<gn.contract.ToolRelease> = [] }
 
+/// What a game does with MangoHud. `in_store`: its store starts it with the file of GameNode, as last seen.
+@derive(Copy, Eq, Show)
+pub struct HudGame { pub mode: gn.contract.HudMode = .Off, pub in_store: bool = false }
+
+/// The profiles by owner; "" owns the default one, which is absent until the user changes it.
+@derive(Eq)
+pub struct HudDocs { pub user_file: bool = false, pub profiles: Map<str, gn.contract.HudProfile> = Map.new(), pub games: Map<str, HudGame> = Map.new() }
+
 /// Everything that does not wait for an account.
 pub struct Start {
     pub settings: gn.contract.Settings = gn.contract.Settings {}
@@ -374,6 +382,8 @@ pub struct Start {
     pub local: LocalDocs = LocalDocs {}
     /// The pictures that the user chose; `.None` when nobody could read them.
     pub pictures: Option<Vec<gn.library.ChosenPicture>> = .None
+    /// What the user chose for MangoHud; `.None` when nobody could read it.
+    pub hud: Option<HudDocs> = .None
     pub cloud: CloudDocs = CloudDocs {}
     pub emulation: EmulationDocs = EmulationDocs {}
     pub tools: Vec<ToolList> = []
@@ -450,6 +460,14 @@ pub enum Change {
     /// A picture that the user chose, in the place of the one before.
     ChosenPicture(gn.library.ChosenPicture)
     NoChosenPicture { owner: gn.library.PictureOwner, kind: gn.contract.PictureKind }
+
+    /// The profile of a game, or the default one with an empty owner.
+    HudProfileSaved { owner: str, profile: gn.contract.HudProfile }
+    HudGameSaved { key: str, game: HudGame }
+    /// A game that left the library, with its profile.
+    HudGameForgotten(str)
+    /// Whether the default profile is the file of the user.
+    HudSourceSaved(bool)
 
     LocalGame(LocalGame)
     /// The folder of the default Proton version; `.None` is automatic.

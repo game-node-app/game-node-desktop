@@ -1,0 +1,190 @@
+/// MangoHud: the places that open its window, the window, and its keyboard.
+namespace gn.views
+
+const HUD_WIN: str = "hud/at/win/c/body"
+const HUD_GRID: str = "$HUD_WIN/b/s/look/pos/s/r/c/grid"
+
+fn hud_row(key: str, installed: bool = true) -> gn.contract.Row {
+    gn.contract.Row { key: key.clone(), title: "First", provider: "shop", provider_name: "Shop", installed, execution: .Some(gn.contract.ExecutionView { mode: .Native }) }
+}
+
+fn hud_snapshot(there: bool, rows: Vec<gn.contract.Row>) -> gn.contract.Snapshot {
+    let s = system_snapshot(!there)
+    let one = rows[0].clone()
+    let hud: Option<gn.contract.HudSummary> = if there && one.installed { .Some(gn.contract.HudSummary { mode: .Custom, missing: false }) } else { .None }
+    if there { s.hud = .Some(gn.contract.HudView { installed: .Some(true) }) }
+    if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { rows: rows.clone(), selected: [r.key.clone() for r in rows], detail: .Some(gn.contract.DetailView { row: one, install_dir: "/games/first", hud }), ..l.clone() }) }
+    s
+}
+
+fn hud_editing(mode: gn.contract.HudMode = .Custom, reach: gn.contract.HudReach = .Ready) -> gn.contract.HudEditor {
+    gn.contract.HudEditor { key: "shop:1", title: "First", store: "Shop", mode, reach, in_store: reach is .Ready }
+}
+
+fn with_editor(s: gn.contract.Snapshot, e: Option<gn.contract.HudEditor>) -> gn.contract.Snapshot {
+    let out = s.clone()
+    if s.hud is .Some(h) { out.hud = .Some(gn.contract.HudView { editor: e.clone(), ..h.clone() }) }
+    out
+}
+
+fn says_hud(r: Rig, want: |gn.contract.HudInput| -> bool) -> bool { r.a.out.any(|c| c is .Hud(i) && want(i)) }
+
+/// The rows of a menu that name MangoHud.
+fn hud_items(r: Rig, menu: str) -> u64 {
+    let found: u64 = 0
+    for n in 0..menu_rows(r, menu) { if r.w.a11y.speak(place("$menu/at/m").index(n)).contains("MangoHud") { found += 1u64 } }
+    found
+}
+
+/// How often both menus and the details offer MangoHud.
+fn hud_places(s: gn.contract.Snapshot) -> (u64, u64, bool) {
+    let a = system_app(s.clone())
+    a.page = .Library
+    let r = rig(move a)
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.draws()
+    let pane = r.has("shell/body/detail/in/one/body/pc/rows/hud")
+    r.send_msg(.Open { menu: .Game, at: ui.Rect { x: 300.0, y: 200.0, w: 30.0, h: 30.0 } })
+    let game = hud_items(r, "game-menu")
+    r.send_msg(.CloseMenu)
+    r.send_msg(.Open { menu: .More, at: ui.Rect { x: 900.0, y: 200.0, w: 30.0, h: 30.0 } })
+    (game, hud_items(r, "more-menu"), pane)
+}
+
+test "MangoHud is offered for one installed game on Linux only" {
+    assert hud_places(hud_snapshot(true, [hud_row("shop:1")])) == (1u64, 1u64, true)
+    assert hud_places(hud_snapshot(false, [hud_row("shop:1")])) == (0u64, 0u64, false)
+    assert hud_places(hud_snapshot(true, [hud_row("shop:1", false)])) == (0u64, 0u64, false)
+    let (many, _, _) = hud_places(hud_snapshot(true, [hud_row("shop:1"), hud_row("shop:2")]))
+    assert many == 0u64
+}
+
+test "the settings have a MangoHud page on Linux only" {
+    for there in [true, false] {
+        let r = rig(system_app(hud_snapshot(there, [hud_row("shop:1")])))
+        r.send_msg(.Settings(.Stores))
+        let topics = found_topics(mut r.a, "mangohud")
+        assert topics.contains(.Hud) == there
+    }
+}
+
+/// The library with the window that the line of the details opened.
+fn hud_rig(e: gn.contract.HudEditor) -> Rig {
+    let a = system_app(hud_snapshot(true, [hud_row("shop:1")]))
+    a.page = .Library
+    let r = rig(move a)
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.draws()
+    r.focus("shell/body/detail/in/one/body/pc/rows/hud")
+    r.a.show(with_editor(hud_snapshot(true, [hud_row("shop:1")]), .Some(e.clone())))
+    r.again()
+    r
+}
+
+test "Escape closes the window, and the focus returns to the control that opened it" {
+    let r = hud_rig(hud_editing())
+    let from = "shell/body/detail/in/one/body/pc/rows/hud"
+    assert r.has(HUD_WIN) && !r.on(from)
+    r.a.out = []
+    r.key(.Escape)
+    assert says_hud(r, |i| i is .Close)
+    r.a.show(with_editor(hud_snapshot(true, [hud_row("shop:1")]), .None))
+    r.again()
+    assert !r.has(HUD_WIN) && r.on(from)
+}
+
+test "Escape on MangoHud returns to Game settings with its unsaved fields" {
+    let base = editor_snapshot(win_reg())
+    base.hud = .Some(gn.contract.HudView { installed: .Some(true), local: [("manual:g1", .Default)] })
+    let r = proton_rig(proton_view())
+    r.a.show(base.clone())
+    r.send_msg(.Show(.LocalEditor("manual:g1")))
+    r.a.set_text("ed-title", "Another name")
+    r.again()
+    r.click("$EDITOR/nav/proton")
+    let open = "$EDITOR_BODY/play/hud/s/r/c/b"
+    assert r.has(open)
+    r.a.out = []
+    r.click(open)
+    assert says_hud(r, |i| i is .Open(k) && k == "manual:g1")
+    r.a.show(with_editor(base, .Some(gn.contract.HudEditor { key: "manual:g1", title: "Celeste", mode: .Default, reach: .Direct })))
+    r.again()
+    assert r.has(HUD_WIN)
+    r.key(.Escape)
+    assert says_hud(r, |i| i is .Close) && r.a.showing(.LocalEditor("manual:g1"))
+    r.a.show(base.clone())
+    r.again()
+    assert !r.has(HUD_WIN) && r.a.showing(.LocalEditor("manual:g1"))
+    assert r.a.text("ed-title") == "Another name" && r.on(open)
+}
+
+fn cell(row: u64, name: str) -> ui.Id { place(HUD_GRID).index(row).child("hud.pos.$name") }
+
+test "the position is one stop of Tab, and the arrow keys move in it" {
+    let r = hud_rig(hud_editing())
+    r.send(.Focus { id: cell(0u64, "tl") })
+    r.key(.Right)
+    assert r.w.focused() == cell(0u64, "tc")
+    r.key(.Down)
+    assert r.w.focused() == cell(2u64, "bc")
+    r.key(.Right)
+    r.key(.Up)
+    assert r.w.focused() == cell(1u64, "mr")
+    r.key(.Left)
+    assert r.w.focused() == cell(1u64, "ml")
+    // The arrows only move. Enter chooses.
+    assert !says_hud(r, |i| i is .SetProfile(_))
+    r.key(.Enter)
+    assert says_hud(r, |i| i is .SetProfile(p) && p.position == .MiddleLeft)
+    r.key(.Tab)
+    let left = r.w.focused()
+    for (row, name) in [(0u64, "tl"), (0u64, "tc"), (0u64, "tr"), (1u64, "ml"), (1u64, "mr"), (2u64, "bl"), (2u64, "bc"), (2u64, "br")] { assert left != cell(row, name) }
+    r.key(.Tab, ui.Mods { shift: true })
+    assert r.w.focused() == cell(1u64, "ml")
+}
+
+test "the positions have names, and the preview is one picture without its values" {
+    let r = hud_rig(hud_editing())
+    let first = r.w.a11y.speak(cell(0u64, "tl"))
+    assert first.contains("Top left") && first.contains("selected")
+    let last = r.w.a11y.speak(cell(2u64, "br"))
+    assert last.contains("Bottom right") && !last.contains("selected")
+    let preview = "$HUD_WIN/b/right/preview/p"
+    let said = r.w.a11y.speak(place(preview))
+    assert said.contains("Preview of MangoHud") && said.contains("image")
+    assert r.w.a11y.speak(place("$preview/in")).is_empty()
+}
+
+test "a store without the start asks for it, and one that cannot do it shows no form" {
+    let r = hud_rig(hud_editing(.Custom, .Missing))
+    r.a.out = []
+    r.click("$HUD_WIN/strip/note/a/go")
+    assert says_hud(r, |i| i is .Activate)
+    for reach in [gn.contract.HudReach.Sandboxed, .Unsupported, .Replaced] {
+        let closed = hud_rig(hud_editing(.Custom, reach))
+        assert closed.has("$HUD_WIN/strip") && !closed.has("$HUD_WIN/b")
+        closed.a.out = []
+        closed.click("$HUD_WIN/bar/mode")
+        assert !says_hud(closed, |i| i is .SetMode(_))
+    }
+}
+
+test "the wait for the store shows only after a moment" {
+    let r = hud_rig(hud_editing(.Custom, .Asking))
+    assert !r.has("$HUD_WIN/strip")
+    r.a.hud_asking = true
+    r.again()
+    assert r.has("$HUD_WIN/strip")
+}
+
+test "a typed option that is refused keeps the text and names its line" {
+    let r = hud_rig(hud_editing())
+    r.a.values.insert("hud-more:game", "1")
+    r.a.set_text("hud-game#0", "fps limit 60")
+    r.a.out = []
+    r.send_msg(.HudLines { game: true, save: true })
+    assert says_hud(r, |i| i is .SetProfile(p) && p.lines == ["fps limit 60"])
+    r.a.show(with_editor(hud_snapshot(true, [hud_row("shop:1")]), .Some(gn.contract.HudEditor { bad_line: .Some(1u64), ..hud_editing() })))
+    r.again()
+    assert r.a.text("hud-game#0") == "fps limit 60"
+}

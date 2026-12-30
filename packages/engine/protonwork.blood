@@ -42,7 +42,7 @@ pub struct FolderInfo { pub path: str, pub available: bool = true, pub count: u6
 
 pub enum ProtonJob {
     Look(ProtonAsk)
-    LaunchProton { seq: u64, mark: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk }
+    LaunchProton { seq: u64, mark: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk, hud: Option<HudStart> }
     /// The marked processes are gone before the game was seen. Look in the log to say why.
     CheckFailed { seq: u64, key: str, log: str }
     StopMarked { name: str, value: str }
@@ -56,7 +56,7 @@ pub enum ProtonJob {
 }
 
 pub enum ProtonEvent {
-    Looked { versions: Vec<FoundVersion>, places: Vec<ToolFolder>, folders: Vec<FolderInfo>, mangohud: bool, gamemode: bool }
+    Looked { versions: Vec<FoundVersion>, places: Vec<ToolFolder>, folders: Vec<FolderInfo>, gamemode: bool }
     Launched { seq: u64, key: str, id: str, error: Option<gn.contract.LaunchError>, detail: str, log: str }
     CheckDone { seq: u64, key: str, failure: gn.contract.LaunchError }
     PrefixPicked { id: str, path: str }
@@ -114,7 +114,7 @@ fn add_place(mut places: Vec<ToolFolder>, path: str, store: str) {
     if !has_place(places.clone(), path.clone()) { places.push(ToolFolder { path: path.clone(), install: true, store: store.clone() }) }
 }
 
-struct LookedData { versions: Vec<FoundVersion>, places: Vec<ToolFolder>, folders: Vec<FolderInfo>, mangohud: bool, gamemode: bool }
+struct LookedData { versions: Vec<FoundVersion>, places: Vec<ToolFolder>, folders: Vec<FolderInfo>, gamemode: bool }
 
 fn look_scan(ask: ProtonAsk) -> LookedData needs { gn.os.Desk, std.sys.Fs } {
     let versions: Vec<FoundVersion> = []
@@ -175,7 +175,6 @@ fn look_scan(ask: ProtonAsk) -> LookedData needs { gn.os.Desk, std.sys.Fs } {
     })
     LookedData {
         versions, places, folders
-        mangohud: has_program(ask.path.clone(), "mangohud")
         gamemode: has_program(ask.path.clone(), "gamemoderun")
     }
 }
@@ -316,9 +315,9 @@ fn split_words(text: str) -> Vec<str> {
     out
 }
 
-fn launch_proton(seq: u64, mark: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk) needs { Inbox, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random } {
+fn launch_proton(seq: u64, mark: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk, hud: Option<HudStart>) needs { Inbox, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random } {
     let looked = look_scan(ask.clone())
-    tell_proton(.Looked { versions: looked.versions, places: looked.places, folders: looked.folders, mangohud: looked.mangohud, gamemode: looked.gamemode })
+    tell_proton(.Looked { versions: looked.versions, places: looked.places, folders: looked.folders, gamemode: looked.gamemode })
     let key = game.key()
     let id = game.r.id.clone()
     let log = proton_log_path(ask.data.clone(), id.clone())
@@ -343,7 +342,7 @@ fn launch_proton(seq: u64, mark: str, game: gn.store.LocalGame, chosen: Option<s
     if !ok { tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(.ProtonFailed), detail: "the log folder cannot be made".clone(), log: "".clone() }); return }
     let gamemode = if g.r.proton.gamemode && has_program(ask.path.clone(), "gamemoderun") { "gamemoderun".clone() } else { "" }
     let needs = tool_needs(records(gn.os.DataPaths.at(ask.data)), key, .None)
-    let start = gn.proton.Start { umu, program: g.r.executable.clone(), args: g.r.arguments.clone(), game: g.r.id.clone(), mark: mark.clone(), prefix, version, options: g.r.proton.clone(), log_dir: logs, gamemode_run: gamemode, libraries: needs.libraries, tool_variables: needs.variables }
+    let start = gn.proton.Start { umu, program: g.r.executable.clone(), args: g.r.arguments.clone(), game: g.r.id.clone(), mark: mark.clone(), prefix, version, options: g.r.proton.clone(), log_dir: logs, gamemode_run: gamemode, hud_file: hud_ready(hud), libraries: needs.libraries, tool_variables: needs.variables }
     let spawned = try { let _ = gn.os.Desk.spawn_with(g.r.working_directory.clone(), start.line(), start.environment(), log.clone())?; true } catch { _ => false }
     if !spawned { tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(.ProtonFailed), detail: "the program could not start".clone(), log: "".clone() }); return }
     tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .None, detail: "".clone(), log: log.clone() })
@@ -363,9 +362,9 @@ pub fn proton_job(j: ProtonJob) needs { Inbox, gn.os.Desk, gn.os.Native, std.sys
     match j {
         .Look(ask) => {
             let l = look_scan(ask)
-            tell_proton(.Looked { versions: l.versions, places: l.places, folders: l.folders, mangohud: l.mangohud, gamemode: l.gamemode })
+            tell_proton(.Looked { versions: l.versions, places: l.places, folders: l.folders, gamemode: l.gamemode })
         }
-        .LaunchProton { seq, mark, game, chosen, ask } => launch_proton(seq, mark, game, chosen, ask)
+        .LaunchProton { seq, mark, game, chosen, ask, hud } => launch_proton(seq, mark, game, chosen, ask, hud)
         .CheckFailed { seq, key, log } => check_failed(seq, key, log)
         .StopMarked { name, value } => { let _ = try { gn.os.Desk.stop_marked(name, value)?; true } catch { _ => false } }
         .PickFolder { title } => {

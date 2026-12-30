@@ -36,6 +36,10 @@ pub struct StoreInfo {
     pub process_rules: Option<gn.plugin.ProcessRules> = .None
     pub linux_appimage: Option<gn.plugin.LinuxAppImage> = .None
     pub compat_tools: bool = false
+    /// The plugin can change the start of a game.
+    pub launch_changes: bool = false
+    /// How the launch options of a game take variables, for the user to copy.
+    pub launch_options: str = ""
     pub icon_hosts: Vec<str> = []
     pub login: Option<gn.plugin.Login> = .None
 }
@@ -48,7 +52,7 @@ pub fn StoreInfo.of(m: gn.plugin.Manifest) -> Option<StoreInfo> {
         launch: p.launch.clone(), install: p.install.clone(), uninstall: p.uninstall.clone(), details: p.details.clone(), achievements_page: p.achievements_page.clone(), captures: p.captures.clone()
         playtime_source: match p.playtime { .Some(t) => t.source.clone(), .None => "" }, counter_account: match p.playtime { .Some(t) => t.needs_account, .None => false }
         has_counter: m.has("playtime.counter"), has_catalog: m.has("library.catalog"), has_shared: p.shared_label is .Some(_), has_achievements: m.has("achievements.read")
-        save_list: p.save_list.clone(), process_rules: p.process_rules.clone(), linux_appimage: p.linux_appimage.clone(), compat_tools: p.compat_tools, icon_hosts: p.icon_hosts.clone(), login: p.login.clone()
+        save_list: p.save_list.clone(), process_rules: p.process_rules.clone(), linux_appimage: p.linux_appimage.clone(), compat_tools: p.compat_tools, launch_changes: p.launch_changes, launch_options: p.launch_options.clone(), icon_hosts: p.icon_hosts.clone(), login: p.login.clone()
     })
 }
 
@@ -111,6 +115,10 @@ pub shareable service Stores {
     fn counters(start: gn.plugin_host.Start, session: Option<StoreSession>) -> StoreCounters
     fn compat_list(start: gn.plugin_host.Start, id: str) -> Result<gn.plugin.CompatListAnswer, gn.contract.CompatError>
     fn compat_set(start: gn.plugin_host.Start, id: str, tool: Option<str>) -> Option<gn.contract.CompatError>
+    /// What the app put into the start of a game, or the code of the failure.
+    fn launch_get(start: gn.plugin_host.Start, id: str) -> Result<gn.plugin.LaunchAnswer, str>
+    /// Puts these parts into the start of a game, or takes them out when both are empty. "", or the code of the failure.
+    fn launch_set(start: gn.plugin_host.Start, id: str, variables: Vec<Vec<str>>, wrapper: str) -> str
     fn sign_out(start: gn.plugin_host.Start, session: StoreSession) -> ()
 }
 
@@ -271,6 +279,16 @@ pub layer Stores.Live(names: Map<str, str>): Stores needs { gn.plugin_host.Servi
     }
     fn compat_set(start: gn.plugin_host.Start, id: str, tool: Option<str>) -> Option<gn.contract.CompatError> {
         try { let _ = ask_store(start, names, "compat.set", gn.plugin.encode(gn.plugin.CompatSetAsk { id: id.clone(), tool: tool.clone() }))?; .None } catch { gn.plugin.Fault { code, .. } => .Some(compat_error(code)) }
+    }
+    fn launch_get(start: gn.plugin_host.Start, id: str) -> Result<gn.plugin.LaunchAnswer, str> {
+        try {
+            let a = gn.plugin.decode<gn.plugin.LaunchAnswer>(ask_store(start, names, "launch.get", gn.plugin.encode(gn.plugin.LaunchGetAsk { id: id.clone() }))?)?
+            if gn.plugin.valid_launch(a.variables, a.wrapper) { .Ok(a) } else { .Err("unreadable") }
+        } catch { gn.plugin.Fault { code, .. } => .Err(code) }
+    }
+    fn launch_set(start: gn.plugin_host.Start, id: str, variables: Vec<Vec<str>>, wrapper: str) -> str {
+        if !gn.plugin.valid_launch(variables, wrapper) { return "unsupported" }
+        try { let _ = ask_store(start, names, "launch.set", gn.plugin.encode(gn.plugin.LaunchSetAsk { id: id.clone(), variables: variables.clone(), wrapper: wrapper.clone() }))?; "" } catch { gn.plugin.Fault { code, .. } => code }
     }
     fn sign_out(start: gn.plugin_host.Start, session: StoreSession) -> () { let _ = try { let _ = ask_store(start, names, "sign_out", gn.plugin.encode(gn.plugin.SessionGiven { session: .Some(wire_session(session)) }))?; true } catch { _ => false } }
 }

@@ -214,6 +214,7 @@ pub enum Command {
     DismissLaunch
     Execution(ExecutionInput)
     Proton(ProtonInput)
+    Hud(HudInput)
     StopGame(str)
     ApproveTarget { key: str, revision: u64 }
     OpenFolder(str)

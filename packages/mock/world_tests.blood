@@ -245,11 +245,11 @@ test "the Proton commands install, cancel a download, remove, and tell the resul
 test "saving a Windows game in the mock answers the editor and refuses a bad variable" {
     let w = World.new(Scenario { library: "proton" }, 1_763_000_000)
     let .Some(r) = w.snap.local.registration("celeste") else { assert false; return }
-    let changed = gn.contract.Registration { proton: gn.contract.ProtonOptions { version: .Some(PROTON_OLD.clone()), variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }], mangohud: true }, ..r.clone() }
+    let changed = gn.contract.Registration { proton: gn.contract.ProtonOptions { version: .Some(PROTON_OLD.clone()), variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }], gamemode: true }, ..r.clone() }
     w.send(.Local(.Save(changed)))
     assert w.snap.local.edit_answers == 1u64 && w.snap.local.edit_error is .None
     let .Some(saved) = w.snap.local.registration("celeste") else { assert false; return }
-    assert saved.proton.mangohud && saved.proton.version is .Some(v) && v == PROTON_OLD
+    assert saved.proton.gamemode && saved.proton.version is .Some(v) && v == PROTON_OLD
     let bad = gn.contract.Registration { proton: gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "BAD NAME", value: "x" }] }, ..saved.clone() }
     w.send(.Local(.Save(bad)))
     assert w.snap.local.edit_answers == 2u64

@@ -8,7 +8,7 @@ namespace gn.views
 pub enum Page { Home, Library, Diary, Summary, Insights, CloudSaves, SignIn }
 
 @derive(Copy, Eq, Show)
-pub enum Topic { Account, Stores, DrmFree, Proton, Emulators, Backups, General, Tools, Plugins, About }
+pub enum Topic { Account, Stores, DrmFree, Proton, Hud, Emulators, Backups, General, Tools, Plugins, About }
 
 /// The open menu or popover; there is one at a time.
 @derive(Eq)
@@ -136,6 +136,10 @@ pub enum Msg {
     EditorTarget(str)
     /// The cloud window may show its search for newer saves now.
     CloudStartWait(u64)
+    /// The window of MangoHud may say now that it waits for the store.
+    HudWait(u64)
+    /// Saves or drops the typed options of MangoHud, of the game in the window or of the default profile.
+    HudLines { game: bool, save: bool }
 }
 
 pub enum PaletteStep { Up, Down, Run, Pick(u64), Hover(u64), Menu }
@@ -178,6 +182,9 @@ pub struct App {
     cloud_start_tag: str = ""
     cloud_start_gen: u64 = 0
     cloud_start_timer: u64 = 0
+    /// The window of MangoHud says that it waits for the store, also after a short wait.
+    hud_asking: bool = false
+    hud_asking_gen: u64 = 0
     /// The owner whose cloud versions the save dialog shows, or "".
     cloud_versions_for: str = ""
     /// The entry whose pictures the engine reads for the window, or "", and the part that it was told of.
@@ -291,7 +298,7 @@ pub fn App.covered(a: App) -> bool {
     if x.review is .Some(_) || x.question is .Some(_) || x.form is .Some(_) { return true }
     if a.snap.recap is .Some(r) && r.open { return true }
     if a.snap.tools.modal is .Some(_) || a.snap.execution_editor is .Some(_) || a.snap.achievements is .Some(_) || a.snap.local.pending_claim is .Some(_) { return true }
-    if a.snap.cloud.start is .Some(_) || a.snap.cloud.plan is .Some(_) { return true }
+    if hud_editor(a) is .Some(_) || a.snap.cloud.start is .Some(_) || a.snap.cloud.plan is .Some(_) { return true }
     a.snap.library is .Some(l) && (l.match_dialog is .Some(_) || l.add_dialog is .Some(_))
 }
 
@@ -335,7 +342,10 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     pictures_changes(mut a, s)
     if a.page is .Summary && s.summary is .Some(x) { a.summary_at = .Some(x.period) }
     let called = if s.raise != a.snap.raise { s.raise_game.clone() } else { "" }
+    let hud_was = if hud_editor(a) is .Some(e) { e.key.clone() } else { "" }
     a.snap = move s
+    let hud_opened = hud_editor(a) is .Some(e) && e.key != hud_was
+    hud_changes(mut a, hud_opened)
     if a.menu is .Game && !game_menu_has_rows(a) { close_menu(mut a) }
     if a.menu is .SavedView(id) && !(a.snap.library is .Some(l) && l.saved_views.any(|x| x.id == id)) { close_menu(mut a) }
     if !called.is_empty() { show_in_library(mut a, called) }
@@ -393,7 +403,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     a.touched = true
     match move msg {
         .None => {}
-        .Do(c) => { close_menu(mut a); send(mut a, move c) }
+        .Do(c) => { close_menu(mut a); if c is .Hud(i) && i is .Open(_) | .Check { hud_asks(mut a, mut cmds) }; send(mut a, move c) }
         .Lib(i) => {
             close_menu(mut a)
             if i is .SearchMatch | .CloseMatch | .ConfirmMatch | .MarkNoGame | .ClearMatch | .OpenMatch { a.match_search_gen += 1u64 }
@@ -451,6 +461,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if t is .Backups { open_backups(mut a) }
             if t is .Proton && a.snap.proton.offered { send(mut a, .Proton(.Browse)) }
+            if t is .Hud { send(mut a, .Hud(.Check)) }
             if !shown { a.set_text("settings-search", ""); open(mut a, .Settings, mut cmds) }
         }
         .Edit { name, change } => {
@@ -564,6 +575,8 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 if a.snap.cloud.start is .Some(st) && st.state is .Looking { a.cloud_start_visible = true }
             }
         }
+        .HudWait(gen) => { if gen == a.hud_asking_gen && hud_editor(a) is .Some(e) && e.reach is .Asking { a.hud_asking = true } }
+        .HudLines { game, save } => hud_save_lines(mut a, game, save)
         .StoreSignOut(id) => {
             let x: gn.contract.AccountInput = .SignOut(id.clone())
             for s in a.snap.store_accounts { if s.provider == id && s.state is .CredentialError { x = .RemoveCredential(id.clone()) } }
@@ -700,7 +713,7 @@ fn typed(mut a: App, name: str) {
     else if name == "palette" { a.palette_at = 0u64 }
     else if name == "backup-destination" { a.values.insert("draft-destination", "1") }
     else if name == "settings-search" {
-        if first_topic(a) is .Some(t) && t != a.topic && text != a.seen_topic && a.unsaved().is_empty() { a.topic = t; a.visit += 1u64; if t is .Backups { open_backups(mut a) }; if t is .Proton && a.snap.proton.offered { send(mut a, .Proton(.Browse)) } }
+        if first_topic(a) is .Some(t) && t != a.topic && text != a.seen_topic && a.unsaved().is_empty() { a.topic = t; a.visit += 1u64; if t is .Backups { open_backups(mut a) }; if t is .Proton && a.snap.proton.offered { send(mut a, .Proton(.Browse)) }; if t is .Hud { send(mut a, .Hud(.Check)) } }
         a.seen_topic = move text
     }
 }

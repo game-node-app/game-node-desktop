@@ -31,7 +31,6 @@ fn proton_view() -> gn.contract.ProtonView {
             gn.contract.ProtonFolder { path: "/media/usb/Proton", available: false }
         ]
         prefixes: "/home/ana/.local/share/gamenode/prefixes"
-        mangohud: true
         gamemode: false
         places: [gn.contract.ProtonPlace { path: "/home/ana/.local/share/Steam/compatibilitytools.d", store: "Steam" }]
         place: "/home/ana/.local/share/Steam/compatibilitytools.d"
@@ -400,7 +399,7 @@ test "removing a version asks first and names the games that use it" {
 // ---- The game editor -----------------------------------------------------------------------------
 
 fn win_reg() -> gn.contract.Registration {
-    gn.contract.Registration { id: "g1", title: "Celeste", executable: "/games/Celeste/Celeste.exe", root: "/games/Celeste", working_directory: "/games/Celeste", proton: gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }], mangohud: true } }
+    gn.contract.Registration { id: "g1", title: "Celeste", executable: "/games/Celeste/Celeste.exe", root: "/games/Celeste", working_directory: "/games/Celeste", proton: gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }] } }
 }
 
 fn editor_snapshot(r: gn.contract.Registration, running: bool = false) -> gn.contract.Snapshot {
@@ -426,7 +425,7 @@ test "the game editor shows Proton only for a Windows program on Linux" {
     // It opens with what every game has. Proton is a part of its own.
     assert r.has("$EDITOR_GENERAL/who") && r.has("$EDITOR_GENERAL/program") && !r.has("$EDITOR_BODY/version")
     r.click("$EDITOR/nav/proton")
-    assert r.has("$EDITOR_BODY/version/pv") && r.has("$EDITOR_BODY/play/mh") && r.has("$EDITOR_BODY/prefix")
+    assert r.has("$EDITOR_BODY/version/pv") && r.has("$EDITOR_BODY/play/gm") && r.has("$EDITOR_BODY/prefix")
     assert !r.has("$EDITOR_GENERAL/who")
     r.click("$EDITOR/nav/advanced")
     assert r.has("$EDITOR_ADVANCED/start/b/p/vars") && r.has("$EDITOR_ADVANCED/start/ll") && !r.has("$EDITOR_ADVANCED/detect")
@@ -541,7 +540,6 @@ test "the game editor saves Proton options and refuses a variable without =" {
     r.a.values.insert("ed-vars#1", "1")
     r.a.set_text("ed-vars#1", "MANGOHUD_CONFIG=fps_limit=60")
     r.a.values.insert("ed-pv", OLD.clone())
-    r.a.values.insert("ed-mh", "0")
     r.again()
     r.a.out = []
     r.click(SAVE)
@@ -549,7 +547,7 @@ test "the game editor saves Proton options and refuses a variable without =" {
     let .Local(.Save(reg)) = r.a.out[0] else { assert false; return }
     assert reg.proton.version == .Some(OLD)
     assert reg.proton.variables == [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }, gn.contract.ProtonVariable { name: "MANGOHUD_CONFIG", value: "fps_limit=60" }]
-    assert !reg.proton.mangohud && !reg.proton.gamemode && !reg.proton.long_log
+    assert !reg.proton.gamemode && !reg.proton.long_log
 }
 
 test "the game editor shows the reason of a refused variable and keeps the editor open" {

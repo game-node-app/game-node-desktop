@@ -325,7 +325,20 @@ test "a game starts with its emulator, and what is missing is told right before"
             let (odd, two, ico) = (emulated_row(c, special).key, emulated_row(c, "Two").key, emulated_row(c, "Ico").key)
             play(mut c, lab, odd, 40u32)
             assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone()) == [["$dir/bin/retroarch", "-L", "$core/snes9x_libretro.so", "$dir/snes/$special.sfc"]] && c.snap.launch is .None
-            // The Flatpak may read the folder of the game, in this run only.
+            // With MangoHud it starts through the wrapper, when that is installed.
+            hud_mode(mut c, lab, odd, .Custom)
+            go(mut c, lab, 1030, [])
+            play(mut c, lab, odd, 40u32)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned[0].clone())[0] == "$dir/bin/retroarch"
+            put("$dir/bin/mangohud", "x", true)
+            go(mut c, lab, 1060, [])
+            play(mut c, lab, odd, 40u32)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned[0].clone()) == ["mangohud", "$dir/bin/retroarch", "-L", "$core/snes9x_libretro.so", "$dir/snes/$special.sfc"]
+            let env = std.sync.Shared.with_mutex(lab, |mut l| l.spawned_env.clone())
+            assert env.len() == 1u64 && env[0].len() == 1u64 && env[0][0].0 == "MANGOHUD_CONFIGFILE" && env[0][0].1.ends_with("/mangohud/${hud_name(odd)}")
+            // The Flatpak may read the folder of the game, in this run only. It cannot see MangoHud.
+            hud_mode(mut c, lab, ico, .Custom)
+            assert c.snap.hud is .Some(v) && v.editor is .Some(e) && e.reach is .Sandboxed && e.store == "PCSX2"
             play(mut c, lab, ico, 41u32)
             assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone()) == [["flatpak", "run", "--filesystem=$dir/ps2:ro", "net.pcsx2.PCSX2", "-batch", "-fullscreen", "$dir/ps2/Ico.iso"]]
             // A choice for one game is only for that game.

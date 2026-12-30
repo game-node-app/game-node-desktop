@@ -461,6 +461,7 @@ fn remove_folder(mut c: Core, id: str) {
 fn remove_emulated(mut c: Core, id: str) {
     let .Some(g) = emulated_game(c, id) else { return }
     put_games(mut c, [gn.store.EmulatedGame { removed: true, ..g.clone() }])
+    hud_forget(mut c, g.key())
     show_emulated(mut c)
 }
 
@@ -638,7 +639,7 @@ fn emulated_launch(mut c: Core, seq: u64, id: str) {
                 let line: Vec<str> = [program.clone()]
                 for a in args { line.push(a.clone()) }
                 c.emulation.starting.insert(seq, g.key())
-                c.jobs.push(.Emulation(.Start(EmulatedStart { seq, file, program: program.clone(), flatpak: e.flatpak, dir: if e.flatpak { "" } else { gn.contract.folder_of(program) }, args: line })))
+                c.jobs.push(.Emulation(.Start(EmulatedStart { seq, file, program: program.clone(), flatpak: e.flatpak, dir: if e.flatpak { "" } else { gn.contract.folder_of(program) }, args: line, hud: if e.flatpak { .None } else { hud_launch(mut c, g.key()) } })))
                 return
             }
         }

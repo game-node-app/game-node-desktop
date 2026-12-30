@@ -209,7 +209,6 @@ fn fill_editor(mut a: App, key: str, again: bool) {
     let _ = fill_lines(mut a, "ed-launch", r.launchers, again)
     let _ = fill_choice(mut a, "ed-pv", r.proton.version ?? "", again)
     let _ = fill_choice(mut a, "ed-pp", r.proton.prefix ?? "", again)
-    let _ = fill_choice(mut a, "ed-mh", if r.proton.mangohud { "1" } else { "" }, again)
     let _ = fill_choice(mut a, "ed-gm", if r.proton.gamemode { "1" } else { "" }, again)
     let _ = fill_choice(mut a, "ed-ll", if r.proton.long_log { "1" } else { "" }, again)
     let vars: Vec<str> = [ "${v.name}=${v.value}" for v in r.proton.variables ]
@@ -305,7 +304,6 @@ fn save_editor(mut a: App, key: str) {
             version: if pv.is_empty() { .None } else { .Some(pv) }
             prefix: if pp.is_empty() { .None } else { .Some(pp) }
             variables: vars
-            mangohud: a.value("ed-mh") == "1"
             gamemode: a.value("ed-gm") == "1"
             long_log: a.value("ed-ll") == "1"
         }
@@ -392,6 +390,16 @@ fn proton_editor_switch(a: App, mut v: ui.View<Msg>, key: str, w: f32, label_key
     })
 }
 
+/// The state of MangoHud for this game, and the way to its window.
+fn hud_line(a: App, mut v: ui.View<Msg>, key: str, w: f32) {
+    let .Some(h) = a.snap.hud else { return }
+    let mode: gn.contract.HudMode = .Off
+    for x in h.local { if x.0 == key { mode = x.1 } }
+    let label = a.t("hud.configure")
+    let side = btn_w(mut v, label, false)
+    line(a, mut v, "hud", w, SettingLine { low: true, label: a.t("hud.title"), help: hud_mode_text(a, mode), side }, |mut v| { act(mut v, "b", label, gn.uikit.Btn {}, .Do(.Hud(.Open(key.clone())))) })
+}
+
 /// A part of a group with fields in place of lines.
 fn group_body(mut v: ui.View<Msg>, key: str, w: f32, body: |mut ui.View<Msg>, f32| -> ()) {
     v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug }, |mut v| {
@@ -433,6 +441,7 @@ fn editor_general(a: App, mut v: ui.View<Msg>, key: str, r: gn.contract.Registra
             labelled(a, mut v, "a", "drmFree.arguments", "ed-args", .Some(.Terminal2), "-flag --param=value", w)
         })
     })
+    if !proton && a.snap.hud is .Some(_) { group(mut v, "play", a.t("drmFree.whilePlaying"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| { hud_line(a, mut v, key, w) }) }
 }
 
 fn editor_proton(a: App, mut v: ui.View<Msg>, key: str, r: gn.contract.Registration, w: f32) {
@@ -444,8 +453,7 @@ fn editor_proton(a: App, mut v: ui.View<Msg>, key: str, r: gn.contract.Registrat
     if !pv.is_empty() && !a.snap.proton.versions.any(|x| x.path == pv) { amber_line(mut v, "pv-gone", a.t("drmFree.versionMissing"), w - 2.0) }
     v.end(move card)
     group(mut v, "play", a.t("drmFree.whilePlaying"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
-        let mh_on = a.value("ed-mh") == "1"
-        proton_editor_switch(a, mut v, "mh", w, "drmFree.mangoHud", "drmFree.mangoHudHelp", mh_on, !a.snap.proton.mangohud, .Set { name: "ed-mh", value: if mh_on { "" } else { "1" } })
+        hud_line(a, mut v, key, w)
         let gm_on = a.value("ed-gm") == "1"
         proton_editor_switch(a, mut v, "gm", w, "drmFree.gameMode", "drmFree.gameModeHelp", gm_on, !a.snap.proton.gamemode, .Set { name: "ed-gm", value: if gm_on { "" } else { "1" } })
     })

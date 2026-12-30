@@ -365,6 +365,7 @@ fn remove_game(mut c: Core, id: str, allow: bool) {
     if !start(mut c) { return }
     let gone = gn.store.LocalGame { r: gn.contract.Registration { removed: true, revision: g.r.revision + 1u64, ..g.r.clone() }, rediscovery: allow, ..g }
     put_game(mut c, gone)
+    hud_forget(mut c, gone.key())
     for other in c.local.games.clone() {
         if other.r.id != id && other.r.removed && other.rediscovery != allow && (other.identity == gone.identity || same_text(other.r.root, gone.r.root)) { put_game(mut c, gn.store.LocalGame { rediscovery: allow, ..other.clone() }) }
     }
@@ -664,10 +665,10 @@ fn local_launch(mut c: Core, seq: u64, id: str) {
         let prefix = prefix_of(data.clone(), g.r.clone())
         let log = proton_log_path(data.clone(), g.r.id.clone())
         c.proton.starts.push(Preparing { seq, key, id: g.r.id.clone(), prefix, log, spawned: false, started_at: c.now, misses: 0, checking: false, next_list: 0 })
-        c.jobs.push(.Local(.LaunchProton { seq, mark: start_mark(mut c, id, seq), game: g, chosen: c.proton.chosen.clone(), ask: proton_ask(c) }))
+        c.jobs.push(.Local(.LaunchProton { seq, mark: start_mark(mut c, id, seq), game: g, chosen: c.proton.chosen.clone(), ask: proton_ask(c), hud: hud_launch(mut c, gn.contract.manual_key(id)) }))
         return
     }
-    c.jobs.push(.Local(.Launch { seq, game: g }))
+    c.jobs.push(.Local(.Launch { seq, game: g, hud: hud_launch(mut c, g.key()) }))
 }
 
 /// The store entries that a DRM-free game took over do not count play of their own.

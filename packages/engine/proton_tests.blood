@@ -112,7 +112,7 @@ test "versions are found once in store, app and user folders, and the places are
             // The store installs into compatibilitytools.d; the app folder is not a place then.
             assert v.places.len() == 1u64 && v.places[0].path == "$steam/compatibilitytools.d" && v.places[0].store == "Steam"
             assert v.place == "$steam/compatibilitytools.d"
-            assert v.mangohud && v.gamemode
+            assert v.gamemode
             assert v.prefixes == "$dir/data/prefixes"
             // Add the user folder, refuse it again, and refuse a folder without a version.
             c.handle(.Command(.Proton(.AddFolder)))
@@ -190,7 +190,6 @@ test "Play starts a Windows game with the chosen version, options, umu and log, 
         let g = game.clone()
         g.r.arguments = ["-windowed", "a b"]
         g.r.proton.variables = [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }]
-        g.r.proton.mangohud = true
         g.r.proton.gamemode = true
         g.r.proton.long_log = true
         provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
@@ -202,6 +201,8 @@ test "Play starts a Windows game with the chosen version, options, umu and log, 
             assert c.snap.local.registrations.len() == 1u64 && c.snap.local.registrations[0].gameplay.is_empty() && c.snap.local.registrations[0].launchers.is_empty()
             write_record(c.setup.paths, ToolRecord { entry: "manual:g1", tool: "optiscaler", version: "1.0", proxy: "winmm", phase: .Installed })?
             write_record(c.setup.paths, ToolRecord { entry: "manual:g1", tool: "mfg-unlocker", version: "1.8.2", proxy: "version", phase: .Installed })?
+            c.handle(.Command(.Hud(.Open("manual:g1"))))
+            c.handle(.Command(.Hud(.SetMode(.Default))))
             c.handle(.Command(.Launch { key: "manual:g1", kind: .Play }))
             settle_all(mut c, lab)
             let line = std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone())
@@ -217,6 +218,8 @@ test "Play starts a Windows game with the chosen version, options, umu and log, 
             assert libraries == "winmm,version=n,b" || libraries == "version,winmm=n,b"
             assert p_env(env.clone(), "PROTON_NVIDIA_NVCUDA") == Option.Some("1")
             assert p_env(env.clone(), "MANGOHUD") == Option.Some("1")
+            let hud = p_env(env.clone(), "MANGOHUD_CONFIGFILE") ?? ""
+            assert hud == "$dir/data/mangohud/${hud_name("manual:g1")}" && std.sys.Fs.read_text(hud)? == hud_text(gn.contract.HudProfile {})
             assert p_env(env.clone(), "PROTON_LOG") == Option.Some("1")
             assert p_env(env.clone(), "PROTON_LOG_DIR") == Option.Some("$dir/data/logs/proton")
             assert p_env(env.clone(), "UMU_LOG") == Option.Some("1")

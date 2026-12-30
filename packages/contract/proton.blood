@@ -51,7 +51,6 @@ pub struct ProtonOptions {
     /// The folder of the prefix; `.None` is the place that the app gives this game.
     pub prefix: Option<str> = .None
     pub variables: Vec<ProtonVariable> = []
-    pub mangohud: bool = false
     pub gamemode: bool = false
     /// The long log of Proton.
     pub long_log: bool = false
@@ -141,8 +140,7 @@ pub struct ProtonView {
     pub folders: Vec<ProtonFolder> = []
     /// The folder of the prefixes that the app makes. The one of a game has the id of its registration.
     pub prefixes: str = ""
-    /// Programs that are on this computer.
-    pub mangohud: bool = false
+    /// GameMode is on this computer.
     pub gamemode: bool = false
     pub problem: Option<ProtonProblem> = .None
     pub detail: str = ""

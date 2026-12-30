@@ -85,7 +85,6 @@ pub fn proton_view(library: str, now: i64) -> gn.contract.ProtonView {
         chosen: .Some(PROTON_GE.clone())
         folders: folders()
         prefixes: PREFIXES.clone()
-        mangohud: true
         gamemode: false
         places: places()
         place: STEAM_PLACE.clone()
@@ -148,7 +147,7 @@ pub fn proton_local(now: i64) -> gn.contract.LocalView {
     let l = gn.contract.LocalView { discovery_completed: true, discovery_last_checked_at: .Some(now - 720), settings: gn.contract.BackupSettings { destination: "/home/ana/Backups" } }
     l.registrations = [
         gn.contract.Registration { id: "celeste", title: "Celeste", executable: "/home/ana/Games/Celeste/Celeste.exe", root: "/home/ana/Games/Celeste", working_directory: "/home/ana/Games/Celeste", arguments: ["--windowed"] }
-        gn.contract.Registration { id: "frostbyte", title: "Frostbyte Arcade", executable: "/home/ana/Games/Frostbyte/Setup.exe", root: "/home/ana/Games/Frostbyte", working_directory: "/home/ana/Games/Frostbyte", proton: gn.contract.ProtonOptions { version: .Some(PROTON_GE.clone()), prefix: .Some("/home/ana/Proton/Frostbyte"), variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }], mangohud: true, long_log: true } }
+        gn.contract.Registration { id: "frostbyte", title: "Frostbyte Arcade", executable: "/home/ana/Games/Frostbyte/Setup.exe", root: "/home/ana/Games/Frostbyte", working_directory: "/home/ana/Games/Frostbyte", proton: gn.contract.ProtonOptions { version: .Some(PROTON_GE.clone()), prefix: .Some("/home/ana/Proton/Frostbyte"), variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }], long_log: true } }
     ]
     l
 }

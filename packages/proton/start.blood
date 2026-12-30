@@ -17,6 +17,8 @@ pub struct Start {
     pub log_dir: str
     /// `gamemoderun` when GameMode is on, else empty.
     pub gamemode_run: str
+    /// The file of MangoHud; empty for a start without it.
+    pub hud_file: str = ""
     /// Libraries beside the game, without `.dll`, that Wine must take before its own.
     pub libraries: Vec<str> = []
     /// What the tools of the game need; a variable of the user with the same name wins.
@@ -55,9 +57,13 @@ pub fn Start.line(s: Start) -> Vec<str> {
     out
 }
 
-/// The variables of the tools and of the user first, then ours, then the log options. A later value of a name wins.
+/// The variables of MangoHud, of the tools and of the user first, then ours, then the log options. A later value of a name wins.
 pub fn Start.environment(s: Start) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
+    if !s.hud_file.is_empty() {
+        // A variable of the user with the same name wins. Without MangoHud these do nothing.
+        for h in [("MANGOHUD", "1"), ("MANGOHUD_CONFIGFILE", s.hud_file.clone())] { if !s.options.variables.any(|v| v.name == h.0) { out.push(h.clone()) } }
+    }
     for t in s.tool_variables { if !s.options.variables.any(|v| v.name == t.0) { out.push(t.clone()) } }
     for v in s.options.variables.clone() { out.push((v.name.clone(), v.value.clone())) }
     if !s.libraries.is_empty() {
@@ -72,7 +78,6 @@ pub fn Start.environment(s: Start) -> Vec<(str, str)> {
     if s.version is .Some(path) { out.push(("PROTONPATH".clone(), path.clone())) }
     out.push(("GAMEID".clone(), "umu-default".clone()))
     out.push(("STORE".clone(), "none".clone()))
-    if s.options.mangohud { out.push(("MANGOHUD".clone(), "1".clone())) }
     if s.options.long_log {
         out.push(("PROTON_LOG".clone(), "1".clone()))
         out.push(("PROTON_LOG_DIR".clone(), s.log_dir.clone()))
@@ -86,7 +91,7 @@ pub fn line(s: Start) -> Vec<str> { s.line() }
 /// `environment(s)` for a caller that does not use the method form.
 pub fn environment(s: Start) -> Vec<(str, str)> { s.environment() }
 
-const RESERVED: [str; 10] = ["GAMENODE_GAME", "GAMENODE_START", "GAMENODE_PREFIX", "WINEPREFIX", "PROTONPATH", "GAMEID", "STORE", "MANGOHUD", "LD_LIBRARY_PATH", "LD_PRELOAD"]
+const RESERVED: [str; 9] = ["GAMENODE_GAME", "GAMENODE_START", "GAMENODE_PREFIX", "WINEPREFIX", "PROTONPATH", "GAMEID", "STORE", "LD_LIBRARY_PATH", "LD_PRELOAD"]
 
 fn name_start(c: u8) -> bool { (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' }
 fn name_part(c: u8) -> bool { name_start(c) || (c >= '0' && c <= '9') }

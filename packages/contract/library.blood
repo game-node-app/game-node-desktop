@@ -252,6 +252,8 @@ pub struct DetailView {
     pub suggestions: Vec<SuggestionView> = []
     pub rating: RatingView = RatingView {}
     pub emulated: Option<EmulatedDetail> = .None
+    /// MangoHud; `.None` on Windows and for a game that is not installed.
+    pub hud: Option<HudSummary> = .None
 }
 
 @derive(Eq)

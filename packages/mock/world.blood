@@ -21,6 +21,7 @@ pub struct World {
     emulation: gn.contract.EmulationView = gn.contract.EmulationView {}
     /// The period that the first page offers.
     ready: Option<gn.contract.Period> = .None
+    hud: Map<str, HudGame> = Map.new()
 }
 
 pub fn World.new(move s: Scenario, now: i64) -> World {
@@ -69,6 +70,7 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
         w.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: "manual:celeste", kind: .Play, preparing: w.s.library == "proton-preparing", failed, detail, log: w.s.library == "proton-start-failed" })
     }
     cloud_fixture(mut w)
+    hud_fixture(mut w)
     publish(mut w)
     w
 }
@@ -277,7 +279,7 @@ fn publish(mut w: World) {
             let known = emulated is .Some(e) && e.progress is .Some(_)
             let counts = gn.contract.AchievementSummary { state: .Ready, unlocked: 31u64, total: 58u64, latest_unlock: .Some(gn.contract.AchievementUnlock { id: "ACH_0", name: "Achievement 1", unlocked_at: .Some(w.snap.now - 300) }), last_success_at: .Some(w.snap.now - 60) }
             if known { counts.unlocked = EMULATED_UNLOCKED; counts.total = EMULATED_ALL }
-            next.detail = .Some(gn.contract.DetailView { achievement_backend: steam || known, achievements: if steam || has_progress(w, d.row.key) { .Some(move counts) } else { .None }, rating: rating(w, d.row), emulated, prefix: if d.row.key == "manual:frostbyte" { "/home/ana/.local/share/gamenode/prefixes/frostbyte" } else { "" }, ..d.clone() })
+            next.detail = .Some(gn.contract.DetailView { achievement_backend: steam || known, achievements: if steam || has_progress(w, d.row.key) { .Some(move counts) } else { .None }, rating: rating(w, d.row), hud: hud_summary(w, d.row), emulated, prefix: if d.row.key == "manual:frostbyte" { "/home/ana/.local/share/gamenode/prefixes/frostbyte" } else { "" }, ..d.clone() })
         }
         w.snap.library = .Some(move next)
     }
@@ -319,6 +321,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .Auth(a) => auth(mut w, a)
         .Local(i) => local(mut w, i)
         .Proton(i) => proton(mut w, i)
+        .Hud(i) => hud(mut w, i)
         .Emulation(i) => emulation(mut w, i)
         .Tool(i) => tool(mut w, i)
         .Update(i) => update(mut w, i)

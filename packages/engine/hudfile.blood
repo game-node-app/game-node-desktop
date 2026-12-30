@@ -1,0 +1,79 @@
+/// The text of the files that MangoHud reads. Each game has a file of its own, and its name never changes, so a store
+/// needs one change only and a running game sees new values.
+namespace gn.engine
+
+const HUD_HEAD: str = "# GameNode Desktop. Changes here are replaced.\n"
+
+/// The name of the file of an entry.
+pub fn hud_name(key: str) -> str { "${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key)))[0u64..16u64]}.conf" }
+
+/// Whether a file in the folder is one of ours.
+fn is_hud_name(name: str) -> bool {
+    if name.len() != 21u64 || !name.ends_with(".conf") { return false }
+    for i in 0u64..16u64 { let b = name.byte(i); if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false } }
+    true
+}
+
+/// The option of MangoHud for a metric.
+fn metric_option(m: gn.contract.HudMetric) -> str {
+    match m {
+        .Fps => "fps", .Frametime => "frametime", .Graph => "frame_timing", .Lows => "fps_metrics=avg,0.01"
+        .GpuUse => "gpu_stats", .GpuTemp => "gpu_temp", .GpuClock => "gpu_core_clock", .GpuPower => "gpu_power", .Vram => "vram"
+        .CpuUse => "cpu_stats", .CpuTemp => "cpu_temp", .CpuPower => "cpu_power", .Cores => "core_load"
+        .Ram => "ram", .Battery => "battery", .Resolution => "resolution", .Time => "time", .Wine => "wine"
+    }
+}
+
+/// MangoHud shows these also when nobody asks for them, so the file must turn them off.
+fn shown_anyway(m: gn.contract.HudMetric) -> bool { m is .Fps | .Frametime | .Graph | .GpuUse | .CpuUse }
+
+/// The file with all values of a profile. The lines of the user are the last, because the last value wins.
+pub fn hud_text(p: gn.contract.HudProfile) -> str {
+    let out = HUD_HEAD.clone()
+    let position = match p.position {
+        .TopLeft => "top-left", .TopCenter => "top-center", .TopRight => "top-right", .MiddleLeft => "middle-left", .MiddleRight => "middle-right"
+        .BottomLeft => "bottom-left", .BottomCenter => "bottom-center", .BottomRight => "bottom-right"
+    }
+    out.push("position=$position\n")
+    match p.layout { .Vertical => {}, .Horizontal => out.push("horizontal\n"), .Compact => out.push("hud_compact\n") }
+    out.push("font_size=${p.size}\n")
+    out.push("background_alpha=${match p.background { 0u32 => "0", 25u32 => "0.25", 50u32 => "0.5", 75u32 => "0.75", _ => "1" }}\n")
+    out.push("fps_limit=${p.fps_limit}\n")
+    out.push("toggle_hud=${match p.toggle_key { .ShiftF12 => "Shift_R+F12", .ShiftHome => "Shift_R+Home", .CtrlF12 => "Control_R+F12", .Pause => "Pause" }}\n")
+    if p.start_hidden { out.push("no_display\n") }
+    for m in gn.contract.HUD_METRICS {
+        if p.metrics.contains(m) { out.push("${metric_option(m)}\n") } else if shown_anyway(m) { out.push("${metric_option(m)}=0\n") }
+    }
+    for l in p.lines { out.push("$l\n") }
+    out
+}
+
+/// The file of a game that is off while its store still starts it with MangoHud. Without a file MangoHud would show its
+/// own overlay, and with a key the user could bring this one back.
+pub fn hud_off_text() -> str {
+    let out = "${HUD_HEAD}no_display\nfps_limit=0\ntoggle_hud=\n"
+    for m in gn.contract.HUD_METRICS { if shown_anyway(m) { out.push("${metric_option(m)}=0\n") } }
+    out
+}
+
+const HUD_PROGRAM: str = "mangohud"
+/// Tells our part in the launch options of a store from the text of the user.
+const HUD_MARK: str = "GAMENODE_LAUNCH"
+
+/// The variables and the wrapper of a start with this file. For a Windows program a variable turns the overlay on, and
+/// does nothing without MangoHud. Any other program needs the wrapper.
+pub fn hud_parts(file: str, windows: Option<bool>) -> (Vec<Vec<str>>, str) {
+    if windows == .Some(true) { ([["MANGOHUD_CONFIGFILE", file.clone()], ["MANGOHUD", "1"]], "") } else { ([["MANGOHUD_CONFIGFILE", file.clone()]], HUD_PROGRAM.clone()) }
+}
+
+/// The text for the launch options of a store. `form` has `{variables}` at the place of our part.
+pub fn hud_options(form: str, file: str, windows: Option<bool>) -> str {
+    if form.is_empty() { return "" }
+    // The user would paste a text that means something else.
+    for c in ["\"", "\\", "$$", "`", "%"] { if file.contains(c) { return "" } }
+    let (variables, wrapper) = hud_parts(file, windows)
+    let words: Vec<str> = ["env", "$HUD_MARK=1"]
+    for v in variables { words.push(if v[1].contains("/") { "${v[0]}=\"${v[1]}\"" } else { "${v[0]}=${v[1]}" }) }
+    if !wrapper.is_empty() { words.push(wrapper) }
+    std.text.replace(form, "{variables}", std.text.join(words, " "))
+}

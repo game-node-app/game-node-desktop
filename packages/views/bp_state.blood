@@ -519,10 +519,11 @@ pub fn bp_settings_topics(a: App) -> Vec<(Topic, gn.uikit.IconName, str)> {
     out
 }
 
-/// Finds a row in the current library by key.
+/// Finds a row in the current library rows or the inspected game detail.
 pub fn bp_row_of(a: App, key: str) -> Option<gn.contract.Row> {
     let .Some(l) = a.snap.library else { return .None }
     for r in l.rows { if r.key == key { return .Some(r.clone()) } }
+    if l.detail is .Some(d) && d.row.key == key { return .Some(d.row.clone()) }
     .None
 }
 
@@ -623,7 +624,7 @@ pub fn bp_game_options(a: App, key: str) -> Vec<BpGameOption> {
     out.push(.HideToggle)
     if drm { out.push(.Relocate) }
     else if !emu && row is .Some(r) && r.installed {
-        let can_uninstall = !(a.snap.library is .Some(l) && l.detail is .Some(d) && d.row.key == key && l.actions.uninstall == gn.contract.Availability.Disabled(.NoUninstallRule))
+        let can_uninstall = if a.snap.library is .Some(l) && l.detail is .Some(d) && d.row.key == key { d.can_uninstall } else { true }
         if can_uninstall { out.push(.Uninstall) }
     }
     out.push(.RemoveFromLibrary)
@@ -739,8 +740,8 @@ pub fn bp_open_game(mut a: App, key: str) {
 /// Plays or installs `key`. The rows have only the games of the current scope and filters, so a game of Home or of the
 /// search can be outside them.
 fn bp_start(mut a: App, key: str) {
-    if bp_row_of(a, key) is .Some(_) { launch_or_install(mut a, key); return }
     let .Some(l) = a.snap.library else { return }
+    if l.rows.any(|r| r.key == key) { launch_or_install(mut a, key); return }
     let kind: Option<gn.contract.LaunchKind> = .None
     if l.detail is .Some(d) && d.row.key == key { kind = primary_action(a, d.row) }
     else if l.palette.find_index(|p| p.key == key) is .Some(n) { kind = l.palette[n].action }
@@ -1028,7 +1029,7 @@ fn bp_push_route(mut a: App, move r: BpRoute) {
         .GameDiary(key) => bp_show_diary(mut a, key)
         .GameAchievements(key) => { a.bp.ach_tab = 0u64; a.bp.ach_reveal = false; send(mut a, .LoadAchievements(key.clone())) }
         .GamePictures(key) => { a.bp.pic_tab = 1u64; a.values.insert("pictures-part", "artwork"); send(mut a, .Pictures(.Open(key.clone()))); send(mut a, .Pictures(.Show(.Artwork))) }
-        .GameMatch(key) => { send(mut a, .Library(.Select { key: key.clone(), mode: .Replace })); send(mut a, .Library(.OpenMatch)) }
+        .GameMatch(key) => { send(mut a, .Library(.OpenMatchFor(key.clone()))) }
         .GameShare(key) => { share_reset(mut a, []); bp_show_diary(mut a, key) }
         .GameTools(key) => {
             if bp_row_of(a, key) is .Some(row) && !offers_tools(a, row) && !(a.snap.tools.modal is .Some(tm) && tm.entry_key == key) { return }

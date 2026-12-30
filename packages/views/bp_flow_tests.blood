@@ -396,11 +396,26 @@ test "bp share toast is shown when GameShare is covered by another route" {
 
 test "bp opening a game inspects it without clearing library filters" {
     let a = bp_flow_app()
-    bp_set_library(mut a, |mut l| { l.search = "zelda"; l.rows = [] })
+    let b = gn.contract.Row { key: "steam:2", title: "Filtered Favorite", provider: "steam", provider_name: "Steam", installed: true, owned: true, is_favorite: true, status: .Matched { game_id: 2u64, source: .StoreId } }
+    bp_set_library(mut a, |mut l| {
+        l.search = "zelda"
+        l.rows = []
+        l.actions.uninstall = .Disabled(.NoUninstallRule)
+        l.detail = .Some(gn.contract.DetailView { row: b.clone(), can_uninstall: true })
+    })
     a.out = []
-    bp_open_game(mut a, "steam:1")
-    assert a.out.any(|c| c is .Library(.Inspect(.Some(k))) && k == "steam:1")
+    bp_open_game(mut a, "steam:2")
+    assert a.out.any(|c| c is .Library(.Inspect(.Some(k))) && k == "steam:2")
     assert !a.out.any(|c| c is .Library(.SetSearch(_)) | .Library(.SetFilters(_)) | .Library(.SetScope(_)))
+    // Game Options and Favorite use the inspected detail row and provider uninstall capability, not desktop selection.
+    assert bp_row_of(a, "steam:2") is .Some(r) && r.is_favorite
+    assert bp_game_options(a, "steam:2").contains(.Uninstall)
+    // Change match addresses the inspected key explicitly without changing desktop selection.
+    a.out = []
+    bp_push_route(mut a, .GameMatch("steam:2"))
+    assert a.out.any(|c| c is .Library(.OpenMatchFor(k)) && k == "steam:2")
+    assert !a.out.any(|c| c is .Library(.Select { .. }))
+    bp_pop_route(mut a)
     a.out = []
     bp_pop_route(mut a)
     assert a.out.any(|c| c is .Library(.Inspect(.None)))

@@ -439,7 +439,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Do(c) => { close_menu(mut a); send(mut a, move c) }
         .Lib(i) => {
             close_menu(mut a)
-            if i is .SearchMatch | .CloseMatch | .ConfirmMatch | .MarkNoGame | .ClearMatch | .OpenMatch { a.match_search_gen += 1u64 }
+            if i is .SearchMatch | .CloseMatch | .ConfirmMatch | .MarkNoGame | .ClearMatch | .OpenMatch | .OpenMatchFor(_) { a.match_search_gen += 1u64 }
             send(mut a, .Library(move i))
         }
         .All(list) => { for m in move list { update(mut a, move m, mut cmds) } }

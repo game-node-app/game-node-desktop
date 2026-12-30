@@ -503,7 +503,7 @@ fn bp_offers_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.ui
     let ready = !picks.is_empty() && !picks.any(|x| x.console.is_empty())
     let n = list.len()
     let ring = bp_ring_pad(m)
-    let row_h = m.px(86.0) + ring
+    let row_h = m.px(92.0) + ring
     let view_h = std.num.min<f32>(m.px(420.0), n.to_f32() * (row_h + m.px(8.0)))
     let row_focus = if a.bp.modal_idx < n { a.bp.modal_idx } else { bp_last(n, n) }
     let rows = BpRows { row_h, gap: m.px(8.0), view_h, count: n, focus: row_focus }

@@ -88,6 +88,25 @@ Settings.
 - **WHEN** the user changes Big Picture preferences and restarts the application
 - **THEN** all eight Big Picture preference values are restored from SQLite
 
+### Requirement: Motion and Reduce motion
+Big Picture and the desktop window SHALL show changes of place and state with short transitions: pages, dialogs
+and loaded pictures fade in, the Big Picture focus ring glides to the control that gets the focus, drawers slide,
+and lists scroll smoothly to the focus. A transition SHALL NOT delay an input, SHALL go on from where it is when a
+new input changes it, and SHALL end, so that a window at rest draws no frames. `big_picture_reduce_motion` SHALL
+turn every transition off in both modes.
+
+#### Scenario: A drawer opens and closes
+- **WHEN** the user opens and then closes a Big Picture drawer
+- **THEN** it slides in from the right edge, keeps its content while it slides out, and is then gone
+
+#### Scenario: Focus moves in the middle of a transition
+- **WHEN** the user presses a direction while the focus ring still moves
+- **THEN** the focus is on the new control at once and the ring goes there from where it is
+
+#### Scenario: Reduce motion
+- **WHEN** "Reduce motion" is on
+- **THEN** pages, drawers, dialogs, the focus ring and scrolling are at their final place in the first frame, in Big Picture and in the desktop window
+
 ### Requirement: Native Linux and Windows gamepad and display support
 The OS layer SHALL poll controllers non-blockingly and enumerate connected displays natively on both
 Linux (evdev supporting `ABS_BRAKE`/`ABS_GAS`, `ABS_Z`/`ABS_RZ`, `BTN_TL2`/`BTN_TR2`, `KEY_BACK`,

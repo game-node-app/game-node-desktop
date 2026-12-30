@@ -236,7 +236,28 @@ Use what `gn.uikit` has before you create something new.
 | Busy | The control shows a turning mark and keeps its size and place; progress is inline, never over the whole window |
 | Error | Danger text at the field or in a toast; the other content stays usable |
 
-Motion is minimal. Do not animate layout, covers or scrolling.
+### Motion
+
+Motion shows where a thing comes from and where the focus goes. It is short, it never delays an action, and a
+new input takes over in the middle of it. Everything comes from `packages/uikit/motion.blood`; do not write
+durations or curves in a screen.
+
+| What | How | Helper |
+| --- | --- | --- |
+| A page, a pane, a picture that has loaded | Fades in; a page also rises a little | `arrive(rise)`, `appear()` |
+| A menu, a dialog | The panel rises 8 px and fades in, the dark ground fades | `layer`, `layer_center` |
+| A switch, a selected item, a progress bar | Goes to its new colour, place and size (0.2 s) | `settle(style)` |
+| Focus ring, line under the tabs (Big Picture) | One mark that glides from the last control to the next | `bp_ring`, `v.shared` |
+| Drawers and lists that follow the focus (Big Picture) | Slide | `glide(v, name, target)` |
+
+- **Reduce motion** (`big_picture_reduce_motion`) turns all of it off, in Big Picture and in the desktop window.
+  `App.motion` gives it to the UI engine, so a screen has nothing to check.
+- A layer itself must cover the window and be opaque from its first frame, or it is not a modal and Tab leaves
+  it. Animate only the panel inside (`enter_with_parent`) and the ground.
+- Use `fade_exit` only for what lies over everything, such as a toast: what goes away is drawn over all the rest.
+- Do not animate the wheel or the scroll bar, nor anything that follows the pointer, such as a part whose place
+  comes from the width of the sidebar. Hover has no transition.
+- An app at rest draws no frames. Do not add motion that repeats for ever.
 
 ---
 
@@ -316,6 +337,8 @@ contract (`packages/uikit/big_picture.blood` and `packages/views/bp_*.blood`).
 - **Artwork:** Home and Game Page heroes fetch 1080p landscape artwork (`t_1080p`, loaded as
   `bpart:<file>` up to 2560×1440 on ultrawide) with dark horizontal and vertical veils for contrast,
   and fall back to a clean ambient gradient instead of stretching portrait covers.
+- **Motion:** The focus ring glides between controls of one layer (`BpMetrics.layer`), the cover rail slides under
+  a ring that stays, drawers slide from the right edge, and a new hero fades in over the last one. See *Motion*.
 - **Focus-driven scrolling:** Every scrollable drawer, list, and grid follows focus automatically
   with a subtle right-edge scroll indicator whenever content overflows.
 - **Controller-only scope:** Window-only actions (open folder, open prefix, copy report) are omitted.

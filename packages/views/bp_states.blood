@@ -161,6 +161,7 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
                         .StatusRatingCols => gn.uikit.bp_menu_item(mut v, "o$n", m, .Check, a.t("bp.options.statusRatingCols"), st_lbl, is_f, false, .Bp(.OpenSheet(.GameStatus(key.clone()))))
                         .Favorite => gn.uikit.bp_menu_item(mut v, "o$n", m, if fav { .StarFilled } else { .Star }, a.t("bp.game.favorite"), a.t(if fav { "bp.yes" } else { "bp.no" }), is_f, false, .Lib(.SetFavorites { keys: [key.clone()], favorite: !fav }))
                         .GameSettings => gn.uikit.bp_menu_item(mut v, "o$n", m, .Settings, a.t("bp.gameSettings.title"), "", is_f, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .General })))
+                        .Hud => gn.uikit.bp_menu_item(mut v, "o$n", m, .Cpu, a.t("hud.title"), "", is_f, false, .Bp(.Push(.GameHud(key.clone()))))
                         .GameTools => gn.uikit.bp_menu_item(mut v, "o$n", m, .Tool, a.t("bp.options.gameTools"), "", is_f, false, .Bp(.Push(.GameTools(key.clone()))))
                         .SaveProtection => gn.uikit.bp_menu_item(mut v, "o$n", m, .ShieldCheck, a.t("bp.options.saveProtection"), "", is_f, false, .Bp(.Push(.GameSaves(key.clone()))))
                         .Achievements => gn.uikit.bp_menu_item(mut v, "o$n", m, .Trophy, a.t("Detail::Achievements"), "", is_f, false, .Bp(.Push(.GameAchievements(key.clone()))))
@@ -263,6 +264,13 @@ fn bp_picker_title(a: App, kind: BpPickerKind) -> str {
         .ToolVersion => a.t("bp.tools.version")
         .ToolProxy => a.t("bp.tools.dll")
         .ToolTarget => a.t("bp.tools.program")
+        .HudPreset(_) => a.t("bp.hud.preset")
+        .HudPosition(_) => a.t("hud.position")
+        .HudLayout(_) => a.t("hud.layout")
+        .HudSize(_) => a.t("hud.size")
+        .HudBackground(_) => a.t("hud.background")
+        .HudLimit(_) => a.t("hud.limit")
+        .HudKey(_) => a.t("hud.toggle")
     }
 }
 

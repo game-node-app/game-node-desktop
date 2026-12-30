@@ -303,6 +303,7 @@ fn bp_route_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
         .Discoveries => bp_discoveries(a, mut v, m, gs)
         .ConnectStore => bp_connect_store(a, mut v, m, gs)
         .Settings(topic) => bp_settings_view(a, mut v, m, gs, topic)
+        .GameHud(key) => bp_hud_view(a, mut v, m, gs, true, key)
         .CloudSaves => bp_cloud_saves(a, mut v, m, gs)
         .ProtonInstall => bp_proton_install(a, mut v, m, gs)
     }

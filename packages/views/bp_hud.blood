@@ -1,0 +1,509 @@
+/// MangoHud in Big Picture: a live 16:9 stage at the left, the profile deck and focus-scrolled controls at the right,
+/// and the overlay details at the far right on ultrawide. Used by Settings → MangoHud and by a game's own screen.
+namespace gn.views
+
+pub const BP_HUD_POSITIONS: [gn.contract.HudPosition; 8] = [.TopLeft, .TopCenter, .TopRight, .MiddleLeft, .MiddleRight, .BottomLeft, .BottomCenter, .BottomRight]
+pub const BP_HUD_POS_KEYS: [str; 8] = ["tl", "tc", "tr", "ml", "mr", "bl", "bc", "br"]
+pub const BP_HUD_POS_TEXTS: [str; 8] = ["hud.pos.tl", "hud.pos.tc", "hud.pos.tr", "hud.pos.ml", "hud.pos.mr", "hud.pos.bl", "hud.pos.bc", "hud.pos.br"]
+pub const BP_HUD_KEYS: [gn.contract.HudKey; 4] = [.ShiftF12, .ShiftHome, .CtrlF12, .Pause]
+pub const BP_HUD_KEY_VALUES: [str; 4] = ["shiftF12", "shiftHome", "ctrlF12", "pause"]
+pub const BP_HUD_KEY_TEXTS: [str; 4] = ["hud.key.shiftF12", "hud.key.shiftHome", "hud.key.ctrlF12", "hud.key.pause"]
+
+pub fn bpHudPosFrom(v: str) -> Option<gn.contract.HudPosition> {
+    for n in 0..BP_HUD_POS_KEYS.len() { if BP_HUD_POS_KEYS[n] == v { return .Some(BP_HUD_POSITIONS[n]) } }
+    .None
+}
+
+fn bpHudPosText(a: App, p: gn.contract.HudPosition) -> str {
+    for n in 0..BP_HUD_POSITIONS.len() { if BP_HUD_POSITIONS[n] == p { return a.t(BP_HUD_POS_TEXTS[n]) } }
+    ""
+}
+
+fn bpHudLayoutText(a: App, l: gn.contract.HudLayout) -> str {
+    a.t(match l { .Vertical => "hud.layout.v", .Horizontal => "hud.layout.h", .Compact => "hud.layout.c" })
+}
+
+fn bpHudSizeText(a: App, n: u32) -> str { a.t(if n <= 18u32 { "hud.size.s" } else if n >= 32u32 { "hud.size.l" } else { "hud.size.m" }) }
+
+fn bpHudModelText(a: App, p: gn.contract.HudProfile) -> str {
+    match gn.contract.model_of(p) {
+        .Some(.Fps) => a.t("hud.model.fps")
+        .Some(.Basic) => a.t("hud.model.basic")
+        .Some(.Detailed) => a.t("hud.model.full")
+        .None => a.t("bp.hud.mixed")
+    }
+}
+
+fn bpHudMetricKey(m: gn.contract.HudMetric) -> str {
+    match m {
+        .Fps => "hud.m.fps"
+        .Frametime => "hud.m.frametime"
+        .Graph => "hud.m.graph"
+        .Lows => "hud.m.lows"
+        .GpuUse | .CpuUse => "hud.m.use"
+        .GpuTemp | .CpuTemp => "hud.m.temp"
+        .GpuClock => "hud.m.clock"
+        .GpuPower | .CpuPower => "hud.m.power"
+        .Vram => "hud.m.vram"
+        .Cores => "hud.m.cores"
+        .Ram => "hud.m.ram"
+        .Battery => "hud.m.battery"
+        .Resolution => "hud.m.resolution"
+        .Time => "hud.m.time"
+        .Wine => "hud.m.wine"
+    }
+}
+
+fn bpHudMetricColor(m: gn.contract.HudMetric) -> u32 {
+    match m {
+        .GpuUse | .GpuTemp | .GpuClock | .GpuPower => HUD_GPU
+        .CpuUse | .CpuTemp | .CpuPower | .Cores => HUD_CPU
+        .Vram => HUD_VRAM
+        .Ram => HUD_RAM
+        .Battery | .Fps | .Frametime | .Graph | .Lows => HUD_FPS
+        .Resolution | .Time | .Wine => HUD_TEXT
+    }
+}
+
+fn bpHudMetricGroup(m: gn.contract.HudMetric) -> u64 {
+    match m {
+        .Fps | .Frametime | .Graph | .Lows => 0u64
+        .GpuUse | .GpuTemp | .GpuClock | .GpuPower | .Vram => 1u64
+        .CpuUse | .CpuTemp | .CpuPower | .Cores => 2u64
+        _ => 3u64
+    }
+}
+
+fn bpHudGroupKey(g: u64) -> str {
+    match g { 0u64 => "hud.group.frames", 1u64 => "hud.group.gpu", 2u64 => "hud.group.cpu", _ => "hud.group.system" }
+}
+
+/// The section or group label that comes before `row`, if any. `kind` 1 is a section, 2 is a metric group.
+fn bpHudHeader(a: App, prev: Option<BpHudRow>, row: BpHudRow) -> (u64, str) {
+    match row {
+        .Preset => if prev != .Some(.Preset) { return (1u64, a.t("hud.show")) },
+        .Metric(m) => {
+            let g = bpHudMetricGroup(m)
+            let prev_group: Option<u64> = match prev {
+                .Some(.Metric(pm)) => .Some(bpHudMetricGroup(pm))
+                _ => .None
+            }
+            if prev_group != .Some(g) { return (2u64, a.t(bpHudGroupKey(g))) }
+        }
+        .Position => if prev != .Some(.Position) { return (1u64, a.t("hud.look")) },
+        .Limit => if prev != .Some(.Limit) { return (1u64, a.t("hud.performance")) },
+        .StartHidden => if prev != .Some(.StartHidden) { return (1u64, a.t("hud.during")) },
+        _ => {}
+    }
+    (0u64, "")
+}
+
+fn bpHudHeaderHeight(m: gn.uikit.BpMetrics, kind: u64) -> f32 {
+    if kind == 1u64 { m.px(54.0) } else if kind == 2u64 { m.px(38.0) } else { 0.0 }
+}
+
+fn bpHudRowHeight(m: gn.uikit.BpMetrics, row: BpHudRow) -> f32 {
+    let ring = bp_ring_pad(m)
+    match row { .Metric(_) | .StartHidden => m.px(64.0) + ring, _ => m.px(76.0) + ring }
+}
+
+fn bpHudHeaderView(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, n: u64, kind: u64, label: str, w: f32) {
+    let h = bpHudHeaderHeight(m, kind)
+    v.row("sec-$n", ui.Box { w: .Fill, h: .Fixed { pt: h }, align: .End }, |mut v| {
+        if kind == 1u64 {
+            gn.uikit.label_caps(mut v, "t", label, gn.uikit.Ink { size: m.pt(20.0), weight: .SemiBold, color: gn.uikit.COLOR_TEXT_SECONDARY }, gn.uikit.LETTER_SPACING_LABEL, w)
+        } else {
+            gn.uikit.label_caps(mut v, "t", label, gn.uikit.Ink { size: m.pt(16.0), weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, gn.uikit.LETTER_SPACING_OVERLINE, w)
+        }
+    })
+}
+
+// ---- The screen of a game ----------------------------------------------------------------------
+
+/// R10 · MangoHud of a game (and R11 · Settings → MangoHud for the default profile).
+pub fn bp_hud_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, game: bool, key: str) {
+    if !game { return }
+    let title = bp_title_of(a, key)
+    let prov = if bp_row_of(a, key) is .Some(r) { origin_name(a, r) } else { provider_name(a, gn.contract.provider_of(key)) }
+    let sub = if prov.is_empty() { title } else { "${title} · ${prov}" }
+    let body_h = std.num.max<f32>(240.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(16.0) - m.px(44.0))
+    v.col("bp-hud", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_sub_header(a, mut v, m, a.t("hud.title"), sub)
+        gn.uikit.gap_v(mut v, "g0", m.px(28.0))
+        v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h } }, |mut v| {
+            bpHudPanel(a, mut v, m, true, key.clone(), m.inner_w, body_h)
+        })
+        v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.change") }
+            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+        ])
+    })
+}
+
+// ---- The panel: stage + controls + details -----------------------------------------------------
+
+/// The shared content for Settings → MangoHud and a game's MangoHud screen. `w` and `h` are the room of the panel.
+pub fn bpHudPanel(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, key: str, w: f32, h: f32) {
+    let .Some(hv) = a.snap.hud.clone() else { return }
+    let ed: Option<gn.contract.HudEditor> = if game { hv.editor.clone() } else { .None }
+    if game && ed is .None {
+        v.col("hud-wait", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, justify: .Center }, |mut v| {
+            gn.uikit.spin_icon(mut v, "sp", .Loader2, m.px(40.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY))
+        })
+        return
+    }
+    let mode: gn.contract.HudMode = if ed is .Some(e) { e.mode } else { .Default }
+    let p = if game && ed is .Some(e) && e.mode is .Custom {
+        if ed is .Some(e2) { e2.profile.clone() } else { hv.default_profile.clone() }
+    } else { hv.default_profile.clone() }
+    let live = game && ed is .Some(e) && e.live
+    let card_note: Option<HudNote> = if game {
+        let note: Option<HudNote> = .None
+        if ed is .Some(e) {
+            note = hud_note(a, hv.installed, e.clone())
+            if note is .None && e.mode is .Off && e.in_store {
+                note = .Some(HudNote { icon: .InfoCircle, title: a.t1("hud.inStore", e.store.clone()), body: a.t1("hud.inStoreText", e.store.clone()) })
+            }
+            if note is .None && e.mode is .Default {
+                note = .Some(HudNote { icon: .DeviceDesktop, title: a.t("hud.usesDefault"), body: a.t("hud.usesDefaultText") })
+            }
+        }
+        note
+    } else if hv.installed is .Some(false) {
+        let body = if hv.may_fail > 0u64 { "${a.t("hud.notInstalledText")} ${a.t1("hud.mayFail", "${hv.may_fail}")}" } else { a.t("hud.notInstalledText") }
+        .Some(HudNote { tone: .Warning, icon: .AlertTriangle, title: a.t("hud.notInstalled"), body, go: .Some((a.t("Check again"), .Check)) })
+    } else if hv.user_file && !hv.user_file_exists {
+        .Some(HudNote { tone: .Warning, icon: .AlertTriangle, title: a.t("hud.fileMissing"), body: hv.user_file_path.clone() })
+    } else if hv.user_file {
+        .Some(HudNote { icon: .InfoCircle, title: a.t("hud.sourceFile"), body: a.t1("hud.fileText", hv.user_file_path.clone()) })
+    } else {
+        .Some(HudNote { icon: .DeviceDesktop, title: a.t("hud.default"), body: a.t1("hud.defaultText", "${hv.default_count}") })
+    }
+
+    let gap = m.px(40.0)
+    let ctrl_w = std.num.max<f32>(m.px(380.0), std.num.min<f32>(m.px(680.0), w * 0.40))
+    let show_ledger = m.ultrawide && w - ctrl_w - gap * 2.0 >= m.px(900.0)
+    let ledger_w = if show_ledger { m.px(420.0) } else { 0.0 }
+    let stage_avail = std.num.max<f32>(m.px(200.0), w - ctrl_w - gap - (if show_ledger { ledger_w + gap } else { 0.0 }))
+    let reserve = m.px(40.0) + m.px(16.0) + (if card_note is .Some(_) { m.px(170.0) + m.px(16.0) } else { 0.0 })
+    let max_stage_h = std.num.max<f32>(m.px(150.0), h - reserve)
+    let stage_w = std.num.min<f32>(stage_avail, max_stage_h * 16.0 / 9.0)
+    let stage_h = stage_w * 9.0 / 16.0
+
+    let art: Option<str> = if game && ed is .Some(e) && !e.artwork_file.is_empty() { if ed is .Some(e2) { .Some(e2.artwork_file.clone()) } else { .None } } else { .None }
+    let who = if game { key.clone() } else { "" }
+    let tag = if game { hud_mode_text(a, mode) } else { a.t(if hv.user_file { "hud.sourceFile" } else { "hud.sourceOwn" }) }
+
+    v.row("hud-layout", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap }, |mut v| {
+        v.col("left", ui.Box { w: .Fixed { pt: stage_w }, h: .Fixed { pt: h }, gap: m.px(16.0) }, |mut v| {
+            bpHudStage(a, mut v, m, game, who, art, mode, p.clone(), hv.clone(), stage_w, stage_h)
+            v.row("cap", ui.Box { w: .Fixed { pt: stage_w }, h: .Hug, align: .Center, justify: .SpaceBetween }, |mut v| {
+                gn.uikit.txt(mut v, "l", a.t("hud.preview"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                if live {
+                    v.row("live", ui.Box { w: .Hug, h: .Hug, gap: m.px(8.0), align: .Center }, |mut v| {
+                        dot(mut v, "d", std.num.max<f32>(6.0, m.px(8.0)), gn.uikit.COLOR_SUCCESS)
+                        gn.uikit.txt(mut v, "t", a.t("bp.hud.live"), m.support_ink(gn.uikit.COLOR_SUCCESS))
+                    })
+                } else {
+                    gn.uikit.txt(mut v, "t", tag, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                }
+            })
+            if card_note is .Some(n) { bpHudStatusCard(a, mut v, m, n, stage_w) }
+            else { bpHudFacts(a, mut v, m, p.clone(), stage_w) }
+        })
+        v.col("ctrl", ui.Box { w: .Fixed { pt: ctrl_w }, h: .Fixed { pt: h } }, |mut v| {
+            bpHudControls(a, mut v, m, game, key.clone(), ed.clone(), hv.clone(), ctrl_w, h)
+        })
+        if show_ledger {
+            v.col("ledger", ui.Box { w: .Fixed { pt: ledger_w }, h: .Fixed { pt: h } }, |mut v| {
+                bpHudLedger(a, mut v, m, game, mode, p.clone(), hv.clone(), ledger_w)
+            })
+        }
+    })
+}
+
+fn bpHudStage(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, who: str, art: Option<str>, mode: gn.contract.HudMode, p: gn.contract.HudProfile, hv: gn.contract.HudView, w: f32, h: f32) {
+    let round = m.px(16.0)
+    let st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: round, clip_children: true })
+    v.stack("stage", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st }, |mut v| {
+        v.describe_image(a.t("hud.previewName"))
+        bp_hero_backdrop(a, mut v, "hbg", who, art, .None, w, h, true)
+        let off = game && mode is .Off
+        let note = if off { "" }
+            else if game {
+                if mode is .Default && hv.user_file && hv.user_file_exists { a.t("hud.previewFile") }
+                else if p.start_hidden { a.t("hud.hidden") }
+                else { "" }
+            } else if hv.user_file {
+                if hv.user_file_exists { a.t("hud.previewFile") } else { a.t("hud.fileMissing") }
+            } else if p.start_hidden { a.t("hud.hidden") }
+            else { "" }
+        if off || !note.is_empty() {
+            v.col("veil", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: m.px(14.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SHADE, 0.58)), radius: round }) }, |mut v| {
+                if off {
+                    gn.uikit.icon(mut v, "i", .EyeOff, m.px(52.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
+                    gn.uikit.para(mut v, "t", a.t("hud.offTitle"), std.num.min<f32>(m.px(520.0), w - m.px(80.0)), gn.uikit.Ink { size: m.pt(28.0), weight: .SemiBold, color: gn.uikit.COLOR_TEXT_DEFAULT, align: .Center }, 2u64)
+                } else {
+                    gn.uikit.icon(mut v, "i", .FileText, m.px(48.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
+                    gn.uikit.txt(mut v, "t", note, m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                }
+            })
+        } else {
+            hud_overlay(mut v, p, w, h, w / 300.0)
+        }
+        v.rect("edge", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: round, border_w: std.num.max<f32>(1.0, m.px(1.0)), border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)) }) })
+    })
+}
+
+fn bpHudStatusCard(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, n: HudNote, w: f32) {
+    let tone = match n.tone { .Warning => gn.uikit.COLOR_WARNING, .Danger => gn.uikit.COLOR_DANGER, .Success => gn.uikit.COLOR_SUCCESS, .Brand => gn.uikit.COLOR_PRIMARY, _ => gn.uikit.COLOR_BORDER_SUBTLE }
+    let icon_col = if n.tone is .Neutral { gn.uikit.COLOR_TEXT_SECONDARY } else { tone }
+    let pad = m.px(24.0)
+    let card = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(tone)), radius: m.px(12.0), pad: ui.Insets.all(pad) })
+    v.col("note", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: card }, |mut v| {
+        v.row("in", ui.Box { w: .Fill, h: .Hug, gap: m.px(16.0), align: .Start }, |mut v| {
+            if n.icon is .Loader2 { gn.uikit.spin_icon(mut v, "i", .Loader2, m.px(30.0), gn.uikit.rgb(gn.uikit.COLOR_PRIMARY)) }
+            else { gn.uikit.icon(mut v, "i", n.icon, m.px(30.0), gn.uikit.rgb(icon_col), 2.0) }
+            v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: m.px(4.0) }, |mut v| {
+                if !n.title.is_empty() { gn.uikit.txt_fill(mut v, "t", n.title, m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY)) }
+                if !n.body.is_empty() { gn.uikit.para(mut v, "b", n.body, w - pad * 2.0 - m.px(46.0), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 3u64) }
+            })
+        })
+    })
+}
+
+/// Three short facts under the preview, so that the stage does not sit alone on a tall screen.
+fn bpHudFacts(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, p: gn.contract.HudProfile, w: f32) {
+    let gap = m.px(12.0)
+    let cw = (w - gap * 2.0) / 3.0
+    let pad = m.px(18.0)
+    let cells: [(str, str); 3] = [
+        (a.t("hud.position"), bpHudPosText(a, p.position))
+        (a.t("hud.layout"), bpHudLayoutText(a, p.layout))
+        (a.t("hud.toggle"), hud_key_text(a, p.toggle_key))
+    ]
+    v.row("facts", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap }, |mut v| {
+        for n in 0..3u64 {
+            let st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(12.0), pad: ui.Insets.all(pad) })
+            v.col("f$n", ui.Box { w: .Fixed { pt: cw }, h: .Hug, gap: m.px(6.0), style: st }, |mut v| {
+                gn.uikit.label_caps(mut v, "k", cells[n].0, gn.uikit.Ink { size: m.pt(15.0), weight: .SemiBold, color: gn.uikit.COLOR_TEXT_SECONDARY }, gn.uikit.LETTER_SPACING_OVERLINE, cw - pad * 2.0)
+                gn.uikit.txt(mut v, "v", cells[n].1, m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            })
+        }
+    })
+}
+
+// ---- Controls ----------------------------------------------------------------------------------
+
+fn bpHudModeDeck(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, w: f32, focused: bool, mode: gn.contract.HudMode, enabled: bool) {
+    let modes: [gn.contract.HudMode; 3] = [.Off, .Default, .Custom]
+    let icons: [gn.uikit.IconName; 3] = [.EyeOff, .DeviceDesktop, .AdjustmentsHorizontal]
+    let gap = m.px(12.0)
+    let cw = (w - gap * 2.0) / 3.0
+    let dh = m.px(104.0)
+    let edge = std.num.max<f32>(2.0, std.f32.round(4.0 * m.s)) * 2.0
+    v.row("deck", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: dh }, gap }, |mut v| {
+        for n in 0..3u64 {
+            let mo = modes[n]
+            let sel = mode == mo
+            let bg = if sel { gn.uikit.over(gn.uikit.COLOR_PRIMARY, gn.uikit.SUBTLE_ALPHA, gn.uikit.COLOR_CANVAS) } else { gn.uikit.COLOR_CHROME }
+            let st = v.style(gn.uikit.settle(ui.Style {
+                bg: .Some(gn.uikit.rgb(bg))
+                hover_bg: .Some(gn.uikit.rgb(if sel { gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.2, gn.uikit.COLOR_CANVAS) } else { gn.uikit.COLOR_SURFACE }))
+                radius: m.px(12.0)
+                border_w: if sel { std.num.max<f32>(1.5, m.px(2.0)) } else { 0.0 }
+                border: if sel { .Some(gn.uikit.rgb(gn.uikit.COLOR_PRIMARY)) } else { .None }
+            }))
+            gn.uikit.bp_focus_ring(mut v, "m$n", m, focused && sel, .Fixed { pt: cw }, .Fixed { pt: dh }, |mut v| {
+                v.col("c", ui.Box { w: .Fixed { pt: cw - edge * 2.0 }, h: .Fixed { pt: dh - edge * 2.0 }, gap: m.px(8.0), align: .Center, justify: .Center, style: st }, |mut v| {
+                    v.on_click(.Bp(.HudPickMode(mo)))
+                    gn.uikit.icon(mut v, "i", icons[n], m.px(30.0), gn.uikit.rgb(if sel { gn.uikit.COLOR_PRIMARY } else if enabled { gn.uikit.COLOR_TEXT_SECONDARY } else { gn.uikit.COLOR_TEXT_MUTED }), 2.0)
+                    gn.uikit.txt(mut v, "t", a.t(match mo { .Off => "hud.off", .Default => "hud.default", _ => "hud.custom" }), m.support_ink(if sel { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }))
+                })
+            })
+        }
+    })
+}
+
+fn bpHudFormatSample(values: Vec<(str, str)>) -> str {
+    let parts: Vec<str> = []
+    for x in values { parts.push("${x.0} ${x.1}") }
+    std.text.join(parts, " · ")
+}
+
+fn bpHudActionInfo(a: App, row: BpHudRow, ed: Option<gn.contract.HudEditor>, note: Option<HudNote>) -> (gn.uikit.IconName, str) {
+    match row {
+        .CopyText => (.Copy, a.t("hud.copy")),
+        .Check => {
+            let label = match note {
+                .Some(n) => match n.go { .Some(g) => g.0, .None => a.t("Check again") }
+                .None => a.t("Check again")
+            }
+            (.Refresh, label)
+        }
+        .Remove => {
+            let store = match ed { .Some(e) => e.store.clone(), .None => "" }
+            (.Power, if store.is_empty() { a.t("hud.off") } else { a.t1("hud.remove", store) })
+        }
+        .Activate => {
+            let store = match ed { .Some(e) => e.store.clone(), .None => "" }
+            let label = match note {
+                .Some(n) => match n.go { .Some(g) => g.0, .None => if store.is_empty() { a.t("hud.configure") } else { a.t1("hud.activate", store) } }
+                .None => if store.is_empty() { a.t("hud.configure") } else { a.t1("hud.activate", store) }
+            }
+            (.PlugConnected, label)
+        }
+        _ => (.Settings, ""),
+    }
+}
+
+fn bpHudToggleRow(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, idx: u64, label: str, color: Option<u32>, on: bool, focused: bool) {
+    let h = m.px(64.0)
+    let st = v.style(gn.uikit.settle(ui.Style {
+        bg: .Some(gn.uikit.rgb(if focused { gn.uikit.COLOR_SURFACE } else { gn.uikit.COLOR_CHROME }))
+        hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE))
+        radius: m.px(8.0)
+        pad: ui.Insets.xy(m.px(24.0), 0.0)
+    }))
+    gn.uikit.bp_focus_ring(mut v, "r$idx", m, focused, .Fill, .Hug, |mut v| {
+        v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: m.px(16.0), align: .Center, style: st }, |mut v| {
+            v.on_click(.Bp(.HudActivate(idx)))
+            if color is .Some(c) {
+                let d = std.num.max<f32>(8.0, m.px(10.0))
+                v.rect("dot", ui.Box { w: .Fixed { pt: d }, h: .Fixed { pt: d }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(c)), radius: d / 2.0 }) })
+            }
+            gn.uikit.txt_fill(mut v, "t", label, m.label_ink(if focused { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }))
+            gn.uikit.bp_switch(mut v, "sw", m, on)
+        })
+    })
+}
+
+fn bpHudRowView(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, ed: Option<gn.contract.HudEditor>, hv: gn.contract.HudView, idx: u64, row: BpHudRow, focused: bool, w: f32) {
+    let p = bpHudProfile(a, game) ?? hv.default_profile.clone()
+    match row {
+        .Metric(metric) => {
+            let on = p.metrics.contains(metric)
+            bpHudToggleRow(a, mut v, m, idx, a.t(bpHudMetricKey(metric)), .Some(bpHudMetricColor(metric)), on, focused)
+        }
+        .StartHidden => bpHudToggleRow(a, mut v, m, idx, a.t("hud.startHidden"), .None, p.start_hidden, focused),
+        .Preset => gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("bp.hud.preset"), "", bpHudModelText(a, p.clone()), .Picker, focused, .Bp(.HudActivate(idx))),
+        .Position => gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.position"), "", bpHudPosText(a, p.position), .Picker, focused, .Bp(.HudActivate(idx))),
+        .Layout => gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.layout"), "", bpHudLayoutText(a, p.layout), .Picker, focused, .Bp(.HudActivate(idx))),
+        .Size => gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.size"), "", bpHudSizeText(a, p.size), .Picker, focused, .Bp(.HudActivate(idx))),
+        .Background => {
+            let bg = if p.background == 0u32 { a.t("hud.background.none") } else { "${p.background}%" }
+            gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.background"), "", bg, .Picker, focused, .Bp(.HudActivate(idx)))
+        }
+        .Limit => gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.limit"), "", hud_limit_text(a, p.fps_limit), .Picker, focused, .Bp(.HudActivate(idx))),
+        .Key => gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.toggle"), "", hud_key_text(a, p.toggle_key), .Picker, focused, .Bp(.HudActivate(idx))),
+        .OpenDefault => gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.default"), "", a.t("hud.editDefault"), .Open, focused, .Bp(.HudActivate(idx))),
+        _ => {
+            let note: Option<HudNote> = if game && ed is .Some(e) { hud_note(a, hv.installed, e.clone()) } else { .None }
+            let (ic, label) = bpHudActionInfo(a, row, ed.clone(), note)
+            gn.uikit.bp_menu_item(mut v, "r$idx", m, ic, label, "", focused, false, .Bp(.HudActivate(idx)))
+        }
+    }
+}
+
+fn bpHudControls(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, key: str, ed: Option<gn.contract.HudEditor>, hv: gn.contract.HudView, w: f32, h: f32) {
+    let rows = bpHudRows(a, game)
+    let focus = std.num.min<u64>(a.bp.hud_idx, rows.len())
+    let top_h = if game { m.px(104.0) } else { m.px(92.0) }
+    if game {
+        let mode: gn.contract.HudMode = match ed { .Some(e) => e.mode, .None => .Off }
+        bpHudModeDeck(a, mut v, m, w, focus == 0u64, mode, ed is .Some(_))
+    } else {
+        let gone = hv.user_file && !hv.user_file_exists
+        let help = if gone { "${a.t("hud.fileMissing")}: ${hv.user_file_path}" } else if hv.user_file { hv.user_file_path.clone() } else { "" }
+        gn.uikit.bp_setting_row(mut v, "src", m, a.t("hud.default"), help, a.t(if hv.user_file { "hud.sourceFile" } else { "hud.sourceOwn" }), .Picker, focus == 0u64, .Bp(.HudActivate(0u64)))
+    }
+    gn.uikit.gap_v(mut v, "g0", m.px(16.0))
+    let content_h = std.num.max<f32>(m.px(120.0), h - top_h - m.px(16.0))
+    let gap = m.px(6.0)
+    let total: f32 = 0.0
+    let focus_top: f32 = 0.0
+    let focus_h: f32 = 0.0
+    let items: u64 = 0
+    let prev: Option<BpHudRow> = .None
+    for n in 0..rows.len() {
+        let row = rows[n]
+        let (kind, _) = bpHudHeader(a, prev, row)
+        if kind > 0u64 {
+            if items > 0u64 { total += gap }
+            total += bpHudHeaderHeight(m, kind)
+            items += 1u64
+        }
+        if items > 0u64 { total += gap }
+        if focus == n + 1u64 { focus_top = total; focus_h = bpHudRowHeight(m, row) }
+        total += bpHudRowHeight(m, row)
+        items += 1u64
+        prev = .Some(row)
+    }
+    let scroll_y = if focus == 0u64 { 0.0 } else { bp_scroll_offset(focus_top, focus_h, total, content_h) }
+    if rows.is_empty() {
+        let mode: gn.contract.HudMode = match ed { .Some(e) => e.mode, .None => .Off }
+        let (ic, title, body): (gn.uikit.IconName, str, str) = if game && mode is .Off { (.EyeOff, a.t("hud.offTitle"), a.t("hud.offText")) }
+            else if !game && hv.user_file { (.InfoCircle, a.t("hud.sourceFile"), a.t1("hud.fileText", hv.user_file_path)) }
+            else { (.InfoCircle, a.t("hud.title"), a.t("hud.about")) }
+        v.col("empty", ui.Box { w: .Fill, h: .Fixed { pt: content_h }, gap: m.px(12.0), align: .Center, justify: .Center, pad: ui.Insets.all(m.px(24.0)) }, |mut v| {
+            gn.uikit.icon(mut v, "i", ic, m.px(40.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_MUTED), 2.0)
+            gn.uikit.txt(mut v, "t", title, m.label_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            gn.uikit.para(mut v, "b", body, w - m.px(64.0), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 3u64)
+        })
+    } else {
+        bp_scroll_view(mut v, "rows", m, .Fill, content_h, total, scroll_y, gap, |mut v| {
+            let prev2: Option<BpHudRow> = .None
+            for n in 0..rows.len() {
+                let row = rows[n]
+                let (kind, label) = bpHudHeader(a, prev2, row)
+                if kind > 0u64 { bpHudHeaderView(a, mut v, m, n, kind, label, w) }
+                let focused = focus == n + 1u64
+                bpHudRowView(a, mut v, m, game, ed.clone(), hv.clone(), n + 1u64, row, focused, w)
+                prev2 = .Some(row)
+            }
+        })
+    }
+}
+
+// ---- Ultrawide details card --------------------------------------------------------------------
+
+fn bpHudLedger(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, mode: gn.contract.HudMode, p: gn.contract.HudProfile, hv: gn.contract.HudView, w: f32) {
+    let pad = m.px(28.0)
+    let card = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(12.0), pad: ui.Insets.all(pad) })
+    let inner = w - pad * 2.0
+    v.col("ledger-card", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: m.px(18.0), style: card }, |mut v| {
+        gn.uikit.label_caps(mut v, "hdr", a.t("bp.hud.ledger"), gn.uikit.Ink { size: m.pt(18.0), weight: .SemiBold, color: gn.uikit.COLOR_TEXT_SECONDARY }, gn.uikit.LETTER_SPACING_LABEL, inner)
+        if game && mode is .Off {
+            gn.uikit.para(mut v, "off", a.t("hud.offText"), inner, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 3u64)
+            return
+        }
+        if !game && hv.user_file {
+            gn.uikit.para(mut v, "file", a.t1("hud.fileText", hv.user_file_path), inner, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 4u64)
+            return
+        }
+        let rows = hud_rows(p)
+        if rows.is_empty() {
+            gn.uikit.para(mut v, "none", a.t("hud.offText"), inner, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 3u64)
+        } else {
+            v.col("list", ui.Box { w: .Fill, h: .Hug, gap: m.px(10.0) }, |mut v| {
+                for n in 0..rows.len() {
+                    let r = rows[n]
+                    v.row("r$n", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0), align: .Center }, |mut v| {
+                        let d = std.num.max<f32>(8.0, m.px(10.0))
+                        v.rect("d", ui.Box { w: .Fixed { pt: d }, h: .Fixed { pt: d }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(r.color)), radius: d / 2.0 }) })
+                        gn.uikit.txt(mut v, "l", r.label, m.support_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                        if !r.values.is_empty() { gn.uikit.txt_fill(mut v, "v", bpHudFormatSample(r.values.clone()), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
+                    })
+                }
+            })
+        }
+        gn.uikit.hr(mut v, "hr")
+        bp_kv(mut v, "k0", m, a.t("hud.position"), bpHudPosText(a, p.position))
+        bp_kv(mut v, "k1", m, a.t("hud.layout"), bpHudLayoutText(a, p.layout))
+        bp_kv(mut v, "k2", m, a.t("hud.size"), bpHudSizeText(a, p.size))
+        bp_kv(mut v, "k3", m, a.t("hud.limit"), hud_limit_text(a, p.fps_limit))
+        bp_kv(mut v, "k4", m, a.t("hud.toggle"), hud_key_text(a, p.toggle_key))
+        bp_kv(mut v, "k5", m, a.t("hud.startHidden"), a.t(if p.start_hidden { "bp.yes" } else { "bp.no" }))
+    })
+}

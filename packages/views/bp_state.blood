@@ -29,6 +29,7 @@ pub enum BpRoute {
     Settings(Topic)
     CloudSaves
     ProtonInstall
+    GameHud(str)
 }
 
 /// Ordered options shown in the Big Picture Game Options drawer (`D1`/`D2`), shared between view and input.
@@ -37,6 +38,7 @@ pub enum BpGameOption {
     StatusRatingCols
     Favorite
     GameSettings
+    Hud
     GameTools
     SaveProtection
     Achievements
@@ -47,6 +49,25 @@ pub enum BpGameOption {
     Relocate
     Uninstall
     RemoveFromLibrary
+}
+
+/// Focusable controls of the Big Picture MangoHud screen.
+@derive(Copy, Eq)
+pub enum BpHudRow {
+    Preset
+    Metric(gn.contract.HudMetric)
+    Position
+    Layout
+    Size
+    Background
+    Limit
+    Key
+    StartHidden
+    OpenDefault
+    Activate
+    Remove
+    Check
+    CopyText
 }
 
 /// Interactive rows in Big Picture Game Tools (`D6`/`D7`), shared between view and controller input.
@@ -88,6 +109,13 @@ pub enum BpPickerKind {
     ToolVersion
     ToolProxy
     ToolTarget
+    HudPreset(bool)
+    HudPosition(bool)
+    HudLayout(bool)
+    HudSize(bool)
+    HudBackground(bool)
+    HudLimit(bool)
+    HudKey(bool)
 }
 
 /// Right-aligned overlay drawers (rendered side-by-side on ultrawide when nested).
@@ -170,6 +198,10 @@ pub enum BpMsg {
     SubSide(bool)
     // Picker selection
     PickOption(str)
+    // Big Picture MangoHud screen
+    HudFocus(u64)
+    HudActivate(u64)
+    HudPickMode(gn.contract.HudMode)
     // Action shortcuts
     Action(gn.contract.GamepadButton)
     // Rating step in D11 / G3
@@ -225,6 +257,7 @@ pub struct BpState {
     pub sub_side_idx: u64 = 0
     pub sub_idx: u64 = 0
     pub tool_btn_idx: u64 = 0
+    pub hud_idx: u64 = 0
     pub ach_tab: u64 = 0
     pub ach_reveal: bool = false
     pub pic_tab: u64 = 1
@@ -382,6 +415,7 @@ pub fn bp_settings_topics(a: App) -> Vec<(Topic, gn.uikit.IconName, str)> {
         (.DrmFree, .Folder, a.t("settings.nav.drmFree"))
     ]
     if a.snap.proton.offered { out.push((.Proton, .Cpu, a.t("settings.nav.proton"))) }
+    if a.snap.hud is .Some(_) { out.push((.Hud, .Cpu, a.t("hud.title"))) }
     out.push((.Emulators, .DeviceGamepad, a.t("settings.nav.emulators")))
     out.push((.Backups, .Archive, a.t("settings.nav.backups")))
     out.push((.Tools, .Tool, a.t("settings.nav.tools")))
@@ -466,6 +500,7 @@ pub fn bp_game_options(a: App, key: str) -> Vec<BpGameOption> {
     let out: Vec<BpGameOption> = [.StatusRatingCols]
     if row is .None || (row is .Some(r) && r.status is .Matched { .. }) { out.push(.Favorite) }
     if drm { out.push(.GameSettings) }
+    if row is .Some(r) && offers_hud(a, r) { out.push(.Hud) }
     if row is .Some(r) && offers_tools(a, r) && !r.running { out.push(.GameTools) }
     if row is .Some(r) && has_saves(a, r) { out.push(.SaveProtection) }
     let has_ach = !drm && !(a.snap.library is .Some(l) && l.detail is .Some(d) && d.row.key == key && !d.achievement_backend)
@@ -549,10 +584,12 @@ pub fn bp_enter(mut a: App, sync_fs: bool) {
 /// Exits Big Picture mode cleanly back to the desktop shell.
 pub fn bp_exit(mut a: App, sync_fs: bool) {
     if !a.bp.active { return }
+    if a.snap.hud is .Some(h) && h.editor is .Some(_) { send(mut a, .Hud(.Close)) }
     a.bp.active = false
     a.bp.routes = []
     a.bp.sheets = []
     a.bp.modal = .None
+    a.bp.hud_idx = 0u64
     if a.snap.browser is .Some(_) { send(mut a, .Browse(.Close)) }
     if sync_fs { a.bp.sync_fullscreen = true }
 }
@@ -570,9 +607,11 @@ pub fn bp_open_game(mut a: App, key: str) {
 
 /// Selects a Big Picture tab and triggers any on-demand engine data loads (Insights / Summary).
 pub fn bp_select_tab(mut a: App, tab: BpTab) {
+    if a.snap.hud is .Some(h) && h.editor is .Some(_) { send(mut a, .Hud(.Close)) }
     a.bp.tab = tab
     a.bp.routes = []
     a.bp.sheets = []
+    a.bp.hud_idx = 0u64
     if tab is .Insights {
         match a.bp.insights_tab {
             .Month => { open_summary(mut a, if a.bp.summary_year { .Some(month_now(a).whole_year()) } else { .None }) }
@@ -703,6 +742,9 @@ pub fn bp_update(mut a: App, move m: BpMsg, mut cmds: ui.Cmds<Msg>) {
         .SearchZone(z) => { a.bp.search_zone = z }
         .SearchKey { row, col } => { a.bp.search_zone = 0u64; a.bp.search_row = row; a.bp.search_col = col }
         .SearchResult(idx) => { a.bp.search_zone = 1u64; a.bp.search_res_idx = idx }
+        .HudFocus(i) => { a.bp.hud_idx = i }
+        .HudActivate(i) => bp_hud_activate_at(mut a, i)
+        .HudPickMode(md) => { bp_haptic(mut a, false); a.bp.hud_idx = 0u64; send(mut a, .Hud(.SetMode(md))) }
         .SettingsFocus { in_nav, nav, row } => {
             a.bp.settings_in_nav = in_nav
             a.bp.settings_nav_idx = nav
@@ -731,10 +773,15 @@ fn bp_enter_settings_topic(mut a: App, t: Topic) {
     a.topic = t
     if t is .Backups { open_backups(mut a) }
     if t is .Proton && a.snap.proton.offered { send(mut a, .Proton(.Browse)) }
+    if t is .Hud {
+        a.bp.hud_idx = 0u64
+        if a.snap.hud is .Some(h) && h.editor is .None { send(mut a, .Hud(.Check)) }
+    }
 }
 
 fn bp_push_route(mut a: App, move r: BpRoute) {
     a.bp.sheets = []
+    a.bp.hud_idx = 0u64
     a.bp.sub_idx = 0u64
     a.bp.sub_in_side = false
     a.bp.sub_side_idx = 0u64
@@ -761,6 +808,7 @@ fn bp_push_route(mut a: App, move r: BpRoute) {
             a.bp.settings_in_nav = false
             bp_enter_settings_topic(mut a, t)
         }
+        .GameHud(key) => { send(mut a, .Hud(.Open(key.clone()))) }
         .FileBrowser => { if a.snap.browser is .None { send(mut a, .Browse(.Open { purpose: .Executable, path: "" })) } }
         .ProtonInstall => { if a.snap.proton.offered { send(mut a, .Proton(.Browse)) } }
         _ => {}
@@ -777,6 +825,7 @@ fn bp_pop_route(mut a: App) {
         .GamePictures(_) => { send(mut a, .Pictures(.Close)) }
         .GameMatch(_) => { send(mut a, .Library(.CloseMatch)) }
         .GameTools(_) => { send(mut a, .Tool(.Close)) }
+        .GameHud(_) => { send(mut a, .Hud(.Close)); a.bp.hud_idx = 0u64 }
         .FileBrowser => { send(mut a, .Browse(.Close)) }
         _ => {}
     }
@@ -1002,6 +1051,41 @@ fn bp_pick_option(mut a: App, val: str) {
                 let p = gn.contract.ProtonOptions { version: if val.is_empty() { .None } else { .Some(val.clone()) }, ..r.proton.clone() }
                 send(mut a, .Local(.Save(gn.contract.Registration { proton: p, ..r })))
             }
+        }
+        .HudPreset(game) => {
+            let .Some(p) = bpHudProfile(a, game) else { return }
+            let md: gn.contract.HudModel = match val { "fps" => .Fps, "full" => .Detailed, _ => .Basic }
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { metrics: gn.contract.hud_model(md), ..p }))
+        }
+        .HudPosition(game) => {
+            let .Some(p) = bpHudProfile(a, game) else { return }
+            let pos = bpHudPosFrom(val) ?? .TopLeft
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { position: pos, ..p }))
+        }
+        .HudLayout(game) => {
+            let .Some(p) = bpHudProfile(a, game) else { return }
+            let l: gn.contract.HudLayout = match val { "h" => .Horizontal, "c" => .Compact, _ => .Vertical }
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { layout: l, ..p }))
+        }
+        .HudSize(game) => {
+            let .Some(p) = bpHudProfile(a, game) else { return }
+            let n = std.num.parse_u64(val) ?? 24u64
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { size: n.to_u32(), ..p }))
+        }
+        .HudBackground(game) => {
+            let .Some(p) = bpHudProfile(a, game) else { return }
+            let n = std.num.parse_u64(val) ?? 50u64
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { background: n.to_u32(), ..p }))
+        }
+        .HudLimit(game) => {
+            let .Some(p) = bpHudProfile(a, game) else { return }
+            let n = std.num.parse_u64(val) ?? 0u64
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { fps_limit: n.to_u32(), ..p }))
+        }
+        .HudKey(game) => {
+            let .Some(p) = bpHudProfile(a, game) else { return }
+            let k: gn.contract.HudKey = match val { "shiftHome" => .ShiftHome, "ctrlF12" => .CtrlF12, "pause" => .Pause, _ => .ShiftF12 }
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { toggle_key: k, ..p }))
         }
         .ToolChannel => send(mut a, .Tool(.SelectChannel(if val == "nightly" { .Nightly } else { .Stable })))
         .ToolVersion => send(mut a, .Tool(.SelectVersion(val.clone())))
@@ -1430,7 +1514,9 @@ fn bp_route_action(mut a: App, btn: gn.contract.GamepadButton) {
                 _ => {}
             }
         }
+        .GameHud(_) => { if btn is .B { bp_pop_route(mut a) } else { bp_hud_action(mut a, true, btn) } }
         .Settings(topic) => {
+            if topic is .Hud { bp_hud_action(mut a, false, btn); return }
             let list = bp_settings_topics(a)
             let n = list.len()
             match btn {
@@ -1790,6 +1876,7 @@ fn bp_activate_sheet(mut a: App, move sheet: BpSheet, idx: u64, mut cmds: ui.Cmd
                     send(mut a, .Library(.SetFavorites { keys: [key], favorite: fav }))
                 }
                 .GameSettings => bp_push_route(mut a, .GameSettings { key, tab: .General })
+                .Hud => bp_push_route(mut a, .GameHud(key))
                 .GameTools => bp_push_route(mut a, .GameTools(key))
                 .SaveProtection => bp_push_route(mut a, .GameSaves(key))
                 .Achievements => bp_push_route(mut a, .GameAchievements(key))
@@ -1965,6 +2052,59 @@ pub fn bp_picker_options(a: App, kind: BpPickerKind) -> Vec<(str, str, str, bool
             for v in a.snap.proton.versions { out.push((v.path.clone(), v.name.clone(), v.store.clone(), cur == v.path)) }
             out
         }
+        .HudPreset(game) => {
+            let p = bpHudProfile(a, game) ?? gn.contract.HudProfile {}
+            let cur = gn.contract.model_of(p)
+            [
+                ("fps", a.t("hud.model.fps"), "", cur == .Some(.Fps))
+                ("basic", a.t("hud.model.basic"), "", cur == .Some(.Basic))
+                ("full", a.t("hud.model.full"), "", cur == .Some(.Detailed))
+            ]
+        }
+        .HudPosition(game) => {
+            let p = bpHudProfile(a, game) ?? gn.contract.HudProfile {}
+            let out: Vec<(str, str, str, bool)> = []
+            for n in 0..BP_HUD_POSITIONS.len() {
+                out.push((BP_HUD_POS_KEYS[n].clone(), a.t(BP_HUD_POS_TEXTS[n]), "", p.position == BP_HUD_POSITIONS[n]))
+            }
+            out
+        }
+        .HudLayout(game) => {
+            let p = bpHudProfile(a, game) ?? gn.contract.HudProfile {}
+            [
+                ("v", a.t("hud.layout.v"), "", p.layout is .Vertical)
+                ("h", a.t("hud.layout.h"), "", p.layout is .Horizontal)
+                ("c", a.t("hud.layout.c"), "", p.layout is .Compact)
+            ]
+        }
+        .HudSize(game) => {
+            let p = bpHudProfile(a, game) ?? gn.contract.HudProfile {}
+            [
+                ("18", a.t("hud.size.s"), "", p.size == 18u32)
+                ("24", a.t("hud.size.m"), "", p.size == 24u32)
+                ("32", a.t("hud.size.l"), "", p.size == 32u32)
+            ]
+        }
+        .HudBackground(game) => {
+            let p = bpHudProfile(a, game) ?? gn.contract.HudProfile {}
+            let out: Vec<(str, str, str, bool)> = []
+            for n in gn.contract.HUD_BACKGROUNDS {
+                out.push(("$n", if n == 0u32 { a.t("hud.background.none") } else { "$n%" }, "", p.background == n))
+            }
+            out
+        }
+        .HudLimit(game) => {
+            let p = bpHudProfile(a, game) ?? gn.contract.HudProfile {}
+            let out: Vec<(str, str, str, bool)> = []
+            for n in gn.contract.HUD_LIMITS { out.push(("$n", hud_limit_text(a, n), "", p.fps_limit == n)) }
+            out
+        }
+        .HudKey(game) => {
+            let p = bpHudProfile(a, game) ?? gn.contract.HudProfile {}
+            let out: Vec<(str, str, str, bool)> = []
+            for n in 0..BP_HUD_KEYS.len() { out.push((BP_HUD_KEY_VALUES[n].clone(), a.t(BP_HUD_KEY_TEXTS[n]), "", p.toggle_key == BP_HUD_KEYS[n])) }
+            out
+        }
         .ToolChannel => {
             let cur: gn.contract.ToolChannel = if a.snap.tools.modal is .Some(m) { m.selected_channel } else { .Stable }
             [("stable", a.t("updates.channel.stable"), "", cur is .Stable), ("nightly", a.t("updates.channel.nightly"), "", cur is .Nightly)]
@@ -2115,7 +2255,7 @@ fn bp_activate_game_setting(mut a: App, key: str, tab: BpGameSettingsTab, idx: u
         }
         .Proton => {
             if idx == 0u64 { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.GameProton(key.clone()))) }
-            else if idx == 1u64 { send(mut a, .Hud(.Open(key.clone()))) } else if idx == 2u64 {
+            else if idx == 1u64 { bp_push_route(mut a, .GameHud(key.clone())) } else if idx == 2u64 {
                 let pr = gn.contract.ProtonOptions { gamemode: !r.proton.gamemode, ..r.proton.clone() }
                 send(mut a, .Local(.Save(gn.contract.Registration { proton: pr, ..r })))
             } else if idx == 3u64 { bp_push_route(mut a, .ProtonInstall) }
@@ -2126,6 +2266,231 @@ fn bp_activate_game_setting(mut a: App, key: str, tab: BpGameSettingsTab, idx: u
                 a.bp.modal = .Some(.Osk { target: .GameEnv(key.clone()), title: a.t("bp.gameSettings.envVars"), subtitle: r.title.clone(), text: std.text.join(pairs, "; "), upper: false, row: 1u64, col: 0u64 })
             }
         }
+    }
+}
+
+fn bpHudSetProfile(game: bool, p: gn.contract.HudProfile) -> gn.contract.Command {
+    .Hud(if game { .SetProfile(p.clone()) } else { .SetDefault(p.clone()) })
+}
+
+/// The profile that the Big Picture controls edit: the game's own profile while it is Custom, or the default profile.
+pub fn bpHudProfile(a: App, game: bool) -> Option<gn.contract.HudProfile> {
+    let .Some(h) = a.snap.hud.clone() else { return .None }
+    if game {
+        if h.editor is .Some(e) && e.mode is .Custom { return .Some(e.profile.clone()) }
+        return .None
+    }
+    if h.user_file { return .None }
+    .Some(h.default_profile)
+}
+
+/// The controls under the mode/source selector, in order. Actions for the store come first.
+pub fn bpHudRows(a: App, game: bool) -> Vec<BpHudRow> {
+    let out: Vec<BpHudRow> = []
+    let .Some(h) = a.snap.hud.clone() else { return out }
+    if !game {
+        if h.installed is .Some(false) { out.push(.Check) }
+        if !h.user_file {
+            out.push(.Preset)
+            for m in gn.contract.HUD_METRICS { out.push(.Metric(m)) }
+            out.push(.Position)
+            out.push(.Layout)
+            out.push(.Size)
+            out.push(.Background)
+            out.push(.Limit)
+            out.push(.StartHidden)
+            out.push(.Key)
+        }
+        return out
+    }
+    let .Some(e) = h.editor.clone() else { return out }
+    if hud_note(a, h.installed, e.clone()) is .Some(n) {
+        if n.copy { out.push(.CopyText) }
+        if n.go is .Some(g) {
+            match g.1 {
+                .Activate => out.push(.Activate)
+                .Remove => out.push(.Remove)
+                .Check => out.push(.Check)
+                _ => {}
+            }
+        }
+    }
+    if e.mode is .Off && e.in_store && !out.any(|r| r is .Remove) { out.push(.Remove) }
+    match e.mode {
+        .Off => {}
+        .Default => out.push(.OpenDefault)
+        .Custom => {
+            out.push(.Preset)
+            for m in gn.contract.HUD_METRICS { out.push(.Metric(m)) }
+            out.push(.Position)
+            out.push(.Layout)
+            out.push(.Size)
+            out.push(.Background)
+            out.push(.Limit)
+            out.push(.StartHidden)
+            out.push(.Key)
+        }
+    }
+    out
+}
+
+fn bp_hud_wrap(i: u64, len: u64, delta: i64) -> u64 {
+    let l = len.to_i64()
+    let x = (i.to_i64() + delta) % l
+    if x < 0 { x += l }
+    x.to_u64()
+}
+
+fn bp_hud_is_game(a: App) -> bool {
+    if a.bp.routes.is_empty() { return false }
+    let top = a.bp.routes[a.bp.routes.len() - 1u64].clone()
+    top is .GameHud(_)
+}
+
+fn bp_hud_toggle_source(mut a: App) {
+    let .Some(h) = a.snap.hud.clone() else { return }
+    if h.user_file { send(mut a, .Hud(.UseUserFile(false))) }
+    else if h.user_file_exists { send(mut a, .Hud(.UseUserFile(true))) }
+    else { send(mut a, .Hud(.Check)) }
+}
+
+fn bp_hud_cycle_mode(mut a: App, delta: i64) {
+    let .Some(h) = a.snap.hud.clone() else { return }
+    let .Some(e) = h.editor.clone() else { return }
+    let modes: [gn.contract.HudMode; 3] = [.Off, .Default, .Custom]
+    let idx = 0u64
+    for n in 0..3u64 { if modes[n] == e.mode { idx = n } }
+    let next = bp_hud_wrap(idx, 3u64, delta)
+    send(mut a, .Hud(.SetMode(modes[next])))
+}
+
+fn bp_hud_cycle(mut a: App, game: bool, row: BpHudRow, delta: i64) {
+    let .Some(p) = bpHudProfile(a, game) else { return }
+    match row {
+        .Preset => {
+            let models: [gn.contract.HudModel; 3] = [.Fps, .Basic, .Detailed]
+            let cur = gn.contract.model_of(p.clone()) ?? .Basic
+            let idx = 0u64
+            for n in 0..3u64 { if models[n] == cur { idx = n } }
+            let next = bp_hud_wrap(idx, 3u64, delta)
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { metrics: gn.contract.hud_model(models[next]), ..p }))
+        }
+        .Position => {
+            let idx = 0u64
+            for n in 0..BP_HUD_POSITIONS.len() { if BP_HUD_POSITIONS[n] == p.position { idx = n } }
+            let next = bp_hud_wrap(idx, BP_HUD_POSITIONS.len(), delta)
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { position: BP_HUD_POSITIONS[next], ..p }))
+        }
+        .Layout => {
+            let layouts: [gn.contract.HudLayout; 3] = [.Vertical, .Horizontal, .Compact]
+            let idx = 0u64
+            for n in 0..3u64 { if layouts[n] == p.layout { idx = n } }
+            let next = bp_hud_wrap(idx, 3u64, delta)
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { layout: layouts[next], ..p }))
+        }
+        .Size => {
+            let idx = 0u64
+            for n in 0..gn.contract.HUD_SIZES.len() { if gn.contract.HUD_SIZES[n] == p.size { idx = n } }
+            let next = bp_hud_wrap(idx, gn.contract.HUD_SIZES.len(), delta)
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { size: gn.contract.HUD_SIZES[next], ..p }))
+        }
+        .Background => {
+            let idx = 0u64
+            for n in 0..gn.contract.HUD_BACKGROUNDS.len() { if gn.contract.HUD_BACKGROUNDS[n] == p.background { idx = n } }
+            let next = bp_hud_wrap(idx, gn.contract.HUD_BACKGROUNDS.len(), delta)
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { background: gn.contract.HUD_BACKGROUNDS[next], ..p }))
+        }
+        .Limit => {
+            let idx = 0u64
+            for n in 0..gn.contract.HUD_LIMITS.len() { if gn.contract.HUD_LIMITS[n] == p.fps_limit { idx = n } }
+            let next = bp_hud_wrap(idx, gn.contract.HUD_LIMITS.len(), delta)
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { fps_limit: gn.contract.HUD_LIMITS[next], ..p }))
+        }
+        .Key => {
+            let idx = 0u64
+            for n in 0..BP_HUD_KEYS.len() { if BP_HUD_KEYS[n] == p.toggle_key { idx = n } }
+            let next = bp_hud_wrap(idx, BP_HUD_KEYS.len(), delta)
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { toggle_key: BP_HUD_KEYS[next], ..p }))
+        }
+        _ => {}
+    }
+}
+
+fn bp_hud_activate_row(mut a: App, game: bool, row: BpHudRow) {
+    bp_haptic(mut a, true)
+    match row {
+        .Preset => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudPreset(game))) }
+        .Position => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudPosition(game))) }
+        .Layout => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudLayout(game))) }
+        .Size => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudSize(game))) }
+        .Background => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudBackground(game))) }
+        .Limit => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudLimit(game))) }
+        .Key => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudKey(game))) }
+        .Metric(m) => {
+            let .Some(p) = bpHudProfile(a, game) else { return }
+            let on = p.metrics.contains(m)
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { metrics: gn.contract.with_metric(p.metrics, m, !on), ..p }))
+        }
+        .StartHidden => {
+            let .Some(p) = bpHudProfile(a, game) else { return }
+            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { start_hidden: !p.start_hidden, ..p }))
+        }
+        .OpenDefault => bp_push_route(mut a, .Settings(.Hud)),
+        .Activate => send(mut a, .Hud(.Activate)),
+        .Remove => send(mut a, .Hud(.Remove)),
+        .Check => send(mut a, .Hud(.Check)),
+        .CopyText => { send(mut a, .Hud(.CopyText)); a.toast(Toast { id: "say-copied", title: COPIED.clone(), until: a.snap.now + 3 }) },
+    }
+}
+
+fn bp_hud_activate_at(mut a: App, idx: u64) {
+    let game = bp_hud_is_game(a)
+    let rows = bpHudRows(a, game)
+    if idx > rows.len() { return }
+    a.bp.hud_idx = idx
+    if idx == 0u64 {
+        if !game { bp_hud_toggle_source(mut a) }
+        return
+    }
+    bp_hud_activate_row(mut a, game, rows[idx - 1u64])
+}
+
+fn bp_hud_switch_topic(mut a: App, delta: i64) {
+    let list = bp_settings_topics(a)
+    let n = list.len()
+    if n == 0u64 { return }
+    let next = bp_hud_wrap(a.bp.settings_nav_idx, n, delta)
+    bp_set_settings_focus(mut a, false, next, 0u64)
+}
+
+fn bp_hud_action(mut a: App, game: bool, btn: gn.contract.GamepadButton) {
+    let rows = bpHudRows(a, game)
+    let cur = a.bp.hud_idx
+    if cur > rows.len() { cur = rows.len() }
+    match btn {
+        .B => bp_pop_route(mut a)
+        .Up => { if cur > 0u64 { a.bp.hud_idx = cur - 1u64 } }
+        .Down => { if cur < rows.len() { a.bp.hud_idx = cur + 1u64 } }
+        .Left => {
+            bp_haptic(mut a, false)
+            if cur == 0u64 {
+                if game { bp_hud_cycle_mode(mut a, -1) } else { bp_hud_toggle_source(mut a) }
+            } else { bp_hud_cycle(mut a, game, rows[cur - 1u64], -1) }
+        }
+        .Right => {
+            bp_haptic(mut a, false)
+            if cur == 0u64 {
+                if game { bp_hud_cycle_mode(mut a, 1) } else { bp_hud_toggle_source(mut a) }
+            } else { bp_hud_cycle(mut a, game, rows[cur - 1u64], 1) }
+        }
+        .A => {
+            if cur == 0u64 {
+                if game { bp_hud_cycle_mode(mut a, 1) } else { bp_hud_toggle_source(mut a) }
+            } else { bp_hud_activate_row(mut a, game, rows[cur - 1u64]) }
+        }
+        .LT => { if !game { bp_hud_switch_topic(mut a, -1) } }
+        .RT => { if !game { bp_hud_switch_topic(mut a, 1) } }
+        _ => {}
     }
 }
 

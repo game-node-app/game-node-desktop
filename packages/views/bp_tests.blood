@@ -533,3 +533,147 @@ test "bp the keys of the keyboard are named as they work, also while a text is t
     r.key(.Escape)
     assert r.a.bp.active && r.a.bp.tab is .Home
 }
+
+// ---- MangoHud in Big Picture --------------------------------------------------------------------
+
+fn bp_hud_app() -> App {
+    let a = bp_test_app()
+    let profile = gn.contract.HudProfile { metrics: [.Fps, .Frametime, .Graph, .GpuUse], position: .TopLeft }
+    let view = gn.contract.HudView { installed: .Some(true), default_profile: profile, user_file_exists: true, user_file_path: "/tmp/MangoHud.conf", default_count: 3u64 }
+    a.snap.hud = .Some(view)
+    a
+}
+
+fn bp_hud_editor(mode: gn.contract.HudMode = .Custom, reach: gn.contract.HudReach = .Direct, in_store: bool = true) -> gn.contract.HudEditor {
+    let profile = gn.contract.HudProfile { metrics: [.Fps, .Frametime, .Graph, .GpuUse], position: .TopLeft }
+    gn.contract.HudEditor { key: "steam:1", title: "Infinite Coast", store: "Steam", mode, profile, reach, in_store, can_copy: true, live: true }
+}
+
+fn bp_hud_set_editor(mut a: App, e: Option<gn.contract.HudEditor>) {
+    if a.snap.hud is .Some(h) {
+        let next = h.clone()
+        next.editor = e.clone()
+        a.snap.hud = .Some(next)
+    }
+}
+
+test "bp MangoHud screen opens the editor and closes it when left" {
+    let a = bp_hud_app()
+    bp_send(mut a, .Bp(.Enter))
+    a.out = []
+    bp_send(mut a, .Bp(.Push(.GameHud("steam:1"))))
+    assert a.bp.routes.len() == 1u64 && a.bp.routes[0] is .GameHud(_)
+    assert a.out.any(|c| c is .Hud(.Open(k)) && k == "steam:1")
+    bp_hud_set_editor(mut a, .Some(bp_hud_editor()))
+    assert bpHudRows(a, true).len() == 26u64
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.B)))
+    assert a.out.any(|c| c is .Hud(.Close))
+    assert a.bp.routes.is_empty()
+}
+
+test "bp MangoHud deck, controls and pickers change the profile" {
+    let a = bp_hud_app()
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Push(.GameHud("steam:1"))))
+    bp_hud_set_editor(mut a, .Some(bp_hud_editor()))
+    // Left on the mode deck goes from Custom to Default.
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.Left)))
+    assert a.out.any(|c| c is .Hud(.SetMode(.Default)))
+    // Clicking a card of the deck picks that mode at once.
+    a.out = []
+    bp_send(mut a, .Bp(.HudPickMode(.Off)))
+    assert a.out.any(|c| c is .Hud(.SetMode(.Off)))
+    // Right on the position row cycles within the profile of the game.
+    let rows = bpHudRows(a, true)
+    let pos = rows.find_index(|r| r == .Position) ?? 999u64
+    bp_send(mut a, .Bp(.HudFocus(pos + 1u64)))
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.Right)))
+    assert a.out.any(|c| c is .Hud(.SetProfile(p)) && p.position is .TopCenter)
+    // The picker of the same row selects any of the eight positions.
+    bp_send(mut a, .Bp(.Action(.A)))
+    assert a.bp.sheets.len() == 1u64 && a.bp.sheets[0] is .OptionPicker(.HudPosition(true))
+    a.out = []
+    bp_send(mut a, .Bp(.PickOption("br")))
+    assert a.bp.sheets.is_empty()
+    assert a.out.any(|c| c is .Hud(.SetProfile(p)) && p.position is .BottomRight)
+    // A mode that is Off only offers the removal of the store change.
+    bp_hud_set_editor(mut a, .Some(bp_hud_editor(.Off, .Ready)))
+    let off_rows = bpHudRows(a, true)
+    assert off_rows.len() == 1u64 && off_rows[0] == .Remove
+    bp_send(mut a, .Bp(.HudFocus(1u64)))
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.A)))
+    assert a.out.any(|c| c is .Hud(.Remove))
+}
+
+test "bp MangoHud store states choose the action rows" {
+    let a = bp_hud_app()
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Push(.GameHud("steam:1"))))
+    bp_hud_set_editor(mut a, .Some(bp_hud_editor(.Custom, .Running)))
+    let rows = bpHudRows(a, true)
+    assert rows[0] == .CopyText && rows[1] == .Check
+    a.out = []
+    bp_send(mut a, .Bp(.HudFocus(1u64)))
+    bp_send(mut a, .Bp(.Action(.A)))
+    assert a.out.any(|c| c is .Hud(.CopyText))
+    bp_hud_set_editor(mut a, .Some(bp_hud_editor(.Custom, .Conflict)))
+    let conflict = bpHudRows(a, true)
+    assert conflict[0] == .Check && !conflict.any(|r| r == .CopyText)
+    bp_hud_set_editor(mut a, .Some(bp_hud_editor(.Custom, .Missing, false)))
+    let missing = bpHudRows(a, true)
+    assert missing[0] == .CopyText && missing[1] == .Activate
+    a.out = []
+    bp_send(mut a, .Bp(.HudFocus(2u64)))
+    bp_send(mut a, .Bp(.Action(.A)))
+    assert a.out.any(|c| c is .Hud(.Activate))
+}
+
+test "bp MangoHud is in Settings and Game Options only when offered" {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    assert !bp_settings_topics(a).any(|t| t.0 is .Hud)
+    assert !bp_game_options(a, "steam:1").contains(.Hud)
+    a.snap.hud = .Some(gn.contract.HudView { installed: .Some(true), user_file_exists: true, user_file_path: "/tmp/MangoHud.conf" })
+    assert bp_settings_topics(a).any(|t| t.0 is .Hud)
+    assert bp_game_options(a, "steam:1").contains(.Hud)
+}
+
+test "bp Settings MangoHud changes the default profile and its source" {
+    let a = bp_hud_app()
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Push(.Settings(.Hud))))
+    assert a.bp.routes[0] is .Settings(.Hud)
+    // The source row uses the user's MangoHud.conf when it exists.
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.Right)))
+    assert a.out.any(|c| c is .Hud(.UseUserFile(true)))
+    // The profile controls change the default profile, not one game.
+    let rows = bpHudRows(a, false)
+    let pos = rows.find_index(|r| r == .Position) ?? 999u64
+    bp_send(mut a, .Bp(.HudFocus(pos + 1u64)))
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.Left)))
+    assert a.out.any(|c| c is .Hud(.SetDefault(p)) && p.position is .BottomRight)
+    // Settings topics step with LT and RT from this screen.
+    bp_send(mut a, .Bp(.Action(.LT)))
+    assert a.bp.routes[0] is .Settings(_) && !(a.bp.routes[0] is .Settings(.Hud))
+}
+
+test "bp MangoHud screens draw in Big Picture" {
+    let a = bp_hud_app()
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Push(.Settings(.Hud))))
+    let r = rig(move a)
+    assert r.has("bp") && r.has("bp/page/r1/bp-set")
+
+    let b = bp_hud_app()
+    bp_send(mut b, .Bp(.Enter))
+    bp_send(mut b, .Bp(.Push(.GameHud("steam:1"))))
+    bp_hud_set_editor(mut b, .Some(bp_hud_editor()))
+    let r2 = rig(move b)
+    assert r2.has("bp") && r2.has("bp/page/r1/bp-hud")
+}

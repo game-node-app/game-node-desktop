@@ -41,6 +41,7 @@ fn bp_step(value: str) -> gn.views.Msg {
         "match" => .Bp(.Push(.GameMatch(arg)))
         "share" => .Bp(.Push(.GameShare(arg)))
         "game-settings" => .Bp(.Push(.GameSettings { key: arg, tab: .General }))
+        "game-hud" => .Bp(.Push(.GameHud(arg)))
         "tools" => .Bp(.Push(.GameTools(arg)))
         "saves" => .Bp(.Push(.GameSaves(arg)))
         "add" => .Bp(.Push(.AddGame))
@@ -73,6 +74,7 @@ fn bp_step(value: str) -> gn.views.Msg {
         }
         _ => .Bp(.Enter)
     }
+}
 
 fn at(x: f32, y: f32) -> ui.Rect { ui.Rect { x, y, w: 0.0, h: 0.0 } }
 
@@ -276,6 +278,7 @@ fn flags() -> Flags needs { std.sys.Env } {
                 let value: str = if at < next.len() { next[at + 1u64..next.len()].clone() } else { "" }
                 if (name == "settings" && (value == "proton" || value == "hud")) || name == "hud" { f.scenario.linux = true }
                 if name == "bp" && (value == "proton" || value == "settings:proton") { f.scenario.linux = true }
+                if name == "bp" && (value == "settings:hud" || value.starts_with("game-hud:")) { f.scenario.linux = true }
                 f.start.push(step(name, value))
             }
             _ => {}

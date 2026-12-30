@@ -1,0 +1,16 @@
+- Added Big Picture mode (fullscreen, controller-first interface) with gamepad support on Linux and Windows, on-screen keyboard, controller file browser, ultrawide side panels, display selection on Linux (Wayland and X11) and Windows, mouse wheel and Back button support, and dedicated Big Picture settings. Open it from the top bar, app menu, F11, the controller Guide button, or `--big-picture`.
+- The app now moves: pages, dialogs, menus and pictures fade in, switches slide, and in Big Picture the focus ring glides from one item to the next, drawers slide and lists scroll smoothly. "Reduce motion" turns all of it off, also in the desktop window.
+- The shortcuts with Ctrl work again, such as Ctrl+K, Ctrl+F, Ctrl+Shift+F and Ctrl+A, and Shift+S changes the sort direction.
+- Game artwork shows immediately from this computer after a restart, also offline, without waiting for GameNode. Insights shows Stories again when returning from another part.
+- Choose the cover and the artwork of each game: from the other pictures of the game on GameNode, or from your computer. Your choice stays on this computer and does not change your GameNode profile.
+- On Linux, you can now set up MangoHud in GameNode: choose what it shows, its position, its size and an FPS limit, with a preview. See Settings → MangoHud.
+- Each game can use the default profile or have its own. This works for DRM-free games, emulated games, and games from Steam, Heroic and Lutris.
+- The changes appear while the game is open, without starting it again.
+- In Big Picture, a controller-friendly MangoHud screen edits the default profile in Settings and each game's profile from its Game Options.
+- You can set custom keyboard and controller shortcuts (including key and button combinations) independently to show/hide MangoHud and to toggle the FPS limit, reset shortcuts, or restore the full profile to defaults.
+- On Linux, you can now open the Wine/Proton prefix of a game from its details and menus. This works for DRM-free Windows games and for store games that have a prefix.
+- Game tools now has MFG Unlocker (experimental), for DLSS Multi Frame Generation on GeForce RTX 20, 30 and 40 cards. Do not use it in online games.
+- A game can have several tools, and a tool never replaces a file that another tool installed.
+- Restoring a cloud save into a Proton prefix now reuses folders and files that already exist with another letter case, refuses the restore when two names differ only by letter case, and a malformed Heroic file no longer hides the games of other stores, the other Heroic folder or the games GameNode already knew.
+- The app no longer matches a game from the program name alone when its folder names another game.
+- On Linux, GameNode no longer asks you to sign in again when the keyring starts late or waits for its password, for example after an automatic login to the computer.

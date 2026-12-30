@@ -1,0 +1,16 @@
+- Adicionado o modo Tela grande (interface em tela cheia voltada para controle) com suporte a controles no Linux e Windows, teclado na tela, navegador de arquivos para controle, painéis laterais em ultrawide, escolha de monitor no Linux (Wayland e X11) e no Windows, suporte a roda do mouse e botão Voltar, e configurações dedicadas de Tela grande. Abra pela barra superior, menu do app, F11, botão Guide do controle ou `--big-picture`.
+- O app agora tem movimento: páginas, janelas, menus e imagens surgem suavemente, os botões de alternância deslizam e, na Tela grande, o anel de foco desliza de um item ao outro, os painéis laterais deslizam e as listas rolam com suavidade. "Reduzir movimento" desliga tudo, também na janela do desktop.
+- Os atalhos com Ctrl voltaram a funcionar, como Ctrl+K, Ctrl+F, Ctrl+Shift+F e Ctrl+A, e Shift+S muda a direção da ordenação.
+- A arte de fundo de um jogo aparece imediatamente a partir deste computador depois de reabrir o app, também sem internet, sem esperar o GameNode. Os Insights mostram as histórias de novo ao voltar de outra parte.
+- Escolha a capa e a artwork de cada jogo: entre as outras imagens do jogo no GameNode ou do seu computador. A escolha fica só neste computador e não muda seu perfil no GameNode.
+- No Linux, agora você pode configurar o MangoHud no GameNode: escolha o que ele mostra, a posição, o tamanho e um limite de FPS, com uma prévia. Veja em Configurações → MangoHud.
+- Cada jogo pode usar o perfil padrão ou ter o seu próprio. Funciona com jogos DRM-free, jogos emulados e jogos da Steam, do Heroic e do Lutris.
+- As mudanças aparecem com o jogo aberto, sem precisar abri-lo de novo.
+- Na Tela grande, uma tela de MangoHud para controle edita o perfil padrão em Configurações e o perfil de cada jogo nas Opções do jogo.
+- Agora você pode definir atalhos personalizados de teclado e de controle (inclusive combinações de teclas e botões) de forma independente para mostrar/ocultar o MangoHud e alternar o limite de FPS, restaurar os atalhos ou restaurar todo o perfil para os padrões.
+- No Linux, agora você pode abrir o prefixo Wine/Proton de um jogo pelos detalhes e menus dele. Funciona para jogos de Windows sem DRM e para jogos de lojas que têm um prefixo.
+- As Ferramentas do jogo agora têm o MFG Unlocker (experimental), para DLSS Multi Frame Generation em placas GeForce RTX 20, 30 e 40. Não o use em jogos online.
+- Um jogo pode ter várias ferramentas, e uma ferramenta nunca substitui um arquivo que outra instalou.
+- Restaurar um save da nuvem em um prefixo Proton agora reutiliza pastas e arquivos que já existem com outra caixa de letras, recusa a restauração quando dois nomes diferem só pela caixa de letras, e um arquivo malformado do Heroic não esconde mais os jogos de outras lojas, da outra pasta do Heroic nem os jogos que o GameNode já conhecia.
+- O app não associa mais um jogo somente pelo nome do programa quando a pasta indica outro jogo.
+- No Linux, o GameNode não pede mais para você entrar de novo quando o chaveiro inicia tarde ou espera a senha, por exemplo depois de um login automático no computador.

@@ -1377,6 +1377,8 @@ fn bp_search_action(mut a: App, btn: gn.contract.GamepadButton) {
         return
     }
     match btn {
+        // The letters are text here, so a keyboard has no key for the next tab. This is its way out.
+        .B => bp_select_tab(mut a, .Home)
         .X => bp_osk_backspace(mut a)
         .Y => bp_osk_type(mut a, " ")
         .Menu => bp_osk_clear(mut a)

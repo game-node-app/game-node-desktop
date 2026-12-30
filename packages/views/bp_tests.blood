@@ -506,4 +506,7 @@ test "bp the keys of the keyboard are named as they work, also while a text is t
     assert r.a.bp.search_text == "yQ ç" && r.a.bp.tab is .Search
     r.key(.Backspace)
     assert r.a.bp.search_text == "yQ "
+    // Escape leaves the search, where no letter changes the tab.
+    r.key(.Escape)
+    assert r.a.bp.active && r.a.bp.tab is .Home
 }

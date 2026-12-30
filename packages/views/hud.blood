@@ -15,13 +15,17 @@ pub fn hud_mode_text(a: App, m: gn.contract.HudMode) -> str { a.t(match m { .Off
 
 /// Copies the saved lines to their fields. `opened` is true for a window that was not there before.
 fn hud_changes(mut a: App, opened: bool) {
-    let .Some(h) = a.snap.hud.clone() else { return }
+    let .Some(h) = a.snap.hud.clone() else { a.hud_bind = .None; return }
     let _ = fill_lines(mut a, "hud-default", h.default_profile.lines, false)
+    if h.user_file && a.hud_bind is .Some(b) && !b.game { a.hud_bind = .None }
     if h.editor is .Some(e) {
-        if opened { for k in ["hud-more:game", "hud-at:game"] { let _ = a.values.remove(k) } }
+        if opened { for k in ["hud-more:game", "hud-at:game"] { let _ = a.values.remove(k) }; a.hud_bind = .None }
+        if !(e.mode is .Custom) && a.hud_bind is .Some(b) && b.game { a.hud_bind = .None }
         let _ = fill_lines(mut a, "hud-game", e.profile.lines, opened)
         // An answer ends the wait, and the next question waits again.
         if !(e.reach is .Asking) { a.hud_asking = false }
+    } else if a.hud_bind is .Some(b) && b.game {
+        a.hud_bind = .None
     }
 }
 
@@ -357,11 +361,277 @@ fn hud_index(list: [u32], x: u32) -> u64 { for n in 0..list.len() { if list[n] =
 
 fn hud_limit_text(a: App, n: u32) -> str { if n == 0u32 { a.t("hud.noLimit") } else { "$n" } }
 
-const HUD_KEYS: [(gn.contract.HudKey, str); 4] = [(.ShiftF12, "hud.key.shiftF12"), (.ShiftHome, "hud.key.shiftHome"), (.CtrlF12, "hud.key.ctrlF12"), (.Pause, "hud.key.pause")]
+// ---- Shortcuts: formatting, capture and state (shared by Desktop and Big Picture) -------------
 
-fn hud_key_text(a: App, k: gn.contract.HudKey) -> str { for x in HUD_KEYS { if x.0 == k { return a.t(x.1) } }; "" }
+/// Human-readable label of one MangoHud XKB key token.
+pub fn hud_key_label(k: str) -> str {
+    match k {
+        "Control_L" => "Ctrl"
+        "Control_R" => "Right Ctrl"
+        "Shift_L" => "Shift"
+        "Shift_R" => "Right Shift"
+        "Alt_L" => "Alt"
+        "Alt_R" => "Right Alt"
+        "Super_L" | "Super_R" => "Super"
+        "Page_Up" => "PgUp"
+        "Page_Down" => "PgDn"
+        "BackSpace" => "Backspace"
+        "Return" => "Enter"
+        "space" => "Space"
+        "minus" => "-"
+        "equal" => "="
+        "bracketleft" => "["
+        "bracketright" => "]"
+        "backslash" => "\\"
+        "semicolon" => ";"
+        "apostrophe" => "'"
+        "comma" => ","
+        "period" => "."
+        "slash" => "/"
+        "grave" => "`"
+        _ => {
+            if k.len() == 1u64 {
+                let b = k.byte(0u64)
+                if b >= 'a' && b <= 'z' { return std.text.from_scalar((b - 32u8).to_u32()) }
+            }
+            k.clone()
+        }
+    }
+}
 
-/// The list of a `picker` of the form: "limit" or "key" of "game" or "default".
+pub fn hud_keys_labels(keys: Vec<str>) -> Vec<str> { [hud_key_label(k) for k in keys] }
+
+pub fn hud_keys_summary(a: App, keys: Vec<str>) -> str {
+    if keys.is_empty() { a.t("hud.key.none") } else { std.text.join(hud_keys_labels(keys), " + ") }
+}
+
+/// Controller button family for shortcut labels (always a controller family, never keyboard glyphs).
+fn hud_pad_style(a: App) -> gn.uikit.BpGlyphStyle {
+    match a.snap.preferences.big_picture_glyphs {
+        .PlayStation => .PlayStation
+        .Nintendo => .Nintendo
+        .Xbox => .Xbox
+        .Auto | .Keyboard => match a.bp.pad.kind {
+            .PlayStation => .PlayStation
+            .Nintendo => .Nintendo
+            _ => .Xbox
+        }
+    }
+}
+
+/// Display name of one controller button in the active controller family.
+pub fn hud_pad_button_label(style: gn.uikit.BpGlyphStyle, b: gn.contract.GamepadButton) -> str {
+    match style {
+        .PlayStation => match b {
+            .A => "×", .B => "○", .X => "□", .Y => "△"
+            .LB => "L1", .RB => "R1", .LT => "L2", .RT => "R2"
+            .Menu => "Options", .View => "Share", .Guide => "PS"
+            .Up => "↑", .Down => "↓", .Left => "←", .Right => "→"
+        }
+        .Nintendo => match b {
+            .A => "B", .B => "A", .X => "Y", .Y => "X"
+            .LB => "L", .RB => "R", .LT => "ZL", .RT => "ZR"
+            .Menu => "+", .View => "−", .Guide => "Home"
+            .Up => "↑", .Down => "↓", .Left => "←", .Right => "→"
+        }
+        _ => match b {
+            .A => "A", .B => "B", .X => "X", .Y => "Y"
+            .LB => "LB", .RB => "RB", .LT => "LT", .RT => "RT"
+            .Menu => "Menu", .View => "View", .Guide => "Guide"
+            .Up => "↑", .Down => "↓", .Left => "←", .Right => "→"
+        }
+    }
+}
+
+pub fn hud_buttons_labels(a: App, buttons: Vec<gn.contract.GamepadButton>) -> Vec<str> {
+    let style = hud_pad_style(a)
+    [hud_pad_button_label(style, b) for b in buttons]
+}
+
+pub fn hud_buttons_summary(a: App, buttons: Vec<gn.contract.GamepadButton>) -> str {
+    if buttons.is_empty() { a.t("hud.key.none") } else { std.text.join(hud_buttons_labels(a, buttons), " + ") }
+}
+
+/// Concise summary combining keyboard and controller bindings for cards and ledgers.
+pub fn hud_action_summary(a: App, keys: Vec<str>, buttons: Vec<gn.contract.GamepadButton>) -> str {
+    if keys.is_empty() && buttons.is_empty() { return a.t("hud.key.none") }
+    if buttons.is_empty() { return hud_keys_summary(a, keys) }
+    if keys.is_empty() { return hud_buttons_summary(a, buttons) }
+    "${hud_keys_summary(a, keys)} / ${hud_buttons_summary(a, buttons)}"
+}
+
+/// MangoHud modifier tokens from `ui.Mods` (`mods.cmd` is physical Ctrl on Linux/Windows; `mods.ctrl` is Super).
+pub fn hud_mod_tokens(mods: ui.Mods) -> Vec<str> {
+    let out: Vec<str> = []
+    if mods.cmd { out.push("Control_L") }
+    if mods.shift { out.push("Shift_L") }
+    if mods.opt { out.push("Alt_L") }
+    if mods.ctrl { out.push("Super_L") }
+    out
+}
+
+fn hud_char_token(ch: u32, shift: bool) -> Option<str> {
+    if ch >= 'a' && ch <= 'z' { return .Some(std.text.from_scalar(if shift { ch - 32u32 } else { ch })) }
+    if ch >= 'A' && ch <= 'Z' { return .Some(std.text.from_scalar(if shift { ch } else { ch + 32u32 })) }
+    if ch >= '0' && ch <= '9' { return .Some(std.text.from_scalar(ch)) }
+    match ch {
+        '-' => .Some("minus")
+        '=' => .Some("equal")
+        '[' => .Some("bracketleft")
+        ']' => .Some("bracketright")
+        '\\' => .Some("backslash")
+        ';' => .Some("semicolon")
+        '\'' => .Some("apostrophe")
+        ',' => .Some("comma")
+        '.' => .Some("period")
+        '/' => .Some("slash")
+        '`' => .Some("grave")
+        _ => .None
+    }
+}
+
+/// Converts a key event plus modifiers into a MangoHud combination, or `.None` for unsupported keys.
+pub fn hud_capture_key(key: ui.KeyIn, mods: ui.Mods) -> Option<Vec<str>> {
+    let tok: Option<str> = match key {
+        .F { n } => if n >= 1u8 && n <= 12u8 { .Some("F$n") } else { .None }
+        .Tab => .Some("Tab")
+        .Enter => .Some("Return")
+        .Backspace => .Some("BackSpace")
+        .Space => .Some("space")
+        .Insert => .Some("Insert")
+        .Delete => .Some("Delete")
+        .Home => .Some("Home")
+        .End => .Some("End")
+        .PageUp => .Some("Page_Up")
+        .PageDown => .Some("Page_Down")
+        .Left => .Some("Left")
+        .Right => .Some("Right")
+        .Up => .Some("Up")
+        .Down => .Some("Down")
+        .Char { ch } => hud_char_token(ch, mods.shift)
+        .Escape | .Hotkey { .. } => .None
+    }
+    let .Some(t) = tok else { return .None }
+    let out = hud_mod_tokens(mods)
+    out.push(t)
+    let clean = gn.contract.hud_clean_keys(out)
+    if clean.is_empty() { .None } else { .Some(clean) }
+}
+
+/// Converts a text input event plus modifiers into a MangoHud combination.
+pub fn hud_capture_text(text: str, mods: ui.Mods) -> Option<Vec<str>> {
+    if text.len() != 1u64 { return .None }
+    let .Some(t) = hud_char_token(text.byte(0u64).to_u32(), mods.shift) else { return .None }
+    let out = hud_mod_tokens(mods)
+    out.push(t)
+    let clean = gn.contract.hud_clean_keys(out)
+    if clean.is_empty() { .None } else { .Some(clean) }
+}
+
+/// Focused `on_input` handler for shortcut capture on both Desktop and Big Picture.
+pub fn hud_bind_input(e: ui.InputEvent, keyboard: bool) -> ui.Reply<Msg> {
+    match e.kind {
+        .Key { key, repeat } => {
+            if repeat { return .Take }
+            let no_mods = !e.mods.cmd && !e.mods.shift && !e.mods.opt && !e.mods.ctrl
+            if key is .Escape && no_mods { return .Send(.HudBindCancel) }
+            if keyboard {
+                if hud_capture_key(key, e.mods) is .Some(keys) { return .Send(.HudBindKeys(keys)) }
+            }
+            .Take
+        }
+        .Text { text } => {
+            if keyboard {
+                if hud_capture_text(text, e.mods) is .Some(keys) { return .Send(.HudBindKeys(keys)) }
+            }
+            .Take
+        }
+        .Mods => if keyboard { .Send(.HudBindMods(e.mods)) } else { .Pass }
+        .Blur => .Send(.HudBindCancel)
+        _ => .Pass
+    }
+}
+
+fn hud_profile_for(a: App, game: bool) -> Option<gn.contract.HudProfile> {
+    let .Some(h) = a.snap.hud.clone() else { return .None }
+    if game {
+        if h.editor is .Some(e) && e.mode is .Custom { return .Some(e.profile.clone()) }
+        return .None
+    }
+    if h.user_file { return .None }
+    .Some(h.default_profile)
+}
+
+fn hud_save_profile(mut a: App, game: bool, move p: gn.contract.HudProfile) {
+    send(mut a, .Hud(if game { .SetProfile(move p) } else { .SetDefault(move p) }))
+}
+
+fn hud_bind_start(mut a: App, game: bool, action: gn.contract.HudAction, device: gn.contract.HudDevice) {
+    if hud_profile_for(a, game) is .None { return }
+    a.hud_bind = .Some(HudBind { game, action, device, wait_clear: device is .Controller })
+    want(mut a, "hud-bind")
+}
+
+fn hud_bind_keys(mut a: App, keys: Vec<str>) {
+    let .Some(b) = a.hud_bind.clone() else { return }
+    if !(b.device is .Keyboard) { return }
+    a.hud_bind = .None
+    let .Some(p) = hud_profile_for(a, b.game) else { return }
+    hud_save_profile(mut a, b.game, gn.contract.hud_set_keys(p, b.action, keys))
+}
+
+fn hud_bind_mods(mut a: App, mods: ui.Mods) {
+    if a.hud_bind.clone() is .Some(b) && b.device is .Keyboard {
+        a.hud_bind = .Some(HudBind { mods, ..b })
+    }
+}
+
+fn hud_bind_clear(mut a: App, game: bool, action: gn.contract.HudAction, device: gn.contract.HudDevice) {
+    a.hud_bind = .None
+    let .Some(p) = hud_profile_for(a, game) else { return }
+    let next = match device {
+        .Keyboard => gn.contract.hud_set_keys(p, action, [])
+        .Controller => gn.contract.hud_set_buttons(p, action, [])
+    }
+    hud_save_profile(mut a, game, move next)
+}
+
+fn hud_bind_reset(mut a: App, game: bool) {
+    a.hud_bind = .None
+    let .Some(p) = hud_profile_for(a, game) else { return }
+    hud_save_profile(mut a, game, gn.contract.hud_reset_keys(p))
+}
+
+fn hud_reset_profile(mut a: App, game: bool) {
+    a.hud_bind = .None
+    let .Some(_) = hud_profile_for(a, game) else { return }
+    a.set_lines("hud-${hud_scope(game)}", [])
+    hud_save_profile(mut a, game, gn.contract.HudProfile {})
+}
+
+fn hud_pad_held(mut a: App, mask: u32) {
+    let .Some(b) = a.hud_bind.clone() else { return }
+    if !(b.device is .Controller) { return }
+    if b.wait_clear {
+        if mask == 0u32 { a.hud_bind = .Some(HudBind { wait_clear: false, ..b }) }
+        return
+    }
+    if mask != 0u32 {
+        let next = b.buttons.clone()
+        for btn in gn.contract.gamepad_buttons_from_mask(mask) {
+            if !next.contains(btn) && next.len() < gn.contract.HUD_KEY_MAX { next.push(btn) }
+        }
+        a.hud_bind = .Some(HudBind { buttons: next, ..b })
+        return
+    }
+    if b.buttons.is_empty() { return }
+    let buttons = b.buttons.clone()
+    a.hud_bind = .None
+    let .Some(p) = hud_profile_for(a, b.game) else { return }
+    hud_save_profile(mut a, b.game, gn.contract.hud_set_buttons(p, b.action, buttons))
+}
+
+/// The list of a `picker` of the form: "limit" of "game" or "default".
 fn hud_menu(a: App, what: str, scope: str) -> Vec<gn.uikit.MenuItem<Msg>> {
     let out: Vec<gn.uikit.MenuItem<Msg>> = []
     let .Some(h) = a.snap.hud else { return out }
@@ -374,8 +644,78 @@ fn hud_menu(a: App, what: str, scope: str) -> Vec<gn.uikit.MenuItem<Msg>> {
     let p = h.default_profile.clone()
     if game { if h.editor is .Some(e) { p = e.profile.clone() } else { return out } }
     if what == "hud-limit" { for n in gn.contract.HUD_LIMITS { out.push(choice_item(hud_limit_text(a, n), n == p.fps_limit, hud_put(game, gn.contract.HudProfile { fps_limit: n, ..p.clone() }))) } }
-    else { for k in HUD_KEYS { out.push(choice_item(a.t(k.1), k.0 == p.toggle_key, hud_put(game, gn.contract.HudProfile { toggle_key: k.0, ..p.clone() }))) } }
     out
+}
+
+/// One keyboard or controller shortcut capture slot on Desktop.
+fn hud_bind_slot(a: App, mut v: ui.View<Msg>, key: str, game: bool, action: gn.contract.HudAction, device: gn.contract.HudDevice, labels: Vec<str>, w: f32) {
+    let capturing = a.hud_bind is .Some(b) && b.game == game && b.action == action && b.device == device
+    let dev_icon: gn.uikit.IconName = match device { .Keyboard => .Keyboard, .Controller => .DeviceGamepad2 }
+    let dev_name = a.t(match device { .Keyboard => "hud.device.keyboard", .Controller => "hud.device.controller" })
+    let has_clear = !capturing && !labels.is_empty()
+    let box_w = if has_clear { w - 34.0 } else { w }
+    let style = v.style(ui.Style {
+        bg: .Some(gn.uikit.rgb(if capturing { gn.uikit.over(gn.uikit.COLOR_PRIMARY, gn.uikit.SUBTLE_ALPHA, gn.uikit.COLOR_SURFACE) } else { gn.uikit.COLOR_SURFACE }))
+        hover_bg: if capturing { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }
+        radius: gn.uikit.RADIUS_CONTROL
+        border_w: 1.0
+        border: .Some(gn.uikit.rgb(if capturing { gn.uikit.COLOR_PRIMARY } else { gn.uikit.COLOR_BORDER_SUBTLE }))
+        pad: ui.Insets.xy(10.0, 0.0)
+        cursor: .Some(.Pointer)
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 34.0 }, gap: 6.0, align: .Center }, |mut v| {
+        v.row("b", ui.Box { w: .Fixed { pt: box_w }, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center, style }, |mut v| {
+            if capturing {
+                v.on_click(.HudBindCancel)
+                field_seen(a, "hud-bind", v.scope_id())
+                v.on_input(|move e| hud_bind_input(e, device is .Keyboard))
+            } else {
+                v.on_click(.HudBindStart { game, action, device })
+            }
+            v.describe(0u8, dev_name)
+            gn.uikit.icon(mut v, "i", dev_icon, 14.0, gn.uikit.rgb(if capturing { gn.uikit.COLOR_PRIMARY } else { gn.uikit.COLOR_TEXT_DIMMED }), 2.0)
+            if capturing {
+                let live: Vec<str> = match a.hud_bind {
+                    .Some(b) => match device {
+                        .Keyboard => hud_keys_labels(hud_mod_tokens(b.mods))
+                        .Controller => hud_buttons_labels(a, b.buttons)
+                    }
+                    .None => []
+                }
+                if !live.is_empty() {
+                    gn.uikit.kbd(mut v, "live", live)
+                    gn.uikit.txt(mut v, "plus", "…", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_PRIMARY })
+                } else {
+                    let wait = a.hud_bind is .Some(b) && b.wait_clear
+                    let prompt = a.t(if device is .Keyboard { "hud.key.pressKeys" } else if wait { "hud.key.releaseButtons" } else { "hud.key.pressButtons" })
+                    gn.uikit.txt_fill(mut v, "p", prompt, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_PRIMARY })
+                }
+            } else if !labels.is_empty() {
+                gn.uikit.kbd(mut v, "k", labels)
+            } else {
+                gn.uikit.txt_fill(mut v, "e", a.t("hud.key.none"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            }
+        })
+        if has_clear {
+            gn.uikit.icon_button(mut v, "x", .X, a.t("hud.key.clear"), gn.uikit.IconBtn { size: 28.0, icon_size: 14.0 }, .HudBindClear { game, action, device })
+        }
+    })
+}
+
+/// One shortcut action with independent Keyboard and Controller slots.
+fn hud_bind_row(a: App, mut v: ui.View<Msg>, key: str, label: str, game: bool, action: gn.contract.HudAction, p: gn.contract.HudProfile, w: f32) {
+    gn.uikit.hr(mut v, "$key-hr")
+    let inner = w - 32.0
+    let col_w = (inner - 12.0) / 2.0
+    let keys = hud_keys_labels(gn.contract.hud_action_keys(p, action))
+    let btns = hud_buttons_labels(a, gn.contract.hud_action_buttons(p, action))
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, pad: ui.Insets.xy(16.0, 12.0) }, |mut v| {
+        gn.uikit.txt_fill(mut v, "l", label, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        v.row("pair", ui.Box { w: .Fixed { pt: inner }, h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+            hud_bind_slot(a, mut v, "kb", game, action, .Keyboard, keys, col_w)
+            hud_bind_slot(a, mut v, "pad", game, action, .Controller, btns, col_w)
+        })
+    })
 }
 
 /// Everything of a profile, for the window of a game and for the settings.
@@ -414,12 +754,26 @@ fn hud_form(a: App, mut v: ui.View<Msg>, p: gn.contract.HudProfile, game: bool, 
     })
     group(mut v, "play", a.t("hud.during"), w, edge, .None, |mut v, w| {
         switch_line(a, mut v, "hidden", w, "hud.startHidden", a.t("hud.startHiddenText"), p.start_hidden, hud_put(game, gn.contract.HudProfile { start_hidden: !p.start_hidden, ..p.clone() }))
-        line(a, mut v, "key", w, SettingLine { label: a.t("hud.toggle"), side: 190.0 }, |mut v| { picker(a, mut v, "c", "hud-key:$scope", hud_key_text(a, p.toggle_key), false, true, 190.0) })
+        hud_bind_row(a, mut v, "toggle", a.t("hud.toggle"), game, .ToggleHud, p, w)
+        hud_bind_row(a, mut v, "limit-key", a.t("hud.toggleLimit"), game, .ToggleLimit, p, w)
+        let reset = a.t("hud.key.reset")
+        let side = btn_w(mut v, reset, true)
+        line(a, mut v, "reset", w, SettingLine { label: a.t("hud.key.independent"), side }, |mut v| {
+            act(mut v, "b", reset, gn.uikit.Btn { kind: .Ghost, icon: .Some(.Refresh), disabled: gn.contract.hud_keys_are_default(p) }, .HudBindReset(game))
+        })
     })
     let said = a.value("hud-more:$scope")
     let open = if said.is_empty() { !p.lines.is_empty() } else { said == "1" }
     unfold(mut v, "more", a.t("hud.advanced"), open, false, .Set { name: "hud-more:$scope", value: if open { "0" } else { "1" } })
     if open { hud_more(a, mut v, p, game, refused, w) }
+    let at_default = gn.contract.hud_profile_is_default(p) && a.lines_of("hud-$scope").is_empty()
+    let reset_all = a.t("hud.resetProfile")
+    let reset_side = btn_w(mut v, reset_all, true)
+    let reset_card = open_card(mut v, "reset-profile", w, edge)
+    line(a, mut v, "l", w - 2.0, SettingLine { first: true, label: reset_all.clone(), help: a.t("hud.resetProfileText"), side: reset_side }, |mut v| {
+        act(mut v, "b", reset_all, gn.uikit.Btn { icon: .Some(.ArrowBackUp), disabled: at_default }, .HudResetProfile(game))
+    })
+    v.end(move reset_card)
 }
 
 /// The other options, as text. They are saved with a button, because a half line is no option.

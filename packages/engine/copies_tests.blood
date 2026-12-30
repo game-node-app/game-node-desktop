@@ -87,11 +87,8 @@ fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Erro
     provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } {
         gn.store.prepare()?
         // As a version before the last migration left it.
-        let _ = sql"DROP TABLE hud_games".exec()?
-        let _ = sql"DROP TABLE hud_lines".exec()?
-        let _ = sql"DROP TABLE hud_metrics".exec()?
-        let _ = sql"DROP TABLE hud_profiles".exec()?
-        let _ = sql"DROP TABLE hud_settings".exec()?
+        let _ = sql"DROP TABLE hud_bindings".exec()?
+        let _ = sql"ALTER TABLE hud_profiles ADD COLUMN toggle_key TEXT NOT NULL DEFAULT 'ShiftF12'".exec()?
         let _ = sql"DELETE FROM schema_migrations WHERE version = ${gn.store.shape()}".exec()?
     }
 }

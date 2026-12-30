@@ -1,23 +1,6 @@
 /// Gamepad polling service and edge/auto-repeat tracker for the main UI loop.
 namespace gn.app
 
-/// Raw bitmask indices matching `gnos_gamepad_poll` in `packages/os/shim/{linux,windows}/gamepad.c`.
-pub const PAD_BIT_A: u32 = 1u32 << 0u32
-pub const PAD_BIT_B: u32 = 1u32 << 1u32
-pub const PAD_BIT_X: u32 = 1u32 << 2u32
-pub const PAD_BIT_Y: u32 = 1u32 << 3u32
-pub const PAD_BIT_UP: u32 = 1u32 << 4u32
-pub const PAD_BIT_DOWN: u32 = 1u32 << 5u32
-pub const PAD_BIT_LEFT: u32 = 1u32 << 6u32
-pub const PAD_BIT_RIGHT: u32 = 1u32 << 7u32
-pub const PAD_BIT_LB: u32 = 1u32 << 8u32
-pub const PAD_BIT_RB: u32 = 1u32 << 9u32
-pub const PAD_BIT_LT: u32 = 1u32 << 10u32
-pub const PAD_BIT_RT: u32 = 1u32 << 11u32
-pub const PAD_BIT_MENU: u32 = 1u32 << 12u32
-pub const PAD_BIT_VIEW: u32 = 1u32 << 13u32
-pub const PAD_BIT_GUIDE: u32 = 1u32 << 14u32
-
 @derive(Eq)
 pub struct GamepadSample {
     pub status: gn.contract.GamepadStatus = gn.contract.GamepadStatus {}
@@ -46,14 +29,7 @@ pub struct GamepadTracker {
     next_repeat_ns: u64 = 0
 }
 
-const ALL_BUTTONS: [(u32, gn.contract.GamepadButton); 15] = [
-    (PAD_BIT_A, .A), (PAD_BIT_B, .B), (PAD_BIT_X, .X), (PAD_BIT_Y, .Y)
-    (PAD_BIT_UP, .Up), (PAD_BIT_DOWN, .Down), (PAD_BIT_LEFT, .Left), (PAD_BIT_RIGHT, .Right)
-    (PAD_BIT_LB, .LB), (PAD_BIT_RB, .RB), (PAD_BIT_LT, .LT), (PAD_BIT_RT, .RT)
-    (PAD_BIT_MENU, .Menu), (PAD_BIT_VIEW, .View), (PAD_BIT_GUIDE, .Guide)
-]
-
-const DIR_MASK: u32 = PAD_BIT_UP | PAD_BIT_DOWN | PAD_BIT_LEFT | PAD_BIT_RIGHT
+const DIR_MASK: u32 = gn.contract.PAD_BIT_UP | gn.contract.PAD_BIT_DOWN | gn.contract.PAD_BIT_LEFT | gn.contract.PAD_BIT_RIGHT
 
 /// Advances tracker state with `sample` at monotonic `now_ns`.
 /// Returns `(status_changed, pressed_buttons)`.
@@ -73,9 +49,7 @@ pub fn GamepadTracker.step(mut t: GamepadTracker, sample: GamepadSample, now_ns:
     }
     let edges = sample.buttons & (t.prev_buttons ^ 0xFFFFFFFFu32)
     t.prev_buttons = sample.buttons
-    for (bit, btn) in ALL_BUTTONS {
-        if (edges & bit) != 0u32 { out.push(btn) }
-    }
+    for btn in gn.contract.gamepad_buttons_from_mask(edges) { out.push(btn) }
     let cur_dir = sample.buttons & DIR_MASK
     if cur_dir == 0u32 {
         t.held_dir = 0u32
@@ -85,9 +59,7 @@ pub fn GamepadTracker.step(mut t: GamepadTracker, sample: GamepadSample, now_ns:
         t.next_repeat_ns = now_ns + REPEAT_DELAY_NS
     } else if t.next_repeat_ns > 0u64 && now_ns >= t.next_repeat_ns {
         t.next_repeat_ns = now_ns + REPEAT_STEP_NS
-        for (bit, btn) in [(PAD_BIT_UP, gn.contract.GamepadButton.Up), (PAD_BIT_DOWN, .Down), (PAD_BIT_LEFT, .Left), (PAD_BIT_RIGHT, .Right)] {
-            if (cur_dir & bit) != 0u32 && (edges & bit) == 0u32 { out.push(btn) }
-        }
+        for btn in gn.contract.gamepad_buttons_from_mask(cur_dir & (edges ^ 0xFFFFFFFFu32)) { out.push(btn) }
     }
     (changed, out)
 }

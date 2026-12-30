@@ -3,16 +3,36 @@
 namespace gn.store
 
 @derive(sql.Row)
-struct HudProfileRow { owner: str, position: str, layout: str, size: u32, background: u32, fps_limit: u32, toggle_key: str, start_hidden: bool }
+struct HudProfileRow { owner: str, position: str, layout: str, size: u32, background: u32, fps_limit: u32, start_hidden: bool }
 @derive(sql.Row)
 struct HudGameRow { entry_key: str, mode: str, in_store: bool }
+@derive(sql.Row)
+struct HudBindRow { owner: str, action: str, device: str, place: u32, key: str }
 
-/// The former profile of the owner goes away with its lists.
+struct HudBindings {
+    toggle_keys: Vec<str> = []
+    toggle_buttons: Vec<gn.contract.GamepadButton> = []
+    limit_keys: Vec<str> = []
+    limit_buttons: Vec<gn.contract.GamepadButton> = []
+}
+
+/// One binding of a profile. An empty combination writes no rows.
+fn save_hud_binding(tx: sql.Tx, owner: str, action: gn.contract.HudAction, device: gn.contract.HudDevice, keys: Vec<str>) needs { sql.Db } fails { sql.Error } {
+    let a = word(action)
+    let d = word(device)
+    for n in 0..keys.len() { run(tx, sql"INSERT INTO hud_bindings (owner, action, device, place, key) VALUES (${owner}, ${a}, ${d}, ${n}, ${keys[n]})")? }
+}
+
+/// The former profile of the owner goes away with its lists and its keys.
 fn save_hud_profile(tx: sql.Tx, owner: str, p: gn.contract.HudProfile) needs { sql.Db } fails { sql.Error } {
     run(tx, sql"DELETE FROM hud_profiles WHERE owner = ${owner}")?
-    run(tx, sql"INSERT INTO hud_profiles (owner, position, layout, size, background, fps_limit, toggle_key, start_hidden) VALUES (${owner}, ${word(p.position)}, ${word(p.layout)}, ${p.size}, ${p.background}, ${p.fps_limit}, ${word(p.toggle_key)}, ${p.start_hidden})")?
+    run(tx, sql"INSERT INTO hud_profiles (owner, position, layout, size, background, fps_limit, start_hidden) VALUES (${owner}, ${word(p.position)}, ${word(p.layout)}, ${p.size}, ${p.background}, ${p.fps_limit}, ${p.start_hidden})")?
     for m in p.metrics { run(tx, sql"INSERT OR IGNORE INTO hud_metrics (owner, metric) VALUES (${owner}, ${word(m)})")? }
     for n in 0..p.lines.len() { run(tx, sql"INSERT INTO hud_lines (owner, place, line) VALUES (${owner}, ${n}, ${p.lines[n]})")? }
+    save_hud_binding(tx, owner, .ToggleHud, .Keyboard, p.toggle_keys)?
+    save_hud_binding(tx, owner, .ToggleHud, .Controller, [word(b) for b in p.toggle_buttons])?
+    save_hud_binding(tx, owner, .ToggleLimit, .Keyboard, p.limit_keys)?
+    save_hud_binding(tx, owner, .ToggleLimit, .Controller, [word(b) for b in p.limit_buttons])?
 }
 
 /// A game that is off and has nothing in a store keeps no row. Its own profile stays for the next time.
@@ -32,13 +52,29 @@ fn forget_hud_game(tx: sql.Tx, key: str) needs { sql.Db } fails { sql.Error } {
 fn load_hud(tx: sql.Tx) -> HudDocs needs { sql.Db } fails { sql.Error } {
     let metrics = lines_of(tx.query_as<Line>(sql"SELECT owner, metric AS value FROM hud_metrics ORDER BY owner")?)
     let lines = lines_of(tx.query_as<Line>(sql"SELECT owner, line AS value FROM hud_lines ORDER BY owner, place")?)
+    let bindings: Map<str, HudBindings> = Map.new()
+    for r in tx.query_as<HudBindRow>(sql"SELECT owner, action, device, place, key FROM hud_bindings ORDER BY owner, action, device, place")? {
+        let action = unword<gn.contract.HudAction>(r.action)?
+        let device = unword<gn.contract.HudDevice>(r.device)?
+        let b = bindings.remove(r.owner) ?? HudBindings {}
+        match (action, device) {
+            (.ToggleHud, .Keyboard) => b.toggle_keys.push(r.key.clone())
+            (.ToggleHud, .Controller) => b.toggle_buttons.push(unword<gn.contract.GamepadButton>(r.key)?)
+            (.ToggleLimit, .Keyboard) => b.limit_keys.push(r.key.clone())
+            (.ToggleLimit, .Controller) => b.limit_buttons.push(unword<gn.contract.GamepadButton>(r.key)?)
+        }
+        bindings.insert(r.owner.clone(), move b)
+    }
     let out = HudDocs { user_file: tx.scalar<i64>(sql"SELECT count(*) FROM hud_settings WHERE user_file = 1")? > 0 }
     for r in tx.query_as<HudProfileRow>(sql"SELECT * FROM hud_profiles ORDER BY owner")? {
         let words = metrics.lookup(r.owner) ?? []
+        let b = bindings.lookup(r.owner) ?? HudBindings {}
         out.profiles.insert(r.owner.clone(), gn.contract.HudProfile {
             metrics: [m for m in gn.contract.HUD_METRICS if words.contains(word(m))]
             position: unword<gn.contract.HudPosition>(r.position)?, layout: unword<gn.contract.HudLayout>(r.layout)?, size: r.size, background: r.background, fps_limit: r.fps_limit
-            toggle_key: unword<gn.contract.HudKey>(r.toggle_key)?, start_hidden: r.start_hidden, lines: lines.lookup(r.owner) ?? []
+            toggle_keys: b.toggle_keys, toggle_buttons: b.toggle_buttons
+            limit_keys: b.limit_keys, limit_buttons: b.limit_buttons
+            start_hidden: r.start_hidden, lines: lines.lookup(r.owner) ?? []
         })
     }
     for r in tx.query_as<HudGameRow>(sql"SELECT * FROM hud_games ORDER BY entry_key")? { out.games.insert(r.entry_key.clone(), HudGame { mode: unword<gn.contract.HudMode>(r.mode)?, in_store: r.in_store }) }

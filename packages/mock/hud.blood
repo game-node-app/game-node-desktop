@@ -95,6 +95,7 @@ fn hud(mut w: World, i: gn.contract.HudInput) {
         }
         .Check => { if w.s.hud == "asking" || w.s.hud == "conflict" { w.s.hud = "" }; if w.s.hud == "no-program" && !key.is_empty() { v.installed = .Some(true); w.s.hud = "" } }
         .CopyText => {}
+        .PadState(_) => {}
     }
     if v.editor is .Some(e) { v.editor = .Some(gn.contract.HudEditor { bad_line: bad, ..e.clone() }) }
     if !key.is_empty() { w.hud.insert(key, g) }

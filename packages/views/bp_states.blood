@@ -289,7 +289,6 @@ fn bp_picker_title(a: App, kind: BpPickerKind) -> str {
         .HudSize(_) => a.t("hud.size")
         .HudBackground(_) => a.t("hud.background")
         .HudLimit(_) => a.t("hud.limit")
-        .HudKey(_) => a.t("hud.toggle")
     }
 }
 
@@ -326,6 +325,11 @@ pub fn bp_modals_overlay(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs:
     // Emulator folder confirmation (choose offers and consoles).
     if !a.snap.emulation.offers.is_empty() {
         bp_offers_modal(a, mut v, m, gs)
+        return
+    }
+    // MangoHud keybind capture modal (keyboard or controller).
+    if a.hud_bind is .Some(b) {
+        bp_hud_bind_modal(a, mut v, m, gs, b)
         return
     }
     // Big Picture own modals: G6 Disconnected, G8 OSK, Confirm.
@@ -465,6 +469,7 @@ fn bp_confirm_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.u
         .RestoreSave { label, .. } => (a.t("bp.saves.restore"), a.t1("bp.confirm.restoreSave", label), a.t("bp.saves.restore"), false)
         .CloudDisconnect => (a.t("bp.cloud.disconnect"), a.t("bp.confirm.cloudDisconnect"), a.t("bp.cloud.disconnect"), true)
         .AntiCheat => (a.t("bp.tools.anticheatTitle"), a.t("bp.tools.anticheatBody"), a.t("Library::Install"), true)
+        .ResetHud(_) => (a.t("hud.resetProfile"), a.t("hud.resetProfileText"), a.t("hud.resetProfile"), false)
     }
     bp_dialog(a, mut v, "bp-cfm", m, .Fixed { pt: m.px(840.0) }, m.px(20.0), .None, |mut v| {
         gn.uikit.txt_fill(mut v, "t", title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))

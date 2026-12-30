@@ -27,8 +27,14 @@ fn metric_option(m: gn.contract.HudMetric) -> str {
 /// MangoHud shows these also when nobody asks for them, so the file must turn them off.
 fn shown_anyway(m: gn.contract.HudMetric) -> bool { m is .Fps | .Frametime | .Graph | .GpuUse | .CpuUse }
 
+/// The keys of a combination, in the form that MangoHud reads.
+fn hud_keys_text(keys: Vec<str>) -> str { std.text.join(keys, "+") }
+
 /// The file with all values of a profile. The lines of the user are the last, because the last value wins.
-pub fn hud_text(p: gn.contract.HudProfile) -> str {
+pub fn hud_text(p: gn.contract.HudProfile) -> str { hud_text_with(p, false) }
+
+/// The same file, with the limit that a controller turned off first in the list, so that MangoHud starts without it.
+pub fn hud_text_with(p: gn.contract.HudProfile, limit_off: bool) -> str {
     let out = HUD_HEAD.clone()
     let position = match p.position {
         .TopLeft => "top-left", .TopCenter => "top-center", .TopRight => "top-right", .MiddleLeft => "middle-left", .MiddleRight => "middle-right"
@@ -38,8 +44,10 @@ pub fn hud_text(p: gn.contract.HudProfile) -> str {
     match p.layout { .Vertical => {}, .Horizontal => out.push("horizontal\n"), .Compact => out.push("hud_compact\n") }
     out.push("font_size=${p.size}\n")
     out.push("background_alpha=${match p.background { 0u32 => "0", 25u32 => "0.25", 50u32 => "0.5", 75u32 => "0.75", _ => "1" }}\n")
-    out.push("fps_limit=${p.fps_limit}\n")
-    out.push("toggle_hud=${match p.toggle_key { .ShiftF12 => "Shift_R+F12", .ShiftHome => "Shift_R+Home", .CtrlF12 => "Control_R+F12", .Pause => "Pause" }}\n")
+    let limit = if p.fps_limit == 0u32 { "0".clone() } else if limit_off { "0,${p.fps_limit}" } else { "${p.fps_limit},0" }
+    out.push("fps_limit=$limit\n")
+    out.push("toggle_hud=${hud_keys_text(p.toggle_keys)}\n")
+    out.push("toggle_fps_limit=${hud_keys_text(p.limit_keys)}\n")
     if p.start_hidden { out.push("no_display\n") }
     for m in gn.contract.HUD_METRICS {
         if p.metrics.contains(m) { out.push("${metric_option(m)}\n") } else if shown_anyway(m) { out.push("${metric_option(m)}=0\n") }
@@ -51,7 +59,7 @@ pub fn hud_text(p: gn.contract.HudProfile) -> str {
 /// The file of a game that is off while its store still starts it with MangoHud. Without a file MangoHud would show its
 /// own overlay, and with a key the user could bring this one back.
 pub fn hud_off_text() -> str {
-    let out = "${HUD_HEAD}no_display\nfps_limit=0\ntoggle_hud=\n"
+    let out = "${HUD_HEAD}no_display\nfps_limit=0\ntoggle_hud=\ntoggle_fps_limit=\n"
     for m in gn.contract.HUD_METRICS { if shown_anyway(m) { out.push("${metric_option(m)}=0\n") } }
     out
 }

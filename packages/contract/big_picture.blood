@@ -36,7 +36,7 @@ pub enum GamepadKind {
 }
 
 /// Logical gamepad inputs mapped uniformly from Linux evdev and Windows XInput.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum GamepadButton {
     A,
     B,
@@ -53,6 +53,57 @@ pub enum GamepadButton {
     Menu,
     View,
     Guide,
+}
+
+/// Raw bitmask indices matching `gnos_gamepad_poll` in `packages/os/shim/{linux,windows}/gamepad.c`.
+pub const PAD_BIT_A: u32 = 1u32 << 0u32
+pub const PAD_BIT_B: u32 = 1u32 << 1u32
+pub const PAD_BIT_X: u32 = 1u32 << 2u32
+pub const PAD_BIT_Y: u32 = 1u32 << 3u32
+pub const PAD_BIT_UP: u32 = 1u32 << 4u32
+pub const PAD_BIT_DOWN: u32 = 1u32 << 5u32
+pub const PAD_BIT_LEFT: u32 = 1u32 << 6u32
+pub const PAD_BIT_RIGHT: u32 = 1u32 << 7u32
+pub const PAD_BIT_LB: u32 = 1u32 << 8u32
+pub const PAD_BIT_RB: u32 = 1u32 << 9u32
+pub const PAD_BIT_LT: u32 = 1u32 << 10u32
+pub const PAD_BIT_RT: u32 = 1u32 << 11u32
+pub const PAD_BIT_MENU: u32 = 1u32 << 12u32
+pub const PAD_BIT_VIEW: u32 = 1u32 << 13u32
+pub const PAD_BIT_GUIDE: u32 = 1u32 << 14u32
+
+/// Canonical bit-to-button table shared by gamepad polling, UI capture and in-game shortcuts.
+pub const GAMEPAD_BUTTON_BITS: [(u32, GamepadButton); 15] = [
+    (PAD_BIT_A, .A), (PAD_BIT_B, .B), (PAD_BIT_X, .X), (PAD_BIT_Y, .Y)
+    (PAD_BIT_UP, .Up), (PAD_BIT_DOWN, .Down), (PAD_BIT_LEFT, .Left), (PAD_BIT_RIGHT, .Right)
+    (PAD_BIT_LB, .LB), (PAD_BIT_RB, .RB), (PAD_BIT_LT, .LT), (PAD_BIT_RT, .RT)
+    (PAD_BIT_MENU, .Menu), (PAD_BIT_VIEW, .View), (PAD_BIT_GUIDE, .Guide)
+]
+
+/// The bit of one button in the raw bitmask.
+@budget(max_heap_allocs: 0)
+pub fn GamepadButton.bit(b: GamepadButton) -> u32 {
+    match b {
+        .A => PAD_BIT_A, .B => PAD_BIT_B, .X => PAD_BIT_X, .Y => PAD_BIT_Y
+        .Up => PAD_BIT_UP, .Down => PAD_BIT_DOWN, .Left => PAD_BIT_LEFT, .Right => PAD_BIT_RIGHT
+        .LB => PAD_BIT_LB, .RB => PAD_BIT_RB, .LT => PAD_BIT_LT, .RT => PAD_BIT_RT
+        .Menu => PAD_BIT_MENU, .View => PAD_BIT_VIEW, .Guide => PAD_BIT_GUIDE
+    }
+}
+
+/// The controller buttons set in `mask`, in bit order.
+pub fn gamepad_buttons_from_mask(mask: u32) -> Vec<GamepadButton> {
+    let out: Vec<GamepadButton> = []
+    for (bit, btn) in GAMEPAD_BUTTON_BITS { if (mask & bit) != 0u32 { out.push(btn) } }
+    out
+}
+
+/// The raw bitmask of a combination of controller buttons.
+@budget(max_heap_allocs: 0)
+pub fn gamepad_mask_of(buttons: [GamepadButton]) -> u32 {
+    let mask = 0u32
+    for b in buttons { mask = mask | b.bit() }
+    mask
 }
 
 /// Current controller connection state for the Big Picture header and disconnect notice.

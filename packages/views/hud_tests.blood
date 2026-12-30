@@ -200,3 +200,69 @@ test "a typed option that is refused keeps the text and names its line" {
     r.again()
     assert r.a.text("hud-game#0") == "fps limit 60"
 }
+
+test "shortcuts capture keyboard and controller combinations independently and reset to defaults" {
+    let r = hud_rig(hud_editing())
+    // Defaults are F10 and Ctrl+F10 on keyboard, none on controller.
+    let def = gn.contract.HudProfile {}
+    assert def.toggle_keys == ["F10"] && def.toggle_buttons.is_empty()
+    assert def.limit_keys == ["Control_L", "F10"] && def.limit_buttons.is_empty()
+    assert gn.contract.hud_keys_are_default(def)
+
+    // Keyboard capture: Ctrl+F12 commits and leaves controller unchanged.
+    r.a.out = []
+    r.send_msg(.HudBindStart { game: true, action: .ToggleHud, device: .Keyboard })
+    assert r.a.capturing_keys()
+    let ctrl_f12 = hud_capture_key(.F { n: 12u8 }, ui.Mods { cmd: true }) ?? []
+    assert ctrl_f12 == ["Control_L", "F12"]
+    r.send_msg(.HudBindKeys(ctrl_f12))
+    assert r.a.hud_bind is .None
+    assert says_hud(r, |i| i is .SetProfile(p) && p.toggle_keys == ["Control_L", "F12"] && p.toggle_buttons.is_empty() && p.limit_keys == ["Control_L", "F10"])
+
+    // Escape cancels active capture without closing the MangoHud dialog.
+    r.a.out = []
+    r.send_msg(.HudBindStart { game: true, action: .ToggleLimit, device: .Keyboard })
+    assert r.a.capturing_keys()
+    let esc_ev = ui.InputEvent { kind: .Key { key: .Escape, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods {}, time_ns: 0u64 }
+    assert hud_bind_input(esc_ev, true) is .Send(.HudBindCancel)
+    r.send_msg(.HudBindCancel)
+    assert r.a.hud_bind is .None && !says_hud(r, |i| i is .Close)
+
+    // Controller capture waits for prior held button release, then records Menu+X on release.
+    r.a.out = []
+    r.send_msg(.HudBindStart { game: true, action: .ToggleLimit, device: .Controller })
+    assert r.a.capturing_pad()
+    r.send_msg(.PadHeld(gn.contract.PAD_BIT_A))
+    assert r.a.hud_bind is .Some(b) && b.wait_clear && b.buttons.is_empty()
+    r.send_msg(.PadHeld(0u32))
+    assert r.a.hud_bind is .Some(b) && !b.wait_clear
+    r.send_msg(.PadHeld(gn.contract.PAD_BIT_MENU))
+    r.send_msg(.PadHeld(gn.contract.PAD_BIT_MENU | gn.contract.PAD_BIT_X))
+    assert r.a.hud_bind is .Some(b) && b.buttons == [gn.contract.GamepadButton.Menu, .X]
+    r.send_msg(.PadHeld(0u32))
+    assert r.a.hud_bind is .None
+    assert says_hud(r, |i| i is .SetProfile(p) && p.limit_buttons == [gn.contract.GamepadButton.Menu, .X] && p.limit_keys == ["Control_L", "F10"])
+
+    // Clearing controller binding leaves keyboard binding intact; Reset restores all defaults.
+    let edited = gn.contract.HudProfile { toggle_keys: ["Control_L", "F12"], toggle_buttons: [.View], limit_keys: ["Alt_L", "F9"], limit_buttons: [.Menu, .X] }
+    r.a.show(with_editor(hud_snapshot(true, [hud_row("shop:1")]), .Some(gn.contract.HudEditor { profile: edited.clone(), ..hud_editing() })))
+    r.a.out = []
+    r.send_msg(.HudBindClear { game: true, action: .ToggleLimit, device: .Controller })
+    assert says_hud(r, |i| i is .SetProfile(p) && p.limit_buttons.is_empty() && p.limit_keys == ["Alt_L", "F9"])
+    r.a.out = []
+    r.send_msg(.HudBindReset(true))
+    assert says_hud(r, |i| i is .SetProfile(p) && gn.contract.hud_keys_are_default(p))
+
+    // Restore defaults resets the whole profile (layout, background, metrics, shortcuts and extra lines).
+    let custom = gn.contract.HudProfile {
+        metrics: [.Fps], position: .BottomRight, layout: .Compact, size: 32u32, background: 100u32, fps_limit: 90u32
+        toggle_keys: ["Control_L", "F12"], toggle_buttons: [.Menu, .X], limit_keys: ["Alt_L", "F9"], limit_buttons: [.LB, .Y]
+        start_hidden: true, lines: ["font_size=40"]
+    }
+    r.a.show(with_editor(hud_snapshot(true, [hud_row("shop:1")]), .Some(gn.contract.HudEditor { profile: custom, ..hud_editing() })))
+    r.a.set_text("hud-game#0", "font_size=40")
+    r.a.out = []
+    r.send_msg(.HudResetProfile(true))
+    assert says_hud(r, |i| i is .SetProfile(p) && gn.contract.hud_profile_is_default(p))
+    assert r.a.lines_of("hud-game").is_empty()
+}

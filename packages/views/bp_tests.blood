@@ -565,7 +565,7 @@ test "bp MangoHud screen opens the editor and closes it when left" {
     assert a.bp.routes.len() == 1u64 && a.bp.routes[0] is .GameHud(_)
     assert a.out.any(|c| c is .Hud(.Open(k)) && k == "steam:1")
     bp_hud_set_editor(mut a, .Some(bp_hud_editor()))
-    assert bpHudRows(a, true).len() == 26u64
+    assert bpHudRows(a, true).len() == 31u64
     a.out = []
     bp_send(mut a, .Bp(.Action(.B)))
     assert a.out.any(|c| c is .Hud(.Close))
@@ -676,4 +676,65 @@ test "bp MangoHud screens draw in Big Picture" {
     bp_hud_set_editor(mut b, .Some(bp_hud_editor()))
     let r2 = rig(move b)
     assert r2.has("bp") && r2.has("bp/page/r1/bp-hud")
+}
+
+test "bp MangoHud edits, clears and resets keyboard and controller shortcuts" {
+    let a = bp_hud_app()
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Push(.GameHud("steam:1"))))
+    bp_hud_set_editor(mut a, .Some(bp_hud_editor()))
+    let rows = bpHudRows(a, true)
+
+    // Activate controller FPS limit shortcut -> captures Menu + X on release.
+    let pad_row = rows.find_index(|r| r == .LimitPad) ?? 999u64
+    bp_send(mut a, .Bp(.HudFocus(pad_row + 1u64)))
+    bp_send(mut a, .Bp(.Action(.A)))
+    assert a.capturing_pad()
+    bp_send(mut a, .PadHeld(gn.contract.PAD_BIT_A))
+    bp_send(mut a, .PadHeld(0u32))
+    bp_send(mut a, .PadHeld(gn.contract.PAD_BIT_MENU))
+    bp_send(mut a, .PadHeld(gn.contract.PAD_BIT_MENU | gn.contract.PAD_BIT_X))
+    a.out = []
+    bp_send(mut a, .PadHeld(0u32))
+    assert a.hud_bind is .None
+    assert a.out.any(|c| c is .Hud(.SetProfile(p)) && p.limit_buttons == [gn.contract.GamepadButton.Menu, .X] && p.limit_keys == ["Control_L", "F10"])
+
+    // Pressing X on a focused shortcut row clears only that device's shortcut.
+    let custom = gn.contract.HudProfile { toggle_keys: ["Shift_L", "F12"], toggle_buttons: [.LB, .X], limit_keys: ["Alt_L", "F10"], limit_buttons: [.Menu, .X] }
+    bp_hud_set_editor(mut a, .Some(gn.contract.HudEditor { profile: custom, ..bp_hud_editor() }))
+    let key_row = rows.find_index(|r| r == .ToggleKey) ?? 999u64
+    bp_send(mut a, .Bp(.HudFocus(key_row + 1u64)))
+    assert bpHudFocusedCanClear(a, true)
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.X)))
+    assert a.out.any(|c| c is .Hud(.SetProfile(p)) && p.toggle_keys.is_empty() && p.toggle_buttons == [gn.contract.GamepadButton.LB, .X])
+
+    // Reset shortcuts row restores defaults for both devices and both actions.
+    let reset_row = rows.find_index(|r| r == .ResetKeys) ?? 999u64
+    bp_send(mut a, .Bp(.HudFocus(reset_row + 1u64)))
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.A)))
+    assert a.out.any(|c| c is .Hud(.SetProfile(p)) && gn.contract.hud_keys_are_default(p))
+
+    // Restore defaults row asks for confirmation and resets layout, background, metrics, shortcuts and lines.
+    let full_custom = gn.contract.HudProfile {
+        metrics: [.Fps], position: .BottomRight, layout: .Horizontal, size: 32u32, background: 100u32, fps_limit: 120u32
+        toggle_keys: ["Shift_L", "F12"], toggle_buttons: [.LB, .X], start_hidden: true, lines: ["font_size=40"]
+    }
+    bp_hud_set_editor(mut a, .Some(gn.contract.HudEditor { profile: full_custom, ..bp_hud_editor() }))
+    let profile_reset_row = rows.find_index(|r| r == .ResetProfile) ?? 999u64
+    bp_send(mut a, .Bp(.HudFocus(profile_reset_row + 1u64)))
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.A)))
+    assert a.bp.modal is .Some(.Confirm(.ResetHud(true)))
+    assert !a.out.any(|c| c is .Hud(.SetProfile(_)))
+    bp_send(mut a, .Bp(.ConfirmYes))
+    assert a.bp.modal is .None
+    assert a.out.any(|c| c is .Hud(.SetProfile(p)) && gn.contract.hud_profile_is_default(p))
+
+    // The capture modal draws cleanly over Big Picture.
+    bp_send(mut a, .Bp(.HudFocus(pad_row + 1u64)))
+    bp_send(mut a, .Bp(.Action(.A)))
+    let r = rig(move a)
+    assert r.has("bp/bp-hud-bind")
 }

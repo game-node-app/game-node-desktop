@@ -28,6 +28,12 @@ pub struct Hud {
     copied: Set<str> = Set.new()
     /// Games that GameNode started with the overlay, and when.
     started: Map<str, i64> = Map.new()
+    /// The last controller buttons seen while a game runs, so that a combination fires once.
+    pad_prev: u32 = 0u32
+    /// A controller hid or showed the overlay of a running game, against its profile.
+    hide_override: Map<str, bool> = Map.new()
+    /// A controller turned the FPS limit of a running game off.
+    limit_off: Map<str, bool> = Map.new()
 }
 
 /// Seconds until a game that was started must be in the list of running ones.
@@ -55,6 +61,27 @@ fn hud_own(c: Core, key: str) -> gn.contract.HudProfile { c.hud.docs.profiles.lo
 
 // --- the files ---------------------------------------------------------------------------------
 
+fn hud_running(c: Core, key: str) -> bool { c.play.runs.contains(key) || c.hud.started.contains(key) }
+
+/// Whether GameNode writes the file of this game, rather than following the MangoHud.conf of the user.
+fn hud_ours(c: Core, key: str) -> bool {
+    let g = hud_game(c, key)
+    if g.mode is .Off { return false }
+    if g.mode is .Default && c.hud.docs.user_file && c.hud.user_file { return false }
+    true
+}
+
+/// The profile of a game that runs, with the changes of the controller of this run.
+fn hud_runtime(c: Core, key: str, p: gn.contract.HudProfile) -> gn.contract.HudProfile {
+    if !hud_running(c, key) { return p.clone() }
+    match c.hud.hide_override.lookup(key) {
+        .Some(h) => gn.contract.HudProfile { start_hidden: h, ..p.clone() }
+        .None => p.clone()
+    }
+}
+
+fn hud_limit_off(c: Core, key: str) -> bool { hud_running(c, key) && c.hud.limit_off.lookup(key) == .Some(true) }
+
 /// The file of a game; `.None` for one that needs none. A game that is off needs one while something still reads it:
 /// without its file MangoHud shows the overlay that it has by itself.
 fn hud_file(c: Core, key: str) -> Option<HudFile> {
@@ -62,8 +89,8 @@ fn hud_file(c: Core, key: str) -> Option<HudFile> {
     let name = hud_name(key)
     match g.mode {
         .Off => if g.in_store || c.hud.copied.contains(key) || c.hud.started.contains(key) { .Some(HudFile { name, text: hud_off_text() }) } else { .None }
-        .Default => .Some(HudFile { name, text: hud_text(hud_default(c)), follow: c.hud.docs.user_file })
-        .Custom => .Some(HudFile { name, text: hud_text(hud_own(c, key)) })
+        .Default => .Some(HudFile { name, text: hud_text_with(hud_runtime(c, key, hud_default(c)), hud_limit_off(c, key)), follow: c.hud.docs.user_file })
+        .Custom => .Some(HudFile { name, text: hud_text_with(hud_runtime(c, key, hud_own(c, key)), hud_limit_off(c, key)) })
     }
 }
 
@@ -96,17 +123,30 @@ fn hud_start(c: Core, key: str) -> Option<HudStart> {
 /// The start of a game gets its overlay here, so that the window knows of it.
 fn hud_launch(mut c: Core, key: str) -> Option<HudStart> {
     let s = hud_start(c, key)
-    if s is .Some(_) && c.hud.installed != .Some(false) { c.hud.started.insert(key.clone(), c.now) } else { hud_ended(mut c, key) }
+    if s is .Some(_) && c.hud.installed != .Some(false) {
+        let changed = c.hud.hide_override.remove(key) is .Some(_) || c.hud.limit_off.remove(key) is .Some(_)
+        c.hud.started.insert(key.clone(), c.now)
+        if changed { hud_changed(mut c) }
+    } else { hud_ended(mut c, key) }
     s
 }
 
 /// Nothing that GameNode started reads the file of this game now.
 fn hud_ended(mut c: Core, key: str) {
-    if c.hud.started.remove(key) is .Some(_) && hud_game(c, key).mode is .Off { hud_changed(mut c) }
+    let hid = c.hud.hide_override.remove(key) is .Some(_)
+    let lim = c.hud.limit_off.remove(key) is .Some(_)
+    if c.hud.started.remove(key) is .Some(_) && (hud_game(c, key).mode is .Off || hid || lim) { hud_changed(mut c) }
 }
 
 fn hud_tick(mut c: Core) {
     for key in c.hud.started.keys() { if !c.play.runs.contains(key) && c.now - (c.hud.started.lookup(key) ?? 0) > HUD_START { hud_ended(mut c, key) } }
+    let gone: Vec<str> = []
+    for key in c.hud.hide_override.keys() { if !hud_running(c, key) { gone.push(key.clone()) } }
+    for key in c.hud.limit_off.keys() { if !hud_running(c, key) && !gone.contains(key) { gone.push(key.clone()) } }
+    if !gone.is_empty() {
+        for key in gone { let _ = c.hud.hide_override.remove(key); let _ = c.hud.limit_off.remove(key) }
+        hud_changed(mut c)
+    }
 }
 
 // --- the choices -------------------------------------------------------------------------------
@@ -118,9 +158,26 @@ fn put_hud_game(mut c: Core, key: str, g: gn.store.HudGame) {
     hud_changed(mut c)
 }
 
+/// Writes the files right away unless a write is already running, so an in-game toggle reacts without waiting.
+fn hud_changed_now(mut c: Core) {
+    if !c.hud.read { return }
+    if c.hud.writing { c.hud.stale = true; return }
+    hud_write(mut c)
+}
+
 fn put_hud_profile(mut c: Core, owner: str, p: gn.contract.HudProfile) {
     if !c.hud.read || c.hud.docs.profiles.lookup(owner) == .Some(p.clone()) { return }
+    let prev = c.hud.docs.profiles.lookup(owner) ?? gn.contract.HudProfile {}
     c.hud.docs.profiles.insert(owner.clone(), p.clone())
+    // Explicit profile changes override any temporary controller toggle from the current run.
+    if prev.start_hidden != p.start_hidden || prev.fps_limit != p.fps_limit {
+        for key in hud_active_keys(c) {
+            let uses = if owner.is_empty() { hud_game(c, key).mode is .Default } else { key == owner && hud_game(c, key).mode is .Custom }
+            if !uses { continue }
+            if prev.start_hidden != p.start_hidden { let _ = c.hud.hide_override.remove(key) }
+            if prev.fps_limit != p.fps_limit { let _ = c.hud.limit_off.remove(key) }
+        }
+    }
     save_small(mut c, .HudProfileSaved { owner: owner.clone(), profile: p.clone() })
     hud_changed(mut c)
 }
@@ -130,6 +187,8 @@ fn hud_forget(mut c: Core, key: str) {
     if !c.hud.read || hud_game(c, key).in_store { return }
     if c.hud.key == key { hud_close(mut c) }
     let _ = c.hud.copied.remove(key)
+    let _ = c.hud.hide_override.remove(key)
+    let _ = c.hud.limit_off.remove(key)
     if !c.hud.docs.games.contains(key) && !c.hud.docs.profiles.contains(key) { return }
     let _ = c.hud.docs.games.remove(key)
     let _ = c.hud.docs.profiles.remove(key)
@@ -150,7 +209,9 @@ fn clean_profile(p: gn.contract.HudProfile) -> gn.contract.HudProfile {
     }
     gn.contract.HudProfile {
         metrics, size: one_of(gn.contract.HUD_SIZES, p.size, usual.size), background: one_of(gn.contract.HUD_BACKGROUNDS, p.background, usual.background)
-        fps_limit: one_of(gn.contract.HUD_LIMITS, p.fps_limit, usual.fps_limit), ..p.clone()
+        fps_limit: one_of(gn.contract.HUD_LIMITS, p.fps_limit, usual.fps_limit)
+        toggle_keys: gn.contract.hud_clean_keys(p.toggle_keys), toggle_buttons: gn.contract.hud_clean_buttons(p.toggle_buttons)
+        limit_keys: gn.contract.hud_clean_keys(p.limit_keys), limit_buttons: gn.contract.hud_clean_buttons(p.limit_buttons), ..p.clone()
     }
 }
 
@@ -220,6 +281,7 @@ fn hud_input(mut c: Core, i: gn.contract.HudInput) {
         .SetMode(mode) => {
             if key.is_empty() || !c.hud.read { return }
             c.hud.bad_line = .None
+            if mode is .Off { let _ = c.hud.hide_override.remove(key); let _ = c.hud.limit_off.remove(key) }
             if mode is .Custom && !c.hud.docs.profiles.contains(key) { put_hud_profile(mut c, key, hud_default(c)) }
             put_hud_game(mut c, key, gn.store.HudGame { mode, ..hud_game(c, key) })
         }
@@ -250,6 +312,7 @@ fn hud_input(mut c: Core, i: gn.contract.HudInput) {
             c.jobs.push(.Hud(.Look(hud_places(c))))
             if !key.is_empty() && !c.hud.busy { hud_ask(mut c) }
         }
+        .PadState(mask) => hud_pad(mut c, mask)
     }
 }
 
@@ -326,6 +389,53 @@ fn hud_live(c: Core, key: str) -> bool {
     c.play.runs.contains(key) && !(hud_game(c, key).mode is .Off) && (if hud_way(c, key) is .None { hud_game(c, key).in_store } else { c.hud.started.contains(key) })
 }
 
+/// The games that run with an overlay whose file GameNode writes.
+fn hud_active_keys(c: Core) -> Vec<str> {
+    let out: Vec<str> = []
+    for key in c.play.runs.keys() {
+        if hud_live(c, key) && hud_ours(c, key) { out.push(key.clone()) }
+    }
+    for key in c.hud.started.keys() {
+        if out.contains(key) || !hud_ours(c, key) { continue }
+        out.push(key.clone())
+    }
+    out
+}
+
+fn hud_profile_of(c: Core, key: str) -> gn.contract.HudProfile {
+    if hud_game(c, key).mode is .Custom { hud_own(c, key) } else { hud_default(c) }
+}
+
+/// The buttons of the controller that are down now. A combination fires when all of its buttons go down together.
+fn hud_pad(mut c: Core, mask: u32) {
+    let prev = c.hud.pad_prev
+    c.hud.pad_prev = mask
+    if mask == prev || c.setup.windows || !c.hud.read { return }
+    let keys = hud_active_keys(c)
+    if keys.is_empty() { return }
+    let changed = false
+    for key in keys {
+        let p = hud_profile_of(c, key)
+        if !p.toggle_buttons.is_empty() {
+            let m = gn.contract.gamepad_mask_of(p.toggle_buttons)
+            if (mask & m) == m && (prev & m) != m {
+                changed = true
+                let cur = c.hud.hide_override.lookup(key) ?? p.start_hidden
+                c.hud.hide_override.insert(key.clone(), !cur)
+            }
+        }
+        if !p.limit_buttons.is_empty() && p.fps_limit > 0u32 {
+            let m = gn.contract.gamepad_mask_of(p.limit_buttons)
+            if (mask & m) == m && (prev & m) != m {
+                changed = true
+                let cur = c.hud.limit_off.lookup(key) ?? false
+                c.hud.limit_off.insert(key.clone(), !cur)
+            }
+        }
+    }
+    if changed { hud_changed_now(mut c) }
+}
+
 fn hud_publish(mut c: Core) {
     if c.setup.windows { c.snap.hud = .None; return }
     let v = gn.contract.HudView {
@@ -338,6 +448,10 @@ fn hud_publish(mut c: Core) {
         // Only the wrapper needs the program: a Windows game starts also without it.
         if g.in_store && !(e.field("execution") == "proton") { v.may_fail += 1u64 }
         if gn.contract.is_manual_key(key) && !(g.mode is .Off) { v.local.push((key.clone(), g.mode)) }
+    }
+    for key in hud_active_keys(c) {
+        let p = hud_profile_of(c, key)
+        if !p.toggle_buttons.is_empty() || (!p.limit_buttons.is_empty() && p.fps_limit > 0u32) { v.controller_active = true }
     }
     if c.hud.key.is_empty() { c.snap.hud = .Some(v); return }
     let key = c.hud.key.clone()

@@ -20,7 +20,7 @@ const HUD_HEAD_TEXT: str = "# GameNode Desktop. Changes here are replaced.\n"
 
 test "overlay: a file of MangoHud has every value of its profile" {
     let p = gn.contract.HudProfile {}
-    assert hud_text(p) == "${HUD_HEAD_TEXT}position=top-left\nfont_size=24\nbackground_alpha=0.5\nfps_limit=0\ntoggle_hud=Shift_R+F12\nfps\nframetime\nframe_timing\ngpu_stats\ncpu_stats\n"
+    assert hud_text(p) == "${HUD_HEAD_TEXT}position=top-left\nfont_size=24\nbackground_alpha=0.5\nfps_limit=0\ntoggle_hud=F10\ntoggle_fps_limit=Control_L+F10\nfps\nframetime\nframe_timing\ngpu_stats\ncpu_stats\n"
     let fps = hud_text(gn.contract.HudProfile { metrics: gn.contract.hud_model(.Fps), ..p.clone() })
     assert fps.ends_with("\nfps\nframetime=0\nframe_timing=0\ngpu_stats=0\ncpu_stats=0\n")
     assert hud_text(gn.contract.HudProfile { metrics: [], ..p.clone() }).ends_with("\nfps=0\nframetime=0\nframe_timing=0\ngpu_stats=0\ncpu_stats=0\n")
@@ -35,12 +35,13 @@ test "overlay: a file of MangoHud has every value of its profile" {
         assert seen.insert(option.clone()) && on.contains("\n$option\n") && !off.contains("\n$option\n")
         assert off.contains("\n$option=0\n") == shown_anyway(m)
     }
-    let other = hud_text(gn.contract.HudProfile { position: .BottomCenter, layout: .Compact, size: 32u32, background: 100u32, fps_limit: 144u32, toggle_key: .Pause, start_hidden: true, lines: ["position=top-right", "cpu_text=CPU 0"], ..p.clone() })
-    assert other.starts_with("${HUD_HEAD_TEXT}position=bottom-center\nhud_compact\nfont_size=32\nbackground_alpha=1\nfps_limit=144\ntoggle_hud=Pause\nno_display\n")
+    let other = hud_text(gn.contract.HudProfile { position: .BottomCenter, layout: .Compact, size: 32u32, background: 100u32, fps_limit: 144u32, toggle_keys: ["Control_L", "F12"], limit_keys: ["Alt_L", "F9"], start_hidden: true, lines: ["position=top-right", "cpu_text=CPU 0"], ..p.clone() })
+    assert other.starts_with("${HUD_HEAD_TEXT}position=bottom-center\nhud_compact\nfont_size=32\nbackground_alpha=1\nfps_limit=144,0\ntoggle_hud=Control_L+F12\ntoggle_fps_limit=Alt_L+F9\nno_display\n")
+    assert hud_text_with(gn.contract.HudProfile { fps_limit: 60u32, toggle_keys: [], limit_keys: [], ..p.clone() }, true).contains("\nfps_limit=0,60\ntoggle_hud=\ntoggle_fps_limit=\n")
     // The last value wins, so the lines of the user are at the end.
     assert other.ends_with("\ncpu_stats\nposition=top-right\ncpu_text=CPU 0\n")
     assert hud_text(gn.contract.HudProfile { layout: .Horizontal, ..p }).contains("\nhorizontal\n")
-    assert hud_off_text() == "${HUD_HEAD_TEXT}no_display\nfps_limit=0\ntoggle_hud=\nfps=0\nframetime=0\nframe_timing=0\ngpu_stats=0\ncpu_stats=0\n"
+    assert hud_off_text() == "${HUD_HEAD_TEXT}no_display\nfps_limit=0\ntoggle_hud=\ntoggle_fps_limit=\nfps=0\nframetime=0\nframe_timing=0\ngpu_stats=0\ncpu_stats=0\n"
 }
 
 test "overlay: a line is a name, or a name with a value" {
@@ -144,16 +145,16 @@ test "overlay: the window of a game keeps its profile, activates the store and t
             // The first own profile is a copy of the default one.
             hud_send(mut c, lab, .SetDefault(gn.contract.HudProfile { fps_limit: 60u32, ..hud_default(c) }))
             hud_send(mut c, lab, .SetMode(.Custom))
-            assert hud_window(c).profile.fps_limit == 60u32 && hud_read(file).contains("fps_limit=60\n")
+            assert hud_window(c).profile.fps_limit == 60u32 && hud_read(file).contains("fps_limit=60,0\n")
             hud_send(mut c, lab, .SetProfile(gn.contract.HudProfile { fps_limit: 30u32, lines: ["font_size=40"], ..hud_window(c).profile }))
-            assert hud_read(file).contains("fps_limit=30\n") && hud_read(file).ends_with("\nfont_size=40\n") && hud_default(c).fps_limit == 60u32
+            assert hud_read(file).contains("fps_limit=30,0\n") && hud_read(file).ends_with("\nfont_size=40\n") && hud_default(c).fps_limit == 60u32
             // A wrong line changes nothing.
             hud_send(mut c, lab, .SetProfile(gn.contract.HudProfile { lines: ["fps", "not an option"], ..hud_window(c).profile }))
             assert hud_window(c).bad_line == .Some(2u64) && hud_window(c).profile.lines == ["font_size=40"]
             hud_send(mut c, lab, .SetMode(.Default))
-            assert hud_window(c).bad_line is .None && hud_read(file).contains("fps_limit=60\n") && c.snap.hud is .Some(d) && d.default_count == 1u64
+            assert hud_window(c).bad_line is .None && hud_read(file).contains("fps_limit=60,0\n") && c.snap.hud is .Some(d) && d.default_count == 1u64
             hud_send(mut c, lab, .SetDefault(gn.contract.HudProfile { fps_limit: 90u32, ..hud_default(c) }))
-            assert hud_read(file).contains("fps_limit=90\n")
+            assert hud_read(file).contains("fps_limit=90,0\n")
             hud_send(mut c, lab, .SetMode(.Custom))
             assert hud_window(c).profile.fps_limit == 30u32 && hud_summary(c, PORTAL, true) == .Some(gn.contract.HudSummary { mode: .Custom, missing: true })
             // The store is open, then closed.
@@ -175,7 +176,7 @@ test "overlay: the window of a game keeps its profile, activates the store and t
             // A restart finds everything again, and writes a lost file.
             std.sys.Fs.remove(file)?
             let again = hud_core(dir, lab)
-            assert hud_game(again, PORTAL) == gn.store.HudGame { mode: .Custom, in_store: true } && hud_own(again, PORTAL).lines == ["font_size=40"] && hud_read(file).contains("fps_limit=30\n")
+            assert hud_game(again, PORTAL) == gn.store.HudGame { mode: .Custom, in_store: true } && hud_own(again, PORTAL).lines == ["font_size=40"] && hud_read(file).contains("fps_limit=30,0\n")
             // Off hides the overlay while the store has the change.
             hud_send(mut c, lab, .SetMode(.Off))
             assert hud_read(file) == hud_off_text() && hud_window(c).in_store
@@ -397,6 +398,70 @@ test "overlay: a plugin that starts the game keeps the start" {
             // Neither the store nor the start changes.
             hud_send(mut c, lab, .Activate)
             assert !hud_window(c).in_store && std.sync.Shared.with_mutex(lab, |mut l| l.launch.variables.is_empty())
+        }
+    }
+}
+
+test "overlay: controller combinations toggle visibility and FPS limit independently while a game runs" {
+    provide { gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-hud-pad")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        p_ready_launch(dir.clone())
+        let native = "$dir/native/run"
+        provide { gn.os.Desk.Lab(lab), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            p_run_file(lab, native, "#!/bin/sh\n", true)
+            let c = Core.new(p_setup(dir.clone()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Local(.Picked { replace: "", game: .Some(p_game("n1", "$dir/native", native)), error: "" }))
+            settle_all(mut c, lab)
+            let key = "manual:n1"
+            let file = "$dir/data/mangohud/${hud_name(key)}"
+            hud_mode(mut c, lab, key, .Custom)
+            let base = gn.contract.HudProfile {
+                fps_limit: 60u32
+                toggle_keys: ["F10"], toggle_buttons: [.Menu, .X]
+                limit_keys: ["Control_L", "F10"], limit_buttons: [.LB, .Y]
+            }
+            hud_send(mut c, lab, .SetProfile(base.clone()))
+            // No game running yet: controller_active is false.
+            assert c.snap.hud is .Some(v) && !v.controller_active
+            hud_play(mut c, lab, key)
+            c.publish()
+            assert c.snap.hud is .Some(v) && v.controller_active
+            assert hud_read(file).contains("\nfps_limit=60,0\n") && !hud_read(file).contains("\nno_display\n")
+
+            // Pressing only Menu does not fire Menu+X.
+            let menu = gn.contract.PAD_BIT_MENU
+            let toggle = gn.contract.PAD_BIT_MENU | gn.contract.PAD_BIT_X
+            let limit = gn.contract.PAD_BIT_LB | gn.contract.PAD_BIT_Y
+            hud_send(mut c, lab, .PadState(menu))
+            assert !hud_read(file).contains("\nno_display\n")
+            // Pressing Menu+X hides the overlay; holding or adding another button does not re-trigger.
+            hud_send(mut c, lab, .PadState(toggle))
+            assert hud_read(file).contains("\nno_display\n")
+            hud_send(mut c, lab, .PadState(toggle | gn.contract.PAD_BIT_A))
+            assert hud_read(file).contains("\nno_display\n")
+            // Releasing and pressing Menu+X again shows it again; saved profile is unchanged.
+            hud_send(mut c, lab, .PadState(0u32))
+            hud_send(mut c, lab, .PadState(toggle))
+            assert !hud_read(file).contains("\nno_display\n")
+            assert hud_own(c, key) == base
+
+            // LB+Y toggles the FPS limit to unlimited (0,60) and back (60,0).
+            hud_send(mut c, lab, .PadState(0u32))
+            hud_send(mut c, lab, .PadState(limit))
+            assert hud_read(file).contains("\nfps_limit=0,60\n")
+            // An explicit FPS limit edit in the UI clears the runtime override.
+            hud_send(mut c, lab, .SetProfile(gn.contract.HudProfile { fps_limit: 90u32, ..base.clone() }))
+            assert hud_read(file).contains("\nfps_limit=90,0\n")
+
+            // With no FPS limit set and no toggle controller binding, controller_active becomes false.
+            hud_send(mut c, lab, .SetProfile(gn.contract.HudProfile { fps_limit: 0u32, toggle_buttons: [], limit_buttons: [.LB, .Y] }))
+            assert c.snap.hud is .Some(v) && !v.controller_active
         }
     }
 }

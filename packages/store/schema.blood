@@ -1322,6 +1322,57 @@ const OVERLAY: str = """
     """
 
 
+const OVERLAY_KEYS: str = """
+    -- The keys of a profile are rows of their own: one row for each key, in order. An empty combination has no rows.
+    CREATE TABLE new_hud_profiles (
+        owner TEXT PRIMARY KEY NOT NULL,
+        position TEXT NOT NULL CHECK (position IN ('TopLeft', 'TopCenter', 'TopRight', 'MiddleLeft', 'MiddleRight', 'BottomLeft', 'BottomCenter', 'BottomRight')),
+        layout TEXT NOT NULL CHECK (layout IN ('Vertical', 'Horizontal', 'Compact')),
+        size INTEGER NOT NULL CHECK (size IN (18, 24, 32)),
+        background INTEGER NOT NULL CHECK (background IN (0, 25, 50, 75, 100)),
+        fps_limit INTEGER NOT NULL CHECK (fps_limit IN (0, 30, 40, 45, 60, 72, 90, 120, 144, 165, 240)),
+        start_hidden INTEGER NOT NULL CHECK (start_hidden IN (0, 1))
+    ) STRICT;
+    CREATE TABLE new_hud_metrics (
+        owner TEXT NOT NULL REFERENCES new_hud_profiles (owner) ON DELETE CASCADE,
+        metric TEXT NOT NULL CHECK (metric IN ('Fps', 'Frametime', 'Graph', 'Lows', 'GpuUse', 'GpuTemp', 'GpuClock', 'GpuPower', 'Vram', 'CpuUse', 'CpuTemp', 'CpuPower', 'Cores', 'Ram', 'Battery', 'Resolution', 'Time', 'Wine')),
+        PRIMARY KEY (owner, metric)
+    ) STRICT;
+    CREATE TABLE new_hud_lines (
+        owner TEXT NOT NULL REFERENCES new_hud_profiles (owner) ON DELETE CASCADE,
+        place INTEGER NOT NULL CHECK (place >= 0),
+        line TEXT NOT NULL CHECK (line <> ''),
+        PRIMARY KEY (owner, place)
+    ) STRICT;
+    CREATE TABLE new_hud_bindings (
+        owner TEXT NOT NULL REFERENCES new_hud_profiles (owner) ON DELETE CASCADE,
+        action TEXT NOT NULL CHECK (action IN ('ToggleHud', 'ToggleLimit')),
+        device TEXT NOT NULL CHECK (device IN ('Keyboard', 'Controller')),
+        place INTEGER NOT NULL CHECK (place >= 0),
+        key TEXT NOT NULL CHECK (key <> ''),
+        PRIMARY KEY (owner, action, device, place)
+    ) STRICT;
+    INSERT INTO new_hud_profiles SELECT owner, position, layout, size, background, fps_limit, start_hidden FROM hud_profiles;
+    INSERT INTO new_hud_metrics SELECT * FROM hud_metrics;
+    INSERT INTO new_hud_lines SELECT * FROM hud_lines;
+    -- The former key of the overlay becomes the keyboard binding. The FPS limit starts with Ctrl+F10; the controller has none.
+    INSERT INTO new_hud_bindings (owner, action, device, place, key)
+        SELECT owner, 'ToggleHud', 'Keyboard', 0, CASE toggle_key WHEN 'ShiftF12' THEN 'Shift_R' WHEN 'ShiftHome' THEN 'Shift_R' WHEN 'CtrlF12' THEN 'Control_R' ELSE 'Pause' END FROM hud_profiles;
+    INSERT INTO new_hud_bindings (owner, action, device, place, key)
+        SELECT owner, 'ToggleHud', 'Keyboard', 1, CASE toggle_key WHEN 'ShiftF12' THEN 'F12' WHEN 'ShiftHome' THEN 'Home' ELSE 'F12' END FROM hud_profiles WHERE toggle_key <> 'Pause';
+    INSERT INTO new_hud_bindings (owner, action, device, place, key)
+        SELECT owner, 'ToggleLimit', 'Keyboard', 0, 'Control_L' FROM hud_profiles;
+    INSERT INTO new_hud_bindings (owner, action, device, place, key)
+        SELECT owner, 'ToggleLimit', 'Keyboard', 1, 'F10' FROM hud_profiles;
+    DROP TABLE hud_lines;
+    DROP TABLE hud_metrics;
+    DROP TABLE hud_profiles;
+    ALTER TABLE new_hud_profiles RENAME TO hud_profiles;
+    ALTER TABLE new_hud_metrics RENAME TO hud_metrics;
+    ALTER TABLE new_hud_lines RENAME TO hud_lines;
+    ALTER TABLE new_hud_bindings RENAME TO hud_bindings;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
@@ -1341,9 +1392,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 22, name: "chosen pictures", up: PICTURES.clone() }
         sql.Migration { version: 23, name: "big picture", up: BIG_PICTURE.clone() }
         sql.Migration { version: 24, name: "overlay", up: OVERLAY.clone() }
+        sql.Migration { version: 25, name: "overlay keys", up: OVERLAY_KEYS.clone() }
     ]
 }
-const NEWEST: i64 = 24
+const NEWEST: i64 = 25
 
 /// Consolidated schema at version `NEWEST` for brand-new empty databases.
 /// Avoids replaying all 16 historical migrations (including table drop/rebuild cycles) on fresh databases
@@ -2301,7 +2353,6 @@ const FRESH_SCHEMA: str = """
         size INTEGER NOT NULL CHECK (size IN (18, 24, 32)),
         background INTEGER NOT NULL CHECK (background IN (0, 25, 50, 75, 100)),
         fps_limit INTEGER NOT NULL CHECK (fps_limit IN (0, 30, 40, 45, 60, 72, 90, 120, 144, 165, 240)),
-        toggle_key TEXT NOT NULL CHECK (toggle_key IN ('ShiftF12', 'ShiftHome', 'CtrlF12', 'Pause')),
         start_hidden INTEGER NOT NULL CHECK (start_hidden IN (0, 1))
     ) STRICT;
 
@@ -2316,6 +2367,15 @@ const FRESH_SCHEMA: str = """
         place INTEGER NOT NULL CHECK (place >= 0),
         line TEXT NOT NULL CHECK (line <> ''),
         PRIMARY KEY (owner, place)
+    ) STRICT;
+
+    CREATE TABLE hud_bindings (
+        owner TEXT NOT NULL REFERENCES hud_profiles (owner) ON DELETE CASCADE,
+        action TEXT NOT NULL CHECK (action IN ('ToggleHud', 'ToggleLimit')),
+        device TEXT NOT NULL CHECK (device IN ('Keyboard', 'Controller')),
+        place INTEGER NOT NULL CHECK (place >= 0),
+        key TEXT NOT NULL CHECK (key <> ''),
+        PRIMARY KEY (owner, action, device, place)
     ) STRICT;
 
     CREATE TABLE hud_games (

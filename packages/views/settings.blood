@@ -24,7 +24,7 @@ fn topics(a: App) -> Vec<(str, Vec<TopicInfo>)> {
         lib.push(TopicInfo { topic: .Proton, icon: .Bolt, title: "settings.nav.proton", note: "settings.proton.description", rows: ["settings.proton.installed", "settings.proton.default", "settings.proton.automatic", "settings.proton.get", "settings.proton.install", "settings.proton.folders", "settings.proton.addFolder", "settings.proton.removeFolder"] })
     }
     if a.snap.hud is .Some(_) {
-        lib.push(TopicInfo { topic: .Hud, icon: .Cpu, title: "hud.title", note: "hud.about", rows: ["hud.default", "hud.show", "hud.look", "hud.position", "hud.layout", "hud.size", "hud.background", "hud.limit", "hud.startHidden", "hud.toggle", "hud.more"] })
+        lib.push(TopicInfo { topic: .Hud, icon: .Cpu, title: "hud.title", note: "hud.about", rows: ["hud.default", "hud.show", "hud.look", "hud.position", "hud.layout", "hud.size", "hud.background", "hud.limit", "hud.startHidden", "hud.toggle", "hud.toggleLimit", "hud.key.reset", "hud.resetProfile", "hud.more"] })
     }
     lib.push(TopicInfo { topic: .Emulators, icon: .DeviceGamepad, title: "settings.nav.emulators", rows: ["settings.emulators.list", "settings.emulators.chooseProgram", "settings.emulators.folders", "settings.emulators.addFolder", "settings.emulators.consoles"] })
     lib.push(TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", rows: joined([rows_if(a, .Local, ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed"]), rows_if(a, .Cloud, ["Cloud::Cloud", "Cloud::Google Drive"]), ["copies.lastLabel", "copies.restoreLabel", "copies.folderLabel"]]) })
@@ -503,7 +503,7 @@ fn chooser_menu(a: App, mut v: ui.View<Msg>, name: str) {
         "proton-default" => items = proton_default_menu(a)
         "proton-place" => items = proton_place_menu(a)
         "proton-version" => items = proton_version_menu(a, id)
-        "hud-source" | "hud-limit" | "hud-key" => { if id != "game" { items = hud_menu(a, kind, id) } }
+        "hud-source" | "hud-limit" => { if id != "game" { items = hud_menu(a, kind, id) } }
         "proton-games" => items = proton_games_menu(a, id)
         _ => {}
     }

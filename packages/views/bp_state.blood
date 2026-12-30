@@ -61,8 +61,13 @@ pub enum BpHudRow {
     Size
     Background
     Limit
-    Key
     StartHidden
+    ToggleKey
+    TogglePad
+    LimitKey
+    LimitPad
+    ResetKeys
+    ResetProfile
     OpenDefault
     Activate
     Remove
@@ -115,7 +120,6 @@ pub enum BpPickerKind {
     HudSize(bool)
     HudBackground(bool)
     HudLimit(bool)
-    HudKey(bool)
 }
 
 /// Right-aligned overlay drawers (rendered side-by-side on ultrawide when nested).
@@ -149,6 +153,7 @@ pub enum BpConfirmKind {
     RestoreSave { installation: str, backup: str, label: str }
     CloudDisconnect
     AntiCheat
+    ResetHud(bool)
 }
 
 /// Modal dialogs over Big Picture content.
@@ -736,6 +741,7 @@ pub fn bp_enter(mut a: App, sync_fs: bool) {
 /// Exits Big Picture mode cleanly back to the desktop shell.
 pub fn bp_exit(mut a: App, sync_fs: bool) {
     if !a.bp.active { return }
+    a.hud_bind = .None
     if a.snap.hud is .Some(h) && h.editor is .Some(_) { send(mut a, .Hud(.Close)) }
     let other = bp_diary_key(a)
     a.bp.active = false
@@ -922,6 +928,7 @@ pub fn bp_pad_status(mut a: App, status: gn.contract.GamepadStatus) {
         }
     } else {
         a.bp.auto_entered = false
+        if a.capturing_pad() { a.hud_bind = .None }
         if was && a.bp.active && a.bp.had_pad && !(a.bp.modal is .Some(.Disconnected)) {
             a.bp.modal_below = std.mem.take(mut a.bp.modal)
             a.bp.modal = .Some(.Disconnected)
@@ -1022,7 +1029,7 @@ pub fn bp_update(mut a: App, move m: BpMsg, mut cmds: ui.Cmds<Msg>) {
         .SearchResult(idx) => { a.bp.search_zone = 1u64; a.bp.search_res_idx = idx }
         .HudFocus(i) => { a.bp.hud_idx = i }
         .HudActivate(i) => bp_hud_activate_at(mut a, i)
-        .HudPickMode(md) => { bp_haptic(mut a, false); a.bp.hud_idx = 0u64; send(mut a, .Hud(.SetMode(md))) }
+        .HudPickMode(md) => { bp_haptic(mut a, false); a.hud_bind = .None; a.bp.hud_idx = 0u64; send(mut a, .Hud(.SetMode(md))) }
         .SettingsFocus { in_nav, nav, row } => {
             a.bp.settings_in_nav = in_nav
             a.bp.settings_nav_idx = nav
@@ -1112,7 +1119,7 @@ fn bp_pop_route(mut a: App) {
         .GamePictures(_) => { send(mut a, .Pictures(.Close)) }
         .GameMatch(_) => { send(mut a, .Library(.CloseMatch)) }
         .GameTools(_) => { send(mut a, .Tool(.Close)) }
-        .GameHud(_) => { send(mut a, .Hud(.Close)); a.bp.hud_idx = 0u64 }
+        .GameHud(_) => { a.hud_bind = .None; send(mut a, .Hud(.Close)); a.bp.hud_idx = 0u64 }
         .FileBrowser => { send(mut a, .Browse(.Close)) }
         _ => {}
     }
@@ -1234,6 +1241,7 @@ fn bp_confirm_yes(mut a: App) {
         }
         .CloudDisconnect => { send(mut a, .Cloud(.Disconnect)) }
         .AntiCheat => { send(mut a, .Tool(.ConfirmAntiCheat(true))); send(mut a, .Tool(.Install)) }
+        .ResetHud(game) => hud_reset_profile(mut a, game)
     }
 }
 
@@ -1434,11 +1442,6 @@ fn bp_pick_option(mut a: App, val: str) {
             let n = std.num.parse_u64(val) ?? 0u64
             send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { fps_limit: n.to_u32(), ..p }))
         }
-        .HudKey(game) => {
-            let .Some(p) = bpHudProfile(a, game) else { return }
-            let k: gn.contract.HudKey = match val { "shiftHome" => .ShiftHome, "ctrlF12" => .CtrlF12, "pause" => .Pause, _ => .ShiftF12 }
-            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { toggle_key: k, ..p }))
-        }
         .ToolChannel => send(mut a, .Tool(.SelectChannel(if val == "nightly" { .Nightly } else { .Stable })))
         .ToolVersion => send(mut a, .Tool(.SelectVersion(val.clone())))
         .ToolProxy => send(mut a, .Tool(.SelectProxy(val.clone())))
@@ -1448,6 +1451,7 @@ fn bp_pick_option(mut a: App, val: str) {
 
 /// Core controller/keyboard action router for every Big Picture surface.
 fn bp_action(mut a: App, btn: gn.contract.GamepadButton, mut cmds: ui.Cmds<Msg>) {
+    if a.hud_bind is .Some(_) { return }
     // Guide button enters Big Picture from Desktop, or toggles Quick Menu when inside Big Picture.
     if btn is .Guide {
         if !a.bp.active { bp_enter(mut a, true); return }
@@ -2478,12 +2482,6 @@ pub fn bp_picker_options(a: App, kind: BpPickerKind) -> Vec<(str, str, str, bool
             for n in gn.contract.HUD_LIMITS { out.push(("$n", hud_limit_text(a, n), "", p.fps_limit == n)) }
             out
         }
-        .HudKey(game) => {
-            let p = bpHudProfile(a, game) ?? gn.contract.HudProfile {}
-            let out: Vec<(str, str, str, bool)> = []
-            for n in 0..BP_HUD_KEYS.len() { out.push((BP_HUD_KEY_VALUES[n].clone(), a.t(BP_HUD_KEY_TEXTS[n]), "", p.toggle_key == BP_HUD_KEYS[n])) }
-            out
-        }
         .ToolChannel => {
             let cur: gn.contract.ToolChannel = if a.snap.tools.modal is .Some(m) { m.selected_channel } else { .Stable }
             [("stable", a.t("updates.channel.stable"), "", cur is .Stable), ("nightly", a.t("updates.channel.nightly"), "", cur is .Nightly)]
@@ -2655,15 +2653,7 @@ fn bpHudSetProfile(game: bool, p: gn.contract.HudProfile) -> gn.contract.Command
 }
 
 /// The profile that the Big Picture controls edit: the game's own profile while it is Custom, or the default profile.
-pub fn bpHudProfile(a: App, game: bool) -> Option<gn.contract.HudProfile> {
-    let .Some(h) = a.snap.hud.clone() else { return .None }
-    if game {
-        if h.editor is .Some(e) && e.mode is .Custom { return .Some(e.profile.clone()) }
-        return .None
-    }
-    if h.user_file { return .None }
-    .Some(h.default_profile)
-}
+pub fn bpHudProfile(a: App, game: bool) -> Option<gn.contract.HudProfile> { hud_profile_for(a, game) }
 
 /// The controls under the mode/source selector, in order. Actions for the store come first.
 pub fn bpHudRows(a: App, game: bool) -> Vec<BpHudRow> {
@@ -2680,7 +2670,12 @@ pub fn bpHudRows(a: App, game: bool) -> Vec<BpHudRow> {
             out.push(.Background)
             out.push(.Limit)
             out.push(.StartHidden)
-            out.push(.Key)
+            out.push(.ToggleKey)
+            out.push(.TogglePad)
+            out.push(.LimitKey)
+            out.push(.LimitPad)
+            out.push(.ResetKeys)
+            out.push(.ResetProfile)
         }
         return out
     }
@@ -2709,10 +2704,29 @@ pub fn bpHudRows(a: App, game: bool) -> Vec<BpHudRow> {
             out.push(.Background)
             out.push(.Limit)
             out.push(.StartHidden)
-            out.push(.Key)
+            out.push(.ToggleKey)
+            out.push(.TogglePad)
+            out.push(.LimitKey)
+            out.push(.LimitPad)
+            out.push(.ResetKeys)
+            out.push(.ResetProfile)
         }
     }
     out
+}
+
+/// Whether the currently focused MangoHud row in Big Picture is a non-empty shortcut that X can clear.
+pub fn bpHudFocusedCanClear(a: App, game: bool) -> bool {
+    let rows = bpHudRows(a, game)
+    if a.bp.hud_idx == 0u64 || a.bp.hud_idx > rows.len() { return false }
+    let .Some(p) = bpHudProfile(a, game) else { return false }
+    match rows[a.bp.hud_idx - 1u64] {
+        .ToggleKey => !p.toggle_keys.is_empty()
+        .TogglePad => !p.toggle_buttons.is_empty()
+        .LimitKey => !p.limit_keys.is_empty()
+        .LimitPad => !p.limit_buttons.is_empty()
+        _ => false
+    }
 }
 
 fn bp_hud_wrap(i: u64, len: u64, delta: i64) -> u64 {
@@ -2787,12 +2801,6 @@ fn bp_hud_cycle(mut a: App, game: bool, row: BpHudRow, delta: i64) {
             let next = bp_hud_wrap(idx, gn.contract.HUD_LIMITS.len(), delta)
             send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { fps_limit: gn.contract.HUD_LIMITS[next], ..p }))
         }
-        .Key => {
-            let idx = 0u64
-            for n in 0..BP_HUD_KEYS.len() { if BP_HUD_KEYS[n] == p.toggle_key { idx = n } }
-            let next = bp_hud_wrap(idx, BP_HUD_KEYS.len(), delta)
-            send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { toggle_key: BP_HUD_KEYS[next], ..p }))
-        }
         _ => {}
     }
 }
@@ -2806,7 +2814,16 @@ fn bp_hud_activate_row(mut a: App, game: bool, row: BpHudRow) {
         .Size => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudSize(game))) }
         .Background => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudBackground(game))) }
         .Limit => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudLimit(game))) }
-        .Key => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudKey(game))) }
+        .ToggleKey => hud_bind_start(mut a, game, .ToggleHud, .Keyboard)
+        .TogglePad => hud_bind_start(mut a, game, .ToggleHud, .Controller)
+        .LimitKey => hud_bind_start(mut a, game, .ToggleLimit, .Keyboard)
+        .LimitPad => hud_bind_start(mut a, game, .ToggleLimit, .Controller)
+        .ResetKeys => hud_bind_reset(mut a, game)
+        .ResetProfile => {
+            if bpHudProfile(a, game) is .Some(p) && !gn.contract.hud_profile_is_default(p) {
+                bp_open_modal(mut a, .Confirm(.ResetHud(game)))
+            }
+        }
         .Metric(m) => {
             let .Some(p) = bpHudProfile(a, game) else { return }
             let on = p.metrics.contains(m)
@@ -2868,6 +2885,17 @@ fn bp_hud_action(mut a: App, game: bool, btn: gn.contract.GamepadButton) {
             if cur == 0u64 {
                 if game { bp_hud_cycle_mode(mut a, 1) } else { bp_hud_toggle_source(mut a) }
             } else { bp_hud_activate_row(mut a, game, rows[cur - 1u64]) }
+        }
+        .X => {
+            if cur > 0u64 {
+                match rows[cur - 1u64] {
+                    .ToggleKey => { bp_haptic(mut a, false); hud_bind_clear(mut a, game, .ToggleHud, .Keyboard) }
+                    .TogglePad => { bp_haptic(mut a, false); hud_bind_clear(mut a, game, .ToggleHud, .Controller) }
+                    .LimitKey => { bp_haptic(mut a, false); hud_bind_clear(mut a, game, .ToggleLimit, .Keyboard) }
+                    .LimitPad => { bp_haptic(mut a, false); hud_bind_clear(mut a, game, .ToggleLimit, .Controller) }
+                    _ => {}
+                }
+            }
         }
         .LT => { if !game { bp_hud_switch_topic(mut a, -1) } }
         .RT => { if !game { bp_hud_switch_topic(mut a, 1) } }

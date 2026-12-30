@@ -5,9 +5,6 @@ namespace gn.views
 pub const BP_HUD_POSITIONS: [gn.contract.HudPosition; 8] = [.TopLeft, .TopCenter, .TopRight, .MiddleLeft, .MiddleRight, .BottomLeft, .BottomCenter, .BottomRight]
 pub const BP_HUD_POS_KEYS: [str; 8] = ["tl", "tc", "tr", "ml", "mr", "bl", "bc", "br"]
 pub const BP_HUD_POS_TEXTS: [str; 8] = ["hud.pos.tl", "hud.pos.tc", "hud.pos.tr", "hud.pos.ml", "hud.pos.mr", "hud.pos.bl", "hud.pos.bc", "hud.pos.br"]
-pub const BP_HUD_KEYS: [gn.contract.HudKey; 4] = [.ShiftF12, .ShiftHome, .CtrlF12, .Pause]
-pub const BP_HUD_KEY_VALUES: [str; 4] = ["shiftF12", "shiftHome", "ctrlF12", "pause"]
-pub const BP_HUD_KEY_TEXTS: [str; 4] = ["hud.key.shiftF12", "hud.key.shiftHome", "hud.key.ctrlF12", "hud.key.pause"]
 
 pub fn bpHudPosFrom(v: str) -> Option<gn.contract.HudPosition> {
     for n in 0..BP_HUD_POS_KEYS.len() { if BP_HUD_POS_KEYS[n] == v { return .Some(BP_HUD_POSITIONS[n]) } }
@@ -134,10 +131,10 @@ pub fn bp_hud_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.ui
             bpHudPanel(a, mut v, m, true, key.clone(), m.inner_w, body_h)
         })
         v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
-        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
-            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.change") }
-            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
-        ])
+        let hints: Vec<gn.uikit.BpHint> = [gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.change") }]
+        if bpHudFocusedCanClear(a, true) { hints.push(gn.uikit.BpHint { glyph: .X, label: a.t("hud.key.clear") }) }
+        hints.push(gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, hints)
     })
 }
 
@@ -281,7 +278,7 @@ fn bpHudFacts(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, p: gn.contract
     let cells: [(str, str); 3] = [
         (a.t("hud.position"), bpHudPosText(a, p.position))
         (a.t("hud.layout"), bpHudLayoutText(a, p.layout))
-        (a.t("hud.toggle"), hud_key_text(a, p.toggle_key))
+        (a.t("hud.toggle"), hud_action_summary(a, p.toggle_keys, p.toggle_buttons))
     ]
     v.row("facts", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap }, |mut v| {
         for n in 0..3u64 {
@@ -396,7 +393,12 @@ fn bpHudRowView(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, 
             gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.background"), "", bg, .Picker, focused, .Bp(.HudActivate(idx)))
         }
         .Limit => gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.limit"), "", hud_limit_text(a, p.fps_limit), .Picker, focused, .Bp(.HudActivate(idx))),
-        .Key => gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.toggle"), "", hud_key_text(a, p.toggle_key), .Picker, focused, .Bp(.HudActivate(idx))),
+        .ToggleKey => gn.uikit.bp_setting_row(mut v, "r$idx", m, "${a.t("hud.toggle")} · ${a.t("hud.device.keyboard")}", "", hud_keys_summary(a, p.toggle_keys), .Open, focused, .Bp(.HudActivate(idx))),
+        .TogglePad => gn.uikit.bp_setting_row(mut v, "r$idx", m, "${a.t("hud.toggle")} · ${a.t("hud.device.controller")}", "", hud_buttons_summary(a, p.toggle_buttons), .Open, focused, .Bp(.HudActivate(idx))),
+        .LimitKey => gn.uikit.bp_setting_row(mut v, "r$idx", m, "${a.t("hud.toggleLimit")} · ${a.t("hud.device.keyboard")}", "", hud_keys_summary(a, p.limit_keys), .Open, focused, .Bp(.HudActivate(idx))),
+        .LimitPad => gn.uikit.bp_setting_row(mut v, "r$idx", m, "${a.t("hud.toggleLimit")} · ${a.t("hud.device.controller")}", "", hud_buttons_summary(a, p.limit_buttons), .Open, focused, .Bp(.HudActivate(idx))),
+        .ResetKeys => gn.uikit.bp_menu_item(mut v, "r$idx", m, .Refresh, a.t("hud.key.reset"), if gn.contract.hud_keys_are_default(p) { a.t("bp.current") } else { "" }, focused, false, .Bp(.HudActivate(idx))),
+        .ResetProfile => gn.uikit.bp_menu_item(mut v, "r$idx", m, .ArrowBackUp, a.t("hud.resetProfile"), if gn.contract.hud_profile_is_default(p) { a.t("bp.current") } else { "" }, focused, false, .Bp(.HudActivate(idx))),
         .OpenDefault => gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.default"), "", a.t("hud.editDefault"), .Open, focused, .Bp(.HudActivate(idx))),
         _ => {
             let note: Option<HudNote> = if game && ed is .Some(e) { hud_note(a, hv.installed, e.clone()) } else { .None }
@@ -503,7 +505,56 @@ fn bpHudLedger(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, m
         bp_kv(mut v, "k1", m, a.t("hud.layout"), bpHudLayoutText(a, p.layout))
         bp_kv(mut v, "k2", m, a.t("hud.size"), bpHudSizeText(a, p.size))
         bp_kv(mut v, "k3", m, a.t("hud.limit"), hud_limit_text(a, p.fps_limit))
-        bp_kv(mut v, "k4", m, a.t("hud.toggle"), hud_key_text(a, p.toggle_key))
-        bp_kv(mut v, "k5", m, a.t("hud.startHidden"), a.t(if p.start_hidden { "bp.yes" } else { "bp.no" }))
+        bp_kv(mut v, "k4", m, a.t("hud.toggle"), hud_action_summary(a, p.toggle_keys, p.toggle_buttons))
+        bp_kv(mut v, "k5", m, a.t("hud.toggleLimit"), hud_action_summary(a, p.limit_keys, p.limit_buttons))
+        bp_kv(mut v, "k6", m, a.t("hud.startHidden"), a.t(if p.start_hidden { "bp.yes" } else { "bp.no" }))
+    })
+}
+
+/// Big Picture shortcut capture modal for keyboard or controller combinations.
+pub fn bp_hud_bind_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, b: HudBind) {
+    let act_title = a.t(match b.action { .ToggleHud => "hud.toggle", .ToggleLimit => "hud.toggleLimit" })
+    let dev_title = a.t(match b.device { .Keyboard => "hud.device.keyboard", .Controller => "hud.device.controller" })
+    let hint = a.t(match b.device { .Keyboard => "hud.key.keyboardHint", .Controller => "hud.key.controllerHint" })
+    let live: Vec<str> = match b.device {
+        .Keyboard => hud_keys_labels(hud_mod_tokens(b.mods))
+        .Controller => hud_buttons_labels(a, b.buttons)
+    }
+    let cur_empty = match bpHudProfile(a, b.game) {
+        .Some(p) => match b.device {
+            .Keyboard => gn.contract.hud_action_keys(p, b.action).is_empty()
+            .Controller => gn.contract.hud_action_buttons(p, b.action).is_empty()
+        }
+        .None => true
+    }
+    let box_st = v.style(ui.Style {
+        bg: .Some(gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, gn.uikit.SUBTLE_ALPHA, gn.uikit.COLOR_SURFACE)))
+        border_w: std.num.max<f32>(1.5, m.px(2.0))
+        border: .Some(gn.uikit.rgb(gn.uikit.COLOR_PRIMARY))
+        radius: m.px(12.0)
+        pad: ui.Insets.xy(m.px(28.0), m.px(24.0))
+    })
+    bp_dialog(a, mut v, "bp-hud-bind", m, .Fixed { pt: m.px(820.0) }, m.px(20.0), .HudBindCancel, |mut v| {
+        gn.uikit.txt_fill(mut v, "t", "${act_title} · ${dev_title}", m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+        gn.uikit.para(mut v, "s", hint, m.px(730.0), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+        v.row("cap", ui.Box { w: .Fill, h: .Fixed { pt: m.px(88.0) }, gap: m.px(14.0), align: .Center, justify: .Center, style: box_st }, |mut v| {
+            v.on_click(.HudBindCancel)
+            field_seen(a, "hud-bind", v.scope_id())
+            v.on_input(|move e| hud_bind_input(e, b.device is .Keyboard))
+            let ic: gn.uikit.IconName = match b.device { .Keyboard => .Keyboard, .Controller => .DeviceGamepad2 }
+            gn.uikit.icon(mut v, "i", ic, m.px(32.0), gn.uikit.rgb(gn.uikit.COLOR_PRIMARY), 2.0)
+            if !live.is_empty() {
+                gn.uikit.txt(mut v, "v", std.text.join(live, " + "), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            } else {
+                let prompt = a.t(if b.device is .Keyboard { "hud.key.pressKeys" } else if b.wait_clear { "hud.key.releaseButtons" } else { "hud.key.pressButtons" })
+                gn.uikit.txt(mut v, "p", prompt, m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            }
+        })
+        v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
+            if !cur_empty {
+                gn.uikit.bp_button(mut v, "clr", m, a.t("hud.key.clear"), .Secondary, false, .None, .Some(.X), false, .HudBindClear { game: b.game, action: b.action, device: b.device })
+            }
+            gn.uikit.bp_button(mut v, "can", m, a.t("Cancel"), .Secondary, false, .Some((gs, .B)), .None, false, .HudBindCancel)
+        })
     })
 }

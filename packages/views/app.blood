@@ -140,12 +140,42 @@ pub enum Msg {
     HudWait(u64)
     /// Saves or drops the typed options of MangoHud, of the game in the window or of the default profile.
     HudLines { game: bool, save: bool }
+    /// Starts capturing a keyboard or controller shortcut for MangoHud.
+    HudBindStart { game: bool, action: gn.contract.HudAction, device: gn.contract.HudDevice }
+    /// Commits a captured keyboard combination for the active MangoHud shortcut capture.
+    HudBindKeys(Vec<str>)
+    /// Updates live held keyboard modifiers during shortcut capture.
+    HudBindMods(ui.Mods)
+    /// Clears one MangoHud shortcut without affecting the other device.
+    HudBindClear { game: bool, action: gn.contract.HudAction, device: gn.contract.HudDevice }
+    /// Cancels the active MangoHud shortcut capture.
+    HudBindCancel
+    /// Resets all MangoHud shortcuts of the profile to their defaults.
+    HudBindReset(bool)
+    /// Restores the entire MangoHud profile (metrics, appearance, FPS limit, shortcuts and lines) to defaults.
+    HudResetProfile(bool)
     /// Big Picture interface message.
     Bp(BpMsg)
     /// Controller connection state update from `gn.app.Gamepad`.
     PadStatus(gn.contract.GamepadStatus)
     /// Controller button press (edge or directional auto-repeat).
     PadButton(gn.contract.GamepadButton)
+    /// Raw controller buttons held during shortcut capture.
+    PadHeld(u32)
+}
+
+/// Active shortcut capture state shared by Desktop and Big Picture MangoHud screens.
+@derive(Eq)
+pub struct HudBind {
+    pub game: bool
+    pub action: gn.contract.HudAction
+    pub device: gn.contract.HudDevice
+    /// Waits for buttons already held when capture opened to be released first.
+    pub wait_clear: bool = false
+    /// Buttons held together during this gesture, in press order.
+    pub buttons: Vec<gn.contract.GamepadButton> = []
+    /// Live keyboard modifiers held while waiting for a key.
+    pub mods: ui.Mods = ui.Mods {}
 }
 
 pub enum PaletteStep { Up, Down, Run, Pick(u64), Hover(u64), Menu }
@@ -193,6 +223,8 @@ pub struct App {
     /// The window of MangoHud says that it waits for the store, also after a short wait.
     hud_asking: bool = false
     hud_asking_gen: u64 = 0
+    /// Active MangoHud keyboard or controller shortcut capture.
+    pub hud_bind: Option<HudBind> = .None
     /// The owner whose cloud versions the save dialog shows, or "".
     cloud_versions_for: str = ""
     /// The entry whose pictures the engine reads for the window, or "", and the part that it was told of.
@@ -298,8 +330,15 @@ pub fn App.set_text(mut a: App, name: str, text: str) {
     a.fields.insert(name.clone(), move f)
 }
 
+/// Whether the UI is actively capturing a controller shortcut combination.
+pub fn App.capturing_pad(a: App) -> bool { a.hud_bind is .Some(b) && b.device is .Controller }
+
+/// Whether the UI is actively capturing a keyboard shortcut combination.
+pub fn App.capturing_keys(a: App) -> bool { a.hud_bind is .Some(b) && b.device is .Keyboard }
+
 /// Something over the page owns the keyboard.
 pub fn App.covered(a: App) -> bool {
+    if a.hud_bind is .Some(_) { return true }
     if !a.dialogs.is_empty() { return true }
     if !(a.menu is .None) {
         if a.menu is .Game { if game_menu_has_rows(a) { return true } } else { return true }
@@ -446,7 +485,12 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     a.touched = true
     match move msg {
         .None => {}
-        .Do(c) => { close_menu(mut a); if c is .Hud(i) && i is .Open(_) | .Check { hud_asks(mut a, mut cmds) }; send(mut a, move c) }
+        .Do(c) => {
+            close_menu(mut a)
+            if c is .Hud(i) && i is .Close | .SetMode(_) | .UseUserFile(_) { a.hud_bind = .None }
+            if c is .Hud(i) && i is .Open(_) | .Check { hud_asks(mut a, mut cmds) }
+            send(mut a, move c)
+        }
         .Lib(i) => {
             close_menu(mut a)
             if i is .SearchMatch | .CloseMatch | .ConfirmMatch | .MarkNoGame | .ClearMatch | .OpenMatch | .OpenMatchFor(_) { a.match_search_gen += 1u64 }
@@ -489,9 +533,10 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if back is .Some(id) { if !name.is_empty() { a.focused = name }; cmds.focus(id) }
         }
         .Show(d) => { close_menu(mut a); open(mut a, move d, mut cmds) }
-        .Hide => { if !a.dialogs.is_empty() { let gone = try { a.dialogs.pop()? } catch { NotFound => .DiscardDraft }; if gone is .Discovery { send(mut a, .Local(.DismissFound)) }; if gone is .FolderOffers { send(mut a, .Emulation(.AddFolders([]))) }; if gone is .EmulatorForm { send(mut a, .Emulation(.DiscardDraft)) } } }
+        .Hide => { a.hud_bind = .None; if !a.dialogs.is_empty() { let gone = try { a.dialogs.pop()? } catch { NotFound => .DiscardDraft }; if gone is .Discovery { send(mut a, .Local(.DismissFound)) }; if gone is .FolderOffers { send(mut a, .Emulation(.AddFolders([]))) }; if gone is .EmulatorForm { send(mut a, .Emulation(.DiscardDraft)) } } }
         .Settings(t) => {
             close_menu(mut a)
+            a.hud_bind = .None
             let shown = a.showing(.Settings)
             if shown && a.topic == t { return }
             if shown && !a.unsaved().is_empty() { a.after = .Some(t); open(mut a, .DiscardDraft, mut cmds); return }
@@ -581,6 +626,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Palette(step) => palette_step(mut a, move step, mut cmds)
         .CloseSettings => {
             close_menu(mut a)
+            a.hud_bind = .None
             if a.unsaved().is_empty() { a.dialogs.retain(|d| !(d is .Settings)) } else { a.after = .None; open(mut a, .DiscardDraft, mut cmds) }
         }
         .Focus(name) => want(mut a, name)
@@ -621,6 +667,13 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .HudWait(gen) => { if gen == a.hud_asking_gen && hud_editor(a) is .Some(e) && e.reach is .Asking { a.hud_asking = true } }
         .HudLines { game, save } => hud_save_lines(mut a, game, save)
+        .HudBindStart { game, action, device } => hud_bind_start(mut a, game, action, device)
+        .HudBindKeys(keys) => hud_bind_keys(mut a, keys)
+        .HudBindMods(mods) => hud_bind_mods(mut a, mods)
+        .HudBindClear { game, action, device } => hud_bind_clear(mut a, game, action, device)
+        .HudBindCancel => { a.hud_bind = .None }
+        .HudBindReset(game) => hud_bind_reset(mut a, game)
+        .HudResetProfile(game) => hud_reset_profile(mut a, game)
         .StoreSignOut(id) => {
             let x: gn.contract.AccountInput = .SignOut(id.clone())
             for s in a.snap.store_accounts { if s.provider == id && s.state is .CredentialError { x = .RemoveCredential(id.clone()) } }
@@ -629,9 +682,11 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Bp(m) => bp_update(mut a, move m, mut cmds)
         .PadStatus(st) => bp_pad_status(mut a, st)
         .PadButton(btn) => {
+            if a.hud_bind is .Some(_) { return }
             if btn is .Guide && !a.bp.active { bp_enter(mut a, true) }
             else if a.bp.active { bp_update(mut a, .Action(btn), mut cmds) }
         }
+        .PadHeld(mask) => hud_pad_held(mut a, mask)
     }
 }
 

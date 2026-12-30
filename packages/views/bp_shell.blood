@@ -7,7 +7,7 @@ pub fn big_picture(a: App, mut v: ui.View<Msg>) {
     let gs = bp_glyph_style(a)
     let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)), ..gn.uikit.arrive() })
     v.stack("bp", ui.Box { w: .Fill, h: .Fill, style: bg }, |mut v| {
-        bp_keys(a, mut v)
+        if !a.capturing_keys() { bp_keys(a, mut v) }
         // Each page has a key of its own, so a new one fades in and rises.
         let page_in = v.style(gn.uikit.arrive(m.px(28.0)))
         let depth = a.bp.routes.len()

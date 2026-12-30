@@ -61,12 +61,12 @@ pub fn bp_settings_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
             }
         })
         gn.uikit.gap_v(mut v, "g1", m.px(16.0))
-        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
-            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.change") }
-            gn.uikit.BpHint { glyph: .LT, label: a.t("bp.hint.prevSection") }
-            gn.uikit.BpHint { glyph: .RT, label: a.t("bp.hint.nextSection") }
-            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
-        ])
+        let hints: Vec<gn.uikit.BpHint> = [gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.change") }]
+        if topic is .Hud && bpHudFocusedCanClear(a, false) { hints.push(gn.uikit.BpHint { glyph: .X, label: a.t("hud.key.clear") }) }
+        hints.push(gn.uikit.BpHint { glyph: .LT, label: a.t("bp.hint.prevSection") })
+        hints.push(gn.uikit.BpHint { glyph: .RT, label: a.t("bp.hint.nextSection") })
+        hints.push(gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, hints)
     })
 }
 

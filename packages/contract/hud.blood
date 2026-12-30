@@ -14,9 +14,13 @@ pub enum HudPosition { TopLeft, TopCenter, TopRight, MiddleLeft, MiddleRight, Bo
 @derive(Copy, Eq, Show, std.Json)
 pub enum HudLayout { Vertical, Horizontal, Compact }
 
-/// The key that shows or hides the overlay.
+/// What a key of the overlay does during a game.
 @derive(Copy, Eq, Show, std.Json)
-pub enum HudKey { ShiftF12, ShiftHome, CtrlF12, Pause }
+pub enum HudAction { ToggleHud, ToggleLimit }
+
+/// The keyboard or a controller.
+@derive(Copy, Eq, Show, std.Json)
+pub enum HudDevice { Keyboard, Controller }
 
 /// A ready choice of metrics.
 @derive(Copy, Eq, Show)
@@ -31,6 +35,13 @@ pub const HUD_BACKGROUNDS: [u32; 5] = [0u32, 25u32, 50u32, 75u32, 100u32]
 pub const HUD_LIMITS: [u32; 11] = [0u32, 30u32, 40u32, 45u32, 60u32, 72u32, 90u32, 120u32, 144u32, 165u32, 240u32]
 /// The most lines with other options.
 pub const HUD_LINES: u64 = 64
+/// The most keys in one combination.
+pub const HUD_KEY_MAX: u64 = 4u64
+
+/// The default keys that show or hide the overlay.
+pub fn hud_default_toggle_keys() -> Vec<str> { ["F10"] }
+/// The default keys that switch the FPS limit.
+pub fn hud_default_limit_keys() -> Vec<str> { ["Control_L", "F10"] }
 
 /// What MangoHud shows and how. The metrics keep the order of `HUD_METRICS`.
 @derive(Eq)
@@ -41,11 +52,85 @@ pub struct HudProfile {
     pub size: u32 = 24
     pub background: u32 = 50
     pub fps_limit: u32 = 0
-    pub toggle_key: HudKey = .ShiftF12
+    /// The keys that show or hide the overlay.
+    pub toggle_keys: Vec<str> = hud_default_toggle_keys()
+    /// The buttons that show or hide the overlay. Empty is none.
+    pub toggle_buttons: Vec<GamepadButton> = []
+    /// The keys that switch between the limit and no limit.
+    pub limit_keys: Vec<str> = hud_default_limit_keys()
+    /// The buttons that switch between the limit and no limit. Empty is none.
+    pub limit_buttons: Vec<GamepadButton> = []
     pub start_hidden: bool = false
     /// Other options of MangoHud, one in each line. They win over the choices above.
     pub lines: Vec<str> = []
 }
+
+/// Whether a key token is a name that MangoHud can read, and that cannot change the file.
+pub fn hud_valid_key(k: str) -> bool {
+    if k.is_empty() || k.len() > 32u64 { return false }
+    for i in 0..k.len() {
+        let b = k.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_') { return false }
+    }
+    true
+}
+
+/// A keyboard combination without repeated or unknown keys, in the order of the press.
+pub fn hud_clean_keys(keys: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in keys {
+        if !hud_valid_key(k) || out.contains(k) || out.len() >= HUD_KEY_MAX { continue }
+        out.push(k.clone())
+    }
+    out
+}
+
+/// A controller combination without repeated buttons.
+pub fn hud_clean_buttons(buttons: Vec<GamepadButton>) -> Vec<GamepadButton> {
+    let out: Vec<GamepadButton> = []
+    for b in buttons {
+        if out.contains(b) || out.len() >= HUD_KEY_MAX { continue }
+        out.push(b)
+    }
+    out
+}
+
+pub fn hud_action_keys(p: HudProfile, a: HudAction) -> Vec<str> {
+    match a { .ToggleHud => p.toggle_keys.clone(), .ToggleLimit => p.limit_keys.clone() }
+}
+
+pub fn hud_action_buttons(p: HudProfile, a: HudAction) -> Vec<GamepadButton> {
+    match a { .ToggleHud => p.toggle_buttons.clone(), .ToggleLimit => p.limit_buttons.clone() }
+}
+
+pub fn hud_set_keys(p: HudProfile, a: HudAction, keys: Vec<str>) -> HudProfile {
+    let keys = hud_clean_keys(keys)
+    match a {
+        .ToggleHud => HudProfile { toggle_keys: keys, ..p.clone() }
+        .ToggleLimit => HudProfile { limit_keys: keys, ..p.clone() }
+    }
+}
+
+pub fn hud_set_buttons(p: HudProfile, a: HudAction, buttons: Vec<GamepadButton>) -> HudProfile {
+    let buttons = hud_clean_buttons(buttons)
+    match a {
+        .ToggleHud => HudProfile { toggle_buttons: buttons, ..p.clone() }
+        .ToggleLimit => HudProfile { limit_buttons: buttons, ..p.clone() }
+    }
+}
+
+/// The keys of both actions, and the controller, back to the defaults: the keyboard keys and no controller buttons.
+pub fn hud_reset_keys(p: HudProfile) -> HudProfile {
+    HudProfile { toggle_keys: hud_default_toggle_keys(), toggle_buttons: [], limit_keys: hud_default_limit_keys(), limit_buttons: [], ..p.clone() }
+}
+
+/// Whether both actions and both devices already hold the default keybinds.
+pub fn hud_keys_are_default(p: HudProfile) -> bool {
+    p.toggle_keys == hud_default_toggle_keys() && p.toggle_buttons.is_empty() && p.limit_keys == hud_default_limit_keys() && p.limit_buttons.is_empty()
+}
+
+/// Whether the entire profile matches the built-in defaults.
+pub fn hud_profile_is_default(p: HudProfile) -> bool { p == HudProfile {} }
 
 pub fn hud_model(m: HudModel) -> Vec<HudMetric> {
     match m {
@@ -185,6 +270,8 @@ pub struct HudView {
     pub local: Vec<(str, HudMode)> = []
     pub editor: Option<HudEditor> = .None
     pub done: HudDone = HudDone {}
+    /// A running game uses a controller combination of MangoHud.
+    pub controller_active: bool = false
 }
 
 pub enum HudInput {
@@ -203,4 +290,6 @@ pub enum HudInput {
     CopyText
     /// Looks for MangoHud and asks the store again.
     Check
+    /// The controller buttons that are down now, while a game runs.
+    PadState(u32)
 }

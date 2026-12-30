@@ -965,13 +965,18 @@ fn older_covers() needs { sql.Db } fails { sql.Error } {
 test "a database from before the chosen pictures keeps its own covers" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_covers()? } }
 
 fn t_hud() -> gn.contract.HudProfile {
-    gn.contract.HudProfile { metrics: [.Lows, .GpuUse, .GpuTemp, .Wine], position: .BottomCenter, layout: .Compact, size: 32u32, background: 75u32, fps_limit: 144u32, toggle_key: .Pause, start_hidden: true, lines: ["font_file=/a b.ttf", "exec=echo 'x; y'", "position=top-right"] }
+    gn.contract.HudProfile {
+        metrics: [.Lows, .GpuUse, .GpuTemp, .Wine], position: .BottomCenter, layout: .Compact, size: 32u32, background: 75u32, fps_limit: 144u32
+        toggle_keys: ["Control_L", "F12"], toggle_buttons: [.Menu, .X]
+        limit_keys: ["Alt_L", "F9"], limit_buttons: [.LB, .RB, .Y]
+        start_hidden: true, lines: ["font_file=/a b.ttf", "exec=echo 'x; y'", "position=top-right"]
+    }
 }
 
 fn hud_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
     assert load_start()?.hud == .Some(HudDocs {})
-    let plain = gn.contract.HudProfile { metrics: [] }
+    let plain = gn.contract.HudProfile { metrics: [], toggle_keys: [], toggle_buttons: [], limit_keys: [], limit_buttons: [] }
     write([
         .HudSourceSaved(true), .HudProfileSaved { owner: "", profile: plain.clone() }, .HudProfileSaved { owner: "shop:1", profile: gn.contract.HudProfile {} }, .HudProfileSaved { owner: "shop:1", profile: t_hud() }
         .HudGameSaved { key: "shop:1", game: HudGame { mode: .Custom, in_store: true } }, .HudGameSaved { key: "manual:g", game: HudGame { mode: .Default } }
@@ -979,6 +984,9 @@ fn hud_round_trip() needs { sql.Db } fails { sql.Error } {
     let a = load_start()?.hud ?? assert false
     assert a.user_file && a.profiles.len() == 2u64 && a.profiles.lookup("") == .Some(plain.clone()) && a.profiles.lookup("shop:1") == .Some(t_hud())
     assert a.games.len() == 2u64 && a.games.lookup("shop:1") == .Some(HudGame { mode: .Custom, in_store: true }) && a.games.lookup("manual:g") == .Some(HudGame { mode: .Default })
+    // Empty bindings write no rows, and non-empty bindings keep their order.
+    assert count(sql"SELECT count(*) FROM hud_bindings WHERE owner = ''")? == 0
+    assert count(sql"SELECT count(*) FROM hud_bindings WHERE owner = 'shop:1'")? == 9
     // The account changes nothing.
     write([.Adopt("u"), .User(.Some(gn.contract.User { id: "u", name: "Ana" }))])?
     write([.User(.None)])?
@@ -990,11 +998,28 @@ fn hud_round_trip() needs { sql.Db } fails { sql.Error } {
     write([.HudGameForgotten("shop:1"), .HudGameForgotten("not-there")])?
     let c = load_start()?.hud ?? assert false
     assert c.games.is_empty() && c.profiles.len() == 1u64 && c.profiles.contains("")
-    assert count(sql"SELECT count(*) FROM hud_lines")? == 0 && count(sql"SELECT count(*) FROM hud_metrics")? == 0
+    assert count(sql"SELECT count(*) FROM hud_lines")? == 0 && count(sql"SELECT count(*) FROM hud_metrics")? == 0 && count(sql"SELECT count(*) FROM hud_bindings")? == 0
     assert fails([.HudProfileSaved { owner: "", profile: gn.contract.HudProfile { size: 25u32 } }])
     assert load_start()?.hud == .Some(c)
 }
 test "the profiles of the overlay survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { hud_round_trip()? } }
+
+/// Version 24 had a single `toggle_key` column on `hud_profiles` and no `hud_bindings` table.
+fn older_overlay_keys() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([m.clone() for m in migrations() if m.version <= 24])?
+    for (owner, key) in [("", "ShiftF12"), ("shop:1", "ShiftHome"), ("shop:2", "CtrlF12"), ("shop:3", "Pause")] {
+        sql"INSERT INTO hud_profiles (owner, position, layout, size, background, fps_limit, toggle_key, start_hidden) VALUES (${owner}, 'TopLeft', 'Vertical', 24, 50, 60, ${key}, 0)".exec()?
+    }
+    prepare()?
+    let hud = load_start()?.hud ?? assert false
+    assert hud.profiles.lookup("") == .Some(gn.contract.HudProfile { metrics: [], fps_limit: 60u32, toggle_keys: ["Shift_R", "F12"], toggle_buttons: [], limit_keys: ["Control_L", "F10"], limit_buttons: [] })
+    assert hud.profiles.lookup("shop:1") == .Some(gn.contract.HudProfile { metrics: [], fps_limit: 60u32, toggle_keys: ["Shift_R", "Home"], toggle_buttons: [], limit_keys: ["Control_L", "F10"], limit_buttons: [] })
+    assert hud.profiles.lookup("shop:2") == .Some(gn.contract.HudProfile { metrics: [], fps_limit: 60u32, toggle_keys: ["Control_R", "F12"], toggle_buttons: [], limit_keys: ["Control_L", "F10"], limit_buttons: [] })
+    assert hud.profiles.lookup("shop:3") == .Some(gn.contract.HudProfile { metrics: [], fps_limit: 60u32, toggle_keys: ["Pause"], toggle_buttons: [], limit_keys: ["Control_L", "F10"], limit_buttons: [] })
+    assert count(sql"SELECT count(*) FROM hud_bindings WHERE device = 'Controller'")? == 0
+    assert count(sql"SELECT count(*) FROM schema_migrations WHERE version = 25 AND name = 'overlay keys'")? == 1
+}
+test "a database from version 24 migrates its toggle keys into hud_bindings" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_overlay_keys()? } }
 
 /// Version 23 is the shape with Big Picture preferences and no HUD tables yet.
 fn older_big_picture() needs { sql.Db } fails { sql.Error } {

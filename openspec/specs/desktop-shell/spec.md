@@ -165,6 +165,11 @@ to select all, `Shift+S` for the sort direction, `Esc` to go back and `?` for th
 - **WHEN** the library search has focus and the user types "f"
 - **THEN** the letter is typed and the selected game's favorite does not change
 
+#### Scenario: Ctrl shortcut while typing
+- **WHEN** the library search has focus and the user presses Ctrl+K
+- **THEN** the command palette opens
+- **AND** Ctrl+A in that field selects its text and not the games
+
 #### Scenario: Toggle the details panel
 - **WHEN** the user presses Ctrl+I with a game selected
 - **THEN** the details panel closes, and pressing it again opens it

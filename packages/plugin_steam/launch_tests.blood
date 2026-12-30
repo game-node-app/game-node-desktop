@@ -102,7 +102,7 @@ test "Steam gets and loses the part of the application, only while it is closed"
         // Steam is open: this process has the name of Steam.
         let with = std.sys.Fs.read_text(file)?
         std.sys.Fs.make_dir_all("$root/steam-bin")?
-        std.sys.Fs.copy_file_with("/bin/sleep", "$root/steam-bin/steam", std.sys.CopyOptions { mode: .Preserve })?
+        std.sys.Fs.copy_file_with(std.sys.Fs.resolve("/bin/sleep")?, "$root/steam-bin/steam", std.sys.CopyOptions { mode: .Preserve })?
         let command = std.sys.command("$root/steam-bin/steam")
         command.args.push("30")
         let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false })?

@@ -358,6 +358,9 @@ contract (`packages/uikit/big_picture.blood` and `packages/views/bp_*.blood`).
   and fall back to a clean ambient gradient instead of stretching portrait covers.
 - **Motion:** The focus ring glides between controls of one layer (`BpMetrics.layer`), the cover rail slides under
   a ring that stays, drawers slide from the right edge, and a new hero fades in over the last one. See *Motion*.
+- **Button names (`bp_glyph`):** A controller button is a light circle or pill. A key of the keyboard is a dark square cap
+  with a line, so that the key `Y` does not look like the button Y. While letters go to a text, the names are those of
+  the keys that work then (`Backspace`, `Space`, `PgUp`, `PgDn`), and a button without a key has no name.
 - **Focus-driven scrolling:** Every scrollable drawer, list, and grid follows focus automatically
   with a subtle right-edge scroll indicator whenever content overflows.
 - **Controller-only scope:** Window-only actions (open folder, open prefix, copy report) are omitted.

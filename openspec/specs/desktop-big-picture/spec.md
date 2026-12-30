@@ -64,6 +64,19 @@ disconnected notice).
 - **WHEN** the user opens the Game Options drawer for a store game that is not installed on this PC
 - **THEN** Game tools, Save protection, and Uninstall are omitted from the drawer and `GameTools` cannot be opened for that game
 
+#### Scenario: Prompts for the keyboard
+- **WHEN** no controller is connected and `big_picture_glyphs` is `Auto`, or the user chose the keyboard
+- **THEN** each prompt names the key that does the action and looks like a key, not like a controller button
+
+#### Scenario: Type with a physical keyboard
+- **WHEN** the Search section or the on-screen keyboard is open and the user types on a physical keyboard
+- **THEN** the characters, Space and Backspace change the text
+- **AND** the prompts name the keys that work during typing
+
+#### Scenario: Artwork after a restart
+- **WHEN** the application starts again, also without a connection
+- **THEN** each game whose artwork was downloaded before shows it from this computer, without a new download
+
 ### Requirement: Responsive and ultrawide layout
 Big Picture SHALL scale cleanly across 1280×800 handheld displays (6 grid columns), 1920×1080 TVs
 (8 grid columns), 4K displays, and ultrawide monitors (aspect ratio ≥ 2.0, such as 3440×1440). On

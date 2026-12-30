@@ -6,10 +6,24 @@
 set -euo pipefail
 clang=${GNB_CLANG:-clang}
 xwin=${GNB_XWIN:-$HOME/.cache/xwin}
-windows=0 link=1 ir=0 has_input=0
+windows=0 link=1 ir=0 has_input=0 next_out=0 out=""
 for arg in "$@"; do
+    if [[ $arg == *blood-ld-probe-* ]]; then
+        # Keep Linux links flowing through this driver so `-Wl,-rpath,$ORIGIN/lib` (and the
+        # local wgpu rpath for hermetic test binaries) is applied instead of Blood invoking
+        # `ld.lld` directly and bypassing driver linker flags.
+        exit 1
+    fi
+    if [[ $next_out == 1 ]]; then
+        out="$arg"
+        next_out=0
+        continue
+    fi
     case "$arg" in
         --target=*windows-msvc) windows=1 ;;
+        -print-prog-name=ld.lld|-print-prog-name=lld) exit 1 ;;
+        -o) next_out=1 ;;
+        -o*) out="${arg#-o}" ;;
         -c|-E|-S|-fsyntax-only|-M|-MM|-###|--version|-dumpmachine|-dumpversion|-print-*) link=0 ;;
         *.ll) ir=1; has_input=1 ;;
         -*) ;;
@@ -24,6 +38,12 @@ if [[ $windows == 0 || $ir == 1 ]]; then
         # The programs find libwgpu_native.so in the lib/ folder beside them. Blood does not accept a path
         # outside the package in `ld_flags`, so the flag is here.
         extra=('-Wl,-rpath,$ORIGIN/lib')
+        # Pure tests run in Blood's hermetic runner without LD_LIBRARY_PATH, so test binaries
+        # (which live outside dist/) need the local wgpu directory on their rpath while keeping
+        # staged and release binaries free of build paths.
+        if [[ ${GNB_RELEASE:-0} != 1 && -n ${GNB_ROOT:-} && $out != "$GNB_ROOT/dist/"* && -d $GNB_ROOT/vendor/ui/linux/third_party/wgpu/lib ]]; then
+            extra+=("-Wl,-rpath,$GNB_ROOT/vendor/ui/linux/third_party/wgpu/lib")
+        fi
         command -v ld.lld >/dev/null 2>&1 && extra+=("-fuse-ld=lld")
         [[ ${GNB_RELEASE:-0} == 1 ]] && extra+=("-Wl,--gc-sections")
         exec "$clang" "${extra[@]}" "$@"

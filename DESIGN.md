@@ -12,6 +12,11 @@ This is the visual and interaction guide for GameNode Desktop.
 
 When this document and the code disagree, fix whichever one is wrong in the same change.
 
+**How to read it.** A sentence with "do not", "never", "always" or "must" is a rule, and it gives its reason. All
+the rest describes the app as it is now: sizes, tables, pages. That is a start, not a limit. A design that needs
+another size, step or part may add it, in the theme or in `gn.uikit`, and here. Something that this document does not
+mention is not forbidden. When a rule makes the app worse for its user, say so and propose to change it.
+
 ---
 
 ## 1. Principles
@@ -19,21 +24,24 @@ When this document and the code disagree, fix whichever one is wrong in the same
 1. **A native program with GameNode's look.** Figma screens show the web product (feeds, reviews,
    profiles, premium, social). Desktop takes their visual treatment only. A feature does not ship
    because it appears in a reference frame.
-2. **The library comes first.** Covers and titles carry the colour. The UI around them stays dark,
-   flat and quiet.
-3. **Keyboard first.** Every action works from the keyboard, and the focus ring is always visible.
+2. **The library comes first.** Covers and titles carry the colour, and the UI around them stays
+   dark and quiet. Quiet is not lifeless: it answers each action, with depth, hierarchy and motion (section 7).
+3. **Keyboard first.** Every action works from the keyboard, and the focus ring shows while the user
+   works with the keys.
    Desktop idioms are expected: context menus, multi-select, resizable panes and remembered layout.
-4. **Dense but readable.** The base size is 14 px. Panels sit edge to edge, separated by 1 px
-   borders. Large padding is kept for modals and empty states.
+4. **Dense but readable.** Most text is 12–14 px, and one large title or figure leads each page or card, so that
+   the eye has a place to start. Panels sit edge to edge, separated by 1 px borders.
 5. **One accent.** Brand orange `#F15025` marks the primary action, the current selection and focus.
-   Do not use it for decoration. Only the charts of Insights have more colours: the `HUE_*` of section 2.
-   A ground is one flat colour. Do not add gradients as decoration: only a dark veil that keeps text readable
-   over a cover may fade.
-6. **Dark only.** There is no light theme, theme switcher or premium palette.
+   More accents would hide what is active. Colour with a meaning is welcome: status colours, a bar of play time,
+   and the `HUE_*` of the charts of Insights.
+   A ground is one flat colour. Do not add gradients as decoration. A gradient has a job in these places: a dark veil that
+   keeps text readable over a picture, a missing cover, the avatar, and the ground of a Big Picture hero without artwork.
+6. **Dark only.** The app has no light theme or theme switcher, so a screen needs no second set of colours.
 7. **Never block the UI thread.** Loading, scanning and syncing appear as inline status, never as a
    frozen window.
-8. **Nothing moves by itself.** What starts, ends or arrives without an action of the user never pushes the
+8. **Nothing pushes the page.** What starts, ends or arrives without an action of the user never pushes the
    content of a page. It has a place of its own that is always there, or it floats over the page.
+   This is about the place of the content, not about animation: see *Motion* in section 7.
 
 ---
 
@@ -73,7 +81,7 @@ All values are sRGB. The constants are in `packages/uikit/theme.blood`.
 | Danger | `#E5484D` | `COLOR_DANGER` | Destructive actions, errors |
 | Scroll bar | `#FFFFFF` | `COLOR_SCROLLBAR` | Thumb, with `SCROLLBAR_THUMB_ALPHA` (0.22) or, under the pointer, `SCROLLBAR_HOVER_ALPHA` (0.4) |
 | Shade | `#000000` | `COLOR_SHADE` | Veils over pictures, with `rgba` |
-| Chart hues | `#FFC857`, `#FF8A5C`, `#F2708A`, `#5B8DEF`, `#4CC9F0`, `#2DD4BF`, `#3DD68C`, `#8A9BB8` | `HUE_GOLD`, `HUE_CORAL`, `HUE_ROSE`, `HUE_BLUE`, `HUE_SKY`, `HUE_TEAL`, `HUE_GREEN`, `HUE_SLATE` | Charts of Insights only, one meaning for each hue in a card, always with a name or a value beside it |
+| Chart hues | `#FFC857`, `#FF8A5C`, `#F2708A`, `#5B8DEF`, `#4CC9F0`, `#2DD4BF`, `#3DD68C`, `#8A9BB8` | `HUE_GOLD`, `HUE_CORAL`, `HUE_ROSE`, `HUE_BLUE`, `HUE_SKY`, `HUE_TEAL`, `HUE_GREEN`, `HUE_SLATE` | Charts, one meaning for each hue in a card, always with a name or a value beside it |
 
 - `subtle(colour)` gives the quiet tint of a status colour (`SUBTLE_ALPHA`, `1F` alpha, about 12 %, the value in Figma).
 - The GPU mixes colours in linear light, and Figma mixes encoded values. Use `rgba`, `over`, `veil` and
@@ -92,6 +100,8 @@ colour). A line without a height of its own is 1.4 times its size.
 
 | Style | Size, weight | Use |
 | --- | --- | --- |
+| Lead of a page | 20–28, semibold or bold | Name of a page, a game or a period; the result of an Insights card |
+| Section title | 18, semibold | Title of a card on Home and Insights |
 | Dialog title | 17, semibold | Questions (`confirm`) |
 | Modal title | 16, semibold | Header of a modal, empty states |
 | Value | 15, semibold | Figures in stat cards |
@@ -100,6 +110,7 @@ colour). A line without a height of its own is 1.4 times its size.
 | Small | 12 | Store name, play time, counts, field labels |
 | Group header | 10–11, semibold, upper case, spaced | "YOUR SPACE", labels of figures |
 
+- Large figures, such as the time in a recap, may be larger than this table. Big Picture has its own inks in `BpMetrics`.
 - Letter spacing is only for upper-case labels (`label_caps`): 0.8 px (`LETTER_SPACING_LABEL`) for group headers,
   0.6 px (`LETTER_SPACING_OVERLINE`) for labels of figures, headings in menus and table headers.
 - A line that does not fit ends with an ellipsis. Titles in tiles have two lines at most.
@@ -108,10 +119,11 @@ colour). A line without a height of its own is 1.4 times its size.
 
 ## 4. Spacing, radii and elevation
 
-- The spacing steps are 8, 10, 12, 16, 20, 24 and 32 px. Use 2–6 px only inside a control.
-- Take radii from the table below. For pills, circles and bars, `radius_round(height)` gives half the height.
-- Control heights: 36 px, and 32 px in toolbars and rows. Icon buttons are 28 px.
-- The UI is flat. Borders separate panels; only layers that float have a shadow. `shadow(style, token)` adds it.
+- The usual spacing steps are 8, 10, 12, 16, 20, 24 and 32 px. Smaller ones, 2–6 px, keep together what belongs together:
+  the parts of a control, or a title and its line below.
+- Take radii from the table below. The right column gives examples: choose by the size of the box, not by its name. For pills, circles and bars, `radius_round(height)` gives half the height.
+- Buttons are 36 px high, and 32 px in toolbars, rows and most pages. Icon buttons are 28 px, from 24 to 36 px where needed.
+- Borders separate panels, and a shadow tells that a layer floats. `shadow(style, token)` adds it.
 - Sizes are logical pixels. The system scale applies to all of them.
 
 | Radius | Constant | Use |
@@ -124,7 +136,7 @@ colour). A line without a height of its own is 1.4 times its size.
 | 8 px | `RADIUS_MD` | Cards, tiles, notices, menus, toasts |
 | 10 px | `RADIUS_POPOVER` | Popovers, command palette, selection bar |
 | 12 px | `RADIUS_DIALOG` | Modals and questions |
-| 16 px | `RADIUS_LG` | The note about a missing match |
+| 16 px | `RADIUS_LG` | Large boxes, such as the note about a missing match |
 
 Shadows use the values of CSS: vertical offset, blur, alpha.
 
@@ -155,10 +167,11 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
   At the right, one state tells if the app is syncing, checking or up to date. It has a fixed width, and it opens a
   popover with the check of each store and folder. Background work shows there and in the status bar, not in the page.
 - **Sidebar and detail pane.** The user can resize both; the engine keeps the widths in the layout.
-- **Pages.** Home, library, Insights and sign-in take the same place in the middle. The app opens with Home, unless
+- **Pages.** The entries below describe the present pages. The behaviour is in `openspec/specs`. Home, library, Insights and sign-in take the same place in the middle. The app opens with Home, unless
   the user chose a part of the library in the settings. Home shows the last game first, then the draw ("What do I
   play now?"), then the last games. It has one Primary button: Play of the last game.
-- **Wide windows.** More room shows more parts side by side; it never makes a part larger. Home has one column, two
+- **Wide windows.** More room shows more parts side by side, and does not stretch text and pictures
+  without end. Home has one column, two
   from 1180 px of room, and three from 1600 px: the last game with the recent games, then the draw with the
   last 7 days, then the last sessions. Columns have a maximum width, and past it the page stays in the middle.
 - **Diary.** Each game has one: its sessions, achievements, captures, notes and save copies, the newest day
@@ -179,8 +192,8 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
   that it is one, and no card removes a game.
 - **Without an account.** The whole app works. A reason to sign in is one quiet card on Home and one entry in
   the sidebar, never a window that stops the user.
-- **Grid.** Tiles are 140, 172 or 216 px wide (small, medium, large), with a cover of 227, 270 or 329 px
-  (about 10:16) and 16 px between them.
+- **Grid.** Tiles are 140, 172 or 216 px wide (small, medium, large) and 227, 270 or 329 px high with their text, with 16 px
+  between them. The cover in them is 3:4.
 - **List.** Rows are 52 px high. The table scrolls sideways when the window is narrower than its columns.
 - **Virtual rows.** The library and long lists draw only the rows that the window shows.
 
@@ -196,7 +209,7 @@ Use what `gn.uikit` has before you create something new.
 | Question or short warning | `confirm` |
 | Menu, context menu | `menu` with `MenuItem` |
 | Panel at a control | `popover` |
-| Result of an action | A toast: bottom of the window, ends by itself, never takes focus |
+| Result of an action | A toast: bottom of the window, never takes focus. It ends by itself after 6 seconds; an error or work in progress stays |
 | A rating | `stars`, with half stars; the value stays next to it as text |
 | Condition that stays | `floating_notice` over the lower edge of the page, which adds its height to the end of the scroll; `callout` in a dialog |
 | Background work | The state in the top bar and its popover |
@@ -211,7 +224,9 @@ Use what `gn.uikit` has before you create something new.
   first capture or the artwork of the game.
 - **The picture of a month or a year** (`views/summary_card.blood`) has the same size: logo, period, time and
   achievements, and below them up to five covers with their times.
-- When an action is not available, keep the button visible and disabled, and give the reason near it.
+- When an action is not available now, but the user can change that (sign in, close the game, wait), keep the button visible and
+  disabled, and give the reason near it. When it can never apply to this item, such as Uninstall for a game that is not
+  installed, leave it out.
 - **The cloud** is a group of its own, apart from the copies on this computer, and the provider is a row in it with its name.
   Texts say "the cloud" and name the provider only where it matters: its sign-in, its space, a connection that fails.
 - **Settings** apply at once, except text fields, which show "Unsaved changes" with Discard and Save.
@@ -239,7 +254,31 @@ Use what `gn.uikit` has before you create something new.
 | Busy | The control shows a turning mark and keeps its size and place; progress is inline, never over the whole window |
 | Error | Danger text at the field or in a toast; the other content stays usable |
 
-Motion is minimal. Do not animate layout, covers or scrolling.
+### Motion
+
+Motion shows where a thing comes from and where the focus goes. It is short, it never delays an action, and a
+new input takes over in the middle of it. Everything comes from `packages/uikit/motion.blood`; do not write
+durations or curves in a screen.
+
+| What | How | Helper |
+| --- | --- | --- |
+| A page, a pane, a picture that has loaded | Fades in; a page also rises a little | `arrive(rise)`, `appear()` |
+| A menu, a dialog | The panel rises 8 px and fades in, the dark ground fades | `layer`, `layer_center` |
+| A switch, a selected item, a progress bar | Goes to its new colour, place and size (0.2 s) | `settle(style)` |
+| Focus ring, line under the tabs (Big Picture) | One mark that glides from the last control to the next | `bp_ring`, `v.shared` |
+| Drawers and lists that follow the focus (Big Picture) | Slide | `glide(v, name, target)` |
+
+- **Reduce motion** (`big_picture_reduce_motion`) turns all of it off, in Big Picture and in the desktop window.
+  `App.motion` gives it to the UI engine, so a screen has nothing to check.
+- A layer itself must cover the window and be opaque from its first frame, or it is not a modal and Tab leaves
+  it. Animate only the panel inside (`enter_with_parent`) and the ground.
+- Use `fade_exit` only for what lies over everything, such as a toast: what goes away is drawn over all the rest.
+- Do not animate the wheel or the scroll bar, nor anything that follows the pointer, such as a part whose place
+  comes from the width of the sidebar. The UI engine
+  changes a hover colour at once; it has no transition for that yet.
+- An app at rest draws no frames, because they cost battery and memory. So motion ends. Only the turning mark of work
+  in progress repeats, and it stops with the work.
+- The table is what exists now. Add motion where it helps, with a helper in `motion.blood`.
 
 ---
 
@@ -254,7 +293,7 @@ Motion is minimal. Do not animate layout, covers or scrolling.
 
 ## 9. Accessibility
 
-- Every action can be reached and used from the keyboard, with a visible focus ring. `Ctrl+,` opens settings.
+- Every action can be reached and used from the keyboard, and the ring shows where the focus is. `Ctrl+,` opens settings.
   Page Up and Page Down move a long page, and a control that gets the focus comes into view.
 - Modals keep the focus inside, and give it back to the control that opened them.
 - Default text on the background has a contrast of about 12.8:1. Dimmed text has 4.6:1, but only 3.9:1 on
@@ -274,14 +313,15 @@ Motion is minimal. Do not animate layout, covers or scrolling.
   that the label does not tell. Do not repeat the title of a page below it. A longer explanation opens from an info button.
   Keep the words about lost data, privacy and permissions.
 - Show game titles, collection names and store data exactly as received.
-- Use sentence case for buttons and titles. Upper case is for group headers only.
+- Use sentence case for buttons and titles. Upper case is for group headers and labels of figures.
 - Errors say what happened and what to do next. Do not show a raw error code as the main message.
 
 ---
 
 ## 11. Figma reference map
 
-File key `ikcThguwowTdynGz0L2YkS`. Use these frames for visual treatment only.
+File key `ikcThguwowTdynGz0L2YkS`. Use these frames for visual treatment only: the web product has features that
+the desktop does not. They are a source of ideas, not a gate, and a desktop part without a frame needs no permission.
 
 | Node | Name | Borrow | Ignore |
 | --- | --- | --- | --- |
@@ -294,3 +334,37 @@ File key `ikcThguwowTdynGz0L2YkS`. Use these frames for visual treatment only.
 | `4117:3918` | Home | Cover rhythm, dark canvas | Feed, trending, blog |
 | `4987:10202` | Menus · Premium v2 (Sam) | Settings modal structure, nav item, section, card, row, switch, pill, kbd, alert, toast | Premium, profile editing, notifications, MCP, privacy, appearance content |
 | `4856:3048` | Configurações (Sam) / Tokens | Raised, subtle-border and status tokens | — |
+| `5356:677` (`6597:7605`–`6603:8182`) | Desktop · Tela grande (04–10) | Fullscreen Big Picture layout, focus ring, controller glyphs, OSK, drawers, states, ultrawide side panels | — |
+
+---
+
+## 12. Big Picture mode (Tela grande)
+
+Big Picture is a fullscreen, controller-first presentation of the same `Snapshot` and `Command`
+contract (`packages/uikit/big_picture.blood` and `packages/views/bp_*.blood`).
+
+- **Canvas and surfaces:** Base canvas `#0B0B0B` (`COLOR_CANVAS`), drawers and setting rows `#111111`
+  (`COLOR_CHROME`), keys and raised tiles `#222222` (`COLOR_RAISED`), focused/secondary fills `#262525`
+  (`COLOR_SURFACE`), primary action and focus ring `#F15025` (`COLOR_PRIMARY`).
+- **Focus ring:** 4 px orange ring with a 4 px gap around the focused control (`bp_ring`),
+  reserved in layout so nothing shifts when focus moves. Covers never scale on focus.
+- **Responsive scale (`BpMetrics`):** Base design is 1920×1080 (`scale = min(w/1920, h/1080)`, or
+  `h/1080` on ultrawide ratios ≥ 2.0 such as 3440×1440). Text size preference (`Default`, `Large`,
+  `ExtraLarge`) multiplies typography independently, and safe margin (`0–10%`) adds edge padding for
+  TV overscan.
+- **Ultrawide (≥ 2.0 aspect):** Unlocks side panels without stretching content — wider Home rail
+  (U1), Library side preview pane (U2), compact content-sized Game Page achievements/sessions panel
+  shown only when real data exists (U3), side-by-side Game Options + sub-sheet (U4), expanded
+  Insights (U5), and Settings contextual help card (U6).
+- **Artwork:** Home and Game Page heroes fetch 1080p landscape artwork (`t_1080p`, loaded as
+  `bpart:<file>` up to 2560×1440 on ultrawide) with dark horizontal and vertical veils for contrast,
+  and fall back to a clean ambient gradient instead of stretching portrait covers.
+- **Motion:** The focus ring glides between controls of one layer (`BpMetrics.layer`), the cover rail slides under
+  a ring that stays, drawers slide from the right edge, and a new hero fades in over the last one. See *Motion*.
+- **Button names (`bp_glyph`):** A controller button is a light circle or pill. A key of the keyboard is a dark square cap
+  with a line, so that the key `Y` does not look like the button Y. While letters go to a text, the names are those of
+  the keys that work then (`Backspace`, `Space`, `PgUp`, `PgDn`), and a button without a key has no name.
+- **Focus-driven scrolling:** Every scrollable drawer, list, and grid follows focus automatically
+  with a subtle right-edge scroll indicator whenever content overflows.
+- **Controller-only scope:** Window-only actions (open folder, open prefix, copy report) are omitted.
+  "Close game" appears in the Quick Menu only for stoppable DRM-free games.

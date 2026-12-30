@@ -14,7 +14,7 @@ pub fn home_page(a: App, mut v: ui.View<Msg>) {
     let full = std.num.max<f32>(200.0, a.w - a.sidebar_width())
     let room = full - PAD * 2.0
     let fit = if l.total == 0u64 { Option<FloatFit>.None } else { notice_fit(a, mut v, l, full) }
-    v.stack("home", ui.Box { w: .Fixed { pt: full }, h: .Fill }, |mut v| {
+    v.stack("home", ui.Box { w: .Fixed { pt: full }, h: .Fill, style: page_in(mut v) }, |mut v| {
         if l.total == 0u64 {
             v.col("c", ui.Box.fill(), |mut v| { if l.scanning { scanning(a, mut v, l, full) } else { first_run(a, mut v) } })
             return
@@ -88,7 +88,7 @@ fn play_button(a: App, mut v: ui.View<Msg>, g: gn.contract.HomeGame, kind: gn.ui
 fn hero(a: App, mut v: ui.View<Msg>, x: gn.contract.HomeView, g: gn.contract.HomeGame, w: f32) {
     v.stack("hero", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: HERO_H }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.RADIUS_MD, clip_children: true }) }, |mut v| {
         let done = false
-        if g.artwork_file is .Some(f) { done = cover_fit(a, mut v, "art", wide(f), 1.7777778, w, HERO_H) }
+        if g.artwork_file is .Some(f) { done = cover_fit(a, mut v, "art-$f", wide(f), 1.7777778, w, HERO_H) }
         if !done && g.cover_file is .Some(f) { done = cover_fit(a, mut v, "cov", f, 0.75, w, HERO_H) }
         if !done { cover(a, mut v, "blank", .None, g.title, w, HERO_H, 0.0, false, false) }
         fade(mut v, "side", w, HERO_H, gn.uikit.COLOR_BACKGROUND, 0.92, 0.1, false)

@@ -154,8 +154,10 @@ fn words() needs { sql.Db } fails { sql.Error } {
     let starts: Vec<gn.contract.StartScopePreference> = [.Last, .All, .Installed, .Favorites, .Recent, .Home]
     let channels: Vec<gn.contract.ToolChannel> = [.Stable, .Nightly]
     let app_channels: Vec<gn.contract.UpdateChannel> = [.Stable, .Nightly]
+    let bp_sizes: Vec<gn.contract.BigPictureTextSize> = [.Default, .Large, .ExtraLarge]
+    let bp_glyphs: Vec<gn.contract.GamepadGlyphs> = [.Auto, .Xbox, .PlayStation, .Nintendo, .Keyboard]
     for n in 0..6u64 {
-        let s = gn.contract.Settings { preferences: gn.contract.AppPreferences { locale: locales[n % 3u64], start_scope: starts[n], tool_default_channel: channels[n % 2u64], update_channel: app_channels[n % 2u64], shared_excluded: ["a", "b"], start_with_windows: n % 2u64 == 0u64, show_status_bar: n % 2u64 == 1u64, session_recap: n % 2u64 == 1u64, update_auto_check: n % 2u64 == 0u64 }, window: if n == 4u64 { .None } else { .Some(gn.contract.WindowGeometry { x: .Some(-5), y: .None, width: 900u32, height: 600u32, maximized: true }) } }
+        let s = gn.contract.Settings { preferences: gn.contract.AppPreferences { locale: locales[n % 3u64], start_scope: starts[n], tool_default_channel: channels[n % 2u64], update_channel: app_channels[n % 2u64], shared_excluded: ["a", "b"], start_with_windows: n % 2u64 == 0u64, show_status_bar: n % 2u64 == 1u64, session_recap: n % 2u64 == 1u64, update_auto_check: n % 2u64 == 0u64, big_picture_on_start: n % 2u64 == 1u64, big_picture_on_gamepad: n % 2u64 == 0u64, big_picture_display: if n == 0u64 { "" } else { "DP-1" }, big_picture_text_size: bp_sizes[n % 3u64], big_picture_glyphs: bp_glyphs[n % 5u64], big_picture_rumble: n % 2u64 == 0u64, big_picture_margin: n * 2u64, big_picture_reduce_motion: n % 2u64 == 1u64 }, window: if n == 4u64 { .None } else { .Some(gn.contract.WindowGeometry { x: .Some(-5), y: .None, width: 900u32, height: 600u32, maximized: true }) } }
         write([.Settings(s.clone())])?
         assert load_start()?.settings == s
     }

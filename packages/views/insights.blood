@@ -18,12 +18,13 @@ const CELL_GAP: f32 = 3.0
 const CELL_NAMES: f32 = 40.0
 
 /// Opens the page over the page of now. Back from here and from a summary that opened it never goes in a circle.
-fn open_insights(mut a: App) {
+fn open_insights(mut a: App, part: gn.contract.InsightsPart = .Stories) {
+    let shown = a.insights_part
     let from = if a.page is .Diary { a.before_diary } else { a.page }
     if !(from is .Insights) && !(from is .Summary && a.before_summary is .Insights) { a.before_insights = if from is .SignIn { .Home } else { from } }
-    if !(a.page is .Diary && from is .Insights) { a.insights_part = .Stories; for k in INSIGHT_LISTS { a.scrolls.insert(k.clone(), 0.0) }; for k in INSIGHT_CHOICES { let _ = a.values.remove(k) } }
+    if !(a.page is .Diary && from is .Insights) { a.insights_part = part; for k in INSIGHT_LISTS { a.scrolls.insert(k.clone(), 0.0) }; for k in INSIGHT_CHOICES { let _ = a.values.remove(k) } }
     a.page = .Insights
-    if a.insights_open { return }
+    if a.insights_open && a.insights_part == shown { return }
     a.insights_open = true
     send(mut a, .Insights(.Open(a.insights_part)))
 }
@@ -49,7 +50,7 @@ pub fn insights_page(a: App, mut v: ui.View<Msg>) {
     let w = std.num.min<f32>(INSIGHTS_MAX, full - PAD * 2.0)
     let left = PAD + std.num.max<f32>(0.0, (full - PAD * 2.0 - w) / 2.0)
     if !a.covered() { v.key(.Escape, ui.Mods {}, .Go(a.before_insights)) }
-    v.col("insights", ui.Box { w: .Fixed { pt: full }, h: .Fill }, |mut v| {
+    v.col("insights", ui.Box { w: .Fixed { pt: full }, h: .Fill, style: page_in(mut v) }, |mut v| {
         v.scroll("s", ui.Box { h: .Fill, gap: 28.0, pad: ui.Insets { left, top: 16.0, right: PAD, bottom: 32.0, specified: true } }, |mut v| {
             insights_top(a, mut v, w)
             // The answer for another part is not the one of this page.

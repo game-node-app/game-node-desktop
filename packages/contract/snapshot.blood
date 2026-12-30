@@ -151,6 +151,10 @@ pub struct Snapshot {
     pub recap: Option<RecapView> = .None
     /// Only while the window "Game pictures" is open.
     pub pictures: Option<PicturesView> = .None
+    /// Only while the Big Picture file browser is open.
+    pub browser: Option<BrowserView> = .None
+    /// Known monitors on this computer, for Big Picture display selection.
+    pub displays: Vec<DisplayInfo> = []
     /// The diary that is open.
     pub diary: Option<DiaryView> = .None
     /// The summary that is open.

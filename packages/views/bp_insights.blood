@@ -1,0 +1,296 @@
+/// Big Picture Insights & Summary screens: E1..E8 and U5 (Ultrawide).
+namespace gn.views
+
+pub fn bp_insights_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    v.col("bp-ins", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
+        bp_topbar_room(mut v, m)
+        gn.uikit.gap_v(mut v, "g0", m.px(28.0))
+        v.row("sub", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0), align: .Center }, |mut v| {
+            gn.uikit.bp_glyph(mut v, "lt", m, gs, .LT)
+            gn.uikit.bp_choice(mut v, "t0", m, a.t("Insights::Stories"), .None, a.bp.insights_tab is .Stories, false, .Bp(.InsightsTab(.Stories)))
+            gn.uikit.bp_choice(mut v, "t1", m, a.t("Insights::Achievements"), .None, a.bp.insights_tab is .Achievements, false, .Bp(.InsightsTab(.Achievements)))
+            gn.uikit.bp_choice(mut v, "t2", m, a.t("Insights::Backlog"), .None, a.bp.insights_tab is .Backlog, false, .Bp(.InsightsTab(.Backlog)))
+            gn.uikit.bp_choice(mut v, "t3", m, a.t("Summary::Your month"), .None, a.bp.insights_tab is .Month, false, .Bp(.InsightsTab(.Month)))
+            gn.uikit.bp_glyph(mut v, "rt", m, gs, .RT)
+        })
+        gn.uikit.gap_v(mut v, "g1", m.px(24.0))
+
+        if a.bp.insights_tab is .Month {
+            bp_summary_body(a, mut v, m, gs)
+        } else {
+            // The answer for another part is not the one of this page.
+            let state: gn.contract.InsightsState = if a.snap.insights is .Some(x) && x.part == a.insights_part { x.state.clone() } else { .Loading }
+            match state {
+                .Loading => {
+                    v.col("ld", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+                        gn.uikit.txt(mut v, "t", a.t("Insights::Counting your sessions…"), m.section_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                    })
+                }
+                .Failed => {
+                    v.col("fl", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+                        gn.uikit.txt(mut v, "t", a.t("Insights::Your play history can't be read"), m.section_ink(gn.uikit.COLOR_WARNING))
+                    })
+                }
+                .Stories(x) => bp_stories_body(a, mut v, m, x)
+                .Achievements(x) => bp_ach_insights_body(a, mut v, m, x)
+                .Backlog(x) => bp_backlog_body(a, mut v, m, x)
+            }
+            gn.uikit.gap_v(mut v, "g2", m.px(12.0))
+            gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+                gn.uikit.BpHint { glyph: .X, label: a.t("bp.insights.whatCounts") }
+                gn.uikit.BpHint { glyph: .LB, label: a.t("AppMenu::Library") }
+                gn.uikit.BpHint { glyph: .RB, label: a.t("bp.nav.search") }
+            ])
+        }
+    })
+}
+
+/// E1 · Insights · Histórias (Fingerprint hero card + Eras cover shelf).
+fn bp_stories_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, x: gn.contract.StoriesView) {
+    v.col("st", ui.Box { w: .Fill, h: .Fill, gap: m.px(28.0) }, |mut v| {
+        // Featured "When do you play?" card with 7x24 fingerprint grid.
+        let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(14.0), pad: ui.Insets.all(m.px(32.0)) })
+        match x.fingerprint {
+            .Ready(fp) => {
+                v.row("fp", ui.Box { w: .Fill, h: .Hug, gap: m.px(40.0), align: .Center, style: card_st }, |mut v| {
+                    v.col("left", ui.Box { w: .Fixed { pt: m.px(560.0) }, h: .Hug, gap: m.px(12.0) }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "k", a.t("bp.insights.whenYouPlay"), m.support_ink(gn.uikit.COLOR_PRIMARY))
+                        let head = bp_fingerprint_headline(a, fp)
+                        gn.uikit.txt_fill(mut v, "h", head, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                        gn.uikit.txt_fill(mut v, "s", a.t2("bp.insights.hoursOverDays", short_time(a, .Some(fp.seconds)), "${fp.days}"), m.support_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                    })
+                    bp_fingerprint_grid(a, mut v, m, fp)
+                })
+            }
+            .TooLittle(tl) => {
+                // E8 · Few history progress card.
+                let quiet_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), radius: m.px(14.0), pad: ui.Insets.all(m.px(32.0)) })
+                v.col("few", ui.Box { w: .Fill, h: .Hug, gap: m.px(14.0), style: quiet_st }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "h", a.t("bp.insights.whenYouPlay"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    gn.uikit.txt_fill(mut v, "s", a.t("bp.insights.fewHistory"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                    let ratio = std.num.clamp<f32>(tl.days.to_f32() / gn.contract.FINGERPRINT_DAYS.to_f32(), 0.0, 1.0)
+                    gn.uikit.progress_bar(mut v, "pb", ratio, m.px(520.0), m.px(10.0))
+                })
+            }
+        }
+        // Eras horizontal cover shelf.
+        v.col("eras", ui.Box { w: .Fill, h: .Fill, gap: m.px(14.0) }, |mut v| {
+            v.row("eh", ui.Box { w: .Fill, h: .Hug, gap: m.px(16.0), align: .Center }, |mut v| {
+                gn.uikit.txt(mut v, "t", a.t("bp.insights.eras"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                gn.uikit.txt(mut v, "s", a.t("bp.insights.erasHelp"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            })
+            match x.eras {
+                .Ready(list) => {
+                    let cw = m.px(148.0)
+                    let ch = m.px(222.0)
+                    let max_n = if m.ultrawide { 12u64 } else { 9u64 }
+                    let (first, end) = bp_visible_window(list.len(), a.bp.insights_idx, max_n)
+                    v.row("shelf", ui.Box { w: .Fill, h: .Hug, gap: m.px(14.0) }, |mut v| {
+                        for n in first..end {
+                            let era = list[n]
+                            let (cov, title, key): (Option<str>, str, str) = match era.kind {
+                                .Game(g) => (g.cover_file.clone(), g.title.clone(), g.key.clone())
+                                .Mixed => (.None, a.t("bp.insights.mixed"), "")
+                                .Quiet => (.None, a.t("bp.insights.quiet"), "")
+                            }
+                            v.col("e$n", ui.Box { w: .Fixed { pt: cw + m.px(16.0) }, h: .Hug, gap: m.px(6.0) }, |mut v| {
+                                bp_cover_tile(a, mut v, "cv", m, cov, title, cw, ch, n == a.bp.insights_idx, if !key.is_empty() { .Bp(.Push(.Game(key))) } else { .Bp(.InsightsFocus(n)) })
+                                v.row("lb", ui.Box { w: .Fill, h: .Hug, gap: m.px(6.0), pad: ui.Insets.xy(m.px(8.0), 0.0) }, |mut v| {
+                                    gn.uikit.txt(mut v, "m", month_name(a, era.first.month), m.support_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                                    gn.uikit.txt(mut v, "h", short_time(a, .Some(era.seconds)), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                                })
+                            })
+                        }
+                    })
+                }
+                .TooLittle(_) => gn.uikit.txt_fill(mut v, "tl", a.t("bp.insights.fewHistory"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            }
+        })
+    })
+}
+
+fn bp_fingerprint_headline(a: App, fp: gn.contract.Fingerprint) -> str {
+    let part = match fp.part { .Night => a.t("bp.insights.partNight"), .Morning => a.t("bp.insights.partMorning"), .Afternoon => a.t("bp.insights.partAfternoon"), .Evening => a.t("bp.insights.partEvening") }
+    if fp.weekend { a.t1("bp.insights.weekendOf", part) } else { a.t1("bp.insights.weekdayOf", part) }
+}
+
+/// 7x24 time-of-day fingerprint grid using DESIGN.md `HUE_*` colors.
+fn bp_fingerprint_grid(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, fp: gn.contract.Fingerprint) {
+    let peak: i64 = 1
+    for val in fp.grid { if val > peak { peak = val } }
+    let cell = std.num.max<f32>(10.0, m.px(26.0))
+    let gap = std.num.max<f32>(2.0, m.px(4.0))
+    let days_en: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    let days_pt: [str; 7] = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
+    let order: [u64; 7] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 0u64]
+    v.col("grid", ui.Box { w: .Fill, h: .Hug, gap }, |mut v| {
+        for r in 0..7u64 {
+            let wd = order[r]
+            let lbl = match a.loc { .PtBr => days_pt[r].clone(), .En => days_en[r].clone() }
+            v.row("dr$r", ui.Box { w: .Hug, h: .Hug, gap, align: .Center }, |mut v| {
+                v.row("dl", ui.Box { w: .Fixed { pt: m.px(48.0) }, h: .Hug }, |mut v| {
+                    gn.uikit.txt(mut v, "t", lbl, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                })
+                for h in 0..24u64 {
+                    let ix = wd * 24u64 + h
+                    let sec = if ix < fp.grid.len() { fp.grid[ix] } else { 0 }
+                    let hue = if h < 6u64 { gn.uikit.HUE_BLUE } else if h < 12u64 { gn.uikit.HUE_GOLD } else if h < 18u64 { gn.uikit.HUE_TEAL } else { gn.uikit.HUE_CORAL }
+                    let alpha: f32 = if sec <= 0 { 0.08 } else { 0.22 + 0.78 * (sec.to_f32() / peak.to_f32()) }
+                    let st = v.style(ui.Style { bg: .Some(gn.uikit.rgba(hue, alpha)), radius: m.px(4.0) })
+                    v.rect("h$h", ui.Box { w: .Fixed { pt: cell }, h: .Fixed { pt: cell }, style: st })
+                }
+            })
+        }
+    })
+}
+
+/// E3 · Insights · Conquistas.
+fn bp_ach_insights_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, card: gn.contract.InsightCard<gn.contract.PaceView>) {
+    let st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), radius: m.px(14.0), pad: ui.Insets.all(m.px(36.0)) })
+    v.col("ac", ui.Box { w: .Fill, h: .Fill, gap: m.px(24.0) }, |mut v| {
+        match card {
+            .Ready(pv) => {
+                v.col("c0", ui.Box { w: .Fill, h: .Hug, gap: m.px(16.0), style: st }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "h", a.tn("Recap::1 achievement", "Recap::{} achievements", pv.unlocks), m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    gn.uikit.txt_fill(mut v, "s", a.t2("bp.insights.acrossGamesTime", "${pv.games}", long_time(a, .Some(pv.seconds))), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                    if pv.rarest is .Some(r) {
+                        gn.uikit.hr(mut v, "hr")
+                        gn.uikit.txt_fill(mut v, "rk", a.t("bp.insights.rarest"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                        gn.uikit.txt_fill(mut v, "rn", "${r.name} · ${percent_text(a, r.centi)} (${r.game.title})", m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    }
+                })
+            }
+            .TooLittle(tl) => {
+                v.col("few", ui.Box { w: .Fill, h: .Hug, gap: m.px(14.0), style: st }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "h", a.t("Insights::Achievements"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    gn.uikit.txt_fill(mut v, "s", a.t("bp.insights.fewHistory"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                    gn.uikit.progress_bar(mut v, "pb", std.num.clamp<f32>(tl.unlocks.to_f32() / gn.contract.PACE_UNLOCKS.to_f32(), 0.0, 1.0), m.px(520.0), m.px(10.0))
+                })
+            }
+        }
+    })
+}
+
+/// E4..E5 · Insights · Backlog.
+fn bp_backlog_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, x: gn.contract.BacklogView) {
+    let st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), radius: m.px(14.0), pad: ui.Insets.all(m.px(32.0)) })
+    v.col("bl", ui.Box { w: .Fill, h: .Fill, gap: m.px(24.0) }, |mut v| {
+        match x.clock {
+            .Ready(cl) => {
+                v.col("ck", ui.Box { w: .Fill, h: .Hug, gap: m.px(10.0), style: st }, |mut v| {
+                    let span = match cl.about { .Weeks(n) => a.t1("bp.insights.weeks", "$n"), .Months(n) => a.t1("bp.insights.months", "$n"), .Years(n) => a.t1("bp.insights.years", "$n") }
+                    gn.uikit.txt_fill(mut v, "h", a.t1("bp.insights.backlogSpan", span), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    gn.uikit.txt_fill(mut v, "s", a.t2("bp.insights.backlogPace", long_time(a, .Some(cl.seconds)), short_time(a, .Some(cl.weekly))), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                })
+            }
+            .TooLittle(_) => {
+                v.col("ck", ui.Box { w: .Fill, h: .Hug, gap: m.px(10.0), style: st }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "h", a.t("Insights::Backlog"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    gn.uikit.txt_fill(mut v, "s", a.t("bp.insights.fewHistory"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                })
+            }
+        }
+        match x.forecast {
+            .Ready(fc) => {
+                v.col("fc", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0), style: st }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "h", a.t("bp.insights.forecast"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                    for n in 0..std.num.min<u64>(fc.list.len(), 4u64) {
+                        let f = fc.list[n]
+                        let end_txt = match f.end { .Date(at) => date_text(a, at), .Far => a.t("bp.insights.far"), .Over => a.t("bp.insights.over") }
+                        bp_kv(mut v, "f$n", m, f.game.title, "${short_time(a, .Some(f.seconds))} / ${short_time(a, .Some(f.length))} · $end_txt")
+                    }
+                })
+            }
+            .TooLittle(_) => {}
+        }
+    })
+}
+
+/// E6 · Seu mês / Seu ano (reuses `a.snap.summary`).
+fn bp_summary_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
+    let .Some(x) = a.snap.summary else {
+        v.col("ld", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+            gn.uikit.txt(mut v, "t", a.t("Insights::Counting your sessions…"), m.section_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+        })
+        return
+    }
+    let left_w = std.f32.round(m.inner_w * 0.48)
+    v.row("sum", ui.Box { w: .Fill, h: .Fill, gap: m.px(56.0) }, |mut v| {
+        // Left: Period headline, total hours, comparison, 4 stats, daily bars, longest session.
+        v.col("left", ui.Box { w: .Fixed { pt: left_w }, h: .Fill, gap: m.px(16.0) }, |mut v| {
+            let sub = if x.running { "${period_title(a, x.period)}, ${a.t("Summary::so far")}" } else { period_title(a, x.period) }
+            gn.uikit.txt_fill(mut v, "p", sub, m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            gn.uikit.txt_fill(mut v, "big", a.t1("bp.summary.hoursOfPlay", long_time(a, .Some(x.seconds))), m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            let cmp = compared(a, x)
+            if !cmp.is_empty() { gn.uikit.txt_fill(mut v, "cmp", cmp, m.body_ink(gn.uikit.COLOR_SUCCESS)) }
+            gn.uikit.gap_v(mut v, "g0", m.px(12.0))
+            v.row("nums", ui.Box { w: .Fill, h: .Hug, gap: m.px(32.0) }, |mut v| {
+                bp_sum_num(mut v, "n0", m, a.t("bp.summary.daysPlayed"), "${x.days}")
+                bp_sum_num(mut v, "n1", m, a.t("bp.summary.games"), "${x.games}")
+                bp_sum_num(mut v, "n2", m, a.t("bp.summary.newGames"), "${x.fresh}")
+                bp_sum_num(mut v, "n3", m, a.t("Detail::Achievements"), "${x.unlocks}")
+            })
+            gn.uikit.gap_v(mut v, "g1", m.px(16.0))
+            gn.uikit.txt_fill(mut v, "bh", a.t("bp.summary.hoursPerDay"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            bp_summary_bars(mut v, m, x.bars, left_w)
+            if x.longest is .Some(lg) {
+                gn.uikit.txt_fill(mut v, "lg", a.t2("bp.summary.longest", long_time(a, .Some(lg.seconds)), lg.title), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            }
+        })
+        // Right: Most played games with orange progress bars.
+        v.col("right", ui.Box { w: .Fill, h: .Fill, gap: m.px(16.0) }, |mut v| {
+            gn.uikit.txt_fill(mut v, "mh", a.t("bp.summary.mostPlayed"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            let top_sec: i64 = if !x.top.is_empty() && x.top[0].seconds > 0 { x.top[0].seconds } else { 1 }
+            let bar_max = std.num.max<f32>(m.px(200.0), m.inner_w - left_w - m.px(280.0))
+            for n in 0..std.num.min<u64>(x.top.len(), 5u64) {
+                let g = x.top[n]
+                let is_f = n == a.bp.insights_idx
+                let ratio = std.num.clamp<f32>(g.seconds.to_f32() / top_sec.to_f32(), 0.03, 1.0)
+                v.row("tg$n", ui.Box { w: .Fill, h: .Hug, gap: m.px(20.0), align: .Center }, |mut v| {
+                    bp_cover_tile(a, mut v, "cv", m, g.cover_file, g.title, m.px(72.0), m.px(108.0), is_f, .Bp(.Push(.Game(g.key.clone()))))
+                    v.col("info", ui.Box { w: .Fill, h: .Hug, gap: m.px(10.0) }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "t", played_title(a, g.title), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                        v.row("br", ui.Box { w: .Fill, h: .Hug, gap: m.px(16.0), align: .Center }, |mut v| {
+                            let fill_w = std.num.max<f32>(m.px(12.0), bar_max * ratio)
+                            v.rect("bar", ui.Box { w: .Fixed { pt: fill_w }, h: .Fixed { pt: m.px(10.0) }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_PRIMARY)), radius: m.px(5.0) }) })
+                            gn.uikit.flex(mut v, "fl")
+                            gn.uikit.txt(mut v, "tm", short_time(a, .Some(g.seconds)), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                        })
+                    })
+                })
+            }
+        })
+    })
+    gn.uikit.gap_v(mut v, "g2", m.px(12.0))
+    gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+        gn.uikit.BpHint { glyph: .A, label: a.t("bp.summary.openGame") }
+        gn.uikit.BpHint { glyph: .X, label: a.t("Summary::Save image…") }
+        gn.uikit.BpHint { glyph: .Y, label: a.t(if a.bp.summary_year { "Summary::Your month" } else { "Summary::Your year" }) }
+        gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
+    ])
+}
+
+fn bp_sum_num(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, label: str, val: str) {
+    v.col(key, ui.Box { w: .Hug, h: .Hug, gap: m.px(4.0) }, |mut v| {
+        gn.uikit.txt(mut v, "l", label, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+        gn.uikit.txt(mut v, "v", val, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+    })
+}
+
+fn bp_summary_bars(mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, bars: Vec<i64>, w: f32) {
+    if bars.is_empty() { return }
+    let peak: i64 = 1
+    for b in bars { if b > peak { peak = b } }
+    let h = m.px(160.0)
+    let gap = std.num.max<f32>(2.0, m.px(6.0))
+    let n = bars.len()
+    let bw = std.num.max<f32>(4.0, std.f32.floor((w - gap * (n - 1u64).to_f32()) / n.to_f32()))
+    v.row("sbars", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap, align: .End }, |mut v| {
+        for i in 0..n {
+            let sec = bars[i]
+            let bh = if sec <= 0 { m.px(3.0) } else { std.num.max<f32>(m.px(10.0), h * (sec.to_f32() / peak.to_f32())) }
+            let st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(if sec > 0 { gn.uikit.HUE_CORAL } else { gn.uikit.COLOR_SURFACE })), radius: m.px(4.0) })
+            v.rect("b$i", ui.Box { w: .Fixed { pt: bw }, h: .Fixed { pt: bh }, style: st })
+        }
+    })
+}

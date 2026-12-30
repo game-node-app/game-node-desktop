@@ -703,6 +703,7 @@ pub struct PaletteEntry {
     pub title: str
     pub provider_name: str
     pub console: str = ""
+    pub cover_file: Option<str> = .None
     pub installed: bool = false
     pub running: bool = false
     pub action: Option<LaunchKind> = .None

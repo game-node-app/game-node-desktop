@@ -115,7 +115,7 @@ pub fn library_page(a: App, mut v: ui.View<Msg>) {
     if !a.covered() { library_keys(l, mut v) }
     let fit = notice_fit(a, mut v, l, w)
     let space = notice_space(fit)
-    v.stack("lib", ui.Box { w: .Fixed { pt: w }, h: .Fill }, |mut v| {
+    v.stack("lib", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: page_in(mut v) }, |mut v| {
         v.col("c", ui.Box.fill(), |mut v| {
             let used = header(a, mut v, l)
             used += toolbar(a, mut v, l, w)
@@ -141,11 +141,13 @@ fn library_keys(l: gn.contract.LibraryView, mut v: ui.View<Msg>) {
         v.key(key, shift, .Move { to, extend: true })
     }
     v.key(.Escape, none, .Escape)
-    v.key(.Char { ch: 'a' }, ui.Mods { ctrl: true }, .Lib(.SelectAll))
+    v.key(.Char { ch: 'a' }, gn.uikit.ctrl(), .Lib(.SelectAll))
+    // Shift gives the capital letter, and the small one while Caps Lock is on.
+    v.key(.Char { ch: 'S' }, shift, .FlipSort)
     v.key(.Char { ch: 's' }, shift, .FlipSort)
     if l.focused is .Some(k) {
         v.key(.Enter, none, .Activate)
-        v.key(.Enter, ui.Mods { ctrl: true }, .Do(.Launch { key: k.clone(), kind: .Details }))
+        v.key(.Enter, gn.uikit.ctrl(), .Do(.Launch { key: k.clone(), kind: .Details }))
         v.key(.Char { ch: 'f' }, none, .ToggleFavorite)
         v.key(.F { n: 10u8 }, shift, .GameMenu)
     }

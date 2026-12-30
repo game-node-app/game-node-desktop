@@ -420,3 +420,11 @@ test "insights: the words of Achievements and Backlog" {
     assert b.drop is .Ready(c) && drop_text(a, c.groups[0]) == "Você costuma parar jogos de história perto de 6 h."
     assert about_text(a, .Months(7)) == "Cerca de 7 meses" && b.rent is .Ready(c) && rent_row(a, c.played[0], 1u64).side == "3 GB por hora"
 }
+
+test "Insights opened again from another part shows the stories, and asks for them" {
+    let r = at_insights(.Some(.Stories(some_stories())))
+    r.send_msg(.InsightsPart(.Achievements))
+    r.a.out = []
+    r.send_msg(.Insights)
+    assert r.a.insights_part is .Stories && asked_insights(r.a) == (1u64, 0u64)
+}

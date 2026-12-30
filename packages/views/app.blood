@@ -8,7 +8,7 @@ namespace gn.views
 pub enum Page { Home, Library, Diary, Summary, Insights, CloudSaves, SignIn }
 
 @derive(Copy, Eq, Show)
-pub enum Topic { Account, Stores, DrmFree, Proton, Hud, Emulators, Backups, General, Tools, Plugins, About }
+pub enum Topic { Account, Stores, DrmFree, Proton, Hud, Emulators, Backups, General, BigPicture, Tools, Plugins, About }
 
 /// The open menu or popover; there is one at a time.
 @derive(Eq)
@@ -140,6 +140,12 @@ pub enum Msg {
     HudWait(u64)
     /// Saves or drops the typed options of MangoHud, of the game in the window or of the default profile.
     HudLines { game: bool, save: bool }
+    /// Big Picture interface message.
+    Bp(BpMsg)
+    /// Controller connection state update from `gn.app.Gamepad`.
+    PadStatus(gn.contract.GamepadStatus)
+    /// Controller button press (edge or directional auto-repeat).
+    PadButton(gn.contract.GamepadButton)
 }
 
 pub enum PaletteStep { Up, Down, Run, Pick(u64), Hover(u64), Menu }
@@ -252,6 +258,8 @@ pub struct App {
     edits: u64 = 0
     /// Generation counter for debounced match-dialog search.
     match_search_gen: u64 = 0
+    /// Big Picture ("Tela grande") interface state.
+    pub bp: BpState = BpState {}
 }
 
 pub fn App.t(a: App, key: str) -> str { gn.i18n.tr(a.loc, key) }
@@ -357,11 +365,19 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     if a.queue_on && had_match && a.snap.library is .Some(l) && l.match_dialog is .None { next_match(mut a) }
     reveal(mut a)
     pictures_watch(mut a)
+    bp_watch(mut a)
 }
+
+/// How much the windows move: everything, or nothing with "Reduce motion".
+pub fn App.motion(a: App) -> ui.MotionPref { if a.snap.preferences.big_picture_reduce_motion { .Instant } else { .Full } }
 
 /// The page changes with the account: after a sign-out or an ended session, and after a sign-in.
 fn pages(mut a: App, s: gn.contract.Snapshot) {
-    if !a.opened && s.library is .Some(_) { a.opened = true; if a.page is .Home && !(s.preferences.start_scope is .Home) { a.page = .Library } }
+    if !a.opened && s.library is .Some(_) {
+        a.opened = true
+        if a.page is .Home && !(s.preferences.start_scope is .Home) { a.page = .Library }
+        if s.preferences.big_picture_on_start && !a.bp.active { bp_enter(mut a, true) }
+    }
     let inside = s.auth is .SignedIn(_)
     if inside && a.page is .SignIn { a.page = .Home }
     // The sign-in can also start in the settings; its page says what the browser waits for.
@@ -392,8 +408,22 @@ pub fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHo
     watch_proton(mut a)
     cloud_watch(mut a, mut cmds)
     pictures_watch(mut a)
+    bp_watch(mut a)
     for cmd in std.mem.take(mut a.window_out) { let _ = ui.window_command(ui.main_window(), cmd) }
-    if resized { a.maximized = ui.window_state(ui.main_window()).maximized }
+    let host = ui.main_window()
+    if a.take_fullscreen_sync() && host != 0u64 {
+        let cur_fs = ui.window_state(host).fullscreen
+        if cur_fs != a.bp.active { let _ = ui.WindowHost.toggle_fullscreen(host) }
+        a.bp.last_os_fullscreen = a.bp.active
+    } else if resized && host != 0u64 {
+        let st = ui.window_state(host)
+        a.maximized = st.maximized
+        if st.fullscreen != a.bp.last_os_fullscreen {
+            a.bp.last_os_fullscreen = st.fullscreen
+            if st.fullscreen && !a.bp.active { bp_enter(mut a, false) }
+            else if !st.fullscreen && a.bp.active { bp_exit(mut a, false) }
+        }
+    }
     // When the program quits instead, its end saves the place.
     if a.hidden && place is .Some(g) { send(mut a, .SaveWindow(g)) }
 }
@@ -581,6 +611,12 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let x: gn.contract.AccountInput = .SignOut(id.clone())
             for s in a.snap.store_accounts { if s.provider == id && s.state is .CredentialError { x = .RemoveCredential(id.clone()) } }
             send(mut a, .Account(move x))
+        }
+        .Bp(m) => bp_update(mut a, move m, mut cmds)
+        .PadStatus(st) => bp_pad_status(mut a, st)
+        .PadButton(btn) => {
+            if btn is .Guide && !a.bp.active { bp_enter(mut a, true) }
+            else if a.bp.active { bp_update(mut a, .Action(btn), mut cmds) }
         }
     }
 }

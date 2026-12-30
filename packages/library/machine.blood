@@ -149,6 +149,8 @@ pub struct Machine {
     pub artwork_op: u64 = 0
     pub artwork_game: u64 = 0
     pub artwork_known: Map<u64, bool> = Map.new()
+    /// The games whose artwork was looked at in this run. A file from an earlier run shows at once, and a look can still make it larger.
+    artwork_checked: Set<u64> = Set.new()
     pub suggestions: Map<str, Vec<gn.contract.SuggestionView>> = Map.new()
     pub suggest_op: u64 = 0
     pub suggest_key: str = ""
@@ -839,7 +841,7 @@ fn looked_up(mut m: Machine, op: u64, category: u64, found: Vec<(str, Game)>, er
 
 /// The large cover of an image on the IGDB host; other addresses are never requested.
 pub fn cover_address(reported: str) -> Option<str> { image_address(reported, "t_cover_big") }
-pub fn artwork_address(reported: str) -> Option<str> { image_address(reported, "t_screenshot_big") }
+pub fn artwork_address(reported: str) -> Option<str> { image_address(reported, "t_1080p") }
 
 fn image_address(reported: str, size: str) -> Option<str> {
     let url = reported.trim()
@@ -927,17 +929,20 @@ fn cover_done(mut m: Machine, game_id: u64, file: Option<str>) {
     start_covers(mut m)
 }
 
+/// Nothing is left to ask about the default artwork of a game.
+fn artwork_settled(m: Machine, id: u64) -> bool { m.artwork_known.lookup(id) == .Some(false) || m.artwork_checked.contains(id) }
+
 fn plan_artwork(mut m: Machine) {
     if !m.watched || !reachable(m) { return }
     let want = if m.layout.detail_open { selected_game(mut m) } else { Option<u64>.None }
     // The first page shows the picture of the last game.
-    if want is .Some(id) && (m.artwork_known.contains(id) || chosen_artwork(m, only_selected(mut m), want) is .Some(_)) { want = .None }
+    if want is .Some(id) && (artwork_settled(m, id) || chosen_artwork(m, only_selected(mut m), want) is .Some(_)) { want = .None }
     if want is .None {
         m.refresh()
         if last_played(m, played(m)) is .Some(n) && m.rows[n].status.game_id() is .Some(id) && chosen_artwork(m, m.rows[n].key, .Some(id)) is .None { want = .Some(id) }
     }
     m.artwork_game = want.unwrap_or(0u64)
-    if m.artwork_game == 0u64 || m.artwork_op != 0u64 || m.artwork_known.contains(m.artwork_game) { return }
+    if m.artwork_game == 0u64 || m.artwork_op != 0u64 || artwork_settled(m, m.artwork_game) { return }
     let op = m.next_op()
     m.artwork_op = op
     m.fx.push(.FetchArtwork { op, game_id: m.artwork_game })
@@ -1322,7 +1327,7 @@ pub fn Machine.event(mut m: Machine, move ev: Event) {
         .CollectionCreated { op, error } => collection_created(mut m, op, error)
         .CoverDone { game_id, file } => cover_done(mut m, game_id, file)
         .ArtworkDone { op, game_id, found, ok } => {
-            if op == m.artwork_op { m.artwork_op = 0u64; if ok { m.artwork_known.insert(game_id, found) } }
+            if op == m.artwork_op { m.artwork_op = 0u64; if ok { m.artwork_found(game_id, found) } }
             if !ok && m.artwork_game == game_id { m.artwork_known.insert(game_id, false) }
         }
         .ViewSaved { op, id } => view_saved(mut m, op, id)

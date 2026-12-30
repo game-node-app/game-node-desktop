@@ -52,6 +52,8 @@ pub struct Setup {
     pub cloud: gn.drive.Client = gn.drive.Client {}
     /// The name of this computer in the records of the cloud.
     pub computer: str = ""
+    /// Monitors detected at start, for Big Picture display selection.
+    pub displays: Vec<gn.contract.DisplayInfo> = []
 }
 
 pub struct Core {
@@ -83,6 +85,7 @@ pub struct Core {
     pub share: Shares = Shares {}
     pub local: Local = Local {}
     pub pictures: Pictures = Pictures {}
+    pub browser: Browser = Browser {}
     pub cloud: Cloud = Cloud {}
     pub emulation: Emulation = Emulation {}
     pub proton: Proton = Proton {}
@@ -243,6 +246,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .IconBytes(n) => { if c.tools.icon_bytes != n { c.tools.icon_bytes = n; c.dirty = true } }
         .Local(e) => { local_event(mut c, e); c.dirty = true }
         .Pictures(e) => { pictures_event(mut c, e); c.dirty = true }
+        .Browse(e) => { browse_event(mut c, e); c.dirty = true }
         .Cloud(e) => { cloud_event(mut c, e); c.dirty = true }
         .Emulation(e) => { emulation_event(mut c, e); c.dirty = true }
         .Proton(e) => { proton_event(mut c, e); c.dirty = true }
@@ -490,6 +494,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .Auth(input) => { c.auth.apply(input, c.nonce); c.nonce = "" }
         .Local(input) => local_input(mut c, input)
         .Pictures(input) => pictures_input(mut c, input)
+        .Browse(input) => browse_input(mut c, input)
         .Cloud(input) => cloud_input(mut c, input)
         .Emulation(input) => emulation_input(mut c, input)
         .Proton(input) => proton_input(mut c, input)
@@ -594,6 +599,14 @@ fn patched(preferences: gn.contract.AppPreferences, patch: gn.contract.AppPrefer
         .UpdateChannel(ch) => { next.update_channel = ch }
         .ToolDefaultChannel(ch) => { next.tool_default_channel = ch.clone() }
         .SharedExcluded(ids) => { next = move next.with_shared_excluded(ids.clone()) }
+        .BigPictureOnStart(on) => { next.big_picture_on_start = on }
+        .BigPictureOnGamepad(on) => { next.big_picture_on_gamepad = on }
+        .BigPictureDisplay(d) => { next.big_picture_display = d.clone() }
+        .BigPictureTextSize(s) => { next.big_picture_text_size = s }
+        .BigPictureGlyphs(g) => { next.big_picture_glyphs = g }
+        .BigPictureRumble(on) => { next.big_picture_rumble = on }
+        .BigPictureMargin(m) => { next.big_picture_margin = std.num.min<u64>(m, 10u64) }
+        .BigPictureReduceMotion(on) => { next.big_picture_reduce_motion = on }
     }
     next
 }
@@ -614,6 +627,14 @@ fn undo_of(preferences: gn.contract.AppPreferences, patch: gn.contract.AppPrefer
         .UpdateChannel(_) => .UpdateChannel(preferences.update_channel)
         .ToolDefaultChannel(_) => .ToolDefaultChannel(preferences.tool_default_channel.clone())
         .SharedExcluded(_) => .SharedExcluded(preferences.shared_excluded.clone())
+        .BigPictureOnStart(_) => .BigPictureOnStart(preferences.big_picture_on_start)
+        .BigPictureOnGamepad(_) => .BigPictureOnGamepad(preferences.big_picture_on_gamepad)
+        .BigPictureDisplay(_) => .BigPictureDisplay(preferences.big_picture_display.clone())
+        .BigPictureTextSize(_) => .BigPictureTextSize(preferences.big_picture_text_size)
+        .BigPictureGlyphs(_) => .BigPictureGlyphs(preferences.big_picture_glyphs)
+        .BigPictureRumble(_) => .BigPictureRumble(preferences.big_picture_rumble)
+        .BigPictureMargin(_) => .BigPictureMargin(preferences.big_picture_margin)
+        .BigPictureReduceMotion(_) => .BigPictureReduceMotion(preferences.big_picture_reduce_motion)
     }
 }
 
@@ -892,6 +913,8 @@ pub fn Core.publish(mut c: Core) {
     // The library says itself that GameNode cannot be reached.
     c.snap.notice = if c.snap.auth is .SignedIn(_) && c.auth.notice is .Some(.ConnectionProblem) { .None } else { c.auth.notice.clone() }
     c.snap.preferences = c.settings.preferences.clone()
+    c.snap.browser = browse_view(c.browser)
+    c.snap.displays = c.setup.displays.clone()
     local_publish(mut c)
     pictures_publish(mut c)
     emulation_publish(mut c)

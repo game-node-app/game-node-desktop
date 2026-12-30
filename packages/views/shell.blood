@@ -125,6 +125,8 @@ pub fn topbar(a: App, mut v: ui.View<Msg>) {
                 gn.uikit.button(mut v, "in", a.t("Shell::Sign in"), gn.uikit.Btn { h: 32.0 }, .Go(.SignIn))
                 gn.uikit.gap_h(mut v, "g2b", 8.0)
             }
+            gn.uikit.icon_button(mut v, "bp", .DeviceDesktop, a.t("bp.enterMenu"), gn.uikit.IconBtn { size: 32.0, icon_size: 16.0 }, .Bp(.Enter))
+            gn.uikit.gap_h(mut v, "g2c", 4.0)
             sync_state(a, mut v)
             v.row("user", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(8.0, 0.0) }) }, |mut v| {
                 v.on_click(.None)
@@ -153,6 +155,7 @@ fn app_menu_items(a: App) -> Vec<gn.uikit.MenuItem<Msg>> {
     if has_local(a) { items.push(gn.uikit.item(a.t("AppMenu::Add a game"), .Plus, .Do(.Local(.PickGame)))) }
     if cloud_linked(a) { items.push(gn.uikit.item(a.t("AppMenu::Cloud saves"), .Cloud, .Go(.CloudSaves))) }
     items.push(gn.uikit.item(a.t("AppMenu::Rescan library"), .Refresh, .Lib(.Scan)))
+    items.push(gn.uikit.MenuItem { label: a.t("bp.enterMenu"), icon: .Some(.DeviceDesktop), keys: "F11", msg: .Some(.Bp(.Enter)) })
     items.push(gn.uikit.MenuItem { label: a.t("AppMenu::Settings"), icon: .Some(.Settings), keys: "Ctrl ,", msg: .Some(.Settings(.Account)) })
     items.push(gn.uikit.MenuItem { label: a.t("AppMenu::Keyboard shortcuts"), icon: .Some(.Keyboard), keys: "?", msg: .Some(.Show(.Shortcuts)) })
     items.push(gn.uikit.item(a.t("AppMenu::About and licenses"), .InfoCircle, .Settings(.About)))

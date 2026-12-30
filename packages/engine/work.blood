@@ -149,6 +149,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .ReadReport { dir, hide, titles } => Inbox.put(.ReportLines { titles, lines: report_log(dir, hide) })
         .Local(j) => local_job(j)
         .Pictures(j) => picture_job(j)
+        .Browse(j) => browse_job(j)
         .Cloud(_) => {}
         .Emulation(j) => emulation_job(j)
         .Proton(j) => proton_job(j)
@@ -284,11 +285,8 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
             event(.CoverDone { game_id, file: if save_picture(covers, name, gn.account.picture(url)) { .Some(name) } else { .None } })
         }
         .FetchArtwork { op, game_id } => {
-            let name = "art-$game_id.jpg"
-            if std.sys.Fs.exists("$covers/$name") ?? false { event(.ArtworkDone { op, game_id, found: true, ok: true }); return }
-            let bytes: Vec<u8> = []
-            try { bytes = api.artwork(game_id)? } catch { e => { error = .Some(e) } }
-            let found = save_picture(covers, name, bytes)
+            let (found, err) = ensure_default_artwork(api, covers, game_id)
+            error = err
             event(.ArtworkDone { op, game_id, found, ok: error is .None })
         }
         _ => {}

@@ -1,0 +1,86 @@
+/// Gamepad reading and display enumeration wrappers over `gn.os.Native`.
+namespace gn.os
+
+/// Raw snapshot from one non-blocking controller poll.
+@derive(Eq)
+pub struct GamepadRaw {
+    pub connected: bool = false
+    pub buttons: u32 = 0
+    /// 0 = None, 1 = Xbox, 2 = PlayStation, 3 = Nintendo.
+    pub kind: i32 = 0
+    /// 0..=100, or `-1` when wired or unknown.
+    pub battery: i32 = -1
+    pub wired: bool = false
+    pub name: str = ""
+}
+
+pub fn poll_gamepad() -> GamepadRaw needs { Native } {
+    let buttons: u32 = 0u32
+    let kind: i32 = 0i32
+    let battery: i32 = -1i32
+    let wired: i32 = 0i32
+    let buf: Vec<u8> = Vec.zeroed_u8(128u64)
+    let n = Native.gamepad_poll(mut buttons, mut kind, mut battery, mut wired, mut buf)
+    if n < 0i32 { return GamepadRaw {} }
+    let name = std.text.from_utf8(buf[0..n.to_u64()].to_vec()) ?? ""
+    GamepadRaw { connected: true, buttons, kind, battery, wired: wired != 0i32, name }
+}
+
+pub fn rumble_gamepad(strength_pct: u32, ms: u32) needs { Native } {
+    let _ = Native.gamepad_rumble(strength_pct, ms)
+}
+
+pub service Gamepad {
+    fn poll() -> GamepadRaw
+    fn rumble(strength_pct: u32, ms: u32) -> ()
+}
+
+pub layer Gamepad.Live: Gamepad needs { Native } {
+    fn poll() -> GamepadRaw { poll_gamepad() }
+    fn rumble(strength_pct: u32, ms: u32) -> () { rumble_gamepad(strength_pct, ms) }
+}
+
+/// Connected monitor descriptors parsed from `Native.displays`.
+@derive(Eq)
+pub struct NativeDisplay {
+    pub id: str
+    pub name: str
+    pub width: u32
+    pub height: u32
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub primary: bool = false
+}
+
+pub fn parse_displays(text: str) -> Vec<NativeDisplay> {
+    let out: Vec<NativeDisplay> = []
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() { continue }
+        let parts = line.split("\t")
+        if parts.len() < 7u64 { continue }
+        let w = (std.num.parse_u64(parts[2]) ?? 0u64).to_u32()
+        let h = (std.num.parse_u64(parts[3]) ?? 0u64).to_u32()
+        if w == 0u32 || h == 0u32 { continue }
+        let x = (std.num.parse_i64(parts[4]) ?? 0i64).to_i32()
+        let y = (std.num.parse_i64(parts[5]) ?? 0i64).to_i32()
+        out.push(NativeDisplay {
+            id: parts[0].clone()
+            name: parts[1].clone()
+            width: w
+            height: h
+            x
+            y
+            primary: parts[6] == "1"
+        })
+    }
+    out
+}
+
+pub fn list_displays() -> Vec<NativeDisplay> needs { Native } {
+    let buf: Vec<u8> = Vec.zeroed_u8(4096u64)
+    let n = Native.displays(mut buf)
+    if n == 0u64 { return [] }
+    let text = std.text.from_utf8(buf[0..n].to_vec()) ?? ""
+    parse_displays(text)
+}

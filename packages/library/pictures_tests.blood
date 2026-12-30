@@ -70,6 +70,33 @@ test "the artwork is the chosen one, the default or none, and a chosen one asks 
     assert t_view(mut m).detail is .Some(d) && d.artwork_file == .Some("art-own-1.png")
 }
 
+test "an artwork of an earlier run shows without a connection, and is looked at once in this run" {
+    let m = t_answers(24u64)
+    m.apply(.SetDetailOpen(true))
+    m.artwork_known = Map.new()
+    m.artwork_op = 0u64
+    m.set_access(.Verified, true)
+    m.fx.clear()
+    m.artworks_here([101u64])
+    m.apply(.Select { key: "epic:1", mode: .Replace })
+    assert t_view(mut m).detail is .Some(d) && d.artwork_file == .Some("art-101.jpg")
+    assert !m.fx.any(|f| f is .FetchArtwork { .. })
+    // With a connection the worker looks at the file, which can be an old small one.
+    m.set_access(.Verified, false)
+    let asked: u64 = 0
+    for f in m.fx.clone() { if f is .FetchArtwork { op, game_id } && game_id == 101u64 { asked += 1u64; m.event(.ArtworkDone { op, game_id, found: true, ok: true }) } }
+    assert asked == 1u64
+    m.fx.clear()
+    m.apply(.Select { key: "epic:1", mode: .Replace })
+    assert !m.fx.any(|f| f is .FetchArtwork { game_id, .. } && game_id == 101u64)
+    assert t_view(mut m).detail is .Some(d) && d.artwork_file == .Some("art-101.jpg")
+}
+
+test "only the name of a default artwork tells a game" {
+    assert artwork_game("art-7.jpg") == .Some(7u64)
+    for f in ["art-pick-ar2.jpg", "art-own-1.png", "7.jpg", "art-.jpg", "art-0.jpg", "art-007.jpg", "art-7.jpg.part"] { assert artwork_game(f) is .None }
+}
+
 test "another account sees the same choices" {
     let m = t_answers(24u64)
     m.set_picture(.Entry("epic:1"), .Cover, .Some("own-1.png"))

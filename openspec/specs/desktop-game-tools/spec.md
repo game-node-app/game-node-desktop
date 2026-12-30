@@ -33,6 +33,10 @@ Before installing or inspecting tools for any installed library entry (`steam:<i
 - **WHEN** a candidate executable or its parent directory resolves through a symlink or junction outside the game's canonical `install_dir`
 - **THEN** the target is rejected and no tool files are written outside `install_dir`
 
+#### Scenario: Uninstalled games do not offer Game tools
+- **WHEN** a store game is not installed on this PC (`installed` is false)
+- **THEN** desktop details, desktop menus, and Big Picture Game Options SHALL NOT offer Game tools, and the engine SHALL reject `Tool.Open` for that game
+
 ### Requirement: Anti-cheat detection and explicit warning before install
 Before installing any tool into a game, the application SHALL inspect the game's `install_dir` for EasyAntiCheat or BattlEye files/folders and check the bundled anti-cheat blocklist. When anti-cheat is detected, the UI SHALL display a prominent warning explaining the ban risk and SHALL require explicit user confirmation before proceeding with installation.
 

@@ -16,7 +16,7 @@ Package {
             ]
         }
         linux: Link {
-            c_sources: ["shim/linux/core.c", "shim/linux/desktop.c", "shim/linux/tray.c", "shim/linux/files.c"]
+            c_sources: ["shim/linux/core.c", "shim/linux/desktop.c", "shim/linux/tray.c", "shim/linux/files.c", "shim/linux/gamepad.c"]
             c_flags: [
                 "-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Wno-unused-parameter"
                 "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/lib/glib-2.0/include", "-I/usr/include/gio-unix-2.0"
@@ -24,7 +24,7 @@ Package {
             libs: ["gio-2.0", "gobject-2.0", "glib-2.0"]
         }
         windows: Link {
-            c_sources: ["shim/windows/core.c", "shim/windows/desktop.c", "shim/windows/files.c"]
+            c_sources: ["shim/windows/core.c", "shim/windows/desktop.c", "shim/windows/files.c", "shim/windows/gamepad.c"]
             c_flags: [
                 "-std=c11",
                 "-DWIN32_LEAN_AND_MEAN",

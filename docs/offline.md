@@ -86,6 +86,7 @@ Favorites, play time and matches had their own saved queues before; they now fol
 
 A chosen cover or artwork and its file are on the computer, so they show without a connection, and nothing of them waits to be sent.
 
+- The default artworks that were downloaded before show too. The app looks at the start which ones are here.
 - The window "Game pictures" opens without a connection too. The default, the current choice and a picture from the computer still
   work; the other options need GameNode, and "Try again" asks once more.
 - A new picture replaces the old one only when its file is there. A download that fails keeps the former choice.

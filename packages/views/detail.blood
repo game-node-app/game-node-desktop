@@ -27,9 +27,10 @@ fn has_saves(a: App, r: gn.contract.Row) -> bool {
 fn has_local(a: App) -> bool { let _ = a.snap.info.windows; true }
 /// Start with the system and the tray, whenever the desktop provides a tray.
 fn has_background(a: App) -> bool { a.snap.info.background_supported }
-/// Game tools are for Windows programs, so a native game on Linux has none. A tool that is there can always be removed.
+/// Game tools require an installed Windows program (native Linux and emulated games cannot use them).
+/// A tool already installed on an installed game can always be removed.
 fn offers_tools(a: App, r: gn.contract.Row) -> bool {
-    if gn.contract.is_emulated_key(r.key) { return false }
+    if !r.installed || gn.contract.is_emulated_key(r.key) { return false }
     let native = !a.snap.info.windows && r.execution is .Some(e) && e.mode is .Native
     !native || a.snap.tools.installed.any(|t| t.0 == r.key)
 }
@@ -50,7 +51,7 @@ pub fn tool_summary(a: App, key: str) -> str {
 pub fn detail_pane(a: App, mut v: ui.View<Msg>) {
     let .Some(l) = a.snap.library else { return }
     let w = a.detail_width()
-    v.stack("detail", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY)) }) }, |mut v| {
+    v.stack("detail", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY)), ..gn.uikit.arrive() }) }, |mut v| {
         v.row("in", ui.Box.fill(), |mut v| {
             gn.uikit.vr(mut v, "edge")
             if l.detail is .Some(d) { v.col("one", ui.Box.fill(), |mut v| { one(a, mut v, l, d, w - 1.0) }) }
@@ -63,12 +64,13 @@ pub fn detail_pane(a: App, mut v: ui.View<Msg>) {
 }
 
 /// Draws an image of `ratio` (width over height) so that it covers a box `w` by `h`.
+/// With the file in `key`, another picture fades in.
 fn cover_fit(a: App, mut v: ui.View<Msg>, key: str, name: str, ratio: f32, w: f32, h: f32) -> bool {
     let .Some(id) = a.covers.lookup(name) else { return false }
     let tall = w / ratio
     let (iw, ih) = if tall >= h { (w, tall) } else { (h * ratio, h) }
     // A one-row list is the container that can start above and left of its own corner.
-    v.list(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, ui.ListAt { first: 0, end: 1, anchor: 0, top: (h - ih) / 2.0, sticky: .None, count: 1, left: (iw - w) / 2.0 }, |mut v| { v.image_styled("i", ui.Size { w: iw, h: ih }, id, v.style(ui.Style {})) })
+    v.list(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true, transition: gn.uikit.appear(), ..gn.uikit.arrive() }) }, ui.ListAt { first: 0, end: 1, anchor: 0, top: (h - ih) / 2.0, sticky: .None, count: 1, left: (iw - w) / 2.0 }, |mut v| { v.image_styled("i", ui.Size { w: iw, h: ih }, id, v.style(ui.Style {})) })
     true
 }
 
@@ -76,8 +78,8 @@ fn one(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.D
     let r = d.row
     v.stack("hero", ui.Box { h: .Fixed { pt: 196.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), clip_children: true }) }, |mut v| {
         let done = false
-        if d.artwork_file is .Some(f) { done = cover_fit(a, mut v, "art", wide(f), 1.7777778, w, 196.0) }
-        if !done && r.cover_file is .Some(f) { done = cover_fit(a, mut v, "cov", f, 0.75, w, 196.0) }
+        if d.artwork_file is .Some(f) { done = cover_fit(a, mut v, "art-$f", wide(f), 1.7777778, w, 196.0) }
+        if !done && r.cover_file is .Some(f) { done = cover_fit(a, mut v, "cov-$f", f, 0.75, w, 196.0) }
         if !done { cover(a, mut v, "blank", .None, r.title, w, 196.0, 0.0, false, false) }
         v.rect("fade", ui.Box { h: .Fixed { pt: 196.0 }, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: gn.uikit.rgba(gn.uikit.COLOR_SHADE, 0.2), to: gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), vertical: true, rim_alpha: 0.0 }) }) })
         v.col("t", ui.Box { h: .Fixed { pt: 196.0 }, gap: 4.0, justify: .End, pad: ui.Insets.all(16.0) }, |mut v| {
@@ -544,7 +546,7 @@ fn on_this_pc(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32)
             v.row("no", ui.Box { h: .Fixed { pt: 30.2 }, align: .Center }, |mut v| { gn.uikit.txt(mut v, "t", a.t("Library::Not installed on this PC"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
             gn.uikit.hr(mut v, "h")
         }
-        if !d.prefix.is_empty() { fact(mut v, "prefix", a.t("Detail::Wine/Proton prefix"), d.prefix, "", false, .None, .Some(.Do(.Proton(.OpenPrefix(r.key.clone())))), room - 180.0) }
+        if r.installed && !d.prefix.is_empty() { fact(mut v, "prefix", a.t("Detail::Wine/Proton prefix"), d.prefix, "", false, .None, .Some(.Do(.Proton(.OpenPrefix(r.key.clone())))), room - 180.0) }
         if r.installed { fact(mut v, "size", a.t("Library::Size on disk"), if r.size_bytes is .Some(b) { bytes_text(a, b) } else { "" }, a.t("Library::Unknown"), false, .None, .None, room * 0.5) }
         if gn.contract.is_manual_key(r.key) { hud_fact(a, mut v, d, room); return }
         fact(mut v, "count", a.t("Detail::Playtime counter"), if r.playtime.source is .Store { r.provider_name.clone() } else { a.t("Detail::Internal") }, "", false, .None, .None, room * 0.5)

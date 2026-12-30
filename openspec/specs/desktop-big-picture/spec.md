@@ -74,6 +74,10 @@ disconnected notice).
 - **AND** the prompts name the keys that work during typing
 - **AND** Escape leaves the Search section for Home
 
+#### Scenario: Return to a part of Insights
+- **WHEN** the user goes from one part of Insights to another and back
+- **THEN** each part shows its own data, and never the data of the part before it
+
 #### Scenario: Artwork after a restart
 - **WHEN** the application starts again, also without a connection
 - **THEN** each game whose artwork was downloaded before shows it from this computer, without a new download

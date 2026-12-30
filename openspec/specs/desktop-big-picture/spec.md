@@ -108,6 +108,10 @@ disconnected notice).
 - **WHEN** the file browser cannot read a folder, or the folder has nothing to show
 - **THEN** the page says so, and the user can go to another folder
 
+#### Scenario: Confirm emulator folders and existing store games
+- **WHEN** the user picks an emulator folder, or picks a DRM-free executable inside an installed store game's folder, from Big Picture
+- **THEN** Big Picture shows a controller-accessible confirmation modal to choose folders and consoles or resolve the existing store entry without leaving Big Picture
+
 #### Scenario: Return to a part of Insights
 - **WHEN** the user goes from one part of Insights to another and back
 - **THEN** each part shows its own data, and never the data of the part before it

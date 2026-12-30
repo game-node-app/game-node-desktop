@@ -137,12 +137,17 @@ test "failed artwork downloads and failed upgrades retry after reconnect" {
 
 test "Inspect opens detail for any game without changing desktop filters or search" {
     let m = t_answers(24u64)
+    m.apply(.Select { key: "epic:0", mode: .Replace })
     m.apply(.SetSearch("nothing-matches-this"))
     assert t_view(mut m).rows.is_empty()
     m.apply(.Inspect(.Some("epic:1")))
     let v = t_view(mut m)
     assert v.search == "nothing-matches-this" && v.rows.is_empty()
     assert v.detail is .Some(d) && d.row.key == "epic:1"
+    // OpenMatchFor targets the explicit key even when it is outside the filtered rows.
+    m.apply(.OpenMatchFor("epic:1"))
+    assert t_view(mut m).match_dialog is .Some(md) && md.entry_key == "epic:1"
+    m.apply(.CloseMatch)
     m.apply(.Inspect(.None))
     assert t_view(mut m).detail is .None
 }

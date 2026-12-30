@@ -125,6 +125,16 @@ fn is_uninstaller_name(name: str) -> bool {
     low.starts_with("unins") || low.contains("uninstall") || low.contains("crashhandler") || low.contains("crashreport") || low.contains("redist") || low.contains("vcredist") || low.contains("dxsetup") || low.contains("unitycrash")
 }
 
+/// Classifies an entry after following symlinks: `.Some(true)` for a folder, `.Some(false)` for a file, `.None` for broken links.
+fn browse_is_dir(path: str, is_dir: bool, is_link: bool) -> Option<bool> needs { std.sys.Fs } {
+    if !is_link { return .Some(is_dir) }
+    try {
+        let real = std.sys.Fs.resolve(path)?
+        let k = std.sys.Fs.stat(real)?.kind
+        if k is .Dir { .Some(true) } else if k is .File { .Some(false) } else { .None }
+    } catch { _ => .None }
+}
+
 /// The label of "home" is for the screen, which knows the language. The other labels are names of folders.
 fn browse_places(home: str, windows: bool) -> Vec<gn.contract.BrowsePlace> needs { gn.os.Native, std.sys.Fs } {
     let out: Vec<gn.contract.BrowsePlace> = []
@@ -149,8 +159,8 @@ fn browse_places(home: str, windows: bool) -> Vec<gn.contract.BrowsePlace> needs
             if std.sys.Fs.exists(root) ?? false {
                 let kids = std.sys.Fs.list(root) ?? []
                 for k in kids {
-                    if k.kind is .Dir {
-                        let p = "$root/${k.name}"
+                    let p = "$root/${k.name}"
+                    if browse_is_dir(p, k.kind is .Dir, k.kind is .Symlink) == .Some(true) {
                         out.push(gn.contract.BrowsePlace { label: k.name.clone(), path: p, icon: "package" })
                     }
                 }
@@ -203,10 +213,11 @@ fn browse_job(j: BrowseJob) needs { Inbox, gn.os.Desk, gn.os.Native, std.sys.Fs,
             let dirs: Vec<gn.contract.BrowseEntry> = []
             let files: Vec<gn.contract.BrowseEntry> = []
             for d in raw {
-                // A hidden folder can hold games, such as the ones of Steam and Lutris. A hidden file is never a game.
-                if d.name.starts_with(".") && !(d.kind is .Dir) { continue }
                 let full = browse_join(path, d.name, windows)
-                if d.kind is .Dir {
+                let .Some(is_dir) = browse_is_dir(full, d.kind is .Dir, d.kind is .Symlink) else { continue }
+                // A hidden folder can hold games, such as the ones of Steam and Lutris. A hidden file is never a game.
+                if d.name.starts_with(".") && !is_dir { continue }
+                if is_dir {
                     let count: Option<u64> = try { .Some(std.sys.Fs.list(full)?.len()) } catch { _ => .None }
                     dirs.push(gn.contract.BrowseEntry { name: d.name.clone(), path: full, kind: .Folder, items: count })
                 } else if !want_folders {

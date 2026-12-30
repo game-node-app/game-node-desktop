@@ -62,7 +62,8 @@ fn target_view(t: Target) -> gn.contract.DetectedTargetView {
 }
 
 fn detail_of(m: Machine, row: gn.contract.Row) -> gn.contract.DetailView {
-    let d = gn.contract.DetailView { row: row.clone(), running: row.running, release_year: row.release_year }
+    let can_uninstall = row.installed && !row.running && match m.provider(row.provider) { .Some(x) => x.can_uninstall, .None => false }
+    let d = gn.contract.DetailView { row: row.clone(), running: row.running, can_uninstall, release_year: row.release_year }
     if m.entries.get_view(row.key) is .Some(e) {
         d.install_dir = e.install_dir.clone()
         if e.target is .Some(t) { d.detected_target = .Some(target_view(t)) }

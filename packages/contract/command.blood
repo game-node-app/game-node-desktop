@@ -14,6 +14,8 @@ pub enum AuthInput { StartSignIn(Provider), CancelSignIn, ReopenBrowser, RetryRe
 pub enum LibraryInput {
     Scan
     OpenMatch
+    /// Opens the match dialog for one entry without relying on or changing the current selection.
+    OpenMatchFor(str)
     CloseMatch
     SetMatchQuery(str)
     SetMatchPlatformFilter(bool)

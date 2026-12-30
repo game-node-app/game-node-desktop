@@ -237,6 +237,7 @@ pub struct LaunchRecipeOption {
 pub struct DetailView {
     pub row: Row
     pub running: bool = false
+    pub can_uninstall: bool = false
     pub install_dir: str = ""
     /// The folder of the prefix of Wine or Proton, only on Linux. "" for a game without one.
     pub prefix: str = ""

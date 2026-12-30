@@ -1175,6 +1175,7 @@ fn dispatch(mut m: Machine, input: gn.contract.LibraryInput) {
     match input {
         .Scan => m.request_scan()
         .OpenMatch => open_match(mut m)
+        .OpenMatchFor(key) => open_match_for(mut m, key)
         .CloseMatch => { m.dialog = MatchDialog {} }
         .SetMatchQuery(q) => {
             if m.dialog.query != q {

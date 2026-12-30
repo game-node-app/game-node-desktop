@@ -10,3 +10,6 @@ pt: Cada jogo pode usar o perfil padrão ou ter o seu próprio. Funciona com jog
 
 en: The changes appear while the game is open, without starting it again.
 pt: As mudanças aparecem com o jogo aberto, sem precisar abri-lo de novo.
+
+en: In Big Picture, a controller-friendly MangoHud screen edits the default profile in Settings and each game's profile from its Game Options.
+pt: Na Tela grande, uma tela de MangoHud para controle edita o perfil padrão em Configurações e o perfil de cada jogo nas Opções do jogo.

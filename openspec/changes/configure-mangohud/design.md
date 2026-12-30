@@ -83,11 +83,11 @@ One function draws it for the window and for Settings. Groups in this order, eac
 2. **Appearance**: position, a 3×3 grid of 34×24 cells with a gap of 4 and an empty middle (one stop for Tab, arrows move, each cell has a name such as "Top left"); layout `segments` (Vertical,
    Horizontal = `horizontal`, Compact = `hud_compact`); size (Small 18, Medium 24, Large 32 = `font_size`); background (None, 25%, 50%, 75%, 100% = `background_alpha`).
 3. **Performance**: FPS limit, `picker` 150 wide: No limit (0), 30, 40, 45, 60, 72, 90, 120, 144, 165, 240.
-4. **During the game**: switch "Start hidden" (`no_display`); "Show or hide", `picker` 190 wide: Right Shift + F12 (`Shift_R+F12`, default), Right Shift + Home (`Shift_R+Home`), Right Ctrl + F12
-   (`Control_R+F12`), Pause (`Pause`).
+4. **During the game**: switch "Start hidden" (`no_display`); custom keyboard and controller shortcuts for "Show or hide" (`toggle_hud`, default keyboard `F10`, no controller default) and "Toggle FPS limit" (`toggle_fps_limit`, default keyboard `Control_L+F10`, no controller default), allowing combinations of up to 4 keys/buttons independently per device, with Clear per slot and a "Reset shortcuts" button.
 5. **Advanced**, folded at first, open when there is text: `line_box`, 64 high at least. While its text differs, "Unsaved changes" with Discard and Save are below it, as for each text field of Settings.
+6. **Restore defaults**: a card at the bottom of the form with a button that restores the entire profile (metrics, appearance, FPS limit, start hidden, shortcuts, and extra options) to `HudProfile {}`, disabled when already at defaults.
 
-First default profile: Basic, top left, vertical, medium, 50%, no limit, `Shift_R+F12`, not hidden.
+First default profile: Basic, top left, vertical, medium, 50%, no limit, `F10` (show/hide), `Control_L+F10` (FPS limit), no controller shortcuts, not hidden.
 
 ### Settings > MangoHud
 
@@ -104,10 +104,10 @@ New topic in Library after Proton, icon `Cpu`, Linux only, found by the search o
 In Big Picture, MangoHud is reached from **Settings > MangoHud** for the default profile and from **Game Options > MangoHud** for one installed game; the Game Settings row of Proton opens the same game screen.
 
 - The screen has no tabs. At the left is a 16:9 stage with the artwork of the game or the ambient gradient, the same example overlay as the preview, and a caption with the mode or "Live". Below it is the status card of the current store state, or three facts: position, layout and show or hide.
-- At the right, a game shows a deck of three cards for Off, Default profile and Custom; Settings shows the source row of the default profile. Under it, focus-scrolled controls follow the order of the sections: preset, metric toggles with their colour dot and switch, position, layout, size, background, FPS limit, start hidden, toggle key, and the action rows of the current state (copy text, check again, activate or remove).
+- At the right, a game shows a deck of three cards for Off, Default profile and Custom; Settings shows the source row of the default profile. Under it, focus-scrolled controls follow the order of the sections: preset, metric toggles with their colour dot and switch, position, layout, size, background, FPS limit, start hidden, keyboard and controller shortcut capture rows for show/hide and FPS limit, reset shortcuts, restore defaults (with confirmation), and the action rows of the current state (copy text, check again, activate or remove).
 - The left column of the stage also takes the game artwork when loaded; all preview work is drawing only. A profile change sends the same `Hud` commands as the desktop window.
-- On ultrawide a third card, "Overlay details", lists the example values of the profile and a summary of its position, layout, size, limit, key and start hidden.
-- Controller: `Up`/`Down` move between the deck or source row and the controls; `Left`/`Right` and `A` change the focused value or mode; clicking a mode card picks it; `LT`/`RT` change the Settings topic; `B` goes back. Leaving Big Picture or the game screen closes the engine window.
+- On ultrawide a third card, "Overlay details", lists the example values of the profile and a summary of its position, layout, size, limit, shortcuts and start hidden.
+- Controller: `Up`/`Down` move between the deck or source row and the controls; `Left`/`Right` and `A` change the focused value or mode; `X` clears a focused shortcut row; clicking a mode card picks it; `LT`/`RT` change the Settings topic; `B` goes back. Leaving Big Picture or the game screen closes the engine window.
 - The default-profile screen uses the existing `hud.*` texts, with four layout texts in `bp.hud.*`: `bp.hud.ledger`, `bp.hud.live`, `bp.hud.mixed`, `bp.hud.preset`.
 
 ### Preview
@@ -216,7 +216,9 @@ Keys of `texts.json`. `{}` is the store, unless noted. Reuse the existing keys f
 | `hud.startHidden` | Start hidden | Começar oculto |
 | `hud.startHiddenText` | The key below shows the overlay. | A tecla abaixo mostra o painel. |
 | `hud.toggle` | Show or hide | Mostrar ou ocultar |
-| `hud.key.shiftF12` / `.shiftHome` / `.ctrlF12` / `.pause` | Right Shift + F12 / Right Shift + Home / Right Ctrl + F12 / Pause | Shift direito + F12 / Shift direito + Home / Ctrl direito + F12 / Pause |
+| `hud.toggleLimit` | Toggle FPS limit | Alternar limite de FPS |
+| `hud.device.keyboard` / `.controller` | Keyboard / Controller | Teclado / Controle |
+| `hud.key.none` / `.clear` / `.reset` | Not set / Clear / Reset shortcuts | Não definido / Limpar / Restaurar atalhos |
 | `hud.advanced` | Advanced | Avançado |
 | `hud.more` | More MangoHud options | Outras opções do MangoHud |
 | `hud.moreLabel` | One option per line | Uma opção por linha |
@@ -307,13 +309,14 @@ A game id from the Flatpak folder answers `sandboxed`. For all three, copies go 
 
 ### D8. Tables
 
-Migration 24 and the same shape in `FRESH_SCHEMA`:
+Migrations 24–25 and the same shape in `FRESH_SCHEMA`:
 
 ```sql
 hud_settings(id INTEGER PRIMARY KEY CHECK (id = 1), user_file INTEGER NOT NULL DEFAULT 0)
-hud_profiles(owner TEXT PRIMARY KEY, position TEXT, layout TEXT, size INTEGER, background INTEGER, fps_limit INTEGER, toggle_key TEXT, start_hidden INTEGER)
+hud_profiles(owner TEXT PRIMARY KEY, position TEXT, layout TEXT, size INTEGER, background INTEGER, fps_limit INTEGER, start_hidden INTEGER)
 hud_metrics(owner TEXT REFERENCES hud_profiles ON DELETE CASCADE, metric TEXT, PRIMARY KEY (owner, metric))
 hud_lines(owner TEXT REFERENCES hud_profiles ON DELETE CASCADE, place INTEGER, line TEXT, PRIMARY KEY (owner, place))
+hud_bindings(owner TEXT REFERENCES hud_profiles ON DELETE CASCADE, action TEXT CHECK (action IN ('ToggleHud','ToggleLimit')), device TEXT CHECK (device IN ('Keyboard','Controller')), place INTEGER, key TEXT CHECK (key <> ''), PRIMARY KEY (owner, action, device, place))
 hud_games(entry_key TEXT PRIMARY KEY, mode TEXT CHECK (mode IN ('Off','Default','Custom')), in_store INTEGER NOT NULL DEFAULT 0)
 ```
 
@@ -329,10 +332,10 @@ New `packages/contract/hud.blood`:
 ```text
 HudMode      Off | Default | Custom
 HudReach     Direct | Asking | Ready | Missing | Running | Conflict | Failed | Sandboxed | Unsupported | Replaced
-HudProfile   metrics, position, layout, size, background, fps_limit, toggle_key, start_hidden, lines
-HudView      installed, default_profile, user_file, user_file_path, user_file_exists, default_count, may_fail, bad_line, editor: Option<HudEditor>
+HudProfile   metrics, position, layout, size, background, fps_limit, toggle_keys, toggle_buttons, limit_keys, limit_buttons, start_hidden, lines
+HudView      installed, default_profile, user_file, user_file_path, user_file_exists, default_count, may_fail, bad_line, editor: Option<HudEditor>, controller_active
 HudEditor    key, title, store, mode, profile, reach, in_store, busy, live, can_copy, bad_line, artwork_file
-HudInput     Open(key) | Close | SetMode(mode) | SetProfile(HudProfile) | SetDefault(HudProfile) | UseUserFile(bool) | Activate | Remove | CopyText | Check
+HudInput     Open(key) | Close | SetMode(mode) | SetProfile(HudProfile) | SetDefault(HudProfile) | UseUserFile(bool) | Activate | Remove | CopyText | Check | PadState(u32)
 ```
 
 The detail view and Game settings get `hud: Option<HudSummary>` (`mode`, `missing`). `HudView` is absent on Windows. State is in `packages/engine/hud.blood`, jobs in `hudwork.blood`. Rules:

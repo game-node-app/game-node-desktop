@@ -29,7 +29,27 @@ Each game SHALL be Off, use the Default profile, or have a Custom profile. A gam
 - **THEN** the former custom profile returns
 
 ### Requirement: Contents of a profile
-A profile SHALL hold the metrics, one of eight positions, the layout, the text size, the background, the FPS limit, the toggle key, whether the overlay starts hidden, and up to 64 more MangoHud options as text.
+A profile SHALL hold the metrics, one of eight positions, the layout, the text size, the background, the FPS limit, custom keyboard and controller shortcuts for showing/hiding the overlay and toggling the FPS limit, whether the overlay starts hidden, and up to 64 more MangoHud options as text.
+
+#### Scenario: Default shortcuts
+- **WHEN** a new default profile is created
+- **THEN** the keyboard shortcut to show or hide the overlay is `F10`, the keyboard shortcut to toggle the FPS limit is `Ctrl + F10`, and both controller shortcuts are unset
+
+#### Scenario: Independent keyboard and controller combinations
+- **WHEN** the user binds a key combination (such as `Ctrl + F12`) on the keyboard and a button combination (such as `Menu + X`) on the controller for either action
+- **THEN** both bindings are kept independently, clearing one does not clear the other, and either combination works during a game
+
+#### Scenario: Controller toggles during a game
+- **WHEN** the user presses the configured controller combination while a game runs with a GameNode-managed overlay (including while GameNode is unfocused or in the tray)
+- **THEN** the overlay visibility or FPS limit toggles live without changing the saved profile
+
+#### Scenario: Reset shortcuts
+- **WHEN** the user activates Reset shortcuts
+- **THEN** the keyboard shortcuts return to `F10` and `Ctrl + F10` and both controller shortcuts become unset
+
+#### Scenario: Restore profile defaults
+- **WHEN** the user activates Restore defaults for the default profile or a custom game profile
+- **THEN** the entire profile (metrics, position, layout, text size, background, FPS limit, start hidden, keyboard and controller shortcuts, and extra options) returns to the built-in default values
 
 #### Scenario: A metric that depends on another
 - **WHEN** the user turns on the temperature of the graphics card while its use is off

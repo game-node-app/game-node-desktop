@@ -29,3 +29,7 @@ On Linux, Big Picture SHALL edit the default MangoHud profile in **Settings → 
 #### Scenario: Ultrawide
 - **WHEN** Big Picture renders the MangoHud screen at 3440×1440
 - **THEN** an Overlay details card shows the example values and a summary of the profile beside the controls
+
+#### Scenario: Custom shortcuts in Big Picture
+- **WHEN** the user edits the overlay toggle or FPS limit shortcuts in Big Picture
+- **THEN** the user can capture independent keyboard and controller combinations in a capture modal, clear a focused binding with X, reset shortcuts, and restore the entire profile to defaults after confirmation

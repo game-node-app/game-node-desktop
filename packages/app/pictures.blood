@@ -2,10 +2,10 @@
 namespace gn.app
 
 /// With `text`, the file is the license notices instead of a picture. A `capture` can be much larger than its place on the screen.
-pub struct Job { file: str, path: str, w: u32, h: u32, text: bool = false, capture: bool = false }
+pub struct Job { file: str, path: str, w: u32, h: u32, text: bool = false, capture: bool = false, gen: u64 = 0 }
 
 /// `w` is 0 when the picture could not be read. The text has no `file`.
-pub struct Picture { file: str, pixels: Vec<u8>, w: u32, h: u32, lines: Vec<str> = [] }
+pub struct Picture { file: str, pixels: Vec<u8>, w: u32, h: u32, lines: Vec<str> = [], gen: u64 = 0 }
 
 struct BadPicture {}
 
@@ -75,6 +75,6 @@ pub fn work(todo: std.sync.Shared<std.sync.Mutex<Todo>>, bell: std.sync.Channel<
         }
         let made = try { if job.capture { load_capture(job.path, job.w, job.h)? } else { load_picture(job.path, job.w, job.h)? } } catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
         let image.Image { w, h, pixels } = move made
-        if done.send(Picture { file: job.file.clone(), pixels: move pixels, w, h }) is .Err(_) { return }
+        if done.send(Picture { file: job.file.clone(), pixels: move pixels, w, h, gen: job.gen }) is .Err(_) { return }
     }
 }

@@ -50,7 +50,7 @@ fn browse_input(mut c: Core, i: gn.contract.BrowseInput) {
             c.browser.op += 1u64
             let start = if !path.is_empty() { path.clone() } else if !c.setup.home.is_empty() { c.setup.home.clone() } else if c.setup.windows { "C:\\" } else { "/" }
             c.browser.purpose = .Some(purpose.clone())
-            c.browser.path = start.clone()
+            browse_leave(mut c, start)
             c.browser.programs_only = false
             c.browser.loading = true
             c.browser.error = .None
@@ -59,7 +59,7 @@ fn browse_input(mut c: Core, i: gn.contract.BrowseInput) {
         .Go(path) => {
             let .Some(purpose) = c.browser.purpose.clone() else { return }
             c.browser.op += 1u64
-            c.browser.path = path.clone()
+            browse_leave(mut c, path)
             c.browser.loading = true
             c.browser.error = .None
             c.jobs.push(.Browse(.List { op: c.browser.op, path: path.clone(), home: c.setup.home.clone(), windows: c.setup.windows, purpose }))
@@ -81,6 +81,13 @@ fn browse_input(mut c: Core, i: gn.contract.BrowseInput) {
             c.browser.error = .None
         }
     }
+}
+
+/// Goes to `path`. The files of the last folder go away at once, so nobody can choose one of them under the new path.
+fn browse_leave(mut c: Core, path: str) {
+    c.browser.path = path.clone()
+    c.browser.parent = browse_parent(path, c.setup.windows)
+    c.browser.entries = []
 }
 
 fn browse_event(mut c: Core, e: BrowseEvent) {
@@ -118,6 +125,17 @@ fn is_uninstaller_name(name: str) -> bool {
     low.starts_with("unins") || low.contains("uninstall") || low.contains("crashhandler") || low.contains("crashreport") || low.contains("redist") || low.contains("vcredist") || low.contains("dxsetup") || low.contains("unitycrash")
 }
 
+/// Classifies an entry after following symlinks: `.Some(true)` for a folder, `.Some(false)` for a file, `.None` for broken links.
+fn browse_is_dir(path: str, is_dir: bool, is_link: bool) -> Option<bool> needs { std.sys.Fs } {
+    if !is_link { return .Some(is_dir) }
+    try {
+        let real = std.sys.Fs.resolve(path)?
+        let k = std.sys.Fs.stat(real)?.kind
+        if k is .Dir { .Some(true) } else if k is .File { .Some(false) } else { .None }
+    } catch { _ => .None }
+}
+
+/// The label of "home" is for the screen, which knows the language. The other labels are names of folders.
 fn browse_places(home: str, windows: bool) -> Vec<gn.contract.BrowsePlace> needs { gn.os.Native, std.sys.Fs } {
     let out: Vec<gn.contract.BrowsePlace> = []
     if !home.is_empty() && (std.sys.Fs.exists(home) ?? false) {
@@ -141,8 +159,8 @@ fn browse_places(home: str, windows: bool) -> Vec<gn.contract.BrowsePlace> needs
             if std.sys.Fs.exists(root) ?? false {
                 let kids = std.sys.Fs.list(root) ?? []
                 for k in kids {
-                    if k.kind is .Dir {
-                        let p = "$root/${k.name}"
+                    let p = "$root/${k.name}"
+                    if browse_is_dir(p, k.kind is .Dir, k.kind is .Symlink) == .Some(true) {
                         out.push(gn.contract.BrowsePlace { label: k.name.clone(), path: p, icon: "package" })
                     }
                 }
@@ -156,7 +174,7 @@ fn browse_parent(path: str, windows: bool) -> Option<str> {
     if path.is_empty() || path == "/" { return .None }
     if windows && path.len() <= 3u64 && path.ends_with(":\\") { return .None }
     let trimmed = path.clone()
-    while trimmed.len() > 1u64 && (trimmed.ends_with("/") || trimmed.ends_with("\\")) {
+    while trimmed.len() > 1u64 && (trimmed.ends_with("/") || windows && trimmed.ends_with("\\")) {
         if windows && trimmed.len() <= 3u64 && trimmed.ends_with(":\\") { return .None }
         trimmed = trimmed[0..trimmed.len() - 1u64].clone()
     }
@@ -164,12 +182,21 @@ fn browse_parent(path: str, windows: bool) -> Option<str> {
     let last: Option<u64> = .None
     for i in 0..trimmed.len() {
         let b = trimmed.byte(i)
-        if b == '/' || b == '\\' { last = .Some(i) }
+        // On Linux a backslash is a letter of the name.
+        if b == '/' || windows && b == '\\' { last = .Some(i) }
     }
     let .Some(at) = last else { return .None }
     if at == 0u64 { return .Some(sep) }
     if windows && at == 2u64 && trimmed.byte(1u64) == ':' { return .Some("${trimmed[0..2u64]}\\") }
     .Some(trimmed[0..at].clone())
+}
+
+/// Joins a folder path and a child name without treating a trailing backslash as a separator on Linux.
+fn browse_join(dir: str, name: str, windows: bool) -> str {
+    if dir.is_empty() { return name.clone() }
+    let sep = if windows { "\\" } else { "/" }
+    let has_sep = dir.ends_with("/") || (windows && dir.ends_with("\\"))
+    if has_sep { "$dir$name" } else { "$dir$sep$name" }
 }
 
 fn browse_job(j: BrowseJob) needs { Inbox, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random } {
@@ -186,9 +213,11 @@ fn browse_job(j: BrowseJob) needs { Inbox, gn.os.Desk, gn.os.Native, std.sys.Fs,
             let dirs: Vec<gn.contract.BrowseEntry> = []
             let files: Vec<gn.contract.BrowseEntry> = []
             for d in raw {
-                if d.name.starts_with(".") { continue }
-                let full = gn.os.join(path, d.name)
-                if d.kind is .Dir {
+                let full = browse_join(path, d.name, windows)
+                let .Some(is_dir) = browse_is_dir(full, d.kind is .Dir, d.kind is .Symlink) else { continue }
+                // A hidden folder can hold games, such as the ones of Steam and Lutris. A hidden file is never a game.
+                if d.name.starts_with(".") && !is_dir { continue }
+                if is_dir {
                     let count: Option<u64> = try { .Some(std.sys.Fs.list(full)?.len()) } catch { _ => .None }
                     dirs.push(gn.contract.BrowseEntry { name: d.name.clone(), path: full, kind: .Folder, items: count })
                 } else if !want_folders {
@@ -204,7 +233,11 @@ fn browse_job(j: BrowseJob) needs { Inbox, gn.os.Desk, gn.os.Native, std.sys.Fs,
                     }
                 }
             }
-            dirs.sort_by(|a, b| cmp_str(browse_lower(a.name), browse_lower(b.name)))
+            dirs.sort_by(|a, b| {
+                let (ah, bh) = (a.name.starts_with("."), b.name.starts_with("."))
+                if ah != bh { return if bh { .Less } else { .Greater } }
+                cmp_str(browse_lower(a.name), browse_lower(b.name))
+            })
             files.sort_by(|a, b| {
                 if a.likely_game != b.likely_game { return if a.likely_game { .Less } else { .Greater } }
                 let ae = a.kind is .Executable | .Image

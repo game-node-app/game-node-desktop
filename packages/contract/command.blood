@@ -14,6 +14,8 @@ pub enum AuthInput { StartSignIn(Provider), CancelSignIn, ReopenBrowser, RetryRe
 pub enum LibraryInput {
     Scan
     OpenMatch
+    /// Opens the match dialog for one entry without relying on or changing the current selection.
+    OpenMatchFor(str)
     CloseMatch
     SetMatchQuery(str)
     SetMatchPlatformFilter(bool)
@@ -50,6 +52,8 @@ pub enum LibraryInput {
     SetSidebarCollapsed(bool)
     SetDetailWidth(u64)
     SetDetailOpen(bool)
+    /// Shows details for one game without changing the current library query, filters, or selection.
+    Inspect(Option<str>)
     RefreshMembership
     OpenAdd
     CloseAdd
@@ -203,6 +207,8 @@ pub enum Command {
     Share(ShareInput)
     Pictures(PicturesInput)
     Browse(BrowseInput)
+    /// Reads the connected displays again: a TV can be turned on after the start.
+    LoadDisplays
     SetPlaytimeSource(PlaytimeSource)
     SetSyncEnabled(bool)
     MarkSyncExplained

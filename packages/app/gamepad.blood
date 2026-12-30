@@ -59,10 +59,14 @@ const DIR_MASK: u32 = PAD_BIT_UP | PAD_BIT_DOWN | PAD_BIT_LEFT | PAD_BIT_RIGHT
 /// Returns `(status_changed, pressed_buttons)`.
 pub fn GamepadTracker.step(mut t: GamepadTracker, sample: GamepadSample, now_ns: u64) -> (bool, Vec<gn.contract.GamepadButton>) {
     let changed = sample.status != t.status
+    // A button that is down when the controller connects was pressed for something else, for example to turn it on.
+    if sample.status.connected && !t.status.connected {
+        t.prev_buttons = sample.buttons
+        t.held_dir = sample.buttons & DIR_MASK
+    }
     t.status = sample.status.clone()
     let out: Vec<gn.contract.GamepadButton> = []
     if !sample.status.connected {
-        t.prev_buttons = 0u32
         t.held_dir = 0u32
         t.next_repeat_ns = 0u64
         return (changed, out)

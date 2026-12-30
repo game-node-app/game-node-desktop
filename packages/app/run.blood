@@ -88,7 +88,10 @@ fn show(o: Options, desk: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bel
                     let _ = r.send(mut a, ui.app.MAIN, .PadStatus(tracker.status.clone()), gn.views.on)
                     r.invalidate(ui.app.MAIN)
                 }
+                // Without the focus, the buttons are for the game or the program in front.
+                let ours = ui.window_state(ui.main_window()).focused
                 for btn in pad_btns {
+                    if !ours { break }
                     let _ = r.send(mut a, ui.app.MAIN, .PadButton(btn), gn.views.on)
                     r.invalidate(ui.app.MAIN)
                 }
@@ -98,7 +101,8 @@ fn show(o: Options, desk: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bel
             if a.hidden == watching {
                 watching = !a.hidden
                 gn.contract.Backend.send(.Watch(watching))
-                if a.hidden { a.snap.library = .None }
+                // The controller is not read any more, so nothing else would end a vibration.
+                if a.hidden { a.snap.library = .None; Gamepad.rumble(0u32, 0u32) }
             }
             for c in std.mem.take(mut a.out) { gn.contract.Backend.send(c.clone()) }
             let now = second()
@@ -157,6 +161,15 @@ fn notices(path: str, mut a: gn.views.App, mut asked: bool, desk: Desk) {
 fn show_text(mut a: gn.views.App, p: Picture) { if a.dialogs.any(|d| d is .Licenses) { a.notices_text = p.lines.clone() } }
 
 fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, mut loader: Loader, desk: Desk, now: i64) needs { ui.WindowHost } {
+    let renewed = a.take_renewed()
+    if !renewed.is_empty() {
+        for (file, id) in loader.renew(renewed) {
+            let _ = r.with_window(ui.app.MAIN, |mut w| w.release_image(id))
+            let _ = a.covers.remove(file)
+        }
+        loader.want(desk, a.wanted(), signin, a.snap.info.covers_directory, now)
+        r.invalidate(ui.app.MAIN)
+    }
     if a.take_changed() { loader.want(desk, a.wanted(), signin, a.snap.info.covers_directory, now) }
     let fresh = false
     for p in loader.finished(desk, now) {

@@ -110,32 +110,23 @@ pub fn bp_osk_grid(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.ui
 
 /// G8 · Teclado para editar um valor (reusable centered modal over dark scrim).
 pub fn bp_osk_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, title: str, subtitle: str, text: str, upper: bool, cur_r: u64, cur_c: u64) {
-    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)), ..gn.uikit.arrive() })
-    let card_st = v.style(ui.Style {
-        bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME))
-        border_w: 1.0
-        border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))
-        radius: m.px(16.0)
-        pad: ui.Insets.all(m.px(40.0))
-        enter_with_parent: true
-        enter_dy: m.px(28.0)
-    })
-    v.row("bp-osk-mod", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
-        v.col("card", ui.Box { w: .Hug, h: .Hug, gap: m.px(20.0), style: card_st }, |mut v| {
-            gn.uikit.txt(mut v, "t", title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-            if !subtitle.is_empty() { gn.uikit.txt(mut v, "s", subtitle, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
-            let box_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: m.px(8.0), pad: ui.Insets.xy(m.px(24.0), 0.0) })
-            v.row("val", ui.Box { w: .Fill, h: .Fixed { pt: m.px(72.0) }, align: .Center, style: box_st }, |mut v| {
-                gn.uikit.txt(mut v, "v", text, m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-                v.rect("cur", ui.Box { w: .Fixed { pt: std.num.max<f32>(2.0, m.px(3.0)) }, h: .Fixed { pt: m.px(32.0) }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_PRIMARY)) }) })
-            })
-            bp_osk_grid(a, mut v, m, gs, upper, true, cur_r, cur_c)
+    bp_dialog(a, mut v, "bp-osk-mod", m, .Hug, m.px(20.0), .None, |mut v| {
+        gn.uikit.txt(mut v, "t", title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+        if !subtitle.is_empty() { gn.uikit.txt(mut v, "s", subtitle, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
+        let box_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: m.px(8.0), pad: ui.Insets.xy(m.px(24.0), 0.0) })
+        v.row("val", ui.Box { w: .Fill, h: .Fixed { pt: m.px(72.0) }, align: .Center, style: box_st }, |mut v| {
+            gn.uikit.txt(mut v, "v", text, m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+            v.rect("cur", ui.Box { w: .Fixed { pt: std.num.max<f32>(2.0, m.px(3.0)) }, h: .Fixed { pt: m.px(32.0) }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_PRIMARY)) }) })
+        })
+        bp_osk_grid(a, mut v, m, gs, upper, true, cur_r, cur_c)
+        // The pointer has no trigger and no B, thus these two are buttons.
+        v.row("end", ui.Box { w: .Fill, h: .Hug, gap: m.px(16.0), align: .Center }, |mut v| {
+            gn.uikit.bp_button(mut v, "save", m, a.t("Save"), .Primary, false, .Some((gs, .RT)), .None, false, .Bp(.OskCommit))
+            gn.uikit.bp_button(mut v, "no", m, a.t("Cancel"), .Secondary, false, .Some((gs, .B)), .None, false, .Bp(.OskCancel))
             gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
                 gn.uikit.BpHint { glyph: .A, label: a.t("bp.osk.type") }
                 gn.uikit.BpHint { glyph: .X, label: a.t("bp.osk.erase") }
                 gn.uikit.BpHint { glyph: .LT, label: a.t("bp.osk.shift") }
-                gn.uikit.BpHint { glyph: .RT, label: a.t("Save") }
-                gn.uikit.BpHint { glyph: .B, label: a.t("Cancel") }
             ])
         })
     })

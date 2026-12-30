@@ -247,6 +247,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Local(e) => { local_event(mut c, e); c.dirty = true }
         .Pictures(e) => { pictures_event(mut c, e); c.dirty = true }
         .Browse(e) => { browse_event(mut c, e); c.dirty = true }
+        .Displays(list) => { if c.setup.displays != list { c.setup.displays = list.clone(); c.dirty = true } }
         .Cloud(e) => { cloud_event(mut c, e); c.dirty = true }
         .Emulation(e) => { emulation_event(mut c, e); c.dirty = true }
         .Proton(e) => { proton_event(mut c, e); c.dirty = true }
@@ -495,6 +496,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .Local(input) => local_input(mut c, input)
         .Pictures(input) => pictures_input(mut c, input)
         .Browse(input) => browse_input(mut c, input)
+        .LoadDisplays => c.jobs.push(.ReadDisplays)
         .Cloud(input) => cloud_input(mut c, input)
         .Emulation(input) => emulation_input(mut c, input)
         .Proton(input) => proton_input(mut c, input)
@@ -659,6 +661,9 @@ fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
 /// Brings the window to the front, at the game `key` when it is not empty.
 fn raise(mut c: Core, key: str) { c.snap.raise += 1u64; c.snap.raise_game = key.clone() }
 
+/// What a second start with `--big-picture` says to the first one.
+pub const BIG_PICTURE_LINE: str = "big picture"
+
 /// A second start, the tray menu or the browser.
 fn outside(mut c: Core, line: str) {
     match line {
@@ -670,6 +675,7 @@ fn outside(mut c: Core, line: str) {
         _ => {
             if line.starts_with(gn.os.TRAY_PLAY) { tray_play(mut c, line); return }
             raise(mut c, "")
+            if line == BIG_PICTURE_LINE { c.snap.big_picture += 1u64 }
             // The snapshot that opens the window must have the library.
             set_watched(mut c, true)
             if line == RECAP_LINE { recap_open(mut c) }

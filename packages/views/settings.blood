@@ -491,7 +491,7 @@ fn chooser_menu(a: App, mut v: ui.View<Msg>, name: str) {
         }
         "bp-margin" => {
             let cur = a.snap.preferences.big_picture_margin
-            for pct in [0u64, 3u64, 5u64] { items.push(choice_item("$pct%", cur == pct, .Do(.Preference(.BigPictureMargin(pct))))) }
+            for pct in BP_MARGINS { items.push(choice_item("$pct%", cur == pct, .Do(.Preference(.BigPictureMargin(pct))))) }
         }
         "retention" => { for n in COPIES { items.push(choice_item(a.tp("settings.backups.copies", [("n", "$n")]), n == a.draft().retention, .Set { name: "draft-retention", value: "$n" })) } }
         "store" => items = store_menu(a, id)

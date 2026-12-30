@@ -667,7 +667,15 @@ fn emulation_event(mut c: Core, e: EmulationEvent) {
 
 fn emulation_publish(mut c: Core) {
     let x = c.emulation
-    if !x.open { c.snap.emulation = gn.contract.EmulationView { saved: x.saved }; return }
+    if !x.open {
+        let v = gn.contract.EmulationView { offers: x.offers.clone(), problem: x.problem, saved: x.saved }
+        if !x.offers.is_empty() {
+            if x.importing is .Some(i) { v.skipped = i.skipped.clone() }
+            v.names = [gn.contract.ConsoleName { id: k.id.clone(), name: k.name.clone() } for k in gn.emulation.consoles()]
+        }
+        c.snap.emulation = move v
+        return
+    }
     let v = gn.contract.EmulationView { open: true, searching: x.searching, offers: x.offers.clone(), draft: x.draft.clone(), problem: x.problem, saved: x.saved }
     for i in x.imports { let n = new_folders(c, i).len(); if n > 0u64 { v.imports.push(gn.contract.ImportView { id: i.id.clone(), name: i.name.clone(), folders: n }) } }
     if x.importing is .Some(i) { v.skipped = i.skipped.clone() }

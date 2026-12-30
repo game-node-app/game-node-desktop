@@ -136,6 +136,8 @@ pub enum BpOskTarget {
     GameArgs(str)
     GameEnv(str)
     DiaryNote(str)
+    /// A note that is there already.
+    DiaryEdit(gn.contract.DiaryNote)
     MatchQuery(str)
     ShareCaption(str)
 }
@@ -196,6 +198,8 @@ pub enum BpMsg {
     ModalFocus(u64)
     SubFocus(u64)
     SubSide(bool)
+    /// A row of the column at the side, which gets the focus.
+    SubSideFocus(u64)
     // Picker selection
     PickOption(str)
     // Big Picture MangoHud screen
@@ -206,6 +210,18 @@ pub enum BpMsg {
     Action(gn.contract.GamepadButton)
     // Rating step in D11 / G3
     RateStep(i64)
+    /// Plays or installs a game, wherever the screen found it.
+    Start(str)
+    /// Shows every game again: no search, no filter and, when these were off already, the scope with all games.
+    ShowAllGames
+    /// Any mood and any length for the drawn game.
+    AnyDraw
+    AchTab(u64)
+    PicTab(u64)
+    /// A row of the page that sends captures: 0 text, 1 audience, 2 spoiler, 3 send.
+    ShareRow(u64)
+    /// The wheel over a list. The focus moves, and the list follows it.
+    Wheel { list: str, dy: f32 }
 }
 
 /// All Big Picture UI state kept on `App` (separate from desktop state, zero interference).
@@ -215,6 +231,10 @@ pub struct BpState {
     pub sync_fullscreen: bool = false
     /// Last observed OS fullscreen bit so F11 toggles Big Picture cleanly.
     pub last_os_fullscreen: bool = false
+    /// The choice of display that the window follows since Big Picture opened. Empty is the display it was on.
+    on_display: Option<str> = .None
+    /// What the list of displays was last read for: 1 Big Picture, 2 the choice of a display.
+    displays_for: u64 = 0
     /// Connected controller status from `gn.app.Gamepad`.
     pub pad: gn.contract.GamepadStatus = gn.contract.GamepadStatus {}
     /// True after a controller was connected at least once in this session (triggers G6 on disconnect).
@@ -225,6 +245,16 @@ pub struct BpState {
     pub routes: Vec<BpRoute> = []
     pub sheets: Vec<BpSheet> = []
     pub modal: Option<BpModal> = .None
+    /// The modal that the message about the controller covers. It comes back with what the user typed.
+    pub modal_below: Option<BpModal> = .None
+    /// The dialog of the engine that is open, so that each new one starts at its first button.
+    pub engine_modal: str = ""
+    /// The copy of the saves that the user confirmed, while the engine prepares it, and the error that was there before.
+    pub restore: Option<BpRestore> = .None
+    /// The diary of the desktop that Big Picture replaced.
+    pub desktop_diary: str = ""
+    /// Wheel movement that is not a full row yet.
+    pub wheel: f32 = 0.0
     // Home (B1 / B2)
     /// 0 = B1 rail (Continue playing), 1 = B1 hero buttons, 2 = B2 draw & week.
     pub home_zone: u64 = 0
@@ -277,10 +307,15 @@ pub struct BpState {
     pub auto_entered: bool = false
 }
 
+pub struct BpRestore { pub installation: str, pub backup: str, pub error: Option<str> }
+
 pub const BP_TABS: [BpTab; 4] = [.Home, .Library, .Insights, .Search]
 
-/// The letters of the keyboard go to a text: the search or the on-screen keyboard.
-fn bp_typing(a: App) -> bool { a.bp.modal is .Some(.Osk { .. }) || (a.bp.routes.is_empty() && a.bp.sheets.is_empty() && a.bp.tab is .Search) }
+/// The letters of the keyboard go to a text: the search or the on-screen keyboard, unless an engine modal covers them.
+fn bp_typing(a: App) -> bool {
+    if !bp_engine_modal(a).is_empty() { return false }
+    a.bp.modal is .Some(.Osk { .. }) || (a.bp.routes.is_empty() && a.bp.sheets.is_empty() && a.bp.tab is .Search)
+}
 
 /// Effective controller glyph style (resolves `Auto` from connected controller or falls back to the keyboard).
 pub fn bp_glyph_style(a: App) -> gn.uikit.BpGlyphStyle {
@@ -327,6 +362,35 @@ pub fn App.take_fullscreen_sync(mut a: App) -> bool {
     want
 }
 
+enum BpWindow {
+    /// Fullscreen on this display. Empty, or a display that is away: the one that the window is on.
+    Cover(str)
+    Leave
+}
+
+/// What the window has to do now. The setting can arrive or change after Big Picture opened, and the system can make
+/// the window fullscreen by itself: in each case the window goes to the chosen display.
+fn bp_window_step(mut a: App) -> Option<BpWindow> {
+    let asked = a.take_fullscreen_sync()
+    if !a.bp.active {
+        a.bp.on_display = .None
+        return if asked { .Some(.Leave) } else { .None }
+    }
+    let want = a.snap.preferences.big_picture_display.clone()
+    let same = want.is_empty() || a.bp.on_display == .Some(want.clone())
+    a.bp.on_display = .Some(want.clone())
+    if asked || !same { .Some(.Cover(want)) } else { .None }
+}
+
+/// Reads the displays again when Big Picture opens, when Settings opens, and when the user opens the display picker.
+fn watch_displays(mut a: App) {
+    let picks = a.menu == .Select("bp-display") || (!a.bp.sheets.is_empty() && a.bp.sheets[a.bp.sheets.len() - 1u64] is .OptionPicker(.Display))
+    let in_settings = a.showing(.Settings) || (!a.bp.routes.is_empty() && a.bp.routes[a.bp.routes.len() - 1u64] is .Settings(_))
+    let mask = (if a.bp.active { 1u64 } else { 0u64 }) | (if in_settings { 2u64 } else { 0u64 }) | (if picks { 4u64 } else { 0u64 })
+    if (mask & ~a.bp.displays_for) != 0u64 { send(mut a, .LoadDisplays) }
+    a.bp.displays_for = mask
+}
+
 /// Games shown in B1 "Continue playing" rail: last played game first, then recent games, or installed fallback.
 pub fn bp_home_games(a: App) -> Vec<gn.contract.HomeGame> {
     let out: Vec<gn.contract.HomeGame> = []
@@ -371,10 +435,75 @@ fn bp_home_art(a: App) -> Option<str> {
     .None
 }
 
+/// Names the dialog that the engine wants on the screen.
+fn bp_engine_modal(a: App) -> str {
+    if a.snap.launch is .Some(x) { return "launch:${x.entry_key}:${if x.failed is .Some(_) { "1" } else { "0" }}" }
+    if a.snap.cloud.start is .Some(st) && st.state is .Ask { return "cloud:${st.owner}" }
+    if a.snap.recap is .Some(r) && r.open { return "recap:${r.entry_key}" }
+    if a.snap.local.pending_claim is .Some(c) { return "claim:${c.local_root}" }
+    if !a.snap.emulation.offers.is_empty() { return "offers:${a.snap.emulation.offers[0].id}:${a.snap.emulation.offers.len()}" }
+    ""
+}
+
+fn bp_last(count: u64, at: u64) -> u64 { if count == 0u64 { 0u64 } else { std.num.min<u64>(at, count - 1u64) } }
+
+/// A list can become shorter while the focus is at its end.
+fn bp_clamp(mut a: App) {
+    if a.snap.library is .Some(l) && l.total > 0u64 { a.bp.lib_focus_idx = bp_last(l.rows.len(), a.bp.lib_focus_idx) }
+    if a.bp.routes.is_empty() { return }
+    let route = a.bp.routes[a.bp.routes.len() - 1u64].clone()
+    match route {
+        .FileBrowser => {
+            if a.snap.browser is .Some(b) {
+                a.bp.sub_idx = bp_last(bp_browser_count(b), a.bp.sub_idx)
+                a.bp.sub_side_idx = bp_last(b.places.len(), a.bp.sub_side_idx)
+            }
+        }
+        .Settings(t) => { a.bp.settings_row_idx = bp_last(bp_settings_row_count(a, t), a.bp.settings_row_idx) }
+        .GameDiary(_) => { a.bp.sub_idx = bp_last(bp_sessions(a).len(), a.bp.sub_idx); a.bp.sub_side_idx = bp_last(bp_notes(a).len(), a.bp.sub_side_idx) }
+        .GameShare(key) => { a.bp.sub_idx = bp_last(share_list(a, key).0.len(), a.bp.sub_idx) }
+        .GameSaves(_) | .GameMatch(_) | .Discoveries | .ConnectStore | .CloudSaves | .ProtonInstall => { a.bp.sub_idx = bp_last(bp_misc_route_count(a, route), a.bp.sub_idx) }
+        _ => {}
+    }
+}
+
+/// The rows of the folder browser: "use this folder", the parent folder and the files.
+fn bp_browser_count(b: gn.contract.BrowserView) -> u64 {
+    b.entries.len() + (if b.parent is .Some(_) { 1u64 } else { 0u64 }) + (if b.purpose.picks_folder() { 1u64 } else { 0u64 })
+}
+
+/// The engine prepares a copy first, and puts it back only after that. The user confirmed already, so the second step
+/// waits here for the first one.
+fn bp_restore_step(mut a: App) {
+    let .Some(w) = a.bp.restore else { return }
+    let here = !a.bp.routes.is_empty() && a.bp.routes[a.bp.routes.len() - 1u64] is .GameSaves(_)
+    if a.snap.local.restore is .Some(p) && p.installation == w.installation && p.backup == w.backup {
+        a.bp.restore = .None
+        send(mut a, .Local(if here { .ConfirmRestore } else { .CancelRestore }))
+    } else if a.snap.local.error is .Some(_) && a.snap.local.error != w.error { a.bp.restore = .None }
+}
+
+/// Opens a modal at its first button.
+fn bp_open_modal(mut a: App, move m: BpModal) {
+    a.bp.modal_idx = 0u64
+    a.bp.modal = .Some(move m)
+}
+
+fn bp_open_osk(mut a: App, target: BpOskTarget, title: str, subtitle: str, text: str) {
+    bp_open_modal(mut a, .Osk { target: target.clone(), title: title.clone(), subtitle: subtitle.clone(), text: text.clone(), upper: false, row: 1u64, col: 0u64 })
+}
+
+/// The controller is there again, or the user goes on with the keyboard.
+fn bp_end_disconnected(mut a: App) { if a.bp.modal is .Some(.Disconnected) { a.bp.modal = std.mem.take(mut a.bp.modal_below) } }
+
 /// Keeps what the next movement leaves from. Runs after each message and each snapshot.
 fn bp_watch(mut a: App) {
     if !a.bp.active { return }
     if !a.bp.sheets.is_empty() { a.bp.sheets_before = a.bp.sheets.clone() }
+    bp_clamp(mut a)
+    bp_restore_step(mut a)
+    let shown = bp_engine_modal(a)
+    if shown != a.bp.engine_modal { if !shown.is_empty() { a.bp.modal_idx = 0u64 }; a.bp.engine_modal = move shown }
     if !(a.bp.tab is .Home) { return }
     let who: str = if bp_home_focused(a) is .Some(g) { g.key.clone() } else { "" }
     if who != a.bp.art_of {
@@ -424,10 +553,11 @@ pub fn bp_settings_topics(a: App) -> Vec<(Topic, gn.uikit.IconName, str)> {
     out
 }
 
-/// Finds a row in the current library by key.
+/// Finds a row in the current library rows or the inspected game detail.
 pub fn bp_row_of(a: App, key: str) -> Option<gn.contract.Row> {
     let .Some(l) = a.snap.library else { return .None }
     for r in l.rows { if r.key == key { return .Some(r.clone()) } }
+    if l.detail is .Some(d) && d.row.key == key { return .Some(d.row.clone()) }
     .None
 }
 
@@ -443,11 +573,29 @@ pub fn bp_cover_of(a: App, key: str) -> Option<str> {
     .None
 }
 
-/// Whether Big Picture currently displays a screen that reads `a.snap.diary`.
-pub fn bp_needs_diary(a: App) -> bool {
-    if !a.bp.active || a.bp.routes.is_empty() { return false }
-    let top = a.bp.routes[a.bp.routes.len() - 1u64].clone()
-    top is .Game(_) | .GameDiary(_)
+/// The game whose diary the open pages read. A page that opened over them does not end that.
+fn bp_diary_key(a: App) -> str {
+    let key = ""
+    for r in a.bp.routes { match r { .Game(k) | .GameDiary(k) | .GameShare(k) => { key = k.clone() }, _ => {} } }
+    key
+}
+
+/// Whether an open Big Picture page reads `a.snap.diary`.
+pub fn bp_needs_diary(a: App) -> bool { a.bp.active && !bp_diary_key(a).is_empty() }
+
+fn bp_show_diary(mut a: App, key: str) {
+    a.diary_open = true
+    send(mut a, .Diary(.Open(key.clone())))
+}
+
+/// The sessions of the open diary.
+fn bp_sessions(a: App) -> Vec<gn.contract.DiarySession> { if a.snap.diary is .Some(d) && d.entry_key == bp_diary_key(a) { d.sessions.clone() } else { [] } }
+
+/// The notes of the open diary, the newest one first.
+fn bp_notes(a: App) -> Vec<gn.contract.DiaryNote> {
+    let out: Vec<gn.contract.DiaryNote> = if a.snap.diary is .Some(d) && d.entry_key == bp_diary_key(a) { d.notes.clone() } else { [] }
+    out.sort_by(|p, q| q.written_at.cmp(p.written_at))
+    out
 }
 
 /// Active Library scope chip index derived directly from backend `l.layout.scope` (never stale).
@@ -511,7 +659,7 @@ pub fn bp_game_options(a: App, key: str) -> Vec<BpGameOption> {
     out.push(.HideToggle)
     if drm { out.push(.Relocate) }
     else if !emu && row is .Some(r) && r.installed {
-        let can_uninstall = !(a.snap.library is .Some(l) && l.detail is .Some(d) && d.row.key == key && l.actions.uninstall == gn.contract.Availability.Disabled(.NoUninstallRule))
+        let can_uninstall = if a.snap.library is .Some(l) && l.detail is .Some(d) && d.row.key == key { d.can_uninstall } else { true }
         if can_uninstall { out.push(.Uninstall) }
     }
     out.push(.RemoveFromLibrary)
@@ -573,6 +721,10 @@ pub fn bp_enter(mut a: App, sync_fs: bool) {
     a.bp.routes = []
     a.bp.sheets = []
     a.bp.modal = .None
+    a.bp.modal_below = .None
+    a.bp.restore = .None
+    a.bp.sub_idx = 0u64
+    a.bp.desktop_diary = if a.page is .Diary && a.snap.diary is .Some(d) { d.entry_key.clone() } else { "" }
     a.bp.home_zone = 0u64
     a.bp.lib_scope_idx = bp_active_lib_scope_idx(a)
     if sync_fs { a.bp.sync_fullscreen = true }
@@ -585,39 +737,166 @@ pub fn bp_enter(mut a: App, sync_fs: bool) {
 pub fn bp_exit(mut a: App, sync_fs: bool) {
     if !a.bp.active { return }
     if a.snap.hud is .Some(h) && h.editor is .Some(_) { send(mut a, .Hud(.Close)) }
+    let other = bp_diary_key(a)
     a.bp.active = false
     a.bp.routes = []
     a.bp.sheets = []
     a.bp.modal = .None
     a.bp.hud_idx = 0u64
+    a.bp.modal_below = .None
+    a.bp.restore = .None
+    // The diary page of the desktop is still open below, and shows its own game again.
+    let mine = std.mem.take(mut a.bp.desktop_diary)
+    if a.page is .Diary && !mine.is_empty() && (!other.is_empty() || !(a.snap.diary is .Some(d) && d.entry_key == mine)) { bp_show_diary(mut a, mine) }
+    leave_diary(mut a)
+    send(mut a, .Library(.Inspect(.None)))
     if a.snap.browser is .Some(_) { send(mut a, .Browse(.Close)) }
     if sync_fs { a.bp.sync_fullscreen = true }
 }
 
-/// Opens a Game Page (B4) and asks the engine to load detail, artwork, and diary (sessions/captures/achievements).
+/// Keeps `LibraryInput.Inspect` pointed at the topmost open Game Page (or `.None`) without changing desktop filters.
+fn bp_sync_inspect(mut a: App) {
+    let want: Option<str> = .None
+    let n = a.bp.routes.len()
+    while n > 0u64 {
+        n -= 1u64
+        if a.bp.routes[n] is .Game(key) { want = .Some(key.clone()); break }
+    }
+    send(mut a, .Library(.Inspect(want)))
+}
+
+/// Opens a Game Page (B4) and asks the engine to load detail, artwork, and diary without changing library filters.
 pub fn bp_open_game(mut a: App, key: str) {
     a.bp.sheets = []
     a.bp.game_btn_idx = 0u64
-    send(mut a, .Library(.Select { key: key.clone(), mode: .Replace }))
-    send(mut a, .Library(.SetDetailOpen(true)))
-    a.diary_open = true
-    send(mut a, .Diary(.Open(key.clone())))
+    bp_show_diary(mut a, key)
     a.bp.routes.push(.Game(key.clone()))
+    bp_sync_inspect(mut a)
+}
+
+/// Plays or installs `key`. The rows have only the games of the current scope and filters, so a game of Home or of the
+/// search can be outside them.
+fn bp_start(mut a: App, key: str) {
+    let .Some(l) = a.snap.library else { return }
+    if l.rows.any(|r| r.key == key) { launch_or_install(mut a, key); return }
+    let kind: Option<gn.contract.LaunchKind> = .None
+    if l.detail is .Some(d) && d.row.key == key { kind = primary_action(a, d.row) }
+    else if l.palette.find_index(|p| p.key == key) is .Some(n) { kind = l.palette[n].action }
+    if kind is .Some(k) { send(mut a, .Launch { key: key.clone(), kind: k }); return }
+    // The page of the game shows why it cannot start.
+    if !(a.bp.routes.len() > 0u64 && a.bp.routes[a.bp.routes.len() - 1u64] == BpRoute.Game(key.clone())) { bp_open_game(mut a, key) }
+}
+
+fn bp_show_all_games(mut a: App) {
+    let .Some(l) = a.snap.library else { return }
+    let filtered = l.layout.filters != gn.contract.LibraryFilters {}
+    let searched = !l.search.is_empty()
+    if searched { a.set_text("search", ""); send(mut a, .Library(.SetSearch(""))) }
+    if filtered { send(mut a, .Library(.SetFilters(gn.contract.LibraryFilters {}))) }
+    if !filtered && !searched { send(mut a, .Library(.SetScope(.All))) }
+    a.bp.lib_focus_idx = 0u64
+}
+
+fn bp_any_draw(mut a: App) {
+    send(mut a, .Library(.SetMood(.Any)))
+    send(mut a, .Library(.SetGameLength(.Any)))
+}
+
+fn bp_ach_tab(mut a: App, n: u64) { a.bp.ach_tab = n; a.bp.sub_idx = 0u64 }
+
+fn bp_pic_tab(mut a: App, n: u64) {
+    a.bp.pic_tab = n
+    a.bp.sub_idx = 0u64
+    a.values.insert("pictures-part", if n == 0u64 { "" } else { "artwork" })
+    send(mut a, .Pictures(.Show(if n == 0u64 { .Cover } else { .Artwork })))
+}
+
+/// This much movement of the wheel is one row. A step of a mouse wheel is more, and a touchpad sends many small parts.
+const WHEEL_ROW: f32 = 48.0
+
+fn bp_wheel(mut a: App, list: str, dy: f32, mut cmds: ui.Cmds<Msg>) {
+    // The other direction starts at once.
+    if dy * a.bp.wheel < 0.0 { a.bp.wheel = 0.0 }
+    a.bp.wheel += std.num.clamp<f32>(dy, -WHEEL_ROW * 3.0, WHEEL_ROW * 3.0)
+    let down = a.bp.wheel > 0.0
+    let rows = (std.f32.abs(a.bp.wheel) / WHEEL_ROW).to_u64()
+    if rows == 0u64 { return }
+    a.bp.wheel -= rows.to_f32() * WHEEL_ROW * (if down { 1.0 } else { -1.0 })
+    let settings = !a.bp.routes.is_empty() && a.bp.routes[a.bp.routes.len() - 1u64] is .Settings(_)
+    match list {
+        "nav" => { a.bp.settings_in_nav = true }
+        "rows" => { if a.bp.sheets.is_empty() && settings { a.bp.settings_in_nav = false } }
+        "places" | "tnav" | "notes" => { a.bp.sub_in_side = true }
+        "entries" | "body" | "sessions" | "shots" => { a.bp.sub_in_side = false }
+        "library" => { a.bp.lib_in_strip = false }
+        "games" => { a.bp.search_zone = 1u64 }
+        _ => {}
+    }
+    for _ in 0..rows {
+        // Up from the first row of covers would go to the scopes above.
+        if list == "library" && !down && a.bp.lib_focus_idx < bp_lib_cols(bp_metrics_of(a)) { return }
+        bp_action(mut a, if down { .Down } else { .Up }, mut cmds)
+    }
+}
+
+// ---- Captures to GameNode ---------------------------------------------------------------------
+
+fn bp_share_row(mut a: App, key: str, n: u64) {
+    if a.snap.share is .Some(s) && s.entry_key == key { return }
+    a.bp.sub_in_side = true
+    a.bp.sub_side_idx = n
+    if n == 0u64 { bp_open_osk(mut a, .ShareCaption(key.clone()), a.t("Share::Text (optional)"), bp_title_of(a, key), a.text("share-caption")) }
+    else if n == 1u64 { a.values.insert("share-audience", AUDIENCES[(audience_of(a) + 1u64) % AUDIENCES.len()].1.clone()) }
+    else if n == 2u64 { a.values.insert("share-spoiler", if a.value("share-spoiler") == "1" { "" } else { "1" }) }
+    else if share_ready(a, key) is .Some(i) { send(mut a, .Share(move i)) }
+}
+
+fn bp_share_action(mut a: App, key: str, btn: gn.contract.GamepadButton) {
+    if btn is .B { bp_pop_route(mut a); return }
+    if a.snap.share is .Some(s) && s.entry_key == key {
+        if btn is .A { if s.running { send(mut a, .Share(.Stop)) } else { bp_pop_route(mut a) } }
+        return
+    }
+    let (files, _) = share_list(a, key)
+    let n = files.len()
+    let cols = BP_SHOT_COLS
+    if a.bp.sub_in_side || n == 0u64 {
+        match btn {
+            .Left => { if n > 0u64 { a.bp.sub_in_side = false } }
+            .Up => { if a.bp.sub_side_idx > 0u64 { a.bp.sub_side_idx -= 1u64 } }
+            .Down => { if a.bp.sub_side_idx < 3u64 { a.bp.sub_side_idx += 1u64 } }
+            .A => bp_share_row(mut a, key, a.bp.sub_side_idx)
+            _ => {}
+        }
+        return
+    }
+    let at = a.bp.sub_idx
+    match btn {
+        .Left => { if at % cols > 0u64 { a.bp.sub_idx -= 1u64 } }
+        .Right => { if at % cols + 1u64 == cols || at + 1u64 >= n { a.bp.sub_in_side = true } else { a.bp.sub_idx += 1u64 } }
+        .Up => { if at >= cols { a.bp.sub_idx -= cols } }
+        .Down => { a.bp.sub_idx = std.num.min<u64>(at + cols, n - 1u64) }
+        .A => { if at < n { share_pick(mut a, files[at]) } }
+        _ => {}
+    }
 }
 
 /// Selects a Big Picture tab and triggers any on-demand engine data loads (Insights / Summary).
 pub fn bp_select_tab(mut a: App, tab: BpTab) {
     if a.snap.hud is .Some(h) && h.editor is .Some(_) { send(mut a, .Hud(.Close)) }
+    let had_game = a.bp.routes.any(|r| r is .Game(_))
     a.bp.tab = tab
     a.bp.routes = []
     a.bp.sheets = []
+    a.bp.sub_idx = 0u64
     a.bp.hud_idx = 0u64
+    if had_game { send(mut a, .Library(.Inspect(.None))) }
     if tab is .Insights {
         match a.bp.insights_tab {
             .Month => { open_summary(mut a, if a.bp.summary_year { .Some(month_now(a).whole_year()) } else { .None }) }
-            .Stories => open_insights(mut a, .Stories)
-            .Achievements => open_insights(mut a, .Achievements)
-            .Backlog => open_insights(mut a, .Backlog)
+            .Stories => open_insights(mut a, .Stories, true)
+            .Achievements => open_insights(mut a, .Achievements, true)
+            .Backlog => open_insights(mut a, .Backlog, true)
         }
     } else if tab is .Home {
         a.page = .Home
@@ -636,14 +915,15 @@ pub fn bp_pad_status(mut a: App, status: gn.contract.GamepadStatus) {
     a.bp.pad = status.clone()
     if status.connected {
         a.bp.had_pad = true
-        if a.bp.modal is .Some(.Disconnected) { a.bp.modal = .None }
+        bp_end_disconnected(mut a)
         if !was && !a.bp.active && a.snap.preferences.big_picture_on_gamepad && !a.bp.auto_entered {
             a.bp.auto_entered = true
             bp_enter(mut a, true)
         }
     } else {
         a.bp.auto_entered = false
-        if was && a.bp.active && a.bp.had_pad {
+        if was && a.bp.active && a.bp.had_pad && !(a.bp.modal is .Some(.Disconnected)) {
+            a.bp.modal_below = std.mem.take(mut a.bp.modal)
             a.bp.modal = .Some(.Disconnected)
         }
     }
@@ -703,9 +983,7 @@ pub fn bp_update(mut a: App, move m: BpMsg, mut cmds: ui.Cmds<Msg>) {
             bp_pop_sheet(mut a)
             a.bp.sheet_idx = 0u64
         }
-        .OpenOsk { target, title, subtitle, text } => {
-            a.bp.modal = .Some(.Osk { target, title, subtitle, text, upper: false, row: 1u64, col: 0u64 })
-        }
+        .OpenOsk { target, title, subtitle, text } => bp_open_osk(mut a, target, title, subtitle, text)
         .OskType(ch) => bp_osk_type(mut a, ch)
         .OskBackspace => bp_osk_backspace(mut a)
         .OskSpace => bp_osk_type(mut a, " ")
@@ -713,10 +991,10 @@ pub fn bp_update(mut a: App, move m: BpMsg, mut cmds: ui.Cmds<Msg>) {
         .OskToggleShift => bp_osk_shift(mut a)
         .OskCommit => bp_osk_commit(mut a)
         .OskCancel => { a.bp.modal = .None }
-        .OpenConfirm(k) => { a.bp.modal_idx = 0u64; a.bp.modal = .Some(.Confirm(move k)) }
+        .OpenConfirm(k) => bp_open_modal(mut a, .Confirm(move k))
         .ConfirmYes => bp_confirm_yes(mut a)
         .ConfirmNo => { a.bp.modal = .None }
-        .DismissDisconnected => { if a.bp.modal is .Some(.Disconnected) { a.bp.modal = .None } }
+        .DismissDisconnected => bp_end_disconnected(mut a)
         .HomeZone(z) => { a.bp.home_zone = z }
         .HomeRail(idx) => {
             a.bp.home_zone = 0u64
@@ -763,8 +1041,16 @@ pub fn bp_update(mut a: App, move m: BpMsg, mut cmds: ui.Cmds<Msg>) {
         .ModalFocus(idx) => { a.bp.modal_idx = idx }
         .SubFocus(idx) => { a.bp.sub_in_side = false; a.bp.sub_idx = idx }
         .SubSide(on) => { a.bp.sub_in_side = on }
+        .SubSideFocus(n) => { a.bp.sub_in_side = true; a.bp.sub_side_idx = n }
         .PickOption(val) => bp_pick_option(mut a, val)
         .RateStep(delta) => bp_rate_step(mut a, delta)
+        .Start(key) => { bp_haptic(mut a, true); bp_start(mut a, key) }
+        .ShowAllGames => bp_show_all_games(mut a)
+        .AnyDraw => bp_any_draw(mut a)
+        .AchTab(n) => bp_ach_tab(mut a, n)
+        .PicTab(n) => bp_pic_tab(mut a, n)
+        .ShareRow(n) => { if !a.bp.routes.is_empty() && a.bp.routes[a.bp.routes.len() - 1u64] is .GameShare(key) { let k = key.clone(); bp_share_row(mut a, k, n) } }
+        .Wheel { list, dy } => bp_wheel(mut a, list, dy, mut cmds)
         .Action(btn) => bp_action(mut a, btn, mut cmds)
     }
 }
@@ -787,20 +1073,17 @@ fn bp_push_route(mut a: App, move r: BpRoute) {
     a.bp.sub_side_idx = 0u64
     match r {
         .Game(key) => { bp_open_game(mut a, key); return }
-        .GameDiary(key) => {
-            a.diary_open = true
-            send(mut a, .Diary(.Open(key.clone())))
-        }
+        .GameDiary(key) => bp_show_diary(mut a, key)
         .GameAchievements(key) => { a.bp.ach_tab = 0u64; a.bp.ach_reveal = false; send(mut a, .LoadAchievements(key.clone())) }
         .GamePictures(key) => { a.bp.pic_tab = 1u64; a.values.insert("pictures-part", "artwork"); send(mut a, .Pictures(.Open(key.clone()))); send(mut a, .Pictures(.Show(.Artwork))) }
-        .GameMatch(key) => { send(mut a, .Library(.Select { key: key.clone(), mode: .Replace })); send(mut a, .Library(.OpenMatch)) }
-        .GameShare(key) => { open_share(mut a, key.clone(), []) }
+        .GameMatch(key) => { send(mut a, .Library(.OpenMatchFor(key.clone()))) }
+        .GameShare(key) => { share_reset(mut a, []); bp_show_diary(mut a, key) }
         .GameTools(key) => {
             if bp_row_of(a, key) is .Some(row) && !offers_tools(a, row) && !(a.snap.tools.modal is .Some(tm) && tm.entry_key == key) { return }
             a.bp.tool_btn_idx = 0u64
             send(mut a, .Tool(.Open(key.clone())))
         }
-        .GameSaves(key) => { send(mut a, .Local(.LoadHistory(registration_id(key.clone())))); send(mut a, .Cloud(.Show(saves_id(a, key.clone())))) }
+        .GameSaves(key) => { send(mut a, .Local(.LoadHistory(saves_id(a, key)))); send(mut a, .Cloud(.Show(saves_id(a, key.clone())))) }
         .Settings(t) => {
             let list = bp_settings_topics(a)
             a.bp.settings_nav_idx = list.find_index(|x| x.0 == t) ?? 0u64
@@ -809,7 +1092,6 @@ fn bp_push_route(mut a: App, move r: BpRoute) {
             bp_enter_settings_topic(mut a, t)
         }
         .GameHud(key) => { send(mut a, .Hud(.Open(key.clone()))) }
-        .FileBrowser => { if a.snap.browser is .None { send(mut a, .Browse(.Open { purpose: .Executable, path: "" })) } }
         .ProtonInstall => { if a.snap.proton.offered { send(mut a, .Proton(.Browse)) } }
         _ => {}
     }
@@ -818,9 +1100,14 @@ fn bp_push_route(mut a: App, move r: BpRoute) {
 
 fn bp_pop_route(mut a: App) {
     if a.bp.routes.is_empty() { return }
+    let diary = bp_diary_key(a)
     let popped = try { a.bp.routes.pop()? } catch { NotFound => return }
+    let below = bp_diary_key(a)
+    // The page below can be of another game, for example when the quick menu opened the diary of the one that runs.
+    if below.is_empty() { leave_diary(mut a) } else if below != diary { bp_show_diary(mut a, below) }
     match popped {
-        .Game(_) | .GameDiary(_) => { leave_diary(mut a) }
+        .Game(_) => bp_sync_inspect(mut a)
+        .GameShare(key) => { if a.snap.share is .Some(s) && s.entry_key == key && !s.running { send(mut a, .Share(.Close)) } }
         .GameAchievements(_) => { send(mut a, .CloseAchievements) }
         .GamePictures(_) => { send(mut a, .Pictures(.Close)) }
         .GameMatch(_) => { send(mut a, .Library(.CloseMatch)) }
@@ -900,25 +1187,15 @@ fn bp_osk_commit(mut a: App) {
         }
         .GameArgs(key) => {
             let id = registration_id(key)
-            if a.snap.local.registration(id) is .Some(r) {
-                let args: Vec<str> = [w.clone() for w in text.trim().split(" ") if !w.is_empty()]
-                send(mut a, .Local(.Save(gn.contract.Registration { arguments: args, ..r })))
+            // A text that did not change must not change the arguments.
+            if a.snap.local.registration(id) is .Some(r) && text != join_arguments(r.arguments) {
+                send(mut a, .Local(.Save(gn.contract.Registration { arguments: split_arguments(text), ..r })))
             }
         }
         .GameEnv(key) => {
             let id = registration_id(key)
-            if a.snap.local.registration(id) is .Some(r) {
-                let vars: Vec<gn.contract.ProtonVariable> = []
-                for pair in text.split(";") {
-                    let trimmed = pair.trim()
-                    try {
-                        let eq = trimmed.find("=")?
-                        let k = trimmed[0..eq].trim().clone()
-                        let v = trimmed[eq + 1u64..trimmed.len()].trim().clone()
-                        if !k.is_empty() { vars.push(gn.contract.ProtonVariable { name: k, value: v }) }
-                    } catch { _ => {} }
-                }
-                let p = gn.contract.ProtonOptions { variables: vars, ..r.proton.clone() }
+            if a.snap.local.registration(id) is .Some(r) && text != join_variables(r.proton.variables) {
+                let p = gn.contract.ProtonOptions { variables: split_variables(text), ..r.proton.clone() }
                 send(mut a, .Local(.Save(gn.contract.Registration { proton: p, ..r })))
             }
         }
@@ -926,6 +1203,10 @@ fn bp_osk_commit(mut a: App) {
             if !text.trim().is_empty() {
                 send(mut a, .Diary(.Write(gn.contract.DiaryNote { entry_key, text: text.trim().clone(), written_at: a.snap.now })))
             }
+        }
+        .DiaryEdit(note) => {
+            let next = text.trim().clone()
+            if !next.is_empty() && next != note.text { send(mut a, .Diary(.Write(gn.contract.DiaryNote { text: next, ..note }))) }
         }
         .MatchQuery(_) => {
             a.set_text("match", text.clone())
@@ -948,11 +1229,76 @@ fn bp_confirm_yes(mut a: App) {
             bp_pop_route(mut a)
         }
         .RestoreSave { installation, backup, .. } => {
+            a.bp.restore = .Some(BpRestore { installation: installation.clone(), backup: backup.clone(), error: a.snap.local.error.clone() })
             send(mut a, .Local(.PreviewRestore { installation, backup }))
-            send(mut a, .Local(.ConfirmRestore))
         }
         .CloudDisconnect => { send(mut a, .Cloud(.Disconnect)) }
         .AntiCheat => { send(mut a, .Tool(.ConfirmAntiCheat(true))); send(mut a, .Tool(.Install)) }
+    }
+}
+
+/// Next console id when stepping `delta` (+1 or -1) for an offered emulator folder.
+fn bp_next_console(a: App, id: str, delta: i64) -> str {
+    let names = a.snap.emulation.names
+    if names.is_empty() { return "" }
+    let cur = offer_console(a, id)
+    let len = names.len().to_i64()
+    let at = match names.find_index(|c| c.id == cur) {
+        .Some(i) => (i.to_i64() + delta + len) % len
+        .None => if delta >= 0 { 0 } else { len - 1 }
+    }
+    names[at.to_u64()].id.clone()
+}
+
+/// Controller/keyboard handler for the Big Picture emulator-folder confirmation modal.
+fn bp_offers_action(mut a: App, btn: gn.contract.GamepadButton) {
+    let list = a.snap.emulation.offers.clone()
+    let n = list.len()
+    let max_idx = n + 1u64
+    let idx = std.num.min<u64>(a.bp.modal_idx, max_idx)
+    a.bp.modal_idx = idx
+    match btn {
+        .B => { send(mut a, .Emulation(.AddFolders([]))) }
+        .Up => { if idx > 0u64 { a.bp.modal_idx = if idx >= n { n - 1u64 } else { idx - 1u64 } } }
+        .Down => { if idx < n { a.bp.modal_idx = idx + 1u64 } }
+        .Left => {
+            if idx < n {
+                let id = list[idx].id.clone()
+                let next = bp_next_console(a, id, -1)
+                if !next.is_empty() { a.values.insert("offer-console:$id", next); a.values.insert("offer:$id", "1") }
+            } else if idx == n + 1u64 { a.bp.modal_idx = n }
+        }
+        .Right => {
+            if idx < n {
+                let id = list[idx].id.clone()
+                let next = bp_next_console(a, id, 1)
+                if !next.is_empty() { a.values.insert("offer-console:$id", next); a.values.insert("offer:$id", "1") }
+            } else if idx == n { a.bp.modal_idx = n + 1u64 }
+        }
+        .Y => {
+            if idx < n {
+                let id = list[idx].id.clone()
+                let next = bp_next_console(a, id, 1)
+                if !next.is_empty() { a.values.insert("offer-console:$id", next); a.values.insert("offer:$id", "1") }
+            }
+        }
+        .X => {
+            let picks = offered(a)
+            if !picks.is_empty() && !picks.any(|x| x.console.is_empty()) { send(mut a, .Emulation(.AddFolders(picks))) }
+        }
+        .A => {
+            if idx < n {
+                let id = list[idx].id.clone()
+                let on = offer_on(a, id)
+                a.values.insert("offer:$id", if on { "0" } else { "1" })
+            } else if idx == n {
+                let picks = offered(a)
+                if !picks.is_empty() && !picks.any(|x| x.console.is_empty()) { send(mut a, .Emulation(.AddFolders(picks))) }
+            } else {
+                send(mut a, .Emulation(.AddFolders([])))
+            }
+        }
+        _ => {}
     }
 }
 
@@ -960,11 +1306,17 @@ fn bp_rate_step(mut a: App, delta: i64) {
     let game_id: Option<u64> = .None
     let current: u64 = 0u64
     if a.snap.recap is .Some(r) && r.open {
+        // A rating that is not read yet must not be replaced by a step from nothing.
+        let .Known(now) = r.rating else { return }
         game_id = r.game_id
-        current = if r.rating is .Known(.Some(v)) { v } else { 0u64 }
+        current = now ?? 0u64
     } else if a.snap.library is .Some(l) && l.detail is .Some(d) {
+        // The details can still be of the game before this one.
+        let mine = !a.bp.sheets.is_empty() && a.bp.sheets[a.bp.sheets.len() - 1u64] is .GameStatus(key) && key == d.row.key
+        let .Known(now) = d.rating.value else { return }
+        if !mine { return }
         game_id = d.row.status.game_id()
-        current = if d.rating.value is .Known(.Some(v)) { v } else { 0u64 }
+        current = now ?? 0u64
     }
     let .Some(gid) = game_id else { return }
     let next = std.num.clamp<i64>(current.to_i64() + delta * 5, 0, 50).to_u64()
@@ -1004,7 +1356,7 @@ fn bp_pick_option(mut a: App, val: str) {
         .FilterStatus => {
             if a.snap.library is .Some(l) {
                 let f = l.layout.filters.clone()
-                f.gamenode_status = match val { "playing" => [.Playing], "finished" => [.Finished], "planned" => [.Planned], "dropped" => [.Dropped], _ => [] }
+                f.gamenode_status = match val { "playing" => [.Playing], "finished" => [.Finished], "planned" => [.Planned], "ongoing" => [.Ongoing], "dropped" => [.Dropped], _ => [] }
                 send(mut a, .Library(.SetFilters(move f)))
             }
         }
@@ -1111,7 +1463,7 @@ fn bp_action(mut a: App, btn: gn.contract.GamepadButton, mut cmds: ui.Cmds<Msg>)
         if btn is .B { send(mut a, .DismissLaunch); return }
         if x.failed is .Some(_) {
             if btn is .Left && a.bp.modal_idx > 0u64 { a.bp.modal_idx -= 1u64 }
-            else if btn is .Right && a.bp.modal_idx < 2u64 { a.bp.modal_idx += 1u64 }
+            else if btn is .Right && a.bp.modal_idx < 2u64 && gn.contract.is_manual_key(x.entry_key) { a.bp.modal_idx += 1u64 }
             else if btn is .A {
                 let key = x.entry_key.clone()
                 send(mut a, .DismissLaunch)
@@ -1147,11 +1499,26 @@ fn bp_action(mut a: App, btn: gn.contract.GamepadButton, mut cmds: ui.Cmds<Msg>)
         }
         return
     }
+    if a.snap.local.pending_claim is .Some(_) {
+        if btn is .B { send(mut a, .Local(.CancelClaim)); return }
+        if btn is .Left && a.bp.modal_idx > 0u64 { a.bp.modal_idx -= 1u64 }
+        else if btn is .Right && a.bp.modal_idx < 2u64 { a.bp.modal_idx += 1u64 }
+        else if btn is .A {
+            if a.bp.modal_idx == 0u64 { send(mut a, .Local(.ResolveClaim { keep_both: false })) }
+            else if a.bp.modal_idx == 1u64 { send(mut a, .Local(.ResolveClaim { keep_both: true })) }
+            else { send(mut a, .Local(.CancelClaim)) }
+        }
+        return
+    }
+    if !a.snap.emulation.offers.is_empty() {
+        bp_offers_action(mut a, btn)
+        return
+    }
 
     // 2. Big Picture modals (G6 Disconnected, G8 OSK, Confirm).
     if a.bp.modal is .Some(modal) {
         match modal {
-            .Disconnected => { a.bp.modal = .None; return }
+            .Disconnected => { bp_end_disconnected(mut a); return }
             .Confirm(_) => {
                 if btn is .Left && a.bp.modal_idx > 0u64 { a.bp.modal_idx -= 1u64 }
                 else if btn is .Right && a.bp.modal_idx < 1u64 { a.bp.modal_idx += 1u64 }
@@ -1224,12 +1591,14 @@ fn bp_action(mut a: App, btn: gn.contract.GamepadButton, mut cmds: ui.Cmds<Msg>)
 }
 
 fn bp_home_action(mut a: App, btn: gn.contract.GamepadButton) {
+    if a.snap.library is .Some(l) && l.total == 0u64 { bp_empty_action(mut a, btn); return }
+    let none = !(a.snap.library is .Some(l) && l.home.pick is .Some(_))
     let games = bp_home_games(a)
     if a.bp.home_zone == 2u64 {
         // B2: What do I play now?
         match btn {
             .B => { a.bp.home_zone = 0u64 }
-            .X => { bp_haptic(mut a, false); send(mut a, .Library(.DrawGame)) }
+            .X => { bp_haptic(mut a, false); if none { bp_any_draw(mut a) } else { send(mut a, .Library(.DrawGame)) } }
             .Y => { if a.snap.library is .Some(l) && l.home.pick is .Some(g) { bp_open_game(mut a, g.key) } }
             .Up => {
                 if a.bp.home_draw_idx < 5u64 { a.bp.home_zone = 0u64 }
@@ -1241,12 +1610,13 @@ fn bp_home_action(mut a: App, btn: gn.contract.GamepadButton) {
                 else if a.bp.home_draw_idx < 9u64 { a.bp.home_draw_idx = 9u64 }
             }
             .Left => { if a.bp.home_draw_idx > 0u64 { a.bp.home_draw_idx -= 1u64 } }
-            .Right => { if a.bp.home_draw_idx < 11u64 { a.bp.home_draw_idx += 1u64 } }
+            .Right => { if a.bp.home_draw_idx < (if none { 9u64 } else { 11u64 }) { a.bp.home_draw_idx += 1u64 } }
             .A => {
                 bp_haptic(mut a, true)
                 if a.bp.home_draw_idx < 5u64 { send(mut a, .Library(.SetMood(MOODS[a.bp.home_draw_idx].0))) }
                 else if a.bp.home_draw_idx < 9u64 { send(mut a, .Library(.SetGameLength(LENGTHS[a.bp.home_draw_idx - 5u64].0))) }
-                else if a.bp.home_draw_idx == 9u64 { if a.snap.library is .Some(l) && l.home.pick is .Some(g) { launch_or_install(mut a, g.key) } }
+                else if none { bp_any_draw(mut a) }
+                else if a.bp.home_draw_idx == 9u64 { if a.snap.library is .Some(l) && l.home.pick is .Some(g) { bp_start(mut a, g.key) } }
                 else if a.bp.home_draw_idx == 10u64 { send(mut a, .Library(.DrawGame)) }
                 else if a.snap.library is .Some(l) && l.home.pick is .Some(g) { bp_open_game(mut a, g.key) }
             }
@@ -1279,7 +1649,7 @@ fn bp_home_action(mut a: App, btn: gn.contract.GamepadButton) {
             if bp_home_focused(a) is .Some(g) {
                 bp_haptic(mut a, true)
                 if a.bp.home_zone == 1u64 && a.bp.home_btn_idx == 1u64 { bp_open_game(mut a, g.key) }
-                else { launch_or_install(mut a, g.key) }
+                else { bp_start(mut a, g.key) }
             }
         }
         .Y => { if bp_home_focused(a) is .Some(g) { bp_open_game(mut a, g.key) } }
@@ -1293,27 +1663,27 @@ fn bp_home_action(mut a: App, btn: gn.contract.GamepadButton) {
     }
 }
 
+/// G5 · The ways to the first game, which Home and the library show while there is none.
+fn bp_empty_action(mut a: App, btn: gn.contract.GamepadButton) {
+    match btn {
+        .Up => { if a.bp.sub_idx > 0u64 { a.bp.sub_idx -= 1u64 } }
+        .Down => { if a.bp.sub_idx < 3u64 { a.bp.sub_idx += 1u64 } }
+        .A => {
+            if a.bp.sub_idx == 0u64 { bp_push_route(mut a, .ConnectStore) }
+            else if a.bp.sub_idx == 1u64 { send(mut a, .Browse(.Open { purpose: .WatchFolder, path: "" })); bp_push_route(mut a, .FileBrowser) }
+            else if a.bp.sub_idx == 2u64 { send(mut a, .Browse(.Open { purpose: .Executable, path: "" })); bp_push_route(mut a, .FileBrowser) }
+            else { send(mut a, .Browse(.Open { purpose: .EmulatorFolder, path: "" })); bp_push_route(mut a, .FileBrowser) }
+        }
+        _ => {}
+    }
+}
+
 fn bp_library_action(mut a: App, btn: gn.contract.GamepadButton) {
     let .Some(l) = a.snap.library else { return }
-    // G5 empty library
-    if l.total == 0u64 {
-        match btn {
-            .Up => { if a.bp.sub_idx > 0u64 { a.bp.sub_idx -= 1u64 } }
-            .Down => { if a.bp.sub_idx < 3u64 { a.bp.sub_idx += 1u64 } }
-            .A => {
-                if a.bp.sub_idx == 0u64 { bp_push_route(mut a, .ConnectStore) }
-                else if a.bp.sub_idx == 1u64 { send(mut a, .Browse(.Open { purpose: .WatchFolder, path: "" })); bp_push_route(mut a, .FileBrowser) }
-                else if a.bp.sub_idx == 2u64 { send(mut a, .Browse(.Open { purpose: .Executable, path: "" })); bp_push_route(mut a, .FileBrowser) }
-                else { send(mut a, .Browse(.Open { purpose: .EmulatorFolder, path: "" })); bp_push_route(mut a, .FileBrowser) }
-            }
-            _ => {}
-        }
-        return
-    }
+    if l.total == 0u64 { bp_empty_action(mut a, btn); return }
     let chips = bp_lib_chips(a)
     let active_scope = bp_active_lib_scope_idx(a)
-    let m = bp_metrics_of(a)
-    let cols = if m.ultrawide { 5u64 } else { m.grid_cols }
+    let cols = bp_lib_cols(bp_metrics_of(a))
     match btn {
         .LT => {
             if !chips.is_empty() {
@@ -1365,7 +1735,8 @@ fn bp_library_action(mut a: App, btn: gn.contract.GamepadButton) {
             if a.bp.lib_in_strip {
                 if a.bp.lib_scope_idx >= chips.len() { bp_push_route(mut a, .AddGame) }
                 else { bp_set_lib_scope(mut a, a.bp.lib_scope_idx) }
-            } else if a.bp.lib_focus_idx < l.rows.len() {
+            } else if l.rows.is_empty() { bp_show_all_games(mut a) }
+            else if a.bp.lib_focus_idx < l.rows.len() {
                 bp_haptic(mut a, true)
                 launch_or_install(mut a, l.rows[a.bp.lib_focus_idx].key.clone())
             }
@@ -1454,7 +1825,10 @@ fn bp_search_action(mut a: App, btn: gn.contract.GamepadButton) {
             .Right => { if a.bp.search_res_idx + 1u64 < matches.len() { a.bp.search_res_idx += 1u64 } }
             .Up => { if a.bp.search_res_idx >= cols { a.bp.search_res_idx -= cols } }
             .Down => { if !matches.is_empty() { a.bp.search_res_idx = std.num.min<u64>(a.bp.search_res_idx + cols, matches.len() - 1u64) } }
-            .A => { if a.bp.search_res_idx < matches.len() { bp_open_game(mut a, matches[a.bp.search_res_idx].key.clone()) } }
+            .A => {
+                if a.bp.search_res_idx < matches.len() { bp_open_game(mut a, matches[a.bp.search_res_idx].key.clone()) }
+                else if matches.is_empty() { bp_push_route(mut a, .AddGame) }
+            }
             .Y => { if a.bp.search_res_idx < matches.len() { bp_open_game(mut a, matches[a.bp.search_res_idx].key.clone()) } }
             _ => {}
         }
@@ -1471,7 +1845,8 @@ fn bp_search_action(mut a: App, btn: gn.contract.GamepadButton) {
         .Left => { let max_c = if a.bp.search_row == 4u64 { 2u64 } else { 9u64 }; a.bp.search_col = if a.bp.search_col > 0u64 { a.bp.search_col - 1u64 } else { max_c } }
         .Right => {
             let max_c = if a.bp.search_row == 4u64 { 2u64 } else { 9u64 }
-            if a.bp.search_col >= max_c && !matches.is_empty() { a.bp.search_zone = 1u64; a.bp.search_res_idx = 0u64 }
+            // Without results, the button that adds a game is there.
+            if a.bp.search_col >= max_c { a.bp.search_zone = 1u64; a.bp.search_res_idx = 0u64 }
             else { a.bp.search_col = (a.bp.search_col + 1u64) % (max_c + 1u64) }
         }
         .A => {
@@ -1503,7 +1878,7 @@ fn bp_route_action(mut a: App, btn: gn.contract.GamepadButton) {
                 .Right => { if a.bp.game_btn_idx < 3u64 { a.bp.game_btn_idx += 1u64 } }
                 .A => {
                     bp_haptic(mut a, true)
-                    if a.bp.game_btn_idx == 0u64 { launch_or_install(mut a, key) }
+                    if a.bp.game_btn_idx == 0u64 { bp_start(mut a, key) }
                     else if a.bp.game_btn_idx == 1u64 { bp_push_route(mut a, .GameDiary(key)) }
                     else if a.bp.game_btn_idx == 2u64 { bp_push_route(mut a, .GameAchievements(key)) }
                     else {
@@ -1573,8 +1948,7 @@ fn bp_route_action(mut a: App, btn: gn.contract.GamepadButton) {
                 .Down => {
                     if a.bp.sub_in_side { if a.bp.sub_side_idx + 1u64 < b.places.len() { a.bp.sub_side_idx += 1u64 } }
                     else {
-                        let total = b.entries.len() + (if b.parent is .Some(_) { 1u64 } else { 0u64 }) + (if b.purpose.picks_folder() { 1u64 } else { 0u64 })
-                        if a.bp.sub_idx + 1u64 < total { a.bp.sub_idx += 1u64 }
+                        if a.bp.sub_idx + 1u64 < bp_browser_count(b) { a.bp.sub_idx += 1u64 }
                     }
                 }
                 .A => {
@@ -1621,8 +1995,8 @@ fn bp_route_action(mut a: App, btn: gn.contract.GamepadButton) {
             } else { 0u64 }
             match btn {
                 .B => bp_pop_route(mut a)
-                .LT => { a.bp.ach_tab = if a.bp.ach_tab == 0u64 { 2u64 } else { a.bp.ach_tab - 1u64 }; a.bp.sub_idx = 0u64 }
-                .RT => { a.bp.ach_tab = (a.bp.ach_tab + 1u64) % 3u64; a.bp.sub_idx = 0u64 }
+                .LT => bp_ach_tab(mut a, (a.bp.ach_tab + 2u64) % 3u64)
+                .RT => bp_ach_tab(mut a, (a.bp.ach_tab + 1u64) % 3u64)
                 .Y => { a.bp.ach_reveal = !a.bp.ach_reveal }
                 .Left => { if a.bp.sub_idx > 0u64 { a.bp.sub_idx -= 1u64 } }
                 .Right => { if a.bp.sub_idx + 1u64 < count { a.bp.sub_idx += 1u64 } }
@@ -1632,15 +2006,28 @@ fn bp_route_action(mut a: App, btn: gn.contract.GamepadButton) {
             }
         }
         .GameDiary(key) => {
-            let count = if a.snap.diary is .Some(d) { d.sessions.len() } else { 0u64 }
+            let count = bp_sessions(a).len()
+            let notes = bp_notes(a)
+            let on_notes = bp_on_notes(a)
             match btn {
                 .B => bp_pop_route(mut a)
-                .Up => { if a.bp.sub_idx > 0u64 { a.bp.sub_idx -= 1u64 } }
-                .Down => { if a.bp.sub_idx + 1u64 < count { a.bp.sub_idx += 1u64 } }
-                .Y => {
-                    let title = bp_title_of(a, key)
-                    a.bp.modal = .Some(.Osk { target: .DiaryNote(key), title: a.t("bp.diary.writeNote"), subtitle: title, text: "", upper: false, row: 1u64, col: 0u64 })
+                .Left => { a.bp.sub_in_side = false }
+                .Right => { if !notes.is_empty() { a.bp.sub_in_side = true } }
+                .Up => {
+                    if on_notes { if a.bp.sub_side_idx > 0u64 { a.bp.sub_side_idx -= 1u64 } }
+                    else if a.bp.sub_idx > 0u64 { a.bp.sub_idx -= 1u64 }
                 }
+                .Down => {
+                    if on_notes { if a.bp.sub_side_idx + 1u64 < notes.len() { a.bp.sub_side_idx += 1u64 } }
+                    else if a.bp.sub_idx + 1u64 < count { a.bp.sub_idx += 1u64 }
+                }
+                .A => {
+                    if on_notes && a.bp.sub_side_idx < notes.len() {
+                        let note = notes[a.bp.sub_side_idx].clone()
+                        bp_open_osk(mut a, .DiaryEdit(note.clone()), a.t("Diary::Edit note"), bp_title_of(a, key), note.text)
+                    }
+                }
+                .Y => bp_open_osk(mut a, .DiaryNote(key.clone()), a.t("bp.diary.writeNote"), bp_title_of(a, key), "")
                 .RT => bp_push_route(mut a, .GameShare(key))
                 _ => {}
             }
@@ -1653,12 +2040,7 @@ fn bp_route_action(mut a: App, btn: gn.contract.GamepadButton) {
             let count = tiles.len()
             match btn {
                 .B => bp_pop_route(mut a)
-                .LT | .RT => {
-                    a.bp.pic_tab = if a.bp.pic_tab == 0u64 { 1u64 } else { 0u64 }
-                    a.bp.sub_idx = 0u64
-                    a.values.insert("pictures-part", if a.bp.pic_tab == 0u64 { "" } else { "artwork" })
-                    send(mut a, .Pictures(.Show(if a.bp.pic_tab == 0u64 { .Cover } else { .Artwork })))
-                }
+                .LT | .RT => bp_pic_tab(mut a, 1u64 - a.bp.pic_tab)
                 .X => {
                     send(mut a, .Browse(.Open { purpose: .Picture { key, kind }, path: "" }))
                     bp_push_route(mut a, .FileBrowser)
@@ -1675,6 +2057,7 @@ fn bp_route_action(mut a: App, btn: gn.contract.GamepadButton) {
                 _ => {}
             }
         }
+        .GameShare(key) => bp_share_action(mut a, key, btn)
         .GameTools(_) => {
             if btn is .B { bp_pop_route(mut a); return }
             let .Some(tm) = a.snap.tools.modal else { return }
@@ -1897,8 +2280,7 @@ fn bp_activate_sheet(mut a: App, move sheet: BpSheet, idx: u64, mut cmds: ui.Cmd
                     bp_pop_sheet(mut a)
                 }
                 .RemoveFromLibrary => {
-                    a.bp.modal_idx = 0u64
-                    a.bp.modal = .Some(.Confirm(.RemoveGame(key)))
+                    bp_open_modal(mut a, .Confirm(.RemoveGame(key)))
                 }
             }
         }
@@ -1957,6 +2339,7 @@ pub fn bp_picker_options(a: App, kind: BpPickerKind) -> Vec<(str, str, str, bool
                 ("playing", a.t("Library::Playing"), "", cur is .Playing)
                 ("finished", a.t("Library::Finished"), "", cur is .Finished)
                 ("planned", a.t("Library::Planned"), "", cur is .Planned)
+                ("ongoing", a.t("Library::Ongoing"), "", cur is .Ongoing)
                 ("dropped", a.t("Library::Dropped"), "", cur is .Dropped)
             ]
         }
@@ -2015,14 +2398,10 @@ pub fn bp_picker_options(a: App, kind: BpPickerKind) -> Vec<(str, str, str, bool
             ("nintendo", "Nintendo", "B · A · Y · X", p.big_picture_glyphs is .Nintendo)
             ("keyboard", a.t("bp.settings.glyphsKeyboard"), "Enter · Esc", p.big_picture_glyphs is .Keyboard)
         ]
-        .Margin => [
-            ("0", "0%", "", p.big_picture_margin == 0u64)
-            ("2", "2%", "", p.big_picture_margin == 2u64)
-            ("4", "4%", "", p.big_picture_margin == 4u64)
-            ("6", "6%", "", p.big_picture_margin == 6u64)
-            ("8", "8%", "", p.big_picture_margin == 8u64)
-            ("10", "10%", "", p.big_picture_margin == 10u64)
-        ]
+        .Margin => {
+            let out: Vec<(str, str, str, bool)> = [("$pct", "$pct%", "", p.big_picture_margin == pct) for pct in BP_MARGINS]
+            out
+        }
         .Language => [
             ("system", a.t("settings.general.language.system"), "", p.locale is .System)
             ("en", "English", "", p.locale is .En)
@@ -2148,16 +2527,19 @@ pub fn bp_picker_options(a: App, kind: BpPickerKind) -> Vec<(str, str, str, bool
     }
 }
 
+/// The parts of the screen that can stay free at each edge, in percent. The desktop settings offer the same ones.
+const BP_MARGINS: [u64; 6] = [0u64, 2u64, 4u64, 6u64, 8u64, 10u64]
+
 fn bp_settings_row_count(a: App, t: Topic) -> u64 {
     match t {
         .BigPicture => 8u64
         .General => 6u64
-        .Account => 4u64
+        .Account => if a.signed_in() { 4u64 } else { 3u64 }
         .Stores => a.snap.store_accounts.len() + 1u64
-        .DrmFree => 4u64 + a.snap.local.watches.len()
+        .DrmFree => 4u64
         .Hud => 0u64
-        .Proton => 2u64 + a.snap.proton.versions.len()
-        .Emulators => 2u64 + a.snap.emulation.emulators.len()
+        .Proton => 2u64
+        .Emulators => 2u64
         .Backups => 4u64
         .Tools => 3u64
         .Plugins => std.num.max<u64>(1u64, a.snap.plugins.len())
@@ -2248,10 +2630,10 @@ fn bp_activate_game_setting(mut a: App, key: str, tab: BpGameSettingsTab, idx: u
     let .Some(r) = a.snap.local.registration(id) else { return }
     match tab {
         .General => {
-            if idx == 0u64 { a.bp.modal = .Some(.Osk { target: .GameTitle(key.clone()), title: a.t("Library::Title"), subtitle: r.title.clone(), text: r.title.clone(), upper: false, row: 1u64, col: 0u64 }) }
+            if idx == 0u64 { bp_open_osk(mut a, .GameTitle(key.clone()), a.t("Library::Title"), r.title, r.title) }
             else if idx == 1u64 { bp_push_route(mut a, .GamePictures(key.clone())) }
             else if idx == 2u64 { send(mut a, .Browse(.Open { purpose: .Relocate(id), path: r.root.clone() })); bp_push_route(mut a, .FileBrowser) }
-            else if idx == 3u64 { a.bp.modal = .Some(.Osk { target: .GameArgs(key.clone()), title: a.t("Arguments"), subtitle: r.title.clone(), text: std.text.join(r.arguments, " "), upper: false, row: 1u64, col: 0u64 }) }
+            else if idx == 3u64 { bp_open_osk(mut a, .GameArgs(key.clone()), a.t("Arguments"), r.title, join_arguments(r.arguments)) }
         }
         .Proton => {
             if idx == 0u64 { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.GameProton(key.clone()))) }
@@ -2262,8 +2644,7 @@ fn bp_activate_game_setting(mut a: App, key: str, tab: BpGameSettingsTab, idx: u
         }
         .Advanced => {
             if idx == 0u64 {
-                let pairs: Vec<str> = ["${v.name}=${v.value}" for v in r.proton.variables]
-                a.bp.modal = .Some(.Osk { target: .GameEnv(key.clone()), title: a.t("bp.gameSettings.envVars"), subtitle: r.title.clone(), text: std.text.join(pairs, "; "), upper: false, row: 1u64, col: 0u64 })
+                bp_open_osk(mut a, .GameEnv(key.clone()), a.t("bp.gameSettings.envVars"), r.title, join_variables(r.proton.variables))
             }
         }
     }
@@ -2494,11 +2875,65 @@ fn bp_hud_action(mut a: App, game: bool, btn: gn.contract.GamepadButton) {
     }
 }
 
+/// The copies of the saves of one game. The snapshot can still have those of another one.
+fn bp_copies(a: App, key: str) -> Vec<gn.contract.BackupVersion> {
+    let owner = saves_id(a, key)
+    a.snap.local.versions.filter(|x| x.installation == owner)
+}
+
+/// The focus is on the notes of the diary, at the right of the sessions. Without sessions there are only notes.
+fn bp_on_notes(a: App) -> bool { a.bp.sub_in_side || bp_sessions(a).is_empty() }
+
+// ---- Environment variables as one line of text ------------------------------------------------
+
+/// `NAME=value; OTHER="a; b"`. A value that the plain form cannot keep goes between quotes, where `\\` protects a quote.
+fn join_variables(list: [gn.contract.ProtonVariable]) -> str {
+    let out: Vec<str> = []
+    for v in list {
+        let plain = !v.value.contains(";") && !v.value.starts_with("\"") && v.value.trim() == v.value
+        out.push(if plain { "${v.name}=${v.value}" } else { "${v.name}=\"${v.value.replace("\\", "\\\\").replace("\"", "\\\"")}\"" })
+    }
+    std.text.join(out, "; ")
+}
+
+/// Reads what `join_variables` writes. A part without a name or without `=` is not a variable.
+fn split_variables(text: str) -> Vec<gn.contract.ProtonVariable> {
+    let out: Vec<gn.contract.ProtonVariable> = []
+    let name = ""
+    let value = ""
+    // 0 name, 1 value, 2 value between quotes, 3 after the quotes.
+    let at: u64 = 0
+    let quoted = false
+    let protected = false
+    for c in text.chars() {
+        if at == 2u64 {
+            if protected { value.push_char(c); protected = false }
+            else if c == '\\' { protected = true }
+            else if c == '"' { at = 3u64 }
+            else { value.push_char(c) }
+            continue
+        }
+        if c == ';' {
+            keep_variable(mut out, name, value, at, quoted)
+            name = ""; value = ""; at = 0u64; quoted = false
+        }
+        else if at == 0u64 { if c == '=' { at = 1u64 } else { name.push_char(c) } }
+        else if at == 1u64 { if c == '"' && value.trim().is_empty() { value = ""; at = 2u64; quoted = true } else { value.push_char(c) } }
+    }
+    keep_variable(mut out, name, value, at, quoted)
+    out
+}
+
+fn keep_variable(mut out: Vec<gn.contract.ProtonVariable>, name: str, value: str, at: u64, quoted: bool) {
+    let n = name.trim().clone()
+    if at > 0u64 && !n.is_empty() { out.push(gn.contract.ProtonVariable { name: n, value: if quoted { value.clone() } else { value.trim().clone() } }) }
+}
+
 fn bp_misc_route_count(a: App, route: BpRoute) -> u64 {
     match route {
-        .GameSaves(_) => 2u64 + a.snap.local.versions.len()
+        .GameSaves(key) => 2u64 + bp_copies(a, key).len()
         .GameMatch(_) => if a.snap.library is .Some(l) && l.match_dialog is .Some(m) { 1u64 + m.results.len() } else { 1u64 }
-        .Discoveries => a.snap.local.candidates.len()
+        .Discoveries => found(a).len()
         .ConnectStore => a.snap.store_accounts.len()
         .CloudSaves => if a.snap.cloud.link is .Connected { 2u64 + a.snap.cloud.games.len() } else { 1u64 }
         .ProtonInstall => bp_proton_releases(a).len()
@@ -2509,18 +2944,18 @@ fn bp_misc_route_count(a: App, route: BpRoute) -> u64 {
 fn bp_activate_misc_route(mut a: App, route: BpRoute) {
     match route {
         .GameSaves(key) => {
-            let owner = registration_id(key)
-            if a.bp.sub_idx == 0u64 { send(mut a, .Local(.BackUp(owner))) }
+            let copies = bp_copies(a, key)
+            if a.bp.sub_idx == 0u64 { send(mut a, .Local(.BackUp(saves_id(a, key)))) }
             else if a.bp.sub_idx == 1u64 { bp_push_route(mut a, .CloudSaves) }
-            else if a.bp.sub_idx - 2u64 < a.snap.local.versions.len() {
-                let v = a.snap.local.versions[a.bp.sub_idx - 2u64]
-                a.bp.modal = .Some(.Confirm(.RestoreSave { installation: v.installation.clone(), backup: v.id.clone(), label: v.label.clone() }))
+            else if a.bp.sub_idx - 2u64 < copies.len() {
+                let v = copies[a.bp.sub_idx - 2u64]
+                bp_open_modal(mut a, .Confirm(.RestoreSave { installation: v.installation.clone(), backup: v.id.clone(), label: v.label.clone() }))
             }
         }
         .GameMatch(key) => {
             if a.snap.library is .Some(l) && l.match_dialog is .Some(m) {
                 if a.bp.sub_idx == 0u64 {
-                    a.bp.modal = .Some(.Osk { target: .MatchQuery(key.clone()), title: a.t("bp.match.search"), subtitle: m.detected_name.clone(), text: m.query.clone(), upper: false, row: 1u64, col: 0u64 })
+                    bp_open_osk(mut a, .MatchQuery(key.clone()), a.t("bp.match.search"), m.detected_name, m.query)
                 } else if a.bp.sub_idx - 1u64 < m.results.len() {
                     let g = m.results[a.bp.sub_idx - 1u64]
                     send(mut a, .Library(.SelectMatch(g.game_id)))
@@ -2530,7 +2965,7 @@ fn bp_activate_misc_route(mut a: App, route: BpRoute) {
             }
         }
         .Discoveries => {
-            let cands = a.snap.local.candidates
+            let cands = found(a)
             if a.bp.sub_idx < cands.len() {
                 let c = cands[a.bp.sub_idx]
                 let fp = c.fingerprint.clone()
@@ -2547,7 +2982,7 @@ fn bp_activate_misc_route(mut a: App, route: BpRoute) {
         .CloudSaves => {
             if a.snap.cloud.link is .Connected {
                 if a.bp.sub_idx == 0u64 { send(mut a, .Cloud(.Look)) }
-                else if a.bp.sub_idx == 1u64 { a.bp.modal = .Some(.Confirm(.CloudDisconnect)) }
+                else if a.bp.sub_idx == 1u64 { bp_open_modal(mut a, .Confirm(.CloudDisconnect)) }
             } else { send(mut a, .Cloud(.Connect)) }
         }
         .ProtonInstall => {
@@ -2560,3 +2995,9 @@ fn bp_activate_misc_route(mut a: App, route: BpRoute) {
         _ => {}
     }
 }
+
+/// Columns of the library: the wide screen has a preview at the right, so its grid has fewer.
+fn bp_lib_cols(m: gn.uikit.BpMetrics) -> u64 { if m.ultrawide { 5u64 } else { m.grid_cols } }
+
+/// Columns of the captures on the page that sends them.
+const BP_SHOT_COLS: u64 = 3

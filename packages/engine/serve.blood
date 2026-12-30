@@ -80,7 +80,7 @@ fn tray_after(menu: gn.os.TrayMenu, line: str) -> gn.os.TrayMenu {
 }
 
 /// Whether the user waits for what this message changes. It shows at once, and not with the next quiet moment.
-fn waited_for(m: Msg) -> bool { m is .Command(_) | .Boot(_) | .Library { .. } | .Outside(_) | .Insights { .. } | .Browse(_) }
+fn waited_for(m: Msg) -> bool { m is .Command(_) | .Boot(_) | .Library { .. } | .Outside(_) | .Insights { .. } | .Browse(_) | .Displays(_) }
 
 /// The snapshot for the interface. The library goes with it: a copy of all rows stays in no other place.
 fn hand_over(mut c: Core) -> gn.contract.Snapshot {

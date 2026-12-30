@@ -9,10 +9,10 @@ pub fn bp_library_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: g
     }
     let chips = bp_lib_chips(a)
     let active_scope = bp_active_lib_scope_idx(a)
-    let cols = if m.ultrawide { 5u64 } else { m.grid_cols }
     let side_w = if m.ultrawide { m.px(560.0) } else { 0.0 }
-    let grid_w = if m.ultrawide { m.inner_w - side_w - m.px(44.0) } else { m.inner_w }
-    let body_h = std.num.max<f32>(240.0, m.h - m.my - m.px(36.0) - m.px(56.0) - m.px(28.0) - (m.px(60.0) + bp_ring_pad(m)) - m.px(24.0) - m.px(16.0) - m.px(44.0))
+    let grid_w = bp_lib_width(m)
+    let g = bp_lib_grid(a, m, l)
+    let body_h = g.rows.view_h
 
     v.col("bp-lib", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_topbar_room(mut v, m)
@@ -43,7 +43,7 @@ pub fn bp_library_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: g
 
         // Main area: Cover grid (+ Ultrawide game preview panel U2).
         v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h }, gap: m.px(44.0) }, |mut v| {
-            bp_library_grid(a, mut v, m, l, cols, grid_w, body_h)
+            bp_library_grid(a, mut v, m, l, g, grid_w)
             if m.ultrawide && !l.rows.is_empty() {
                 let idx = std.num.min<u64>(a.bp.lib_focus_idx, l.rows.len() - 1u64)
                 bp_ultrawide_preview(a, mut v, m, gs, l, l.rows[idx], side_w)
@@ -60,72 +60,58 @@ pub fn bp_library_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: g
     })
 }
 
-fn bp_library_grid(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, l: gn.contract.LibraryView, cols: u64, grid_w: f32, view_h: f32) {
+fn bp_lib_width(m: gn.uikit.BpMetrics) -> f32 { if m.ultrawide { m.inner_w - m.px(560.0) - m.px(44.0) } else { m.inner_w } }
+
+/// The covers of the library, for the page and for the loader.
+fn bp_lib_grid(a: App, m: gn.uikit.BpMetrics, l: gn.contract.LibraryView) -> BpGrid {
+    let cols = bp_lib_cols(m)
+    let ring_pad = bp_ring_pad(m)
+    let gap = bp_lib_gap(m)
+    let tile_w = std.f32.floor((bp_lib_width(m) - m.px(16.0) - gap * (cols - 1u64).to_f32()) / cols.to_f32())
+    let img_w = std.num.max<f32>(90.0, tile_w - ring_pad)
+    let img_h = std.f32.round(img_w * 1.48)
+    let view_h = std.num.max<f32>(240.0, m.h - m.my - m.px(36.0) - m.px(56.0) - m.px(28.0) - (m.px(60.0) + ring_pad) - m.px(24.0) - m.px(16.0) - m.px(44.0))
+    let rows = BpRows { row_h: img_h + ring_pad + m.px(8.0) + m.pt(28.0) * 2.0 + m.px(4.0), gap: m.px(20.0), view_h, count: (l.rows.len() + cols - 1u64) / cols, focus: bp_last(l.rows.len(), a.bp.lib_focus_idx) / cols }
+    BpGrid { rows, cols, items: l.rows.len(), tile_w, img_w, img_h }
+}
+
+fn bp_lib_gap(m: gn.uikit.BpMetrics) -> f32 { std.num.max<f32>(4.0, m.px(18.0) - bp_ring_pad(m) * 0.5) }
+
+fn bp_library_grid(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, l: gn.contract.LibraryView, geo: BpGrid, grid_w: f32) {
+    let view_h = geo.rows.view_h
     if l.rows.is_empty() {
         v.col("empty", ui.Box { w: .Fixed { pt: grid_w }, h: .Fixed { pt: view_h }, align: .Center, justify: .Center, gap: m.px(16.0) }, |mut v| {
             gn.uikit.txt(mut v, "t", a.t("home.noFit"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-            gn.uikit.bp_button(mut v, "clr", m, a.t("Library::Clear filters"), .Secondary, true, .None, .None, false, .Lib(.SetFilters(gn.contract.LibraryFilters {})))
+            gn.uikit.bp_button(mut v, "clr", m, a.t("Library::Clear filters"), .Secondary, true, .None, .None, false, .Bp(.ShowAllGames))
         })
         return
     }
-    let focus = std.num.min<u64>(a.bp.lib_focus_idx, l.rows.len() - 1u64)
-    let focus_row = focus / cols
-    let ring_pad = bp_ring_pad(m)
-    let bar_reserve = m.px(16.0)
-    let avail_w = grid_w - bar_reserve
-    let gap = std.num.max<f32>(4.0, m.px(18.0) - ring_pad * 0.5)
-    let tile_outer = std.f32.floor((avail_w - gap * (cols - 1u64).to_f32()) / cols.to_f32())
-    let cw = std.num.max<f32>(90.0, tile_outer - ring_pad)
-    let ch = std.f32.round(cw * 1.48)
-    let row_gap = m.px(20.0)
-    let row_h = ch + ring_pad + m.px(8.0) + m.pt(28.0) * 2.0 + m.px(4.0)
-    let step = row_h + row_gap
-    let total_rows = (l.rows.len() + cols - 1u64) / cols
-    let total_h = total_rows.to_f32() * row_h + (if total_rows > 1u64 { (total_rows - 1u64).to_f32() * row_gap } else { 0.0 })
-    let scroll_y = bp_glide(mut v, "grid", bp_scroll_offset(focus_row.to_f32() * step, row_h, total_h, view_h))
-    // Virtualize: render only rows intersecting [scroll_y, scroll_y + view_h] with 1 row buffer.
-    let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
-    let vis_end = std.num.min<u64>(total_rows, ((scroll_y + view_h) / step).to_u64() + 2u64)
-    let local_scroll = scroll_y - vis_first.to_f32() * step
-    let needs_bar = total_h > view_h + 1.0
-
-    v.stack("grid", ui.Box { w: .Fixed { pt: grid_w }, h: .Fixed { pt: view_h } }, |mut v| {
-        v.list("vp", ui.Box { w: .Fill, h: .Fixed { pt: view_h }, style: v.style(ui.Style { clip_children: true }) }, ui.ListAt { first: 0, end: 1, anchor: 0, top: 0.0 - local_scroll, sticky: .None, count: 1 }, |mut v| {
-            v.col("rows", ui.Box { w: .Fill, h: .Hug, gap: row_gap }, |mut v| {
-                for r in vis_first..vis_end {
-                    v.row("row$r", ui.Box { w: .Fill, h: .Hug, gap }, |mut v| {
-                        for c in 0..cols {
-                            let idx = r * cols + c
-                            if idx >= l.rows.len() { break }
-                            let g = l.rows[idx]
-                            let is_f = !a.bp.lib_in_strip && idx == focus
-                            v.col("tile$idx", ui.Box { w: .Fixed { pt: tile_outer }, h: .Hug, gap: m.px(8.0) }, |mut v| {
-                                bp_cover_tile(a, mut v, "cov", m, g.cover_file, g.title, cw, ch, is_f, if is_f { .Bp(.Push(.Game(g.key.clone()))) } else { .Bp(.LibFocus(idx)) })
-                                v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: m.px(2.0), pad: ui.Insets.xy(m.px(8.0), 0.0) }, |mut v| {
-                                    gn.uikit.txt_fill(mut v, "t", g.title, m.support_ink(if is_f { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }))
-                                    v.row("sub", ui.Box { w: .Fill, h: .Hug, gap: m.px(6.0), align: .Center }, |mut v| {
-                                        let ic: gn.uikit.IconName = if g.installed { .DeviceDesktop } else { .Download }
-                                        let ic_col = if g.installed { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_DIMMED }
-                                        gn.uikit.icon(mut v, "i", ic, m.px(16.0), gn.uikit.rgb(ic_col), 2.0)
-                                        let time_lbl = if g.playtime.seconds is .Some(s) && s >= 60 { short_time(a, .Some(s)) } else { a.t("Library::Never played") }
-                                        gn.uikit.txt_fill(mut v, "tm", time_lbl, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
-                                    })
-                                })
+    let focus = bp_last(l.rows.len(), a.bp.lib_focus_idx)
+    let cols = geo.cols
+    let gap = bp_lib_gap(m)
+    let (cw, ch) = (geo.img_w, geo.img_h)
+    bp_rows_view(mut v, "library", m, .Fixed { pt: grid_w }, geo.rows, |mut v, first, end| {
+        for r in first..end {
+            v.row("row$r", ui.Box { w: .Fill, h: .Hug, gap }, |mut v| {
+                for c in 0..cols {
+                    let idx = r * cols + c
+                    if idx >= l.rows.len() { break }
+                    let g = l.rows[idx]
+                    let is_f = !a.bp.lib_in_strip && idx == focus
+                    v.col("tile$idx", ui.Box { w: .Fixed { pt: geo.tile_w }, h: .Hug, gap: m.px(8.0) }, |mut v| {
+                        bp_cover_tile(a, mut v, "cov", m, g.cover_file, g.title, cw, ch, is_f, if is_f { .Bp(.Push(.Game(g.key.clone()))) } else { .Bp(.LibFocus(idx)) })
+                        v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: m.px(2.0), pad: ui.Insets.xy(m.px(8.0), 0.0) }, |mut v| {
+                            gn.uikit.txt_fill(mut v, "t", g.title, m.support_ink(if is_f { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }))
+                            v.row("sub", ui.Box { w: .Fill, h: .Hug, gap: m.px(6.0), align: .Center }, |mut v| {
+                                let ic: gn.uikit.IconName = if g.installed { .DeviceDesktop } else { .Download }
+                                let ic_col = if g.installed { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_DIMMED }
+                                gn.uikit.icon(mut v, "i", ic, m.px(16.0), gn.uikit.rgb(ic_col), 2.0)
+                                let time_lbl = if g.playtime.seconds is .Some(s) && s >= 60 { short_time(a, .Some(s)) } else { a.t("Library::Never played") }
+                                gn.uikit.txt_fill(mut v, "tm", time_lbl, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
                             })
-                        }
+                        })
                     })
                 }
-            })
-        })
-        if needs_bar {
-            let max_s = std.num.max<f32>(1.0, total_h - view_h)
-            let thumb_h = std.num.clamp<f32>(view_h * view_h / total_h, m.px(36.0), view_h * 0.85)
-            let thumb_y = (view_h - thumb_h) * std.num.clamp<f32>(scroll_y / max_s, 0.0, 1.0)
-            let bar_w = std.num.max<f32>(4.0, m.px(6.0))
-            v.row("sb", ui.Box { w: .Fill, h: .Fixed { pt: view_h }, justify: .End }, |mut v| {
-                v.col("tr", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: view_h }, pad: ui.Insets { left: 0.0, top: thumb_y, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
-                    v.rect("th", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: thumb_h }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_TEXT_PRIMARY, 0.28)), radius: bar_w / 2.0 }) })
-                })
             })
         }
     })
@@ -154,7 +140,7 @@ fn bp_ultrawide_preview(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
             v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
             v.row("acts", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0) }, |mut v| {
                 let lbl = a.t(if r.installed { "Detail::Play" } else { "Library::Install" })
-                gn.uikit.bp_button(mut v, "play", m, lbl, .Primary, false, .Some((gs, .A)), .None, false, .Do(.Launch { key: r.key.clone(), kind: if r.installed { .Play } else { .Install } }))
+                gn.uikit.bp_button(mut v, "play", m, lbl, .Primary, false, .Some((gs, .A)), .None, false, .Bp(.Start(r.key.clone())))
                 gn.uikit.bp_button(mut v, "det", m, a.t("home.details"), .Secondary, false, .Some((gs, .Y)), .None, false, .Bp(.Push(.Game(r.key.clone()))))
             })
         })

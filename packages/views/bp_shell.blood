@@ -143,9 +143,16 @@ pub fn bp_topbar(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
     })
 }
 
-/// Subpage header: Title + optional subtitle on the left, clock on the right.
-pub fn bp_sub_header(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, title: str, subtitle: str) {
-    v.row("sub-head", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }, |mut v| {
+/// Subpage header: the way back for the pointer, title + optional subtitle on the left, clock on the right.
+pub fn bp_sub_header(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, title: str, subtitle: str, back: Msg = .Bp(.Pop)) {
+    v.row("sub-head", ui.Box { w: .Fill, h: .Hug, gap: m.px(20.0), align: .Center, justify: .SpaceBetween }, |mut v| {
+        let side = m.px(48.0)
+        let round = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: side / 2.0 })
+        v.row("back", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: round }, |mut v| {
+            v.on_click(back.clone())
+            v.describe(0u8, a.t("Diary::Back"))
+            gn.uikit.icon(mut v, "i", .ChevronLeft, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_DEFAULT), 2.0)
+        })
         v.col("t", ui.Box { w: .Fill, h: .Hug, gap: m.px(4.0) }, |mut v| {
             gn.uikit.txt_fill(mut v, "h", title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
             if !subtitle.is_empty() { gn.uikit.txt_fill(mut v, "s", subtitle, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY)) }
@@ -189,9 +196,12 @@ fn ambient(mut v: ui.View<Msg>, key: str, w: f32, h: f32, how: ui.Style) {
     v.rect(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { gradient: .Some(gradient), ..how }) })
 }
 
+/// A wider window gets the larger copy of an artwork.
+const BP_WIDE: f32 = 1920.0
+
 /// The best size of artwork `file` that is ready. The key has the file, so another picture fades in.
 fn bp_artwork(a: App, mut v: ui.View<Msg>, key: str, file: str, w: f32, h: f32) -> bool {
-    cover_fit(a, mut v, "$key-$file", "bpart:$file", 1.7777778, w, h) || cover_fit(a, mut v, "$key-$file", wide(file), 1.7777778, w, h)
+    a.w > BP_WIDE && cover_fit(a, mut v, "$key-$file", "bpart2:$file", 1.7777778, w, h) || cover_fit(a, mut v, "$key-$file", "bpart:$file", 1.7777778, w, h) || cover_fit(a, mut v, "$key-$file", wide(file), 1.7777778, w, h)
 }
 
 /// Total extra thickness (border + gap on both sides) added by `gn.uikit.bp_focus_ring`.
@@ -208,6 +218,71 @@ pub fn bp_scroll_offset(focus_top: f32, focus_h: f32, total_h: f32, view_h: f32)
     let margin = std.num.min<f32>(focus_h * 0.65, view_h * 0.22)
     let want = std.num.min<f32>(focus_top, focus_top + focus_h + margin - view_h)
     std.num.clamp<f32>(want, 0.0, max_s)
+}
+
+/// The rows of a list or a grid that draws only what is on the screen. The page and the loader of pictures work it out
+/// with the same numbers, so that the pictures that come are the ones that show.
+struct BpRows { row_h: f32, gap: f32, view_h: f32, count: u64, focus: u64 }
+
+fn BpRows.step(r: BpRows) -> f32 { r.row_h + r.gap }
+fn BpRows.total(r: BpRows) -> f32 { if r.count == 0u64 { 0.0 } else { r.count.to_f32() * r.step() - r.gap } }
+fn BpRows.want(r: BpRows) -> f32 { bp_scroll_offset(r.focus.to_f32() * r.step(), r.row_h, r.total(), r.view_h) }
+
+/// The rows on the screen while the list is at `y`.
+fn BpRows.seen(r: BpRows, y: f32) -> (u64, u64) {
+    let first = if y > r.step() { (y / r.step()).to_u64() } else { 0u64 }
+    (std.num.min<u64>(first, r.count), std.num.min<u64>(r.count, (std.num.max<f32>(0.0, y + r.view_h) / r.step()).to_u64() + 2u64))
+}
+
+/// Rows with the same number of tiles in each.
+struct BpGrid { rows: BpRows, cols: u64, items: u64, tile_w: f32, img_w: f32, img_h: f32 }
+
+/// The tiles for which pictures come: those on the screen and one row on each side.
+fn BpGrid.near(g: BpGrid) -> (u64, u64) {
+    let (first, end) = g.rows.seen(g.rows.want())
+    ((if first > 0u64 { first - 1u64 } else { 0u64 }) * g.cols, std.num.min<u64>(g.items, (end + 1u64) * g.cols))
+}
+
+/// A list with only its visible rows. `body` draws rows from the first number up to the second one.
+@inline
+fn bp_rows_view(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w: ui.Sizing, r: BpRows, body: |mut ui.View<Msg>, u64, u64| -> ()) {
+    let y = bp_glide(mut v, key, r.want())
+    let (first, end) = r.seen(y)
+    bp_scroll_view_at(mut v, key, m, w, r.view_h, r.total(), y - first.to_f32() * r.step(), y, r.gap, |mut v| { body(mut v, first, end) })
+}
+
+/// The wheel moves the focus of the list `list`, because the focus is what scrolls it. Call it after the box of the list.
+@inline
+fn bp_wheel_moves(mut v: ui.View<Msg>, list: str) {
+    v.on_input_masked(ui.InputMask.of(.Wheel), |move e| match e.kind {
+        .Wheel { dy, .. } => if dy == 0.0 { .Pass } else { .Send(.Bp(.Wheel { list: list.clone(), dy })) }
+        _ => .Pass
+    })
+}
+
+/// A layer over the whole window. It takes the pointer and the keys from what is below, so a click beside a panel does
+/// not reach the page. The dark ground is a node of its own: the UI engine sees a layer as a modal only while it does not fade.
+@inline
+fn bp_layer(a: App, mut v: ui.View<Msg>, key: str, dim: f32, body: |mut ui.View<Msg>| -> ()) {
+    if dim > 0.0 { v.rect("$key-dim", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(gn.uikit.scrim(dim)), ..gn.uikit.arrive() }) }) }
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) }) }, |mut v| {
+        bp_keys(a, mut v)
+        body(mut v)
+    })
+}
+
+/// A panel in the middle of a layer. A click beside it sends `away`.
+@inline
+fn bp_dialog(a: App, mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w: ui.Sizing, gap: f32, away: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let at = v.style(gn.uikit.arrive())
+    let card = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)), enter_with_parent: true, enter_dy: m.px(28.0) })
+    bp_layer(a, mut v, key, 0.75, |mut v| {
+        v.row("at", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: at }, |mut v| {
+            v.on_click(away.clone())
+            v.decorative()
+            v.col("card", ui.Box { w, h: .Hug, gap, style: card }, |mut v| { body(mut v) })
+        })
+    })
 }
 
 /// Computes a sliding `[first, end)` index window of at most `visible` items containing `focus`.
@@ -250,6 +325,7 @@ pub fn bp_scroll_view_at(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w
             })
         }
     })
+    bp_wheel_moves(mut v, key)
 }
 
 pub fn bp_scroll_view(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w: ui.Sizing, view_h: f32, total_h: f32, scroll_y: f32, gap: f32, body: |mut ui.View<Msg>| -> ()) {

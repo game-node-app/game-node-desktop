@@ -83,7 +83,7 @@ fn bp_stories_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, x: gn.con
                 .Ready(list) => {
                     let cw = m.px(148.0)
                     let ch = m.px(222.0)
-                    let max_n = if m.ultrawide { 12u64 } else { 9u64 }
+                    let max_n = bp_eras_shown(m)
                     let (first, end) = bp_visible_window(list.len(), a.bp.insights_idx, max_n)
                     v.row("shelf", ui.Box { w: .Fill, h: .Hug, gap: m.px(14.0) }, |mut v| {
                         for n in first..end {
@@ -109,6 +109,12 @@ fn bp_stories_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, x: gn.con
     })
 }
 
+/// The covers of the shelf of eras.
+fn bp_eras_shown(m: gn.uikit.BpMetrics) -> u64 { if m.ultrawide { 12u64 } else { 9u64 } }
+
+/// The games that the summary lists.
+const BP_TOP: u64 = 5
+
 fn bp_fingerprint_headline(a: App, fp: gn.contract.Fingerprint) -> str {
     let part = match fp.part { .Night => a.t("bp.insights.partNight"), .Morning => a.t("bp.insights.partMorning"), .Afternoon => a.t("bp.insights.partAfternoon"), .Evening => a.t("bp.insights.partEvening") }
     if fp.weekend { a.t1("bp.insights.weekendOf", part) } else { a.t1("bp.insights.weekdayOf", part) }
@@ -120,13 +126,11 @@ fn bp_fingerprint_grid(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, fp: g
     for val in fp.grid { if val > peak { peak = val } }
     let cell = std.num.max<f32>(10.0, m.px(26.0))
     let gap = std.num.max<f32>(2.0, m.px(4.0))
-    let days_en: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    let days_pt: [str; 7] = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
     let order: [u64; 7] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 0u64]
     v.col("grid", ui.Box { w: .Fill, h: .Hug, gap }, |mut v| {
         for r in 0..7u64 {
             let wd = order[r]
-            let lbl = match a.loc { .PtBr => days_pt[r].clone(), .En => days_en[r].clone() }
+            let lbl = weekday_short(a, wd)
             v.row("dr$r", ui.Box { w: .Hug, h: .Hug, gap, align: .Center }, |mut v| {
                 v.row("dl", ui.Box { w: .Fixed { pt: m.px(48.0) }, h: .Hug }, |mut v| {
                     gn.uikit.txt(mut v, "t", lbl, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
@@ -242,7 +246,7 @@ fn bp_summary_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.ui
             gn.uikit.txt_fill(mut v, "mh", a.t("bp.summary.mostPlayed"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
             let top_sec: i64 = if !x.top.is_empty() && x.top[0].seconds > 0 { x.top[0].seconds } else { 1 }
             let bar_max = std.num.max<f32>(m.px(200.0), m.inner_w - left_w - m.px(280.0))
-            for n in 0..std.num.min<u64>(x.top.len(), 5u64) {
+            for n in 0..std.num.min<u64>(x.top.len(), BP_TOP) {
                 let g = x.top[n]
                 let is_f = n == a.bp.insights_idx
                 let ratio = std.num.clamp<f32>(g.seconds.to_f32() / top_sec.to_f32(), 0.03, 1.0)

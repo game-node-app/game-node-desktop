@@ -604,6 +604,7 @@ typedef struct WinShell {
     float             min_h_pt;
     float             scale;             // Monitor DPI scale (dpi / 96.0f)
     float             pending_dpi_scale; // Target DPI scale during cross-DPI SetWindowPos (else 0)
+    float             saved_scale;       // Scale of the display that the window left for fullscreen
     float             ui_scale;          // User logical UI scale (0.75..1.60)
     float             win_x;
     float             win_y;
@@ -1779,7 +1780,93 @@ static void win_fullscreen_toggle_cleanup(WinShell **sp) {
     s->in_fullscreen_toggle = false;
 }
 
-static uint64_t toggle_fullscreen_shell(WinShell *s) {
+typedef struct { const wchar_t *want; HMONITOR found; } WinNamedMonitor;
+
+// `want` is a device name such as \\.\DISPLAY2, or the interface path of a monitor, which stays the
+// same when Windows numbers the displays again.
+static BOOL CALLBACK win_named_monitor_cb(HMONITOR mon, HDC hdc, LPRECT rc, LPARAM lp) {
+    (void)hdc; (void)rc;
+    WinNamedMonitor *q = (WinNamedMonitor *)lp;
+    MONITORINFOEXW mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, (LPMONITORINFO)&mi)) return TRUE;
+    bool same = _wcsicmp(mi.szDevice, q->want) == 0;
+    // A mirrored desktop has several monitors on one device.
+    for (DWORD i = 0u; !same && i < 8u; i++) {
+        DISPLAY_DEVICEW dd;
+        memset(&dd, 0, sizeof(dd));
+        dd.cb = sizeof(dd);
+        if (!EnumDisplayDevicesW(mi.szDevice, i, &dd, EDD_GET_DEVICE_INTERFACE_NAME)) break;
+        same = _wcsicmp(dd.DeviceID, q->want) == 0;
+    }
+    if (same) q->found = mon;
+    return same ? FALSE : TRUE;
+}
+
+static HMONITOR win_named_monitor(const uint8_t *name, uint64_t len) {
+    wchar_t want[256];
+    if (!name || len == 0u || len > 512u) return NULL;
+    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)name, (int)len, want, 255);
+    if (n <= 0) return NULL;
+    want[n] = L'\0';
+    WinNamedMonitor q = { want, NULL };
+    (void)EnumDisplayMonitors(NULL, NULL, win_named_monitor_cb, (LPARAM)&q);
+    return q.found;
+}
+
+// Between displays of different scale, WM_DPICHANGED would replace the size that fullscreen asks for
+// with a scaled one. `begin` keeps it away, and `end` reads the scale and size that came out.
+typedef struct { bool on; bool suppress; float pending; } WinDpiMove;
+
+static WinDpiMove win_dpi_move_begin(WinShell *s, float target_sc) {
+    WinDpiMove m = { fabsf(target_sc - s->scale) > 0.001f, s->suppress_dpi_suggested, s->pending_dpi_scale };
+    if (!m.on) return m;
+    s->suppress_dpi_suggested = true;
+    s->pending_dpi_scale = target_sc;
+    s->resizing_programmatic_depth++;
+    return m;
+}
+
+static void resize_gpu_for_shell(WinShell *s);
+
+static void win_dpi_move_end(WinShell *s, WinDpiMove m) {
+    if (!m.on) return;
+    if (s->resizing_programmatic_depth > 0u) s->resizing_programmatic_depth--;
+    s->pending_dpi_scale = m.pending;
+    s->suppress_dpi_suggested = m.suppress;
+    if (!win_shell_alive(s)) return;
+    UINT dpi = GetDpiForWindow(s->hwnd);
+    if (dpi >= 48u) s->scale = (float)dpi / 96.0f;
+    AcquireSRWLockShared(&s->a11y_mu);
+    if (s->a11y) ui_win_a11y_set_scale(s->a11y, s->scale, ui_scale_of(s));
+    ReleaseSRWLockShared(&s->a11y_mu);
+    RECT cr = { 0 };
+    if (!GetClientRect(s->hwnd, &cr) || cr.right <= cr.left || cr.bottom <= cr.top) return;
+    float es = effective_scale(s);
+    uint32_t nw = (uint32_t)lroundf((float)(cr.right - cr.left) / es);
+    uint32_t nh = (uint32_t)lroundf((float)(cr.bottom - cr.top) / es);
+    s->w_pt = nw < 1u ? 1u : nw > 16384u ? 16384u : nw;
+    s->h_pt = nh < 1u ? 1u : nh > 16384u ? 16384u : nh;
+    resize_gpu_for_shell(s);
+    (void)push_event_shell(s, (HostEvent){
+        .kind = EV_RESIZE,
+        .a = (int32_t)(s->w_pt * 16u),
+        .b = (int32_t)(s->h_pt * 16u),
+        .t_ns = mono_ns(),
+    });
+}
+
+static bool win_cover_monitor(WinShell *s, HMONITOR mon, const RECT *r) {
+    WinDpiMove m = win_dpi_move_begin(s, monitor_dpi_scale(mon, s->hwnd));
+    SetWindowPos(s->hwnd, HWND_TOP, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                 SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    win_dpi_move_end(s, m);
+    return !ui_shell_core_is_closing(&s->core) && s->hwnd;
+}
+
+// `named` is the display to cover, or NULL for the one that the window is on.
+static uint64_t toggle_fullscreen_shell(WinShell *s, HMONITOR named) {
     if (!s || s->headless || s->is_panel || !s->hwnd || s->in_fullscreen_toggle ||
         ui_shell_core_is_closing(&s->core)) return 0uLL;
     s->in_fullscreen_toggle = true;
@@ -1789,21 +1876,15 @@ static uint64_t toggle_fullscreen_shell(WinShell *s) {
         s->saved_style = (DWORD)GetWindowLongPtrW(s->hwnd, GWL_STYLE);
         s->saved_placement.length = sizeof(WINDOWPLACEMENT);
         (void)GetWindowPlacement(s->hwnd, &s->saved_placement);
-        HMONITOR mon = MonitorFromWindow(s->hwnd, MONITOR_DEFAULTTONEAREST);
+        s->saved_scale = s->scale;
+        HMONITOR mon = named ? named : MonitorFromWindow(s->hwnd, MONITOR_DEFAULTTONEAREST);
         MONITORINFO mi;
         memset(&mi, 0, sizeof(mi));
         mi.cbSize = sizeof(mi);
         if (!GetMonitorInfoW(mon, &mi)) return 0uLL;
         SetWindowLongPtrW(s->hwnd, GWL_STYLE, (LONG_PTR)(s->saved_style & ~(DWORD)WS_OVERLAPPEDWINDOW));
         if (ui_shell_core_is_closing(&s->core) || !s->hwnd) return 0uLL;
-        SetWindowPos(
-            s->hwnd, HWND_TOP,
-            mi.rcMonitor.left, mi.rcMonitor.top,
-            mi.rcMonitor.right - mi.rcMonitor.left,
-            mi.rcMonitor.bottom - mi.rcMonitor.top,
-            SWP_NOOWNERZORDER | SWP_FRAMECHANGED
-        );
-        if (ui_shell_core_is_closing(&s->core) || !s->hwnd) return 0uLL;
+        if (!win_cover_monitor(s, mon, &mi.rcMonitor)) return 0uLL;
         s->fullscreen = true;
         s->nc_hover = 0;
         s->nc_pressed = 0;
@@ -1811,12 +1892,14 @@ static uint64_t toggle_fullscreen_shell(WinShell *s) {
     } else {
         SetWindowLongPtrW(s->hwnd, GWL_STYLE, (LONG_PTR)s->saved_style);
         if (ui_shell_core_is_closing(&s->core) || !s->hwnd) return 0uLL;
+        WinDpiMove back = win_dpi_move_begin(s, s->saved_scale > 0.0f ? s->saved_scale : s->scale);
         (void)SetWindowPlacement(s->hwnd, &s->saved_placement);
         if (ui_shell_core_is_closing(&s->core) || !s->hwnd) return 0uLL;
         SetWindowPos(
             s->hwnd, NULL, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED
         );
+        win_dpi_move_end(s, back);
         if (ui_shell_core_is_closing(&s->core) || !s->hwnd) return 0uLL;
         s->fullscreen = false;
         s->nc_hover = 0;
@@ -4313,7 +4396,24 @@ uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
     if (tl_win_in_live_cb) return 0uLL;
     BORROW_SHELL(s, host);
-    return s ? toggle_fullscreen_shell(s) : 0uLL;
+    return s ? toggle_fullscreen_shell(s, NULL) : 0uLL;
+}
+
+uint64_t blood_ui_fullscreen_on(uint64_t host, const uint8_t *display, uint64_t display_len) {
+    if (tl_win_in_live_cb) return 0uLL;
+    BORROW_SHELL(s, host);
+    if (!s) return 0uLL;
+    HMONITOR named = win_named_monitor(display, display_len);
+    if (!s->fullscreen) return toggle_fullscreen_shell(s, named);
+    if (!named || !s->hwnd || s->in_fullscreen_toggle || named == MonitorFromWindow(s->hwnd, MONITOR_DEFAULTTONEAREST)) return 1uLL;
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(named, &mi)) return 0uLL;
+    s->in_fullscreen_toggle = true;
+    WinShell *fs_guard __attribute__((cleanup(win_fullscreen_toggle_cleanup))) = s;
+    (void)fs_guard;
+    return win_cover_monitor(s, named, &mi.rcMonitor) ? 1uLL : 0uLL;
 }
 
 // 8b. Window management (UI_WINDOW_CMD_*, UI_WINDOW_STATE_*)

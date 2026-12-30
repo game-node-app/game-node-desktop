@@ -21,7 +21,6 @@ fn since_line(a: App, x: gn.contract.StoriesView) -> str {
 
 // --- the fingerprint ---------------------------------------------------------------------------
 
-fn weekday_name(a: App, n: u64) -> str { match a.loc { .En => DAYS_EN[n].clone(), .PtBr => DAYS_PT[n].clone() } }
 /// "10 PM" or "22h".
 fn hour_name(a: App, h: u64) -> str {
     match a.loc { .PtBr => "${h}h", .En => "${if h % 12u64 == 0u64 { 12u64 } else { h % 12u64 }} ${if h % 24u64 < 12u64 { "AM" } else { "PM" }}" }
@@ -118,7 +117,7 @@ fn fingerprint_grid(a: App, mut v: ui.View<Msg>, grid: Vec<i64>, room: f32) {
             v.on_key(.End, none, pick_cell(now - now % 24u64 + 23u64))
             for day in 0u64..7u64 {
                 v.row_ix(day, ui.Box { h: .Fixed { pt: CELL_H }, gap, align: .Center }, |mut v| {
-                    v.row("n", ui.Box { w: .Fixed { pt: CELL_NAMES - gap }, h: .Hug }, |mut v| { gn.uikit.txt(mut v, "t", match a.loc { .En => DAYS_SHORT_EN[day].clone(), .PtBr => DAYS_SHORT_PT[day].clone() }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) })
+                    v.row("n", ui.Box { w: .Fixed { pt: CELL_NAMES - gap }, h: .Hug }, |mut v| { gn.uikit.txt(mut v, "t", weekday_short(a, day), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) })
                     for hour in 0u64..24u64 {
                         let n = day * 24u64 + hour
                         let ground = if grid[n] >= 60 { gn.uikit.over(hour_hue(hour), 0.22 + 0.78 * grid[n].to_f32() / most.to_f32(), night) } else { gn.uikit.over(hour_hue(hour), 0.06, night) }

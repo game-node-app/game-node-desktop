@@ -346,6 +346,7 @@ fn pictures_event(mut c: Core, e: PictureEvent) {
             choose_picture(mut c, c.pictures.key.clone(), c.pictures.game, kind, .Some(gn.library.Picture { file: file.clone() }))
         }
         .DefaultsHere(games) => c.m.artworks_here(games)
+        .Renewed(file) => { c.snap.renewed_pictures.push(file.clone()) }
         .Lost(files) => pictures_lost(mut c, files)
         .Back(file) => picture_back(mut c, file)
     }

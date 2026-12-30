@@ -16,7 +16,8 @@ fn small(mut out: Vec<Want>, file: Option<str>) { if file is .Some(f) { out.push
 fn art(mut out: Vec<Want>, file: Option<str>) { if file is .Some(f) { out.push(Want { file: wide(f), path: f.clone(), w: 960, h: 540 }) } }
 fn bpart(mut out: Vec<Want>, file: Option<str>, hi_res: bool) {
     if file is .Some(f) {
-        out.push(Want { file: "bpart:$f", path: f.clone(), w: if hi_res { 2560u32 } else { 1920u32 }, h: if hi_res { 1440u32 } else { 1080u32 } })
+        // Each size has a key of its own, or a window that becomes wider keeps the small copy.
+        out.push(if hi_res { Want { file: "bpart2:$f", path: f.clone(), w: 2560, h: 1440 } } else { Want { file: "bpart:$f", path: f.clone(), w: 1920, h: 1080 } })
     }
 }
 
@@ -27,12 +28,8 @@ fn bp_choice_pictures(a: App, key: str, mut out: Vec<Want>) {
     let part = p.part(kind)
     let tiles = pic_tiles(a, part, kind)
     if tiles.is_empty() { return }
-    let cols = if kind is .Artwork { 3u64 } else { 5u64 }
-    let focus = std.num.min<u64>(a.bp.sub_idx, tiles.len() - 1u64)
-    let first = if focus > cols * 2u64 { focus - cols * 2u64 } else { 0u64 }
-    let end = std.num.min<u64>(tiles.len(), first + cols * 8u64)
-    for n in 0..tiles.len() {
-        if n >= 3u64 && (n < first || n >= end) { continue }
+    let (first, end) = bp_pic_grid(a, bp_metrics_of(a), kind is .Artwork, tiles.len()).near()
+    for n in first..end {
         let .Some(file) = tiles[n].file else { continue }
         if kind is .Cover { big(mut out, .Some(file.clone())) }
         else { out.push(Want { file: pic_image(kind, file), path: file.clone(), w: 640, h: 360 }) }
@@ -41,7 +38,8 @@ fn bp_choice_pictures(a: App, key: str, mut out: Vec<Want>) {
 
 /// Pictures needed while Big Picture mode is active (1080p/1440p hero art + visible covers + open overlays).
 fn bp_wanted(a: App, l: gn.contract.LibraryView, mut out: Vec<Want>) {
-    let hi = a.w > 1920.0
+    let hi = a.w > BP_WIDE
+    let m = bp_metrics_of(a)
     big(mut out, .Some(EMPTY_COVER))
     if l.detail is .Some(d) {
         bpart(mut out, d.artwork_file, hi)
@@ -76,16 +74,16 @@ fn bp_wanted(a: App, l: gn.contract.LibraryView, mut out: Vec<Want>) {
                     }
                 }
             }
-            .GameDiary(_) => diary_pictures(a, mut out)
-            .GameShare(key) => share_pictures(a, key, mut out)
+            .GameShare(key) => {
+                let (files, _) = share_list(a, key)
+                let (first, end) = bp_share_grid(a, m, files.len()).near()
+                for n in first..end { shot_want(mut out, files[n]) }
+            }
             .GamePictures(key) => bp_choice_pictures(a, key, mut out)
             .GameAchievements(_) => {
-                if a.snap.achievements is .Some(x) {
-                    let first = if a.bp.sub_idx > 6u64 { a.bp.sub_idx - 6u64 } else { 0u64 }
-                    for n in first..std.num.min<u64>(x.achievements.len(), first + 24u64) {
-                        if ach_icon(x.achievements[n]) is .Some(f) { out.push(Want { file: "i:$f", path: f.clone(), w: 88, h: 88 }) }
-                    }
-                }
+                let list = bp_ach_list(a)
+                let (first, end) = bp_ach_grid(a, m, list.len()).near()
+                for n in first..end { if ach_icon(list[n]) is .Some(f) { out.push(Want { file: "i:$f", path: f.clone(), w: 88, h: 88 }) } }
             }
             .GameMatch(_) => {
                 if l.match_dialog is .Some(m) {
@@ -94,7 +92,6 @@ fn bp_wanted(a: App, l: gn.contract.LibraryView, mut out: Vec<Want>) {
                     for o in m.results { small(mut out, o.cover_file) }
                 }
             }
-            .Discoveries => { for c in a.snap.local.candidates { if c.suggestion is .Some(s) { small(mut out, s.cover_file) } } }
             _ => {}
         }
     } else {
@@ -112,11 +109,16 @@ fn bp_wanted(a: App, l: gn.contract.LibraryView, mut out: Vec<Want>) {
                 }
             }
             .Library => {
-                let first = if a.bp.lib_focus_idx > 16u64 { a.bp.lib_focus_idx - 16u64 } else { 0u64 }
-                for n in first..std.num.min<u64>(l.rows.len(), first + 48u64) { big(mut out, l.rows[n].cover_file) }
+                let (first, end) = bp_lib_grid(a, m, l).near()
+                for n in first..end { big(mut out, l.rows[n].cover_file) }
             }
             .Insights => {
-                if a.bp.insights_tab is .Month { summary_pictures(a, mut out) } else { insight_pictures(a, mut out) }
+                if a.bp.insights_tab is .Month {
+                    if a.snap.summary is .Some(x) { for n in 0..std.num.min<u64>(x.top.len(), BP_TOP) { big(mut out, x.top[n].cover_file); small(mut out, x.top[n].cover_file) } }
+                } else if a.snap.insights is .Some(x) && x.state is .Stories(st) && st.eras is .Ready(list) {
+                    let (first, end) = bp_visible_window(list.len(), a.bp.insights_idx, bp_eras_shown(m))
+                    for n in first..end { if list[n].kind is .Game(g) { big(mut out, g.cover_file) } }
+                }
             }
             .Search => {
                 for p in bp_search_matches(a) {
@@ -195,6 +197,15 @@ pub fn App.wanted(a: App) -> Vec<Want> {
         for n in first..std.num.min<u64>(shown.len(), first + 16u64) { if ach_icon(x.achievements[shown[n]]) is .Some(f) { out.push(Want { file: "i:$f", path: f.clone(), w: 88, h: 88 }) } }
     }
     if a.showing(.Settings) && a.snap.backup_usage is .Some(u) { for g in u.games { small(mut out, g.cover_file) } }
+    out
+}
+
+/// The files that changed since the last call. Their pictures must be read again.
+pub fn App.take_renewed(mut a: App) -> Vec<str> {
+    let all = a.snap.renewed_pictures
+    let out: Vec<str> = [all[n].clone() for n in std.num.min<u64>(a.renewed, all.len())..all.len()]
+    a.renewed = all.len()
+    if !out.is_empty() { a.touched = true }
     out
 }
 

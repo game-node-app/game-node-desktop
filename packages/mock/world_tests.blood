@@ -388,3 +388,13 @@ test "the cloud of the mock retries, changes a mode, sends large saves and answe
     f.send(.Cloud(.AnswerStart(.PlayHere)))
     assert f.snap.cloud.start is .None
 }
+
+test "the folder browser shows the folder that it is in" {
+    let w = World.new(Scenario {}, 1_763_000_000)
+    w.send(.Browse(.Open { purpose: .Executable, path: "" }))
+    assert w.snap.browser is .Some(b) && b.parent == .Some("/mnt/jogos") && b.entries.any(|e| e.kind is .File)
+    w.send(.Browse(.ToggleProgramsOnly))
+    assert w.snap.browser is .Some(b) && b.programs_only && !b.entries.any(|e| e.kind is .File)
+    w.send(.Browse(.Go("/")))
+    assert w.snap.browser is .Some(b) && b.path == "/" && b.parent is .None && b.programs_only && b.entries.all(|e| e.path.starts_with("/") && !e.path.starts_with("//"))
+}

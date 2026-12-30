@@ -150,6 +150,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .Local(j) => local_job(j)
         .Pictures(j) => picture_job(j)
         .Browse(j) => browse_job(j)
+        .ReadDisplays => Inbox.put(.Displays(displays()))
         .Cloud(_) => {}
         .Emulation(j) => emulation_job(j)
         .Proton(j) => proton_job(j)

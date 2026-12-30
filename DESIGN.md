@@ -359,7 +359,7 @@ contract (`packages/uikit/big_picture.blood` and `packages/views/bp_*.blood`).
   shown only when real data exists (U3), side-by-side Game Options + sub-sheet (U4), expanded
   Insights (U5), and Settings contextual help card (U6).
 - **Artwork:** Home and Game Page heroes fetch 1080p landscape artwork (`t_1080p`, loaded as
-  `bpart:<file>` up to 2560×1440 on ultrawide) with dark horizontal and vertical veils for contrast,
+  `bpart:<file>`, or `bpart2:<file>` for the copy of up to 2560×1440 on wide screens) with dark horizontal and vertical veils for contrast,
   and fall back to a clean ambient gradient instead of stretching portrait covers.
 - **Motion:** The focus ring glides between controls of one layer (`BpMetrics.layer`), the cover rail slides under
   a ring that stays, drawers slide from the right edge, and a new hero fades in over the last one. See *Motion*.
@@ -368,6 +368,9 @@ contract (`packages/uikit/big_picture.blood` and `packages/views/bp_*.blood`).
   the keys that work then (`Backspace`, `Space`, `PgUp`, `PgDn`), and a button without a key has no name.
 - **Focus-driven scrolling:** Every scrollable drawer, list, and grid follows focus automatically
   with a subtle right-edge scroll indicator whenever content overflows.
+- **Lists and layers:** Use `BpRows` and `BpGrid` for long lists: they draw only the rows near the focus, and
+  `bp_wheel_moves` lets the wheel move the focus. The page and its state must use the same row heights and column
+  counts. Draw each drawer and question with `bp_layer` or `bp_dialog`: they block the pointer and hold the keys.
 - **Controller-only scope:** Window-only actions (open folder, open prefix, copy report) are omitted.
   "Close game" appears in the Quick Menu only for stoppable DRM-free games.
 - **MangoHud screens (`bp_hud.blood`):** in Big Picture, **Settings → MangoHud** changes the default profile and **Game Options → MangoHud** opens the

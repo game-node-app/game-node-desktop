@@ -41,7 +41,7 @@ pub fn bp_game_page(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.u
                     gn.uikit.gap_v(mut v, "g1", m.px(28.0))
                     v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0), align: .Center }, |mut v| {
                         let play_lbl = a.t(if installed { "Detail::Play" } else { "Library::Install" })
-                        gn.uikit.bp_button(mut v, "b0", m, play_lbl, .Primary, a.bp.game_btn_idx == 0u64, .Some((gs, .A)), .None, false, .Do(.Launch { key: key.clone(), kind: if installed { .Play } else { .Install } }))
+                        gn.uikit.bp_button(mut v, "b0", m, play_lbl, .Primary, a.bp.game_btn_idx == 0u64, .Some((gs, .A)), .None, false, .Bp(.Start(key.clone())))
                         gn.uikit.bp_button(mut v, "b1", m, a.t("Diary::Game diary"), .Secondary, a.bp.game_btn_idx == 1u64, .None, .None, false, .Bp(.Push(.GameDiary(key.clone()))))
                         gn.uikit.bp_button(mut v, "b2", m, a.t("Detail::Achievements"), .Secondary, a.bp.game_btn_idx == 2u64, .None, .None, false, .Bp(.Push(.GameAchievements(key.clone()))))
                         gn.uikit.bp_button(mut v, "b3", m, a.t(if fav { "bp.game.favorited" } else { "bp.game.favorite" }), .Secondary, a.bp.game_btn_idx == 3u64, .None, .None, false, .Lib(.SetFavorites { keys: [key.clone()], favorite: !fav }))
@@ -131,7 +131,7 @@ pub fn bp_game_page(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.u
                         if !notes.is_empty() {
                             if has_ach || !sessions.is_empty() { gn.uikit.hr(mut v, "hr-n") }
                             gn.uikit.txt_fill(mut v, "nh", a.t("bp.diary.note"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
-                            gn.uikit.para(mut v, "nb", notes[0].text, side_w - m.px(58.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT), 3u64)
+                            gn.uikit.para(mut v, "nb", notes[notes.len() - 1u64].text, side_w - m.px(58.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT), 3u64)
                         }
                     })
                 }
@@ -158,6 +158,30 @@ fn bp_stat_col(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w: f32, lab
     })
 }
 
+/// The achievements of the open tab.
+fn bp_ach_list(a: App) -> Vec<gn.contract.AchievementRecord> {
+    let .Some(x) = a.snap.achievements else { return [] }
+    x.achievements.filter(|it| if a.bp.ach_tab == 1u64 { it.unlocked } else if a.bp.ach_tab == 2u64 { !it.unlocked } else { true })
+}
+
+fn bp_ach_grid(a: App, m: gn.uikit.BpMetrics, items: u64) -> BpGrid {
+    let ring = bp_ring_pad(m)
+    let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(24.0) - (m.px(60.0) + ring) - m.px(24.0) - m.px(52.0))
+    let rows = BpRows { row_h: m.px(116.0) + ring, gap: m.px(16.0), view_h, count: (items + 1u64) / 2u64, focus: bp_last(items, a.bp.sub_idx) / 2u64 }
+    BpGrid { rows, cols: 2u64, items, tile_w: std.f32.floor((m.inner_w - m.px(16.0) - m.px(24.0)) / 2.0), img_w: 0.0, img_h: 0.0 }
+}
+
+fn bp_pic_grid(a: App, m: gn.uikit.BpMetrics, is_art: bool, items: u64) -> BpGrid {
+    let cols = if is_art { 3u64 } else { 5u64 }
+    let ring = bp_ring_pad(m)
+    let tile_w = std.f32.floor((m.inner_w - m.px(16.0) - m.px(20.0) * (cols - 1u64).to_f32()) / cols.to_f32())
+    let img_w = tile_w - ring
+    let img_h = std.f32.round(if is_art { img_w * 9.0 / 16.0 } else { img_w * 4.0 / 3.0 })
+    let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(20.0) - (m.px(60.0) + ring) - m.px(24.0) - m.px(52.0))
+    let rows = BpRows { row_h: img_h + ring + m.px(8.0) + m.pt(28.0), gap: m.px(20.0), view_h, count: (items + cols - 1u64) / cols, focus: bp_last(items, a.bp.sub_idx) / cols }
+    BpGrid { rows, cols, items, tile_w, img_w, img_h }
+}
+
 /// D12 · Conquistas do jogo.
 pub fn bp_game_achievements(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, key: str) {
     let title = bp_title_of(a, key)
@@ -170,36 +194,23 @@ pub fn bp_game_achievements(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, 
         let lck_n = if a.snap.achievements is .Some(x) { x.locked } else { 0u64 }
         v.row("tabs", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0), align: .Center }, |mut v| {
             gn.uikit.bp_glyph(mut v, "lt", m, gs, .LT)
-            gn.uikit.bp_choice(mut v, "t0", m, a.t("Library::All"), .Some(all_n), a.bp.ach_tab == 0u64, false, .Bp(.Action(.LT)))
-            gn.uikit.bp_choice(mut v, "t1", m, a.t("bp.ach.unlocked"), .Some(unl_n), a.bp.ach_tab == 1u64, false, .Bp(.Action(.RT)))
-            gn.uikit.bp_choice(mut v, "t2", m, a.t("bp.ach.locked"), .Some(lck_n), a.bp.ach_tab == 2u64, false, .Bp(.Action(.RT)))
+            gn.uikit.bp_choice(mut v, "t0", m, a.t("Library::All"), .Some(all_n), a.bp.ach_tab == 0u64, false, .Bp(.AchTab(0u64)))
+            gn.uikit.bp_choice(mut v, "t1", m, a.t("bp.ach.unlocked"), .Some(unl_n), a.bp.ach_tab == 1u64, false, .Bp(.AchTab(1u64)))
+            gn.uikit.bp_choice(mut v, "t2", m, a.t("bp.ach.locked"), .Some(lck_n), a.bp.ach_tab == 2u64, false, .Bp(.AchTab(2u64)))
             gn.uikit.bp_glyph(mut v, "rt", m, gs, .RT)
         })
         gn.uikit.gap_v(mut v, "g1", m.px(24.0))
-        let list: Vec<gn.contract.AchievementRecord> = if a.snap.achievements is .Some(x) {
-            x.achievements.filter(|it| if a.bp.ach_tab == 1u64 { it.unlocked } else if a.bp.ach_tab == 2u64 { !it.unlocked } else { true })
-        } else { [] }
+        let list = bp_ach_list(a)
         if list.is_empty() {
             v.col("em", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
                 gn.uikit.txt(mut v, "t", a.t("bp.game.noAchievementsYet"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
             })
         } else {
             let focus = std.num.min<u64>(a.bp.sub_idx, list.len() - 1u64)
-            let focus_row = focus / 2u64
-            let ring = bp_ring_pad(m)
-            let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(24.0) - (m.px(60.0) + ring) - m.px(24.0) - m.px(52.0))
-            let row_h = m.px(116.0) + ring
-            let row_gap = m.px(16.0)
-            let step = row_h + row_gap
-            let total_rows = (list.len() + 1u64) / 2u64
-            let total_h = total_rows.to_f32() * row_h + (if total_rows > 1u64 { (total_rows - 1u64).to_f32() * row_gap } else { 0.0 })
-            let scroll_y = bp_glide(mut v, "grid", bp_scroll_offset(focus_row.to_f32() * step, row_h, total_h, view_h))
-            let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
-            let vis_end = std.num.min<u64>(total_rows, ((scroll_y + view_h) / step).to_u64() + 2u64)
-            let local_scroll = scroll_y - vis_first.to_f32() * step
-            let col_w = std.f32.floor((m.inner_w - m.px(16.0) - m.px(24.0)) / 2.0)
-            bp_scroll_view_at(mut v, "grid", m, .Fill, view_h, total_h, local_scroll, scroll_y, row_gap, |mut v| {
-                for r in vis_first..vis_end {
+            let geo = bp_ach_grid(a, m, list.len())
+            let col_w = geo.tile_w
+            bp_rows_view(mut v, "grid", m, .Fill, geo.rows, |mut v, first, end| {
+                for r in first..end {
                     v.row("r$r", ui.Box { w: .Fill, h: .Hug, gap: m.px(24.0) }, |mut v| {
                         for c in 0..2u64 {
                             let idx = r * 2u64 + c
@@ -241,55 +252,77 @@ pub fn bp_game_achievements(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, 
 /// D13 · Diário do jogo.
 pub fn bp_game_diary(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, key: str) {
     let title = bp_title_of(a, key)
-    let sessions: Vec<gn.contract.DiarySession> = if a.snap.diary is .Some(d) { d.sessions.clone() } else { [] }
-    let notes: Vec<gn.contract.DiaryNote> = if a.snap.diary is .Some(d) { d.notes.clone() } else { [] }
+    let sessions = bp_sessions(a)
+    let notes = bp_notes(a)
+    let on_notes = bp_on_notes(a)
     let sub = "$title · ${sessions.len()} ${a.t("bp.diary.sessions")}"
 
     v.col("bp-diary", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("Diary::Game diary"), sub)
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
-        if sessions.is_empty() {
+        if sessions.is_empty() && notes.is_empty() {
             v.col("em", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
                 gn.uikit.txt(mut v, "t", a.t("Diary::Nothing here yet"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
             })
         } else {
-            let focus = std.num.min<u64>(a.bp.sub_idx, sessions.len() - 1u64)
-            let cur = sessions[focus]
+            let focus = bp_last(sessions.len(), a.bp.sub_idx)
             let left_w = m.px(560.0)
             let ring = bp_ring_pad(m)
             let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(56.0))
-            let item_h = m.px(76.0) + ring
-            let gap = m.px(8.0)
-            let total_h = sessions.len().to_f32() * item_h + (if sessions.len() > 1u64 { (sessions.len() - 1u64).to_f32() * gap } else { 0.0 })
-            let scroll_y = bp_scroll_offset(focus.to_f32() * (item_h + gap), item_h, total_h, view_h)
             v.row("split", ui.Box { w: .Fill, h: .Fixed { pt: view_h }, gap: m.px(48.0) }, |mut v| {
-                bp_scroll_view(mut v, "list", m, .Fixed { pt: left_w }, view_h, total_h, scroll_y, gap, |mut v| {
-                    for n in 0..sessions.len() {
-                        let s = sessions[n]
-                        let dur = long_time(a, .Some(std.num.max<i64>(0, (s.ended_at ?? a.snap.now) - s.started_at)))
-                        gn.uikit.bp_menu_item(mut v, "s$n", m, .Clock, date_text(a, s.started_at), dur, n == focus, false, .Bp(.SubFocus(n)))
-                    }
-                })
+                if !sessions.is_empty() {
+                    let rows = BpRows { row_h: m.px(76.0) + ring, gap: m.px(8.0), view_h, count: sessions.len(), focus }
+                    bp_rows_view(mut v, "sessions", m, .Fixed { pt: left_w }, rows, |mut v, first, end| {
+                        for n in first..end {
+                            let s = sessions[n]
+                            let dur = long_time(a, .Some(std.num.max<i64>(0, (s.ended_at ?? a.snap.now) - s.started_at)))
+                            gn.uikit.bp_menu_item(mut v, "s$n", m, .Clock, date_text(a, s.started_at), dur, !on_notes && n == focus, false, .All([.Bp(.SubSide(false)), .Bp(.SubFocus(n))]))
+                        }
+                    })
+                }
                 v.col("detail", ui.Box { w: .Fill, h: .Fill, gap: m.px(24.0) }, |mut v| {
-                    let dur = long_time(a, .Some(std.num.max<i64>(0, (cur.ended_at ?? a.snap.now) - cur.started_at)))
-                    gn.uikit.txt_fill(mut v, "dh", a.t1("bp.diary.playedFor", dur), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-                    let range = "${date_text(a, cur.started_at)}, ${time_text(a, cur.started_at)}"
-                    gn.uikit.txt_fill(mut v, "dr", range, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
-                    let note_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), radius: m.px(10.0), pad: ui.Insets.all(m.px(24.0)) })
-                    v.col("note", ui.Box { w: .Fill, h: .Hug, gap: m.px(6.0), style: note_st }, |mut v| {
-                        gn.uikit.txt_fill(mut v, "nl", a.t("bp.diary.note"), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
-                        let body = if !notes.is_empty() { notes[0].text.clone() } else { a.t("bp.diary.noNote") }
-                        gn.uikit.txt_fill(mut v, "nb", body, m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                    let head: f32 = 0.0
+                    if !sessions.is_empty() {
+                        let cur = sessions[focus]
+                        let dur = long_time(a, .Some(std.num.max<i64>(0, (cur.ended_at ?? a.snap.now) - cur.started_at)))
+                        v.col("now", ui.Box { w: .Fill, h: .Hug, gap: m.px(8.0) }, |mut v| {
+                            gn.uikit.txt_fill(mut v, "dh", a.t1("bp.diary.playedFor", dur), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                            gn.uikit.txt_fill(mut v, "dr", "${date_text(a, cur.started_at)}, ${time_text(a, cur.started_at)}", m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                        })
+                        head = m.pt(40.0) + m.px(8.0) + m.pt(28.0) + m.px(24.0)
+                    }
+                    if notes.is_empty() {
+                        gn.uikit.txt_fill(mut v, "none", a.t("bp.diary.noNote"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                        return
+                    }
+                    // The notes are of the game, not of one session. Each one opens for a change.
+                    let at = bp_last(notes.len(), a.bp.sub_side_idx)
+                    let text_w = m.inner_w - (if sessions.is_empty() { 0.0 } else { left_w + m.px(48.0) }) - m.px(80.0)
+                    let card_h = m.px(40.0) + m.pt(28.0) + m.px(6.0) + m.pt(34.0) * 3.0
+                    let rows = BpRows { row_h: card_h + ring, gap: m.px(8.0), view_h: view_h - head, count: notes.len(), focus: at }
+                    bp_rows_view(mut v, "notes", m, .Fill, rows, |mut v, first, end| {
+                        for n in first..end {
+                            let note = notes[n]
+                            let f = on_notes && n == at
+                            let look = v.style(ui.Style { bg: .Some(gn.uikit.rgb(if f { gn.uikit.COLOR_SURFACE } else { gn.uikit.COLOR_CHROME })), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: m.px(10.0), pad: ui.Insets.xy(m.px(24.0), m.px(20.0)) })
+                            gn.uikit.bp_focus_ring(mut v, "n$n", m, f, .Fill, .Hug, |mut v| {
+                                v.col("c", ui.Box { w: .Fill, h: .Fixed { pt: card_h }, gap: m.px(6.0), style: look }, |mut v| {
+                                    v.on_click(.All([.Bp(.SubSideFocus(n)), .Bp(.OpenOsk { target: .DiaryEdit(note.clone()), title: a.t("Diary::Edit note"), subtitle: title.clone(), text: note.text.clone() })]))
+                                    gn.uikit.txt_fill(mut v, "d", "${a.t("bp.diary.note")} · ${date_text(a, note.written_at)}", m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                                    gn.uikit.para(mut v, "t", note.text, text_w, m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT), 3u64)
+                                })
+                            })
+                        }
                     })
                 })
             })
             v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
         }
-        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
-            gn.uikit.BpHint { glyph: .Y, label: a.t("bp.diary.writeNote") }
-            gn.uikit.BpHint { glyph: .RT, label: a.t("bp.diary.sendCaptures") }
-            gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
-        ])
+        let hints: Vec<gn.uikit.BpHint> = if on_notes && !notes.is_empty() { [gn.uikit.BpHint { glyph: .A, label: a.t("Diary::Edit note") }] } else { [] }
+        hints.push(gn.uikit.BpHint { glyph: .Y, label: a.t("bp.diary.writeNote") })
+        hints.push(gn.uikit.BpHint { glyph: .RT, label: a.t("bp.diary.sendCaptures") })
+        hints.push(gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") })
+        gn.uikit.bp_hint_bar(mut v, "hints", m, gs, hints)
     })
 }
 
@@ -303,35 +336,22 @@ pub fn bp_game_pictures(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
         gn.uikit.gap_v(mut v, "g0", m.px(20.0))
         v.row("tabs", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0), align: .Center }, |mut v| {
             gn.uikit.bp_glyph(mut v, "lt", m, gs, .LT)
-            gn.uikit.bp_choice(mut v, "c", m, a.t("pictures.cover"), .None, !is_art, false, .Bp(.Action(.LT)))
-            gn.uikit.bp_choice(mut v, "a", m, a.t("pictures.artwork"), .None, is_art, false, .Bp(.Action(.RT)))
+            gn.uikit.bp_choice(mut v, "c", m, a.t("pictures.cover"), .None, !is_art, false, .Bp(.PicTab(0u64)))
+            gn.uikit.bp_choice(mut v, "a", m, a.t("pictures.artwork"), .None, is_art, false, .Bp(.PicTab(1u64)))
             gn.uikit.bp_glyph(mut v, "rt", m, gs, .RT)
         })
         gn.uikit.gap_v(mut v, "g1", m.px(24.0))
         if pictures_of(a, key) is .Some(p) {
             let part = p.part(kind)
             let tiles = pic_tiles(a, part, kind)
-            let cols = if is_art { 3u64 } else { 5u64 }
-            let ring_pad = bp_ring_pad(m)
-            let gap = m.px(20.0)
-            let tile_w = std.f32.floor((m.inner_w - m.px(16.0) - gap * (cols - 1u64).to_f32()) / cols.to_f32())
-            let img_w = tile_w - ring_pad
-            let img_h = if is_art { std.f32.round(img_w * 9.0 / 16.0) } else { std.f32.round(img_w * 4.0 / 3.0) }
             let count = tiles.len()
-            let focus = if count == 0u64 { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, count - 1u64) }
-            let focus_row = focus / cols
-            let row_h = img_h + ring_pad + m.px(8.0) + m.pt(28.0)
-            let row_gap = m.px(20.0)
-            let step = row_h + row_gap
-            let total_rows = (count + cols - 1u64) / cols
-            let total_h = total_rows.to_f32() * row_h + (if total_rows > 1u64 { (total_rows - 1u64).to_f32() * row_gap } else { 0.0 })
-            let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(20.0) - (m.px(60.0) + ring_pad) - m.px(24.0) - m.px(52.0))
-            let scroll_y = bp_glide(mut v, "grid", bp_scroll_offset(focus_row.to_f32() * step, row_h, total_h, view_h))
-            let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
-            let vis_end = std.num.min<u64>(total_rows, ((scroll_y + view_h) / step).to_u64() + 2u64)
-            let local_scroll = scroll_y - vis_first.to_f32() * step
-            bp_scroll_view_at(mut v, "grid", m, .Fill, view_h, total_h, local_scroll, scroll_y, row_gap, |mut v| {
-                for r in vis_first..vis_end {
+            let geo = bp_pic_grid(a, m, is_art, count)
+            let cols = geo.cols
+            let gap = m.px(20.0)
+            let (tile_w, img_w, img_h) = (geo.tile_w, geo.img_w, geo.img_h)
+            let focus = bp_last(count, a.bp.sub_idx)
+            bp_rows_view(mut v, "grid", m, .Fill, geo.rows, |mut v, first, end| {
+                for r in first..end {
                     v.row("r$r", ui.Box { w: .Fill, h: .Hug, gap }, |mut v| {
                         for c in 0..cols {
                             let idx = r * cols + c
@@ -425,16 +445,111 @@ pub fn bp_game_match(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
     })
 }
 
+fn bp_share_side(m: gn.uikit.BpMetrics) -> f32 { m.px(640.0) }
+
+fn bp_share_grid(a: App, m: gn.uikit.BpMetrics, items: u64) -> BpGrid {
+    let cols = BP_SHOT_COLS
+    let ring = bp_ring_pad(m)
+    let w = m.inner_w - bp_share_side(m) - m.px(48.0) - m.px(16.0)
+    let tile_w = std.f32.floor((w - m.px(12.0) * (cols - 1u64).to_f32()) / cols.to_f32())
+    let img_w = tile_w - ring
+    let img_h = std.f32.round(img_w * 9.0 / 16.0)
+    let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(24.0) - m.pt(34.0) - m.px(24.0) - m.px(56.0))
+    let rows = BpRows { row_h: img_h + ring, gap: m.px(12.0), view_h, count: (items + cols - 1u64) / cols, focus: bp_last(items, a.bp.sub_idx) / cols }
+    BpGrid { rows, cols, items, tile_w, img_w, img_h }
+}
+
 /// D14 · Enviar capturas ao GameNode.
 pub fn bp_game_share(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, key: str) {
     let title = bp_title_of(a, key)
+    let now: Option<gn.contract.ShareView> = if a.snap.share is .Some(s) && s.entry_key == key { .Some(s.clone()) } else { .None }
     v.col("bp-share", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("bp.diary.sendCaptures"), title)
         gn.uikit.gap_v(mut v, "g0", m.px(24.0))
-        gn.uikit.txt_fill(mut v, "desc", a.t("bp.share.hint"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+        if now is .Some(s) { bp_share_progress(a, mut v, m, gs, s) }
+        else {
+            gn.uikit.txt_fill(mut v, "desc", a.t("bp.share.hint"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+            gn.uikit.gap_v(mut v, "g1", m.px(24.0))
+            bp_share_form(a, mut v, m, gs, key)
+        }
         v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
         gn.uikit.bp_hint_bar(mut v, "hints", m, gs, [
+            gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
             gn.uikit.BpHint { glyph: .B, label: a.t("Diary::Back") }
         ])
+    })
+}
+
+fn bp_share_form(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, key: str) {
+    let (files, sent) = share_list(a, key)
+    let geo = bp_share_grid(a, m, files.len())
+    let focus = bp_last(files.len(), a.bp.sub_idx)
+    let on_rows = a.bp.sub_in_side || files.is_empty()
+    v.row("split", ui.Box { w: .Fill, h: .Fixed { pt: geo.rows.view_h }, gap: m.px(48.0) }, |mut v| {
+        if files.is_empty() {
+            v.col("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| { gn.uikit.txt(mut v, "t", a.t("bp.game.noCaptures"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY)) })
+        } else {
+            bp_rows_view(mut v, "shots", m, .Fill, geo.rows, |mut v, first, end| {
+                for r in first..end {
+                    v.row("r$r", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0) }, |mut v| {
+                        for c in 0..geo.cols {
+                            let n = r * geo.cols + c
+                            if n >= files.len() { break }
+                            gn.uikit.bp_focus_ring(mut v, "s$n", m, !on_rows && n == focus, .Hug, .Hug, |mut v| { bp_shot(a, mut v, m, geo, n, files[n], sent.contains(files[n])) })
+                        }
+                    })
+                }
+            })
+        }
+        let caption = a.text("share-caption").trim().clone()
+        let size = gn.contract.caption_size(caption)
+        let who = AUDIENCES[audience_of(a)].1
+        let spoiler = a.value("share-spoiler") == "1"
+        let count = a.share_picks.filter(|f| files.contains(f)).len()
+        let at = std.num.min<u64>(a.bp.sub_side_idx, 3u64)
+        let side = bp_share_side(m)
+        v.col("rows", ui.Box { w: .Fixed { pt: side }, h: .Fill, gap: m.px(8.0) }, |mut v| {
+            gn.uikit.bp_setting_row(mut v, "s0", m, a.t("Share::Text (optional)"), if caption.is_empty() { a.t("Share::What is happening here?") } else { caption.clone() }, "", .Open, on_rows && at == 0u64, .Bp(.ShareRow(0u64)))
+            gn.uikit.bp_setting_row(mut v, "s1", m, a.t("Share::Who can see it"), a.t("share.$who.help"), a.t("share.$who"), .Plain, on_rows && at == 1u64, .Bp(.ShareRow(1u64)))
+            gn.uikit.bp_setting_row(mut v, "s2", m, a.t("Share::Shows a spoiler"), "", "", .Toggle(spoiler), on_rows && at == 2u64, .Bp(.ShareRow(2u64)))
+            gn.uikit.gap_v(mut v, "g", m.px(12.0))
+            gn.uikit.bp_button(mut v, "s3", m, if count == 0u64 { a.t("Share::Pick a capture") } else { a.tn("Share::Send 1 capture", "Share::Send {} captures", count) }, if share_ready(a, key) is .Some(_) { .Primary } else { .Secondary }, on_rows && at == 3u64, if on_rows && at == 3u64 { .Some((gs, .A)) } else { .None }, .None, true, .Bp(.ShareRow(3u64)))
+            // Why the button does nothing.
+            let why = if share_blocked(a, key) is .Some(r) { reason(a, r) } else if a.snap.share is .Some(s) && s.running { a.t("Share::Other captures are being sent.") } else if size > gn.contract.CAPTION_LIMIT { a.t("Share::The caption is too long.") } else { "" }
+            if !why.is_empty() { gn.uikit.para(mut v, "why", why, side, m.support_ink(gn.uikit.COLOR_WARNING), 3u64) }
+        })
+    })
+}
+
+/// One capture. A picked one has a mark, and one that GameNode has already says so.
+fn bp_shot(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, geo: BpGrid, n: u64, file: str, sent: bool) {
+    let on = a.share_picks.contains(file)
+    let (w, h) = (geo.img_w, geo.img_h)
+    v.stack("p", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: m.px(8.0), clip_children: true }) }, |mut v| {
+        v.on_click(.All([.Bp(.SubSide(false)), .Bp(.SubFocus(n)), .SharePick(file.clone())]))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, a.t1("Share::Capture {}", "${n + 1u64}"))
+        if a.covers.lookup("p:$file") is .Some(id) { v.image_styled("i", ui.Size.new(w, h), id, v.style(ui.Style { radius: m.px(8.0) })) }
+        else { v.row("w", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| { gn.uikit.spin_icon(mut v, "i", .Loader2, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED)) }) }
+        v.row("m", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, pad: ui.Insets.all(m.px(12.0)) }, |mut v| {
+            let side = m.px(36.0)
+            let mark = v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.COLOR_PRIMARY) } else { gn.uikit.rgba(gn.uikit.COLOR_SHADE, 0.55) }), radius: m.px(8.0), border_w: std.num.max<f32>(1.0, m.px(2.0)), border: .Some(gn.uikit.rgb(if on { gn.uikit.COLOR_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT })) })
+            v.row("k", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: mark }, |mut v| { if on { gn.uikit.icon(mut v, "i", .Check, m.px(24.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY), 2.4) } })
+            if sent {
+                let tag = v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SHADE, 0.7)), radius: m.px(6.0), pad: ui.Insets.xy(m.px(10.0), m.px(2.0)) })
+                v.row("t", ui.Box { w: .Hug, h: .Hug, style: tag }, |mut v| { gn.uikit.txt(mut v, "t", a.t("Share::On GameNode"), m.support_ink(gn.uikit.COLOR_SUCCESS)) })
+            }
+        })
+    })
+}
+
+fn bp_share_progress(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, s: gn.contract.ShareView) {
+    let w = std.num.min<f32>(m.inner_w, m.px(960.0))
+    let done = s.sent + s.failed
+    v.col("p", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: m.px(20.0) }, |mut v| {
+        gn.uikit.txt_fill(mut v, "t", if s.running { a.t2("Share::Sending {} of {}…", "${std.num.min<u64>(done + 1u64, s.total)}", "${s.total}") } else { share_result(a, s) }, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+        gn.uikit.progress_bar(mut v, "b", if s.total == 0u64 { 0.0 } else { done.to_f32() / s.total.to_f32() }, w, m.px(10.0))
+        if s.trouble is .Some(t) { gn.uikit.para(mut v, "e", trouble_text(a, t), w, m.body_ink(gn.uikit.COLOR_WARNING), 3u64) }
+        else if !s.running && s.sent > 0u64 { gn.uikit.para(mut v, "n", a.t("Share::GameNode prepares the pictures. They come to your profile in a moment."), w, m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY), 3u64) }
+        gn.uikit.bp_button(mut v, "go", m, a.t(if s.running { "Share::Stop" } else { "bp.recap.done" }), if s.running { .Secondary } else { .Primary }, true, .Some((gs, .A)), .None, false, if s.running { .Do(.Share(.Stop)) } else { .Bp(.Pop) })
     })
 }

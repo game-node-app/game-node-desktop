@@ -73,6 +73,12 @@ fn hits(a: App) -> Vec<Hit> {
 
 /// Goes to the library and selects `key`, after it removes whatever hides that game there.
 fn show_in_library(mut a: App, key: str) {
+    reveal_game(mut a, key)
+    a.page = .Library
+}
+
+/// Selects `key` and opens its details. The engine has details only for a game in the rows, so what hides it goes away.
+fn reveal_game(mut a: App, key: str) {
     let steps: Vec<gn.contract.LibraryInput> = []
     if a.snap.library is .Some(l) {
         if !l.rows.any(|r| r.key == key) {
@@ -86,7 +92,6 @@ fn show_in_library(mut a: App, key: str) {
     steps.push(.Select { key: key.clone(), mode: .Replace })
     steps.push(.SetDetailOpen(true))
     for s in move steps { send(mut a, .Library(move s)) }
-    a.page = .Library
 }
 
 /// Shows game `key` even when a search, a filter or a group hides it, and selects it.

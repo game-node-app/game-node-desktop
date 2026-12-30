@@ -188,7 +188,7 @@ fn plain_argument(x: str) -> str { if x.len() >= 2u64 && x.starts_with("\"") && 
 /// The arguments as text that `split_arguments` reads back.
 fn join_arguments(list: [str]) -> str {
     let out: Vec<str> = []
-    for x in list { out.push(if x.contains(" ") && !x.contains("\"") { "\"$x\"" } else { x.clone() }) }
+    for x in list { out.push(if x.is_empty() || (x.contains(" ") || x.contains("\t")) && !x.contains("\"") { "\"$x\"" } else { x.clone() }) }
     std.text.join(out, " ")
 }
 

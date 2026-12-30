@@ -22,6 +22,13 @@ fn share_blocked(a: App, key: str) -> Option<gn.contract.Reason> {
 
 /// `picks` are the captures of the card where the window was opened; they come first.
 fn open_share(mut a: App, key: str, picks: Vec<str>) {
+    share_reset(mut a, picks)
+    a.dialogs.retain(|d| !(d is .Share(_)))
+    a.dialogs.push(.Share(key.clone()))
+}
+
+/// An empty form.
+fn share_reset(mut a: App, picks: Vec<str>) {
     a.share_first = picks.clone()
     a.share_picks = if picks.len() == 1u64 { picks.clone() } else { [] }
     a.set_text("share-caption", "")
@@ -29,8 +36,16 @@ fn open_share(mut a: App, key: str, picks: Vec<str>) {
     a.values.insert("share-more", "")
     // The result of an older request is not the answer to this one.
     if a.snap.share is .Some(s) && !s.running { send(mut a, .Share(.Close)) }
-    a.dialogs.retain(|d| !(d is .Share(_)))
-    a.dialogs.push(.Share(key.clone()))
+}
+
+/// What the Send button sends; nothing while it cannot.
+fn share_ready(a: App, key: str) -> Option<gn.contract.ShareInput> {
+    let (files, _) = share_list(a, key)
+    let picks = a.share_picks.filter(|f| files.contains(f))
+    let caption = a.text("share-caption").trim().clone()
+    let busy = a.snap.share is .Some(s) && s.running
+    if picks.is_empty() || busy || gn.contract.caption_size(caption) > gn.contract.CAPTION_LIMIT || share_blocked(a, key) is .Some(_) { return .None }
+    .Some(.Send { key: key.clone(), files: picks, caption, audience: AUDIENCES[audience_of(a)].0, spoiler: a.value("share-spoiler") == "1" })
 }
 
 fn share_pick(mut a: App, file: str) { if a.share_picks.contains(file) { a.share_picks.retain(|x| x != file) } else { a.share_picks.push(file.clone()) } }
@@ -75,6 +90,7 @@ fn share_notices(mut a: App, s: gn.contract.Snapshot) {
     if x.running || a.seen.shared == x.id { return }
     a.seen.shared = x.id
     if a.dialogs.any(|d| d is .Share(key) && key == x.entry_key) { return }
+    if a.bp.active && a.bp.routes.any(|r| r is .GameShare(key) && key == x.entry_key) { return }
     let title = share_result(a, x)
     let body = if x.trouble is .Some(t) { trouble_text(a, t) } else { "" }
     let see = a.t("Notify::View on GameNode")
@@ -95,9 +111,10 @@ fn share_dialog(a: App, mut v: ui.View<Msg>, key: str) {
     if now is .Some(s) { share_progress(a, mut v, s, w) }
     else { v.scroll("b", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets.all(20.0) }, |mut v| { share_form(a, mut v, files, sent, blocked, other_busy, w) }) }
     let picks = a.share_picks.filter(|f| files.contains(f))
-    let long = gn.contract.caption_size(a.text("share-caption").trim()) > gn.contract.CAPTION_LIMIT
     let count = picks.len()
-    let go: Msg = .Do(.Share(.Send { key: key.clone(), files: picks, caption: a.text("share-caption").trim().clone(), audience: AUDIENCES[audience_of(a)].0, spoiler: a.value("share-spoiler") == "1" }))
+    let ready = share_ready(a, key)
+    let off = ready is .None
+    let go: Msg = if ready is .Some(i) { .Do(.Share(i.clone())) } else { .None }
     gn.uikit.modal_end(mut v, move m, |e| drag("share", e), |mut v| {
         if now is .Some(s) {
             if s.running { gn.uikit.button(mut v, "stop", a.t("Share::Stop"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .Do(.Share(.Stop))) }
@@ -108,7 +125,7 @@ fn share_dialog(a: App, mut v: ui.View<Msg>, key: str) {
         }
         gn.uikit.flex(mut v, "x")
         gn.uikit.button(mut v, "no", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, close.clone())
-        gn.uikit.button(mut v, "go", if count == 0u64 { a.t("Share::Pick a capture") } else { a.tn("Share::Send 1 capture", "Share::Send {} captures", count) }, gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: count == 0u64 || long || blocked is .Some(_) || other_busy }, go.clone())
+        gn.uikit.button(mut v, "go", if count == 0u64 { a.t("Share::Pick a capture") } else { a.tn("Share::Send 1 capture", "Share::Send {} captures", count) }, gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: off }, go.clone())
     })
 }
 

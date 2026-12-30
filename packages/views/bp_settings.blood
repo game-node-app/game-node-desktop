@@ -31,11 +31,17 @@ pub fn bp_settings_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
             })
             // Center setting rows (focus-scrolled).
             let row_count = bp_settings_row_count(a, topic)
-            let row_h_est = m.px(86.0) + ring
             let row_gap = m.px(6.0)
-            let rows_total_h = row_count.to_f32() * row_h_est + (if row_count > 1u64 { (row_count - 1u64).to_f32() * row_gap } else { 0.0 })
-            let ri = if row_count == 0u64 { 0u64 } else { std.num.min<u64>(a.bp.settings_row_idx, row_count - 1u64) }
-            let rows_scroll = bp_scroll_offset(ri.to_f32() * (row_h_est + row_gap), row_h_est, rows_total_h, body_h)
+            // The rows with a second line are taller.
+            let ri = bp_last(row_count, a.bp.settings_row_idx)
+            let (rows_total_h, focus_top, focus_h): (f32, f32, f32) = (0.0, 0.0, m.px(76.0) + ring)
+            for n in 0..row_count {
+                let one = m.px(if bp_row_helps(a, topic, n) { 92.0 } else { 76.0 }) + ring
+                if n > 0u64 { rows_total_h += row_gap }
+                if n == ri { focus_top = rows_total_h; focus_h = one }
+                rows_total_h += one
+            }
+            let rows_scroll = bp_scroll_offset(focus_top, focus_h, rows_total_h, body_h)
             bp_scroll_view(mut v, "rows", m, .Fill, body_h, rows_total_h, rows_scroll, row_gap, |mut v| {
                 bp_settings_topic_rows(a, mut v, m, topic)
             })
@@ -59,17 +65,21 @@ pub fn bp_settings_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
     })
 }
 
+/// Whether row `n` of a topic has a second line. It follows `bp_settings_topic_rows`.
+fn bp_row_helps(a: App, topic: Topic, n: u64) -> bool {
+    match topic {
+        .BigPicture => n == 0u64 || n == 4u64 || n == 6u64
+        .Account | .About => n == 0u64
+        .Stores => n > 0u64 && n <= a.snap.store_accounts.len() && !(a.snap.store_accounts[n - 1u64].account_name ?? "").is_empty()
+        .Plugins => true
+        _ => false
+    }
+}
+
+/// The monitor that the user chose. Without a choice, or while that monitor is away, no monitor is named.
 fn bp_display_label(a: App) -> str {
     let want = a.snap.preferences.big_picture_display
-    for d in a.snap.displays {
-        if (!want.is_empty() && d.id == want) || (want.is_empty() && d.primary) {
-            return "${d.name} · ${d.width} × ${d.height}"
-        }
-    }
-    if !a.snap.displays.is_empty() {
-        let d = a.snap.displays[0]
-        return "${d.name} · ${d.width} × ${d.height}"
-    }
+    for d in a.snap.displays { if !want.is_empty() && d.id == want { return "${d.name} · ${d.width} × ${d.height}" } }
     a.t("bp.settings.displayAuto")
 }
 
@@ -211,8 +221,8 @@ pub fn bp_game_settings(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
                             gn.uikit.bp_setting_row(mut v, "r0", m, a.t("Library::Title"), "", r.title, .Open, a.bp.sub_idx == 0u64, .Bp(.OpenOsk { target: .GameTitle(key.clone()), title: a.t("Library::Title"), subtitle: r.title.clone(), text: r.title.clone() }))
                             gn.uikit.bp_setting_row(mut v, "r1", m, a.t("pictures.title"), a.t("bp.gameSettings.picsHelp"), "", .Open, a.bp.sub_idx == 1u64, .Bp(.Push(.GamePictures(key.clone()))))
                             gn.uikit.bp_setting_row(mut v, "r2", m, a.t("bp.gameSettings.executable"), r.executable, gn.contract.leaf_of(r.executable), .Open, a.bp.sub_idx == 2u64, .All([.Do(.Browse(.Open { purpose: .Relocate(id.clone()), path: r.root.clone() })), .Bp(.Push(.FileBrowser))]))
-                            let args_txt = if r.arguments.is_empty() { a.t("Detail::No arguments") } else { std.text.join(r.arguments, " ") }
-                            gn.uikit.bp_setting_row(mut v, "r3", m, a.t("Arguments"), "", args_txt, .Open, a.bp.sub_idx == 3u64, .Bp(.OpenOsk { target: .GameArgs(key.clone()), title: a.t("Arguments"), subtitle: r.title.clone(), text: std.text.join(r.arguments, " ") }))
+                            let args_txt = if r.arguments.is_empty() { a.t("Detail::No arguments") } else { join_arguments(r.arguments) }
+                            gn.uikit.bp_setting_row(mut v, "r3", m, a.t("Arguments"), "", args_txt, .Open, a.bp.sub_idx == 3u64, .Bp(.OpenOsk { target: .GameArgs(key.clone()), title: a.t("Arguments"), subtitle: r.title.clone(), text: join_arguments(r.arguments) }))
                         }
                         .Proton => {
                             let pv = r.proton.version ?? a.t("bp.settings.automatic")
@@ -222,9 +232,9 @@ pub fn bp_game_settings(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
                             gn.uikit.bp_setting_row(mut v, "p3", m, a.t("settings.proton.get"), "", "", .Open, a.bp.sub_idx == 3u64, .Bp(.Push(.ProtonInstall)))
                         }
                         .Advanced => {
-                            let pairs: Vec<str> = ["${v.name}=${v.value}" for v in r.proton.variables]
-                            let val = if pairs.is_empty() { a.t("Detail::None") } else { std.text.join(pairs, "; ") }
-                            gn.uikit.bp_setting_row(mut v, "a0", m, a.t("bp.gameSettings.envVars"), "", val, .Open, a.bp.sub_idx == 0u64, .Bp(.OpenOsk { target: .GameEnv(key.clone()), title: a.t("bp.gameSettings.envVars"), subtitle: r.title.clone(), text: std.text.join(pairs, "; ") }))
+                            let pairs = join_variables(r.proton.variables)
+                            let val = if pairs.is_empty() { a.t("Detail::None") } else { pairs.clone() }
+                            gn.uikit.bp_setting_row(mut v, "a0", m, a.t("bp.gameSettings.envVars"), "", val, .Open, a.bp.sub_idx == 0u64, .Bp(.OpenOsk { target: .GameEnv(key.clone()), title: a.t("bp.gameSettings.envVars"), subtitle: r.title.clone(), text: pairs.clone() }))
                         }
                     }
                 }
@@ -457,22 +467,24 @@ pub fn bp_game_tools(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
 /// D8 · Proteção dos saves.
 pub fn bp_game_saves(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, key: str) {
     let title = bp_title_of(a, key)
-    let owner = registration_id(key)
+    let owner = saves_id(a, key)
+    let copies = bp_copies(a, key)
     let ring = bp_ring_pad(m)
     let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(56.0))
-    let count = 2u64 + a.snap.local.versions.len()
-    let row_h = m.px(92.0) + ring
     let gap = m.px(10.0)
-    let total_h = count.to_f32() * row_h + (if count > 1u64 { (count - 1u64).to_f32() * gap } else { 0.0 })
-    let scroll_y = bp_scroll_offset(std.num.min<u64>(a.bp.sub_idx, count - 1u64).to_f32() * (row_h + gap), row_h, total_h, view_h)
+    // The two actions have one line; each copy has two.
+    let (low, tall) = (m.px(76.0) + ring, m.px(92.0) + ring)
+    let total_h = 2.0 * low + gap + copies.len().to_f32() * (tall + gap)
+    let at = bp_last(2u64 + copies.len(), a.bp.sub_idx)
+    let scroll_y = if at < 2u64 { 0.0 } else { bp_scroll_offset(2.0 * (low + gap) + (at - 2u64).to_f32() * (tall + gap), tall, total_h, view_h) }
     v.col("bp-saves", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("bp.options.saveProtection"), title)
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
         bp_scroll_view(mut v, "body", m, .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, view_h, total_h, scroll_y, gap, |mut v| {
             gn.uikit.bp_setting_row(mut v, "s0", m, a.t("bp.saves.backupNow"), "", "", .Open, a.bp.sub_idx == 0u64, .Do(.Local(.BackUp(owner.clone()))))
             gn.uikit.bp_setting_row(mut v, "s1", m, a.t("AppMenu::Cloud saves"), "", if a.snap.cloud.link is .Connected { a.t("Shell::Synced") } else { a.t("bp.settings.notConnected") }, .Open, a.bp.sub_idx == 1u64, .Bp(.Push(.CloudSaves)))
-            for n in 0..a.snap.local.versions.len() {
-                let ver = a.snap.local.versions[n]
+            for n in 0..copies.len() {
+                let ver = copies[n]
                 gn.uikit.bp_setting_row(mut v, "v$n", m, ver.label, bytes_text(a, ver.bytes), a.t("bp.saves.restore"), .Open, a.bp.sub_idx == n + 2u64, .Bp(.OpenConfirm(.RestoreSave { installation: ver.installation.clone(), backup: ver.id.clone(), label: ver.label.clone() })))
             }
         })
@@ -486,7 +498,7 @@ pub fn bp_game_saves(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
 
 /// C3 · Adicionar jogo.
 pub fn bp_add_game(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
-    let cand_n = a.snap.local.candidates.len()
+    let cand_n = found(a).len()
     v.col("bp-add", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("AppMenu::Add a game"), "")
         gn.uikit.gap_v(mut v, "g0", m.px(36.0))
@@ -524,15 +536,12 @@ pub fn bp_file_browser(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: g
 
     let item_h = m.px(76.0) + ring
     let item_gap = m.px(6.0)
-    let step = item_h + item_gap
     let head_n = (if b.purpose.picks_folder() { 1u64 } else { 0u64 }) + (if b.parent is .Some(_) { 1u64 } else { 0u64 })
     let total_rows = head_n + b.entries.len()
-    let total_h = total_rows.to_f32() * item_h + (if total_rows > 1u64 { (total_rows - 1u64).to_f32() * item_gap } else { 0.0 })
-    let focus = if total_rows == 0u64 { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, total_rows - 1u64) }
-    let scroll_y = bp_glide(mut v, "entries", bp_scroll_offset(focus.to_f32() * step, item_h, total_h, view_h))
-    let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
-    let vis_end = std.num.min<u64>(total_rows, ((scroll_y + view_h) / step).to_u64() + 2u64)
-    let local_scroll = scroll_y - vis_first.to_f32() * step
+    let focus = bp_last(total_rows, a.bp.sub_idx)
+    let note = if b.error is .Some(e) { e.clone() } else if b.loading { a.t("bp.fs.loading") } else if b.entries.is_empty() { a.t("bp.fs.empty") } else { "" }
+    let note_h = if note.is_empty() { 0.0 } else { m.pt(34.0) * 2.0 + m.px(12.0) }
+    let rows = BpRows { row_h: item_h, gap: item_gap, view_h: view_h - note_h, count: total_rows, focus }
 
     v.col("bp-fs", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, title, b.path)
@@ -544,41 +553,49 @@ pub fn bp_file_browser(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: g
                     let pl = b.places[n]
                     let ic: gn.uikit.IconName = match pl.icon { "home" => .Home, "download" => .Download, "database" => .Database, "package" => .Package, _ => .Folder }
                     let active = b.path.starts_with(pl.path)
-                    gn.uikit.bp_nav_item(mut v, "pl$n", m, ic, pl.label, active, a.bp.sub_in_side && a.bp.sub_side_idx == n, .Do(.Browse(.Go(pl.path.clone()))))
+                    gn.uikit.bp_nav_item(mut v, "pl$n", m, ic, if pl.icon == "home" { a.t("bp.fs.home") } else { pl.label.clone() }, active, a.bp.sub_in_side && a.bp.sub_side_idx == n, .Do(.Browse(.Go(pl.path.clone()))))
                 }
             })
             // Right directory listing (virtualized + focus-scrolled).
-            bp_scroll_view_at(mut v, "entries", m, .Fill, view_h, total_h, local_scroll, scroll_y, item_gap, |mut v| {
-                for row_i in vis_first..vis_end {
-                    let k = row_i
-                    if b.purpose.picks_folder() {
-                        if k == 0u64 {
-                            gn.uikit.bp_menu_item(mut v, "pick", m, .Check, a.t("bp.fs.useThisFolder"), "", !a.bp.sub_in_side && focus == row_i, false, .All([.Do(.Browse(.Choose(b.path.clone()))), .Bp(.Pop)]))
-                            continue
-                        }
-                        k -= 1u64
-                    }
-                    if b.parent is .Some(par) {
-                        if k == 0u64 {
-                            gn.uikit.bp_menu_item(mut v, "up", m, .ChevronLeft, a.t("bp.fs.parentFolder"), "", !a.bp.sub_in_side && focus == row_i, false, .Do(.Browse(.Go(par.clone()))))
-                            continue
-                        }
-                        k -= 1u64
-                    }
-                    if k < b.entries.len() {
-                        let e = b.entries[k]
-                        let ic: gn.uikit.IconName = match e.kind { .Folder => .Folder, .Executable => if e.uninstaller { .Tool } else { .DeviceGamepad2 }, .Image => .Photo, .File => .FileText }
-                        let meta = if e.kind is .Folder {
-                            if e.items is .Some(c) { a.t1("bp.fs.items", "$c") } else { "" }
-                        } else if e.likely_game {
-                            "${a.t("bp.fs.likelyGame")} · ${bytes_text(a, e.size)}"
-                        } else if e.uninstaller {
-                            "${a.t("bp.fs.uninstaller")} · ${bytes_text(a, e.size)}"
-                        } else { bytes_text(a, e.size) }
-                        let msg: Msg = if e.kind is .Folder { .Do(.Browse(.Go(e.path.clone()))) } else { .All([.Do(.Browse(.Choose(e.path.clone()))), .Bp(.Pop)]) }
-                        gn.uikit.bp_menu_item(mut v, "e$k", m, ic, e.name, meta, !a.bp.sub_in_side && focus == row_i, false, msg)
-                    }
+            v.col("files", ui.Box { w: .Fill, h: .Fill, gap: m.px(12.0) }, |mut v| {
+                if !note.is_empty() {
+                    v.row("note", ui.Box { w: .Fill, h: .Fixed { pt: m.pt(34.0) * 2.0 }, gap: m.px(14.0), align: .Center }, |mut v| {
+                        if b.loading { gn.uikit.spin_icon(mut v, "i", .Loader2, m.px(24.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY)) }
+                        gn.uikit.para(mut v, "t", note, m.inner_w - m.px(380.0) - m.px(48.0) - m.px(48.0), m.body_ink(if b.error is .Some(_) { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_SECONDARY }), 2u64)
+                    })
                 }
+                bp_rows_view(mut v, "entries", m, .Fill, rows, |mut v, first, end| {
+                    for row_i in first..end {
+                        let k = row_i
+                        if b.purpose.picks_folder() {
+                            if k == 0u64 {
+                                gn.uikit.bp_menu_item(mut v, "pick", m, .Check, a.t("bp.fs.useThisFolder"), "", !a.bp.sub_in_side && focus == row_i, false, .All([.Do(.Browse(.Choose(b.path.clone()))), .Bp(.Pop)]))
+                                continue
+                            }
+                            k -= 1u64
+                        }
+                        if b.parent is .Some(par) {
+                            if k == 0u64 {
+                                gn.uikit.bp_menu_item(mut v, "up", m, .ChevronLeft, a.t("bp.fs.parentFolder"), "", !a.bp.sub_in_side && focus == row_i, false, .Do(.Browse(.Go(par.clone()))))
+                                continue
+                            }
+                            k -= 1u64
+                        }
+                        if k < b.entries.len() {
+                            let e = b.entries[k]
+                            let ic: gn.uikit.IconName = match e.kind { .Folder => .Folder, .Executable => if e.uninstaller { .Tool } else { .DeviceGamepad2 }, .Image => .Photo, .File => .FileText }
+                            let meta = if e.kind is .Folder {
+                                if e.items is .Some(c) { a.t1("bp.fs.items", "$c") } else { "" }
+                            } else if e.likely_game {
+                                "${a.t("bp.fs.likelyGame")} · ${bytes_text(a, e.size)}"
+                            } else if e.uninstaller {
+                                "${a.t("bp.fs.uninstaller")} · ${bytes_text(a, e.size)}"
+                            } else { bytes_text(a, e.size) }
+                            let msg: Msg = if e.kind is .Folder { .Do(.Browse(.Go(e.path.clone()))) } else { .All([.Do(.Browse(.Choose(e.path.clone()))), .Bp(.Pop)]) }
+                            gn.uikit.bp_menu_item(mut v, "e$k", m, ic, e.name, meta, !a.bp.sub_in_side && focus == row_i, false, msg)
+                        }
+                    }
+                })
             })
         })
         v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
@@ -593,14 +610,11 @@ pub fn bp_file_browser(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: g
 
 /// C5 · Jogos descobertos.
 pub fn bp_discoveries(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle) {
-    let list = a.snap.local.candidates
+    let list = found(a)
     let ring = bp_ring_pad(m)
     let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(56.0))
-    let row_h = m.px(92.0) + ring
-    let gap = m.px(8.0)
-    let total_h = list.len().to_f32() * row_h + (if list.len() > 1u64 { (list.len() - 1u64).to_f32() * gap } else { 0.0 })
-    let focus = if list.is_empty() { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, list.len() - 1u64) }
-    let scroll_y = bp_scroll_offset(focus.to_f32() * (row_h + gap), row_h, total_h, view_h)
+    let focus = bp_last(list.len(), a.bp.sub_idx)
+    let rows = BpRows { row_h: m.px(92.0) + ring, gap: m.px(8.0), view_h, count: list.len(), focus }
     v.col("bp-disc", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("bp.add.discovered"), a.t("bp.add.discoveredHelp"))
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
@@ -609,8 +623,8 @@ pub fn bp_discoveries(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn
                 gn.uikit.txt(mut v, "em", a.t("bp.add.noneFound"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
             })
         } else {
-            bp_scroll_view(mut v, "list", m, .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, view_h, total_h, scroll_y, gap, |mut v| {
-                for n in 0..list.len() {
+            bp_rows_view(mut v, "list", m, .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, rows, |mut v, first, end| {
+                for n in first..end {
                     let c = list[n]
                     let target = if c.selected_target is .Some(t) { t.clone() } else if !c.targets.is_empty() { c.targets[0].clone() } else { "" }
                     gn.uikit.bp_setting_row(mut v, "c$n", m, c.title, c.root, a.t("bp.add.addBtn"), .Open, focus == n, .Do(.Local(.ReviewCandidates { add: true, picks: [(c.fingerprint.clone(), target)], allow_rediscovery: false })))
@@ -630,11 +644,17 @@ pub fn bp_connect_store(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
     let list = a.snap.store_accounts
     let ring = bp_ring_pad(m)
     let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(56.0))
-    let row_h = m.px(92.0) + ring
     let gap = m.px(8.0)
-    let total_h = list.len().to_f32() * row_h + (if list.len() > 1u64 { (list.len() - 1u64).to_f32() * gap } else { 0.0 })
-    let focus = if list.is_empty() { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, list.len() - 1u64) }
-    let scroll_y = bp_scroll_offset(focus.to_f32() * (row_h + gap), row_h, total_h, view_h)
+    let focus = bp_last(list.len(), a.bp.sub_idx)
+    // An account that is there adds a line with its name.
+    let (total_h, focus_top, focus_h): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    for n in 0..list.len() {
+        let one = m.px(if (list[n].account_name ?? "").is_empty() { 76.0 } else { 92.0 }) + ring
+        if n > 0u64 { total_h += gap }
+        if n == focus { focus_top = total_h; focus_h = one }
+        total_h += one
+    }
+    let scroll_y = bp_scroll_offset(focus_top, focus_h, total_h, view_h)
     v.col("bp-store", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("Library::Connect a store"), a.t("bp.add.connectStoreHelp"))
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
@@ -691,15 +711,8 @@ pub fn bp_proton_install(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs:
     let releases = bp_proton_releases(a)
     let ring = bp_ring_pad(m)
     let view_h = std.num.max<f32>(220.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.px(28.0) - m.px(56.0))
-    let row_h = m.px(92.0) + ring
-    let gap = m.px(8.0)
-    let step = row_h + gap
-    let total_h = releases.len().to_f32() * row_h + (if releases.len() > 1u64 { (releases.len() - 1u64).to_f32() * gap } else { 0.0 })
-    let focus = if releases.is_empty() { 0u64 } else { std.num.min<u64>(a.bp.sub_idx, releases.len() - 1u64) }
-    let scroll_y = bp_glide(mut v, "list", bp_scroll_offset(focus.to_f32() * step, row_h, total_h, view_h))
-    let vis_first = if scroll_y > step { (scroll_y / step).to_u64() } else { 0u64 }
-    let vis_end = std.num.min<u64>(releases.len(), ((scroll_y + view_h) / step).to_u64() + 2u64)
-    let local_scroll = scroll_y - vis_first.to_f32() * step
+    let focus = bp_last(releases.len(), a.bp.sub_idx)
+    let rows = BpRows { row_h: m.px(92.0) + ring, gap: m.px(8.0), view_h, count: releases.len(), focus }
 
     v.col("bp-pget", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("settings.proton.get"), "")
@@ -709,8 +722,8 @@ pub fn bp_proton_install(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs:
                 gn.uikit.txt(mut v, "em", a.t("bp.proton.noneAvailable"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
             })
         } else {
-            bp_scroll_view_at(mut v, "list", m, .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, view_h, total_h, local_scroll, scroll_y, gap, |mut v| {
-                for idx in vis_first..vis_end {
+            bp_rows_view(mut v, "list", m, .Fixed { pt: std.num.min<f32>(m.inner_w, m.px(1160.0)) }, rows, |mut v, first, end| {
+                for idx in first..end {
                     let (src_id, src_name, rel) = releases[idx]
                     let act: Msg = if rel.installed { .None } else { .Do(.Proton(.Install { source: src_id.clone(), tag: rel.tag.clone() })) }
                     gn.uikit.bp_setting_row(mut v, "pr$idx", m, rel.tag, src_name, if rel.installed { a.t("Library::Installed") } else { a.t("Library::Install") }, if rel.installed { .Plain } else { .Open }, focus == idx, act)

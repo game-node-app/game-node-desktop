@@ -18,7 +18,10 @@ pub fn bp_sheets_overlay(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs:
     })
     // The dark ground follows the drawers.
     let dim = 0.55 * ui.clamp01(open)
-    v.row("bp-sheets", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.scrim(dim)) }) }, |mut v| {
+    v.rect("bp-sheets-dim", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(gn.uikit.scrim(dim)) }) })
+    // As in `bp_layer`. Drawers on their way out do not hold the page any more.
+    v.row("bp-sheets", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: live, bg: .Some(ui.Color.clear()) }) }, |mut v| {
+        if live { bp_keys(a, mut v) }
         // Click backdrop to close top sheet.
         v.row("bg-click", ui.Box { w: .Fill, h: .Fill }, |mut v| { if live { v.on_click(.Bp(.CloseSheet)) } })
         // Only `open` drawers of room: the rest of them is past the edge of the window.
@@ -123,12 +126,12 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
             bp_scroll_view(mut v, "rows", m, .Fill, view_h, total_h, scroll_y, gap, |mut v| {
                 gn.uikit.bp_setting_row(mut v, "f0", m, a.t("Library::Sort by"), "", sort_v, .Picker, active && fi == 0u64, .Bp(.OpenSheet(.OptionPicker(.Sort))))
                 gn.uikit.bp_setting_row(mut v, "f1", m, a.t("Library::Group by"), "", grp_v, .Picker, active && fi == 1u64, .Bp(.OpenSheet(.OptionPicker(.Group))))
-                gn.uikit.bp_setting_row(mut v, "f2", m, a.t("Library::Store"), "", a.t("Library::All"), .Picker, active && fi == 2u64, .Bp(.OpenSheet(.OptionPicker(.FilterStore))))
-                gn.uikit.bp_setting_row(mut v, "f3", m, a.t("Library::Status"), "", a.t("Library::All"), .Picker, active && fi == 3u64, .Bp(.OpenSheet(.OptionPicker(.FilterStatus))))
-                gn.uikit.bp_setting_row(mut v, "f4", m, a.t("Library::Playtime"), "", a.t("Library::All"), .Picker, active && fi == 4u64, .Bp(.OpenSheet(.OptionPicker(.FilterPlaytime))))
-                gn.uikit.bp_setting_row(mut v, "f5", m, a.t("bp.filters.mood"), "", a.t("Library::All"), .Picker, active && fi == 5u64, .Bp(.OpenSheet(.OptionPicker(.FilterMood))))
-                gn.uikit.bp_setting_row(mut v, "f6", m, a.t("bp.home.duration"), "", a.t("Library::All"), .Picker, active && fi == 6u64, .Bp(.OpenSheet(.OptionPicker(.FilterLength))))
-                gn.uikit.bp_setting_row(mut v, "f7", m, a.t("Detail::Execution"), "", a.t("Library::All"), .Picker, active && fi == 7u64, .Bp(.OpenSheet(.OptionPicker(.FilterExecution))))
+                gn.uikit.bp_setting_row(mut v, "f2", m, a.t("Library::Store"), "", bp_filter_value(a, .FilterStore), .Picker, active && fi == 2u64, .Bp(.OpenSheet(.OptionPicker(.FilterStore))))
+                gn.uikit.bp_setting_row(mut v, "f3", m, a.t("Library::Status"), "", bp_filter_value(a, .FilterStatus), .Picker, active && fi == 3u64, .Bp(.OpenSheet(.OptionPicker(.FilterStatus))))
+                gn.uikit.bp_setting_row(mut v, "f4", m, a.t("Library::Playtime"), "", bp_filter_value(a, .FilterPlaytime), .Picker, active && fi == 4u64, .Bp(.OpenSheet(.OptionPicker(.FilterPlaytime))))
+                gn.uikit.bp_setting_row(mut v, "f5", m, a.t("bp.filters.mood"), "", bp_filter_value(a, .FilterMood), .Picker, active && fi == 5u64, .Bp(.OpenSheet(.OptionPicker(.FilterMood))))
+                gn.uikit.bp_setting_row(mut v, "f6", m, a.t("bp.home.duration"), "", bp_filter_value(a, .FilterLength), .Picker, active && fi == 6u64, .Bp(.OpenSheet(.OptionPicker(.FilterLength))))
+                gn.uikit.bp_setting_row(mut v, "f7", m, a.t("Detail::Execution"), "", bp_filter_value(a, .FilterExecution), .Picker, active && fi == 7u64, .Bp(.OpenSheet(.OptionPicker(.FilterExecution))))
             })
             bp_drawer_hints(a, mut v, m, gs, true)
         }
@@ -206,7 +209,7 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
                 if a.snap.library is .Some(l) {
                     for n in 0..l.collections.len() {
                         let col = l.collections[n]
-                        gn.uikit.bp_setting_row(mut v, "cl$n", m, col.name, "", "", .Toggle(false), active && fi == 6u64 + n, .Lib(.AddToCollection { keys: [key.clone()], collection_id: col.id.clone() }))
+                        gn.uikit.bp_setting_row(mut v, "cl$n", m, col.name, "", a.t("bp.add.addBtn"), .Open, active && fi == 6u64 + n, .Lib(.AddToCollection { keys: [key.clone()], collection_id: col.id.clone() }))
                     }
                 }
             })
@@ -239,6 +242,22 @@ fn bp_sheet_body(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uiki
             bp_drawer_hints(a, mut v, m, gs, false)
         }
     }
+}
+
+/// What a filter lets through. The desktop can set more than one value; the row has room for the first one.
+fn bp_filter_value(a: App, kind: BpPickerKind) -> str {
+    let .Some(l) = a.snap.library else { return a.t("Library::All") }
+    let f = l.layout.filters
+    let on: Vec<str> = match kind {
+        .FilterStore => [provider_name(a, x) for x in f.stores]
+        .FilterStatus => [gamenode_filter_label(a, x) for x in f.gamenode_status]
+        .FilterPlaytime => if f.playtime is .Any { [] } else { [playtime_label(a, f.playtime)] }
+        .FilterMood => [mood_filter_label(a, x) for x in f.moods]
+        .FilterLength => [length_filter_label(a, x) for x in f.lengths]
+        .FilterExecution => [execution_filter_label(a, x) for x in f.execution]
+        _ => []
+    }
+    if on.is_empty() { a.t("Library::All") } else if on.len() == 1u64 { on[0].clone() } else { "${on[0]} +${on.len() - 1u64}" }
 }
 
 fn bp_picker_title(a: App, kind: BpPickerKind) -> str {
@@ -304,7 +323,7 @@ pub fn bp_modals_overlay(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs:
 fn bp_launching_screen(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, x: gn.contract.LaunchStatus) {
     let title = bp_title_of(a, x.entry_key)
     let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)), ..gn.uikit.arrive() })
-    v.stack("bp-g1", ui.Box { w: .Fill, h: .Fill, style: bg }, |mut v| {
+    bp_layer(a, mut v, "bp-g1", 0.0, |mut v| { v.stack("page", ui.Box { w: .Fill, h: .Fill, style: bg }, |mut v| {
         bp_hero_backdrop(a, mut v, "lbg", x.entry_key, .None, .None, m.w, m.h, true)
         v.col("in", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(56.0), specified: true } }, |mut v| {
             v.row("bot", ui.Box { w: .Fill, h: .Hug, align: .End, justify: .SpaceBetween }, |mut v| {
@@ -312,13 +331,13 @@ fn bp_launching_screen(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: g
                     gn.uikit.txt(mut v, "t", title, m.hero_ink(gn.uikit.COLOR_TEXT_PRIMARY))
                     v.row("st", ui.Box { w: .Hug, h: .Hug, gap: m.px(14.0), align: .Center }, |mut v| {
                         gn.uikit.spin_icon(mut v, "sp", .Loader2, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_PRIMARY))
-                        gn.uikit.txt(mut v, "m", a.t(if x.preparing { "bp.state.preparingProton" } else { "bp.state.launching" }), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                        gn.uikit.txt(mut v, "m", a.t1(if x.preparing { "bp.state.preparingProton" } else { "bp.state.launching" }, title), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
                     })
                 })
                 gn.uikit.bp_hint_bar(mut v, "h", m, gs, [gn.uikit.BpHint { glyph: .B, label: a.t("Cancel") }])
             })
         })
-    })
+    }) })
 }
 
 /// G2 · O jogo não abriu.
@@ -326,20 +345,16 @@ fn bp_launch_failed_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs
     let title = bp_title_of(a, x.entry_key)
     let emu = gn.contract.is_emulated_key(x.entry_key)
     let body = launch_problem_status(a, x, emu)
-    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)), ..gn.uikit.arrive() })
-    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)), enter_with_parent: true, enter_dy: m.px(28.0) })
-    v.row("bp-g2", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
-        v.col("card", ui.Box { w: .Fixed { pt: m.px(960.0) }, h: .Hug, gap: m.px(20.0), style: card_st }, |mut v| {
-            gn.uikit.txt_fill(mut v, "t", a.t1("bp.state.launchFailed", title), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-            gn.uikit.para(mut v, "b", body, m.px(860.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
-            gn.uikit.gap_v(mut v, "g", m.px(12.0))
-            v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
-                if gn.contract.is_manual_key(x.entry_key) {
-                    gn.uikit.bp_button(mut v, "loc", m, a.t("bp.options.relocate"), .Primary, a.bp.modal_idx == 0u64, .Some((gs, .A)), .None, false, .All([.Do(.DismissLaunch), .Do(.Browse(.Open { purpose: .Relocate(registration_id(x.entry_key.clone())), path: "" })), .Bp(.Push(.FileBrowser))]))
-                    gn.uikit.bp_button(mut v, "cfg", m, a.t("bp.gameSettings.title"), .Secondary, a.bp.modal_idx == 1u64, .None, .None, false, .All([.Do(.DismissLaunch), .Bp(.Push(.GameSettings { key: x.entry_key.clone(), tab: .General }))]))
-                }
-                gn.uikit.bp_button(mut v, "cl", m, a.t("Close"), .Secondary, a.bp.modal_idx == 2u64 || !gn.contract.is_manual_key(x.entry_key), .Some((gs, .B)), .None, false, .Do(.DismissLaunch))
-            })
+    bp_dialog(a, mut v, "bp-g2", m, .Fixed { pt: m.px(960.0) }, m.px(20.0), .None, |mut v| {
+        gn.uikit.txt_fill(mut v, "t", a.t1("bp.state.launchFailed", title), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+        gn.uikit.para(mut v, "b", body, m.px(860.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+        gn.uikit.gap_v(mut v, "g", m.px(12.0))
+        v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
+            if gn.contract.is_manual_key(x.entry_key) {
+                gn.uikit.bp_button(mut v, "loc", m, a.t("bp.options.relocate"), .Primary, a.bp.modal_idx == 0u64, .Some((gs, .A)), .None, false, .All([.Do(.DismissLaunch), .Do(.Browse(.Open { purpose: .Relocate(registration_id(x.entry_key.clone())), path: "" })), .Bp(.Push(.FileBrowser))]))
+                gn.uikit.bp_button(mut v, "cfg", m, a.t("bp.gameSettings.title"), .Secondary, a.bp.modal_idx == 1u64, .None, .None, false, .All([.Do(.DismissLaunch), .Bp(.Push(.GameSettings { key: x.entry_key.clone(), tab: .General }))]))
+            }
+            gn.uikit.bp_button(mut v, "cl", m, a.t("Close"), .Secondary, a.bp.modal_idx == 2u64 || !gn.contract.is_manual_key(x.entry_key), .Some((gs, .B)), .None, false, .Do(.DismissLaunch))
         })
     })
 }
@@ -348,8 +363,8 @@ fn bp_launch_failed_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs
 fn bp_recap_screen(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, r: gn.contract.RecapView) {
     let dur = long_time(a, .Some(std.num.max<i64>(0, r.ended_at - r.started_at)))
     let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)), ..gn.uikit.arrive() })
-    v.col("bp-g3", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true }, style: bg }, |mut v| {
-        bp_sub_header(a, mut v, m, a.t("Recap::Session recap"), "${date_text(a, r.started_at)}, ${time_text(a, r.started_at)} – ${time_text(a, r.ended_at)}")
+    bp_layer(a, mut v, "bp-g3", 0.0, |mut v| { v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true }, style: bg }, |mut v| {
+        bp_sub_header(a, mut v, m, a.t("Recap::Session recap"), "${date_text(a, r.started_at)}, ${time_text(a, r.started_at)} – ${time_text(a, r.ended_at)}", .Do(.Recap(.Close)))
         gn.uikit.gap_v(mut v, "g0", m.px(44.0))
         v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(64.0), align: .Start }, |mut v| {
             cover(a, mut v, "cov", r.cover_file, r.title, m.px(320.0), m.px(480.0), m.px(12.0), true, false)
@@ -375,60 +390,52 @@ fn bp_recap_screen(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.ui
             gn.uikit.BpHint { glyph: .A, label: a.t("bp.hint.select") }
             gn.uikit.BpHint { glyph: .B, label: a.t("Close") }
         ])
-    })
+    }) })
 }
 
 /// G4 · Saves mais novos na nuvem.
 fn bp_cloud_conflict_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, st: gn.contract.CloudStart) {
-    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)), ..gn.uikit.arrive() })
-    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)), enter_with_parent: true, enter_dy: m.px(28.0) })
     let box_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: m.px(10.0), pad: ui.Insets.all(m.px(24.0)) })
-    v.row("bp-g4", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
-        v.col("card", ui.Box { w: .Fixed { pt: m.px(1080.0) }, h: .Hug, gap: m.px(24.0), style: card_st }, |mut v| {
-            gn.uikit.txt_fill(mut v, "t", a.t1("bp.cloud.newerSavesOf", st.title), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-            gn.uikit.txt_fill(mut v, "s", a.t("bp.cloud.chooseWhich"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
-            v.row("pair", ui.Box { w: .Fill, h: .Hug, gap: m.px(24.0) }, |mut v| {
-                v.col("cl", ui.Box { w: .Fill, h: .Hug, gap: m.px(8.0), style: box_st }, |mut v| {
-                    gn.uikit.icon(mut v, "i", .Cloud, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0)
-                    gn.uikit.txt(mut v, "l", a.t("Cloud::Cloud"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-                    if st.version is .Some(ver) {
-                        gn.uikit.txt(mut v, "d", moment(a, ver.created_at), m.support_ink(gn.uikit.COLOR_TEXT_DEFAULT))
-                        let dev = if ver.computer.is_empty() { a.t("Cloud::Cloud") } else { ver.computer.clone() }
-                        gn.uikit.txt(mut v, "sz", "$dev · ${bytes_text(a, ver.bytes)}", m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
-                    }
-                })
-                let local_ver: Option<gn.contract.CloudVersion> = if a.snap.cloud.game(st.owner) is .Some(cg) { cg.here.clone() } else { .None }
-                v.col("lc", ui.Box { w: .Fill, h: .Hug, gap: m.px(8.0), style: box_st }, |mut v| {
-                    gn.uikit.icon(mut v, "i", .DeviceDesktop, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_DEFAULT), 2.0)
-                    gn.uikit.txt(mut v, "l", a.t("bp.cloud.thisComputer"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-                    if local_ver is .Some(lv) {
-                        gn.uikit.txt(mut v, "d", moment(a, lv.created_at), m.support_ink(gn.uikit.COLOR_TEXT_DEFAULT))
-                        gn.uikit.txt(mut v, "sz", bytes_text(a, lv.bytes), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
-                    }
-                })
+    bp_dialog(a, mut v, "bp-g4", m, .Fixed { pt: m.px(1080.0) }, m.px(24.0), .None, |mut v| {
+        gn.uikit.txt_fill(mut v, "t", a.t1("bp.cloud.newerSavesOf", st.title), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+        gn.uikit.txt_fill(mut v, "s", a.t("bp.cloud.chooseWhich"), m.body_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+        v.row("pair", ui.Box { w: .Fill, h: .Hug, gap: m.px(24.0) }, |mut v| {
+            v.col("cl", ui.Box { w: .Fill, h: .Hug, gap: m.px(8.0), style: box_st }, |mut v| {
+                gn.uikit.icon(mut v, "i", .Cloud, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0)
+                gn.uikit.txt(mut v, "l", a.t("Cloud::Cloud"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                if st.version is .Some(ver) {
+                    gn.uikit.txt(mut v, "d", moment(a, ver.created_at), m.support_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                    let dev = if ver.computer.is_empty() { a.t("Cloud::Cloud") } else { ver.computer.clone() }
+                    gn.uikit.txt(mut v, "sz", "$dev · ${bytes_text(a, ver.bytes)}", m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                }
             })
-            v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
-                gn.uikit.bp_button(mut v, "a0", m, a.t("bp.cloud.restoreAndPlay"), .Primary, a.bp.modal_idx == 0u64, .Some((gs, .A)), .None, false, .Do(.Cloud(.AnswerStart(.RestoreAndPlay))))
-                gn.uikit.bp_button(mut v, "a1", m, a.t("bp.cloud.playLocal"), .Secondary, a.bp.modal_idx == 1u64, .None, .None, false, .Do(.Cloud(.AnswerStart(.PlayHere))))
-                gn.uikit.bp_button(mut v, "a2", m, a.t("Cancel"), .Secondary, a.bp.modal_idx == 2u64, .Some((gs, .B)), .None, false, .Do(.Cloud(.AnswerStart(.Cancel))))
+            let local_ver: Option<gn.contract.CloudVersion> = if a.snap.cloud.game(st.owner) is .Some(cg) { cg.here.clone() } else { .None }
+            v.col("lc", ui.Box { w: .Fill, h: .Hug, gap: m.px(8.0), style: box_st }, |mut v| {
+                gn.uikit.icon(mut v, "i", .DeviceDesktop, m.px(28.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_DEFAULT), 2.0)
+                gn.uikit.txt(mut v, "l", a.t("bp.cloud.thisComputer"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+                if local_ver is .Some(lv) {
+                    gn.uikit.txt(mut v, "d", moment(a, lv.created_at), m.support_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+                    gn.uikit.txt(mut v, "sz", bytes_text(a, lv.bytes), m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY))
+                }
             })
+        })
+        v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
+            gn.uikit.bp_button(mut v, "a0", m, a.t("bp.cloud.restoreAndPlay"), .Primary, a.bp.modal_idx == 0u64, .Some((gs, .A)), .None, false, .Do(.Cloud(.AnswerStart(.RestoreAndPlay))))
+            gn.uikit.bp_button(mut v, "a1", m, a.t("bp.cloud.playLocal"), .Secondary, a.bp.modal_idx == 1u64, .None, .None, false, .Do(.Cloud(.AnswerStart(.PlayHere))))
+            gn.uikit.bp_button(mut v, "a2", m, a.t("Cancel"), .Secondary, a.bp.modal_idx == 2u64, .Some((gs, .B)), .None, false, .Do(.Cloud(.AnswerStart(.Cancel))))
         })
     })
 }
 
 /// G6 · O controle desconectou.
 fn bp_disconnected_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics) {
-    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.7)), ..gn.uikit.arrive() })
-    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)), enter_with_parent: true, enter_dy: m.px(28.0) })
-    v.row("bp-disc-m", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
+    bp_dialog(a, mut v, "bp-disc-m", m, .Fixed { pt: m.px(780.0) }, m.px(20.0), .Bp(.DismissDisconnected), |mut v| {
         v.on_click(.Bp(.DismissDisconnected))
-        v.col("card", ui.Box { w: .Fixed { pt: m.px(780.0) }, h: .Hug, gap: m.px(20.0), style: card_st }, |mut v| {
-            gn.uikit.txt_fill(mut v, "t", a.t("bp.state.padDisconnected"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-            gn.uikit.para(mut v, "b", a.t("bp.state.padDisconnectedBody"), m.px(690.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
-            v.row("st", ui.Box { w: .Hug, h: .Hug, gap: m.px(14.0), align: .Center }, |mut v| {
-                gn.uikit.icon(mut v, "i", .DeviceGamepad2, m.px(32.0), gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
-                gn.uikit.txt(mut v, "s", a.t("bp.state.searchingPads"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-            })
+        gn.uikit.txt_fill(mut v, "t", a.t("bp.state.padDisconnected"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+        gn.uikit.para(mut v, "b", a.t("bp.state.padDisconnectedBody"), m.px(690.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+        v.row("st", ui.Box { w: .Hug, h: .Hug, gap: m.px(14.0), align: .Center }, |mut v| {
+            gn.uikit.icon(mut v, "i", .DeviceGamepad2, m.px(32.0), gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+            gn.uikit.txt(mut v, "s", a.t("bp.state.searchingPads"), m.label_ink(gn.uikit.COLOR_TEXT_PRIMARY))
         })
     })
 }
@@ -441,17 +448,13 @@ fn bp_confirm_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.u
         .CloudDisconnect => (a.t("bp.cloud.disconnect"), a.t("bp.confirm.cloudDisconnect"), a.t("bp.cloud.disconnect"), true)
         .AntiCheat => (a.t("bp.tools.anticheatTitle"), a.t("bp.tools.anticheatBody"), a.t("Library::Install"), true)
     }
-    let scrim_st = v.style(ui.Style { bg: .Some(gn.uikit.scrim(0.75)), ..gn.uikit.arrive() })
-    let card_st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)), border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), radius: m.px(16.0), pad: ui.Insets.all(m.px(44.0)), enter_with_parent: true, enter_dy: m.px(28.0) })
-    v.row("bp-cfm", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_st }, |mut v| {
-        v.col("card", ui.Box { w: .Fixed { pt: m.px(840.0) }, h: .Hug, gap: m.px(20.0), style: card_st }, |mut v| {
-            gn.uikit.txt_fill(mut v, "t", title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-            gn.uikit.para(mut v, "b", body, m.px(750.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
-            gn.uikit.gap_v(mut v, "g", m.px(12.0))
-            v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
-                gn.uikit.bp_button(mut v, "yes", m, yes_lbl, if danger { .Danger } else { .Primary }, a.bp.modal_idx == 0u64, .Some((gs, .A)), .None, false, .Bp(.ConfirmYes))
-                gn.uikit.bp_button(mut v, "no", m, a.t("Cancel"), .Secondary, a.bp.modal_idx == 1u64, .Some((gs, .B)), .None, false, .Bp(.ConfirmNo))
-            })
+    bp_dialog(a, mut v, "bp-cfm", m, .Fixed { pt: m.px(840.0) }, m.px(20.0), .None, |mut v| {
+        gn.uikit.txt_fill(mut v, "t", title, m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
+        gn.uikit.para(mut v, "b", body, m.px(750.0), m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
+        gn.uikit.gap_v(mut v, "g", m.px(12.0))
+        v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0) }, |mut v| {
+            gn.uikit.bp_button(mut v, "yes", m, yes_lbl, if danger { .Danger } else { .Primary }, a.bp.modal_idx == 0u64, .Some((gs, .A)), .None, false, .Bp(.ConfirmYes))
+            gn.uikit.bp_button(mut v, "no", m, a.t("Cancel"), .Secondary, a.bp.modal_idx == 1u64, .Some((gs, .B)), .None, false, .Bp(.ConfirmNo))
         })
     })
 }

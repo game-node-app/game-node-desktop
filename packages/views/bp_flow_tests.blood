@@ -1,0 +1,360 @@
+/// Tests for what the Big Picture pages do together: layers, focus, diary, captures, saves and lists that change.
+namespace gn.views
+
+fn bp_flow_app() -> App {
+    let a = bp_test_app()
+    bp_send(mut a, .Bp(.Enter))
+    a.out = []
+    a
+}
+
+fn bp_set_library(mut a: App, change: |mut gn.contract.LibraryView| -> ()) {
+    if a.snap.library is .Some(l) { let next = l.clone(); change(mut next); a.snap.library = .Some(move next) }
+}
+
+fn bp_many_rows(n: u64) -> Vec<gn.contract.Row> {
+    [gn.contract.Row { key: "steam:$k", title: "Game $k", provider: "steam", provider_name: "Steam", installed: true, owned: true, cover_file: .Some("c$k.jpg") } for k in 0..n]
+}
+
+fn bp_diary_of(key: str, sessions: u64 = 1, notes: u64 = 0) -> gn.contract.DiaryView {
+    gn.contract.DiaryView {
+        entry_key: key.clone()
+        title: "Game"
+        sessions: [gn.contract.DiarySession { id: "s$n", started_at: 1766490000 - n.to_i64() * 90000, ended_at: .Some(1766493600 - n.to_i64() * 90000) } for n in 0..sessions]
+        notes: [gn.contract.DiaryNote { id: "n$n", entry_key: key.clone(), written_at: 1766490000 + n.to_i64(), text: "Note $n" } for n in 0..notes]
+    }
+}
+
+fn Rig.press(mut r: Rig, x: f32, y: f32) { r.send(.Down { x, y }); r.send(.Up { x, y }) }
+
+fn bp_opened(a: App, key: str) -> bool { a.out.any(|c| c is .Diary(.Open(k)) && k == key) }
+
+test "bp draws the page of each tab and the quick menu" {
+    let r = rig(bp_flow_app())
+    assert r.has("bp/page/home/bp-home")
+    r.sends(.Bp(.Tab(.Library)))
+    assert r.has("bp/page/library/bp-lib")
+    r.sends(.Bp(.Tab(.Insights)))
+    assert r.has("bp/page/insights/bp-ins")
+    r.sends(.Bp(.Tab(.Search)))
+    assert r.has("bp/page/search/bp-search")
+    r.sends(.Bp(.OpenSheet(.QuickMenu)))
+    assert r.has("bp/bp-sheets/room/s0/items")
+}
+
+test "bp a click beside a question does not reach the drawer below it" {
+    let a = bp_flow_app()
+    let r = rig(move a)
+    let at: u64 = 1
+    r.sends(.Bp(.OpenSheet(.GameOptions("steam:1"))))
+    r.after(mut at, 1u64)
+    r.after(mut at, 3000u64)
+    r.after(mut at, 1u64)
+    let (x, y, w, h) = place_of(r, "bp/bp-sheets/room/s0/opts")
+    assert w > 0.0
+    r.sends(.Bp(.OpenConfirm(.RemoveGame("steam:1"))))
+    r.after(mut at, 3000u64)
+    r.after(mut at, 1u64)
+    let routes = r.a.bp.routes.len()
+    r.a.out = []
+    for n in 1u64..8u64 { r.press(x + w - 40.0, y + h * n.to_f32() / 8.0) }
+    assert r.a.out.is_empty() && r.a.bp.routes.len() == routes && r.a.bp.sheets.len() == 1u64
+    assert r.a.bp.modal is .Some(.Confirm(_))
+    // The keyboard works in the question.
+    r.key(.Escape)
+    assert r.a.bp.modal is .None && r.a.bp.sheets.len() == 1u64
+}
+
+test "bp a message about the controller gives back the text that it covered" {
+    let a = bp_test_app()
+    bp_send(mut a, .PadStatus(gn.contract.GamepadStatus { connected: true, kind: .Xbox, name: "Pad" }))
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.OpenOsk { target: .DiaryNote("steam:1"), title: "Note", subtitle: "", text: "half a no" }))
+    bp_send(mut a, .PadStatus(gn.contract.GamepadStatus { connected: false }))
+    assert a.bp.modal is .Some(.Disconnected)
+    bp_send(mut a, .PadStatus(gn.contract.GamepadStatus { connected: true, kind: .Xbox, name: "Pad" }))
+    assert a.bp.modal is .Some(.Osk { text, .. }) && text == "half a no"
+}
+
+test "bp plays a game that the filters of the library hide" {
+    let a = bp_flow_app()
+    bp_set_library(mut a, |mut l| {
+        l.rows = []
+        l.palette = [gn.contract.PaletteEntry { key: "steam:1", title: "Infinite Coast", provider_name: "Steam", installed: true, action: .Some(.Play) }]
+        l.search = "zelda"
+    })
+    bp_send(mut a, .PadButton(.A))
+    assert a.out.any(|c| c is .Launch { key, kind: .Play } && key == "steam:1")
+    // Its page needs the details, and the engine has them only for a row.
+    a.out = []
+    bp_send(mut a, .PadButton(.Y))
+    assert a.out.any(|c| c is .Library(.SetSearch("")))
+    assert a.out.any(|c| c is .Library(.Select { .. }))
+    assert a.bp.routes.len() == 1u64 && a.bp.routes[0] == BpRoute.Game("steam:1")
+}
+
+test "bp a library without rows has a way back to all games" {
+    let a = bp_flow_app()
+    bp_send(mut a, .Bp(.Tab(.Library)))
+    bp_set_library(mut a, |mut l| { l.rows = []; l.layout.filters.favorites_only = true })
+    a.out = []
+    bp_send(mut a, .PadButton(.A))
+    assert a.out.any(|c| c is .Library(.SetFilters(f)) && f.is_default())
+    // An empty scope, without filters.
+    bp_set_library(mut a, |mut l| { l.layout.filters = gn.contract.LibraryFilters {} })
+    a.out = []
+    bp_send(mut a, .PadButton(.A))
+    assert a.out.any(|c| c is .Library(.SetScope(.All)))
+}
+
+test "bp the empty Home offers the same ways as the empty library" {
+    let a = bp_flow_app()
+    bp_set_library(mut a, |mut l| { l.total = 0; l.rows = [] })
+    bp_send(mut a, .PadButton(.Down))
+    bp_send(mut a, .PadButton(.A))
+    assert a.out.any(|c| c is .Browse(.Open { purpose: .WatchFolder, .. }))
+    assert a.bp.routes.len() == 1u64
+}
+
+test "bp the draw without a game removes mood and length" {
+    let a = bp_flow_app()
+    bp_send(mut a, .Bp(.HomeZone(2)))
+    bp_send(mut a, .Bp(.HomeDrawFocus(9)))
+    a.out = []
+    bp_send(mut a, .PadButton(.A))
+    assert a.out.any(|c| c is .Library(.SetMood(.Any))) && a.out.any(|c| c is .Library(.SetGameLength(.Any)))
+    a.out = []
+    bp_send(mut a, .PadButton(.X))
+    assert a.out.any(|c| c is .Library(.SetMood(.Any)))
+}
+
+test "bp the button of a search without results can have the focus" {
+    let a = bp_flow_app()
+    bp_send(mut a, .Bp(.Tab(.Search)))
+    a.bp.search_text = "nothing like this"
+    for _ in 0u64..12u64 { bp_send(mut a, .PadButton(.Right)) }
+    assert a.bp.search_zone == 1u64
+    bp_send(mut a, .PadButton(.A))
+    assert a.bp.routes.len() == 1u64 && a.bp.routes[0] is .AddGame
+}
+
+test "bp the diary stays open below another page, and its game comes back" {
+    let a = bp_flow_app()
+    bp_send(mut a, .Bp(.Push(.Game("steam:1"))))
+    bp_send(mut a, .Bp(.Push(.GameAchievements("steam:1"))))
+    assert bp_needs_diary(a) && a.diary_open
+    a.out = []
+    bp_send(mut a, .Bp(.Pop))
+    assert !a.out.any(|c| c is .Diary(.Close))
+    // The quick menu can open the diary of the game that runs.
+    bp_send(mut a, .Bp(.Push(.GameDiary("steam:9"))))
+    a.out = []
+    bp_send(mut a, .Bp(.Pop))
+    assert bp_opened(a, "steam:1")
+    bp_send(mut a, .Bp(.Pop))
+    assert !bp_needs_diary(a) && a.out.any(|c| c is .Diary(.Close))
+}
+
+test "bp the diary page of the desktop shows its own game after Big Picture" {
+    let a = bp_test_app()
+    a.page = .Diary
+    a.diary_open = true
+    a.snap.diary = .Some(bp_diary_of("steam:7"))
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Push(.GameDiary("steam:1"))))
+    a.snap.diary = .Some(bp_diary_of("steam:1"))
+    a.out = []
+    bp_send(mut a, .Bp(.Exit))
+    assert bp_opened(a, "steam:7") && !a.out.any(|c| c is .Diary(.Close))
+}
+
+test "bp every note of the diary can be read and changed, the newest first" {
+    let a = bp_flow_app()
+    bp_send(mut a, .Bp(.Push(.GameDiary("steam:1"))))
+    let d = bp_diary_of("steam:1", 2, 3)
+    d.notes.reverse()
+    a.snap.diary = .Some(move d)
+    assert bp_notes(a)[0].text == "Note 2"
+    bp_send(mut a, .PadButton(.Right))
+    bp_send(mut a, .PadButton(.Down))
+    bp_send(mut a, .PadButton(.A))
+    assert a.bp.modal is .Some(.Osk { target: .DiaryEdit(n), text, .. }) && n.id == "n1" && text == "Note 1"
+    bp_send(mut a, .Bp(.OskType("!")))
+    a.out = []
+    bp_send(mut a, .Bp(.OskCommit))
+    assert a.out.any(|c| c is .Diary(.Write(n)) && n.id == "n1" && n.text == "Note 1!")
+    // Without a session the notes have the focus at once.
+    a.snap.diary = .Some(bp_diary_of("steam:1", 0, 1))
+    a.bp.sub_in_side = false
+    bp_watch(mut a)
+    bp_send(mut a, .PadButton(.A))
+    assert a.bp.modal is .Some(.Osk { .. })
+    let r = rig(move a)
+    assert r.has("bp/page/r1/bp-diary/split/detail/notes")
+}
+
+test "bp sends the captures that the user picks" {
+    let a = bp_flow_app()
+    bp_send(mut a, .Bp(.Push(.GameShare("steam:1"))))
+    assert bp_opened(a, "steam:1") && a.dialogs.is_empty()
+    let d = bp_diary_of("steam:1")
+    d.captures = [gn.contract.DiaryCapture { file: "/s/$n.png", taken_at: 1766490000 + n.to_i64() } for n in 0..4u64]
+    a.snap.diary = .Some(move d)
+    a.out = []
+    // Nothing goes before a pick.
+    for _ in 0u64..3u64 { bp_send(mut a, .Bp(.SubSideFocus(3))); bp_send(mut a, .PadButton(.A)) }
+    assert !a.out.any(|c| c is .Share(.Send { .. }))
+    bp_send(mut a, .Bp(.SubSide(false)))
+    bp_send(mut a, .PadButton(.A))
+    bp_send(mut a, .PadButton(.Down))
+    bp_send(mut a, .PadButton(.A))
+    assert a.share_picks.len() == 2u64
+    bp_send(mut a, .Bp(.ShareRow(2)))
+    bp_send(mut a, .Bp(.SubSideFocus(3)))
+    bp_send(mut a, .PadButton(.A))
+    assert a.out.any(|c| c is .Share(.Send { key, files, spoiler, .. }) && key == "steam:1" && files.len() == 2u64 && spoiler)
+    let r = rig(move a)
+    assert r.has("bp/page/r1/bp-share/split/shots") && r.has("bp/page/r1/bp-share/split/rows/s3")
+}
+
+test "bp puts back a copy of the saves only after the engine prepared it" {
+    let a = bp_flow_app()
+    bp_send(mut a, .Bp(.Push(.GameSaves("steam:1"))))
+    let ours = saves_id(a, "steam:1")
+    a.snap.local.versions = [
+        gn.contract.BackupVersion { id: "b1", installation: ours.clone(), profile: "p", label: "Mine" }
+        gn.contract.BackupVersion { id: "b2", installation: "another", profile: "p", label: "Other" }
+    ]
+    assert bp_copies(a, "steam:1").len() == 1u64
+    bp_send(mut a, .Bp(.OpenConfirm(.RestoreSave { installation: ours.clone(), backup: "b1", label: "Mine" })))
+    a.out = []
+    bp_send(mut a, .Bp(.ConfirmYes))
+    assert a.out.any(|c| c is .Local(.PreviewRestore { .. })) && !a.out.any(|c| c is .Local(.ConfirmRestore))
+    a.snap.local.restore = .Some(gn.contract.RestorePlan { installation: ours.clone(), profile: "p", backup: "b1" })
+    bp_watch(mut a)
+    bp_watch(mut a)
+    assert a.out.filter(|c| c is .Local(.ConfirmRestore)).len() == 1u64
+}
+
+test "bp arguments and variables keep their words" {
+    let lists: Vec<Vec<str>> = [["-a", "two words", "", "c:\\x"], ["--name=A B"]]
+    for list in lists { assert split_arguments(join_arguments(list)) == list }
+    let vars: Vec<gn.contract.ProtonVariable> = [
+        gn.contract.ProtonVariable { name: "A", value: "1" }
+        gn.contract.ProtonVariable { name: "PATHS", value: "x;y=\"z\"\\" }
+        gn.contract.ProtonVariable { name: "PAD", value: " in " }
+        gn.contract.ProtonVariable { name: "NONE", value: "" }
+        gn.contract.ProtonVariable { name: "RAW", value: "a\\b=\"c\"" }
+    ]
+    assert split_variables(join_variables(vars)) == vars
+    assert split_variables("A=1; ;=x; B = two ").len() == 2u64
+}
+
+test "bp the focus stays in a list that becomes shorter" {
+    let a = bp_flow_app()
+    bp_set_library(mut a, |mut l| { l.rows = bp_many_rows(20); l.total = 20 })
+    bp_send(mut a, .Bp(.Tab(.Library)))
+    bp_send(mut a, .Bp(.LibFocus(19)))
+    bp_set_library(mut a, |mut l| { l.rows = bp_many_rows(3) })
+    bp_watch(mut a)
+    assert a.bp.lib_focus_idx == 2u64
+}
+
+test "bp the wheel moves the focus of the library and never leaves it" {
+    let a = bp_flow_app()
+    bp_set_library(mut a, |mut l| { l.rows = bp_many_rows(200); l.total = 200 })
+    bp_send(mut a, .Bp(.Tab(.Library)))
+    let cols = bp_lib_cols(bp_metrics_of(a))
+    bp_send(mut a, .Bp(.Wheel { list: "library", dy: 20.0 }))
+    assert a.bp.lib_focus_idx == 0u64
+    bp_send(mut a, .Bp(.Wheel { list: "library", dy: 40.0 }))
+    assert a.bp.lib_focus_idx == cols
+    for _ in 0u64..5u64 { bp_send(mut a, .Bp(.Wheel { list: "library", dy: -120.0 })) }
+    assert a.bp.lib_focus_idx == 0u64 && !a.bp.lib_in_strip
+    // From the window, over a cover.
+    let r = rig(move a)
+    let (x, y, w, _) = place_of(r, "bp/page/library/bp-lib/body/library")
+    assert w > 0.0
+    r.send(.Wheel { x: x + 200.0, y: y + 200.0, dx: 0.0, dy: 60.0 })
+    assert r.a.bp.lib_focus_idx == cols
+}
+
+test "bp asks for the pictures that the page shows" {
+    let a = bp_flow_app()
+    bp_set_library(mut a, |mut l| { l.rows = bp_many_rows(400); l.total = 400 })
+    bp_send(mut a, .Bp(.Tab(.Library)))
+    bp_send(mut a, .Bp(.LibFocus(240)))
+    let near = a.wanted()
+    assert near.any(|w| w.file == "c240.jpg") && near.any(|w| w.file == "c247.jpg") && !near.any(|w| w.file == "c0.jpg") && near.len() < 90u64
+    // Only the tab that is open counts.
+    bp_send(mut a, .Bp(.Push(.GameAchievements("steam:1"))))
+    a.snap.achievements = .Some(gn.contract.AchievementListView { achievements: [gn.contract.AchievementRecord { id: "$n", name: "A$n", unlocked: n >= 60u64, icon_file: .Some("i$n.jpg") } for n in 0..80u64] })
+    bp_send(mut a, .Bp(.AchTab(1)))
+    let icons = a.wanted()
+    assert icons.any(|w| w.file == "i:i60.jpg") && !icons.any(|w| w.file == "i:i0.jpg")
+}
+
+test "bp a wider window has artwork of its own" {
+    let a = bp_flow_app()
+    let out: Vec<Want> = []
+    bpart(mut out, .Some("x.jpg"), true)
+    bpart(mut out, .Some("x.jpg"), false)
+    assert out[0].file != out[1].file && out[0].w == 2560u32 && out[1].w == 1920u32
+}
+
+test "bp the rating of another game is never the start of a step" {
+    let a = bp_flow_app()
+    bp_send(mut a, .Bp(.OpenSheet(.GameStatus("steam:1"))))
+    let other = gn.contract.Row { key: "steam:2", title: "Other", provider: "steam", provider_name: "Steam" }
+    bp_set_library(mut a, |mut l| { l.detail = .Some(gn.contract.DetailView { row: other.clone(), rating: gn.contract.RatingView { value: .Known(.Some(40)) } }) })
+    a.out = []
+    bp_send(mut a, .Bp(.RateStep(1)))
+    assert a.out.is_empty()
+}
+
+test "bp the filters that are on have their names in the list" {
+    let a = bp_flow_app()
+    bp_set_library(mut a, |mut l| { l.layout.filters.gamenode_status = [.Playing, .Dropped] })
+    assert bp_filter_value(a, .FilterStatus).ends_with("+1")
+    assert bp_filter_value(a, .FilterStore) == a.t("Library::All")
+}
+
+test "bp texts without a value have no empty place" {
+    let a = bp_flow_app()
+    for key in ["bp.cloud.pending", "bp.insights.over"] { assert !a.t(key).contains("{}") }
+    assert a.t1("bp.summary.hoursOfPlay", "3 h").contains("3 h") && a.t1("bp.insights.backlogSpan", "3 months").contains("3 months")
+    for key in ["bp.summary.longest", "bp.insights.backlogPace"] { let s = a.t2(key, "AA", "BB"); assert s.contains("AA") && s.contains("BB") && !s.contains("{}") }
+}
+
+test "bp covers the chosen display, also when the choice comes late or changes" {
+    let a = bp_flow_app()
+    a.bp.active = false
+    bp_enter(mut a, true)
+    // The settings are not here yet: the window covers the display it is on.
+    assert bp_window_step(mut a) is .Some(.Cover(d)) && d == ""
+    assert bp_window_step(mut a) is .None
+    a.snap.preferences.big_picture_display = "card1-HDMI-A-1"
+    assert bp_window_step(mut a) is .Some(.Cover(d)) && d == "card1-HDMI-A-1"
+    assert bp_window_step(mut a) is .None
+    // "Current display" leaves the window where it is.
+    a.snap.preferences.big_picture_display = ""
+    assert bp_window_step(mut a) is .None
+    bp_exit(mut a, true)
+    assert bp_window_step(mut a) is .Some(.Leave)
+    // F11 of the system: the window is fullscreen already, and still has to go to the chosen display.
+    a.snap.preferences.big_picture_display = "DP-1"
+    bp_enter(mut a, false)
+    assert bp_window_step(mut a) is .Some(.Cover(d)) && d == "DP-1"
+}
+
+test "the displays are read again when the user goes to choose one" {
+    let a = bp_flow_app()
+    watch_displays(mut a)
+    a.out = []
+    watch_displays(mut a)
+    assert a.out.is_empty()
+    bp_send(mut a, .Bp(.OpenSheet(.OptionPicker(.Display))))
+    watch_displays(mut a)
+    watch_displays(mut a)
+    assert a.out.filter(|c| c is .LoadDisplays).len() == 1u64
+}

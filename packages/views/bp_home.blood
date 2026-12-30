@@ -40,7 +40,7 @@ fn bp_home_hero_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
                     v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0), align: .Center }, |mut v| {
                         let f_play = a.bp.home_zone == 1u64 && a.bp.home_btn_idx == 0u64
                         let f_det = a.bp.home_zone == 1u64 && a.bp.home_btn_idx == 1u64
-                        gn.uikit.bp_button(mut v, "play", m, primary_label, .Primary, f_play, .Some((gs, .A)), .None, false, .Do(.Launch { key: g.key.clone(), kind: if can_play { .Play } else { .Install } }))
+                        gn.uikit.bp_button(mut v, "play", m, primary_label, .Primary, f_play, .Some((gs, .A)), .None, false, .Bp(.Start(g.key.clone())))
                         gn.uikit.bp_button(mut v, "det", m, a.t("home.details"), .Secondary, f_det, .Some((gs, .Y)), .None, false, .Bp(.Push(.Game(g.key.clone()))))
                     })
                 })
@@ -142,7 +142,7 @@ fn bp_home_draw_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
                         gn.uikit.txt_fill(mut v, "n", note, m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
                         gn.uikit.gap_v(mut v, "g", m.px(8.0))
                         v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: m.px(16.0), align: .Center }, |mut v| {
-                            gn.uikit.bp_button(mut v, "play", m, a.t("Detail::Play"), .Primary, a.bp.home_draw_idx == 9u64, .Some((gs, .A)), .None, false, .Do(.Launch { key: g.key.clone(), kind: .Play }))
+                            gn.uikit.bp_button(mut v, "play", m, a.t("Detail::Play"), .Primary, a.bp.home_draw_idx == 9u64, .Some((gs, .A)), .None, false, .Bp(.Start(g.key.clone())))
                             gn.uikit.bp_button(mut v, "roll", m, a.t("home.another"), .Secondary, a.bp.home_draw_idx == 10u64, .Some((gs, .X)), .None, false, .Lib(.DrawGame))
                             gn.uikit.bp_button(mut v, "det", m, a.t("home.details"), .Secondary, a.bp.home_draw_idx == 11u64, .Some((gs, .Y)), .None, false, .Bp(.Push(.Game(g.key.clone()))))
                         })
@@ -150,7 +150,7 @@ fn bp_home_draw_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.
                 } else {
                     v.col("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: m.px(12.0), pad: ui.Insets.all(m.px(40.0)) }, |mut v| {
                         gn.uikit.txt(mut v, "t", a.t("home.noFit"), m.section_ink(gn.uikit.COLOR_TEXT_PRIMARY))
-                        gn.uikit.bp_button(mut v, "reset", m, a.t("Library::Clear filters"), .Secondary, true, .Some((gs, .X)), .None, false, .All([.Lib(.SetMood(.Any)), .Lib(.SetGameLength(.Any))]))
+                        gn.uikit.bp_button(mut v, "reset", m, a.t("Library::Clear filters"), .Secondary, a.bp.home_draw_idx >= 9u64, .Some((gs, .X)), .None, false, .Bp(.AnyDraw))
                     })
                 }
             })
@@ -203,7 +203,5 @@ fn bp_week_bars(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, days: Vec<i6
 fn bp_weekday_short(a: App, civil_day: i64) -> str {
     // 1970-01-01 was Thursday (4).
     let wd = ((civil_day % 7 + 7 + 4) % 7).to_u64()
-    let en: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-    let pt: [str; 7] = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"]
-    match a.loc { .PtBr => pt[wd].clone(), .En => en[wd].clone() }
+    weekday_short(a, wd)
 }

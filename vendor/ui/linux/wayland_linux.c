@@ -1120,7 +1120,31 @@ static void out_scale(void *d, struct wl_output *o, int32_t factor) {
         if (s->wl_out[i] == o) s->out_scale[i] = factor;
     }
 }
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
+static void out_named(void *d, struct wl_output *o, const char *name) {
+    LinuxShell *s = d;
+    for (uint32_t i = 0; i < s->out_n; i++) {
+        if (s->wl_out[i] == o) snprintf(s->out_connector[i], sizeof(s->out_connector[i]), "%s", name ? name : "");
+    }
+}
+static void out_described(void *d, struct wl_output *o, const char *text) { (void)d; (void)o; (void)text; }
+#  define UI_WL_OUTPUT_VERSION 4u
+static const struct wl_output_listener out_l = { .geometry = out_geometry, .mode = out_mode, .done = out_done, .scale = out_scale,
+                                                 .name = out_named, .description = out_described };
+#else
+#  define UI_WL_OUTPUT_VERSION 3u
 static const struct wl_output_listener out_l = { .geometry = out_geometry, .mode = out_mode, .done = out_done, .scale = out_scale };
+#endif
+
+// The output of `full_display`, or NULL, which lets the compositor choose.
+static struct wl_output *full_output(const LinuxShell *s) {
+    const char *want = display_connector(s->full_display);
+    if (want[0] == '\0') return NULL;
+    for (uint32_t i = 0; i < s->out_n; i++) {
+        if (s->wl_out[i] && strcmp(s->out_connector[i], want) == 0) return s->wl_out[i];
+    }
+    return NULL;
+}
 
 static void output_left(LinuxShell *s, uint32_t out) {
     s->out_shows[out] = false;
@@ -1189,7 +1213,11 @@ static void surf_configure(void *d, struct xdg_surface *xs, uint32_t ser) {
     bool was_big = s->acked_full || s->maximized;
     s->maximized = s->pending_max;
     // Only a change is news: a configure sent before a fullscreen request repeats the old state.
-    if (s->acked_full != s->pending_full) s->fullscreen = s->acked_full = s->pending_full;
+    if (s->acked_full != s->pending_full) {
+        s->acked_full = s->pending_full;
+        if (s->pending_full || !s->full_moving) s->fullscreen = s->pending_full;
+    }
+    s->full_moving = false;
     s->configured = true;
     if (s->pending_w <= 0 || s->pending_h <= 0) {
         // 0x0 leaves the size to the client: going back from maximized, that is the old size.
@@ -1476,12 +1504,13 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
         state->remap_retry_ns = 0uLL;
         uint32_t i = 0;
         while (i < s->out_n && s->wl_out[i]) i++;
-        struct wl_output *out = i < MAX_OUTPUTS ? wl_registry_bind(reg, name, &wl_output_interface, ver < 3u ? ver : 3u) : NULL;
+        struct wl_output *out = i < MAX_OUTPUTS ? wl_registry_bind(reg, name, &wl_output_interface, ver < UI_WL_OUTPUT_VERSION ? ver : UI_WL_OUTPUT_VERSION) : NULL;
         if (out) {
             if (i == s->out_n) s->out_n++;
             s->out_scale[i] = 1;
             s->out_transform[i] = (int32_t)WL_OUTPUT_TRANSFORM_NORMAL;
             s->out_name[i] = name;
+            s->out_connector[i][0] = '\0';
             s->wl_out[i] = out;
             wl_output_add_listener(out, &out_l, s);
         }
@@ -1499,6 +1528,7 @@ static void drop_output(LinuxShell *s, uint32_t i) {
     s->out_scale[i] = 0;
     s->out_transform[i] = (int32_t)WL_OUTPUT_TRANSFORM_NORMAL;
     s->out_name[i] = 0u;
+    s->out_connector[i][0] = '\0';
     s->out_shows[i] = false;
 }
 // An unplugged output may be gone before the surface leaves it.
@@ -1534,6 +1564,7 @@ static void destroy_toplevel(LinuxShell *s) {
     s->pending_h = 0;
     s->pending_full = false;
     s->acked_full = false;
+    s->full_moving = false;
     s->pending_max = false;
     s->maximized = false;
 }
@@ -1556,7 +1587,7 @@ static bool create_toplevel(LinuxShell *s, const char *app_id) {
     xdg_toplevel_set_title(s->xdg_top, s->title);
     xdg_toplevel_set_app_id(s->xdg_top, app_id);
     toplevel_min_size(s);
-    if (s->fullscreen) xdg_toplevel_set_fullscreen(s->xdg_top, NULL);
+    if (s->fullscreen) xdg_toplevel_set_fullscreen(s->xdg_top, full_output(s));
     toplevel_show_maximized(s);
     if (s->deco_mgr) {
         s->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(s->deco_mgr, s->xdg_top);
@@ -1912,6 +1943,24 @@ UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s) {
     if (!s->xdg_top) return 1;
     if (s->fullscreen) xdg_toplevel_set_fullscreen(s->xdg_top, NULL);
     else xdg_toplevel_unset_fullscreen(s->xdg_top);
+    wl_display_flush(s->wl_dpy);
+    return 1;
+}
+
+UI_LINUX_INTERNAL uint64_t wayland_fullscreen_on(LinuxShell *s) {
+    if (s->dead || !s->xdg_base) return 0;
+    s->fullscreen = true;
+    if (!s->xdg_top) return 1; // showing it asks for the display
+    struct wl_output *out = full_output(s);
+    // A request without an output may still move a window that is fullscreen already.
+    if (s->acked_full && !out) return 1;
+    if (s->acked_full && s->has_active_out && s->wl_out[s->active_out] == out) return 1;
+    // KWin takes the output only from a window that is not fullscreen.
+    if (s->acked_full) {
+        s->full_moving = true;
+        xdg_toplevel_unset_fullscreen(s->xdg_top);
+    }
+    xdg_toplevel_set_fullscreen(s->xdg_top, out);
     wl_display_flush(s->wl_dpy);
     return 1;
 }

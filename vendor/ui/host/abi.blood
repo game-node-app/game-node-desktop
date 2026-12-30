@@ -497,6 +497,11 @@ pub extern service WindowHost {
     /// are interactive non-blocking overlay hits. Rejects `blocking_len > rects.len`.
     fn set_overlay_hits(host: u64, rects: [ui.engine.ClipRect], blocking_len: u64) -> u64 = "blood_ui_set_overlay_hits"
     fn toggle_fullscreen(host: u64) -> u64 = "blood_ui_toggle_fullscreen"
+    /// Makes the window fullscreen on one display, or moves it there when it already is. `display` is a
+    /// connector on Linux (`DP-2`, or `card1-DP-2` as sysfs writes it), and a device name or a monitor
+    /// interface path on Windows. Empty or unknown: the display that the window is on. Leaving is
+    /// `toggle_fullscreen`, which gives the window its old place. `1` when it was asked for.
+    fn fullscreen_on(host: u64, display: [u8]) -> u64 = "blood_ui_fullscreen_on"
     /// The first live window's handle, or `0`: lets a handler reach the window of a one-window app.
     fn main_window() -> u64 = "blood_ui_main_window"
     /// Runs a `WindowCommand`; `1` when the desktop accepted it.

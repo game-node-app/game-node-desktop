@@ -411,6 +411,7 @@ static bool x11_cursor_api_ready(void) {
     return g_x11_cursor_api.context_new && g_x11_cursor_api.load && g_x11_cursor_api.context_free;
 }
 
+static bool x11_aim_fullscreen(LinuxShell *s);
 static void x11_root_message(LinuxShell *s, xcb_atom_t type, const uint32_t data[5]) {
     xcb_client_message_event_t cm;
     memset(&cm, 0, sizeof(cm));
@@ -1804,7 +1805,9 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                 exposed = true;
                 if (!synthetic && x11_can_sync_wm_state(s)
                     && (s->x11_mapped || x11_seq_at_least(ev->full_sequence, s->x11_map_seq))) {
+                    bool shown = !s->x11_mapped;
                     s->x11_mapped = true;
+                    if (shown && s->fullscreen && s->full_display[0] != '\0') (void)x11_aim_fullscreen(s);
                     x11_sync_net_wm_state(s);
                 }
             }
@@ -2195,6 +2198,101 @@ UI_LINUX_INTERNAL void x11_set_title(LinuxShell *s) {
     xcb_flush(s->xcb);
 }
 
+#if UI_LINUX_HAS_XRANDR && defined(XCB_RANDR_GET_MONITORS)
+// Whether the output shows the EDID in `want`. Drivers of X name connectors in their own way, and
+// some count them from another number than the kernel, so the name alone can be another display.
+static bool x11_output_has_edid(LinuxShell *s, xcb_randr_output_t out, xcb_atom_t edid, const uint8_t want[128]) {
+    if (edid == XCB_ATOM_NONE) return false;
+    xcb_randr_get_output_property_reply_t *r = xcb_randr_get_output_property_reply(
+        s->xcb, xcb_randr_get_output_property(s->xcb, out, edid, XCB_GET_PROPERTY_TYPE_ANY, 0u, 32u, 0, 0), NULL);
+    bool same = r && r->format == 8u && xcb_randr_get_output_property_data_length(r) >= 128
+        && memcmp(xcb_randr_get_output_property_data(r), want, 128u) == 0;
+    free(r);
+    return same;
+}
+
+static bool x11_output_named(LinuxShell *s, xcb_randr_output_t out, const char *want) {
+    xcb_randr_get_output_info_reply_t *r = xcb_randr_get_output_info_reply(
+        s->xcb, xcb_randr_get_output_info(s->xcb, out, XCB_CURRENT_TIME), NULL);
+    bool same = r && (size_t)xcb_randr_get_output_info_name_length(r) == strlen(want)
+        && memcmp(xcb_randr_get_output_info_name(r), want, strlen(want)) == 0;
+    free(r);
+    return same;
+}
+
+// The number that window managers give to the monitor of `full_display`, or -1. Without one, it is
+// the monitor under the middle of the window.
+static int32_t x11_full_monitor(LinuxShell *s) {
+    const xcb_query_extension_reply_t *ext = xcb_get_extension_data(s->xcb, &xcb_randr_id);
+    if (!ext || !ext->present) return -1;
+    xcb_randr_get_monitors_reply_t *mr = xcb_randr_get_monitors_reply(
+        s->xcb, xcb_randr_get_monitors(s->xcb, s->xroot, 1u), NULL);
+    if (!mr) return -1;
+    const char *want = display_connector(s->full_display);
+    uint8_t edid[128];
+    bool has_edid = false;
+    int32_t px = 0, py = 0;
+    if (want[0] != '\0') {
+        has_edid = display_edid(s->full_display, edid);
+    } else {
+        xcb_translate_coordinates_reply_t *tr = xcb_translate_coordinates_reply(
+            s->xcb, xcb_translate_coordinates(s->xcb, s->xwin, s->xroot, 0, 0), NULL);
+        xcb_get_geometry_reply_t *gr = xcb_get_geometry_reply(s->xcb, xcb_get_geometry(s->xcb, s->xwin), NULL);
+        if (tr && gr) { px = tr->dst_x + gr->width / 2; py = tr->dst_y + gr->height / 2; }
+        free(tr);
+        free(gr);
+    }
+    xcb_atom_t edid_atom = has_edid ? intern(s->xcb, "EDID") : XCB_ATOM_NONE;
+    int32_t found = -1;
+    int best = 0;
+    int32_t n = 0;
+    for (xcb_randr_monitor_info_iterator_t it = xcb_randr_get_monitors_monitors_iterator(mr); it.rem > 0; xcb_randr_monitor_info_next(&it), n++) {
+        const xcb_randr_monitor_info_t *m = it.data;
+        int score = 0;
+        if (want[0] == '\0') {
+            score = px >= m->x && px < m->x + (int32_t)m->width && py >= m->y && py < m->y + (int32_t)m->height ? 1 : 0;
+        } else {
+            const xcb_randr_output_t *outs = xcb_randr_monitor_info_outputs(m);
+            for (int i = 0; i < xcb_randr_monitor_info_outputs_length(m); i++) {
+                // Two equal displays can have the same EDID: then the name decides.
+                int one = (has_edid && x11_output_has_edid(s, outs[i], edid_atom, edid) ? 2 : 0)
+                    + (x11_output_named(s, outs[i], want) ? 1 : 0);
+                if (one > score) score = one;
+            }
+        }
+        if (score > best) { best = score; found = n; }
+    }
+    free(mr);
+    return found;
+}
+#else
+static int32_t x11_full_monitor(LinuxShell *s) { (void)s; return -1; }
+#endif
+
+// Tells the window manager which monitor fullscreen covers. It keeps the answer, so a later
+// fullscreen without a display has to name the monitor of the window. False when none was named.
+static bool x11_aim_fullscreen(LinuxShell *s) {
+    if (s->full_display[0] == '\0' && !s->x11_full_aimed) return false;
+    int32_t at = x11_full_monitor(s);
+    xcb_atom_t atom = at >= 0 ? intern(s->xcb, "_NET_WM_FULLSCREEN_MONITORS") : XCB_ATOM_NONE;
+    if (atom == XCB_ATOM_NONE) return false;
+    uint32_t m = (uint32_t)at;
+    x11_root_message(s, atom, (const uint32_t[5]){ m, m, m, m, 1u });
+    s->x11_full_aimed = true;
+    return true;
+}
+
+UI_LINUX_INTERNAL uint64_t x11_fullscreen_on(LinuxShell *s) {
+    if (!s->xcb || s->dead) return 0;
+    s->fullscreen = true;
+    // A window that is not on the screen gets its monitor when it is mapped.
+    if (!s->x11_mapped || !x11_can_sync_wm_state(s) || s->net_state == XCB_ATOM_NONE || s->net_full == XCB_ATOM_NONE) return 1;
+    if (s->full_display[0] != '\0' || !s->x11_acked_full) (void)x11_aim_fullscreen(s);
+    if (!s->x11_acked_full) x11_send_net_wm_state(s, 1u, s->net_full);
+    xcb_flush(s->xcb);
+    return 1;
+}
+
 UI_LINUX_INTERNAL uint64_t x11_toggle_fullscreen(LinuxShell *s) {
     if (!s->xcb || s->dead) return 0;
     // A mapped window leaves its last WM-observed state so a refused request can be retried,
@@ -2204,6 +2302,7 @@ UI_LINUX_INTERNAL uint64_t x11_toggle_fullscreen(LinuxShell *s) {
         && s->net_state != XCB_ATOM_NONE && s->net_full != XCB_ATOM_NONE;
     s->fullscreen = (s->x11_mapped && can_send) ? !s->x11_acked_full : !s->fullscreen;
     if (can_send) {
+        if (s->fullscreen && s->x11_mapped) (void)x11_aim_fullscreen(s);
         x11_send_net_wm_state(s, s->fullscreen ? 1u : 0u, s->net_full);
         xcb_flush(s->xcb);
     }

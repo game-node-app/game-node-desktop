@@ -104,6 +104,8 @@ typedef struct LinuxShell {
     float         min_w_pt;
     float         min_h_pt;
     bool          fullscreen; // as last asked for; a hidden Wayland window comes back this way
+    // The display that fullscreen goes to, as `blood_ui_fullscreen_on` got it; empty is the window's own.
+    char          full_display[128];
     bool          animating;
     atomic_bool   dead;
     bool          focused;
@@ -174,6 +176,7 @@ typedef struct LinuxShell {
     int32_t               out_scale[MAX_OUTPUTS];
     int32_t               out_transform[MAX_OUTPUTS];
     uint32_t              out_name[MAX_OUTPUTS];
+    char                  out_connector[MAX_OUTPUTS][64]; // such as "DP-2"; empty before wl_output 4
     bool                  out_shows[MAX_OUTPUTS]; // the window is on this output
     uint32_t              out_n;
     uint32_t              active_out;
@@ -198,6 +201,7 @@ typedef struct LinuxShell {
     int32_t               pending_w, pending_h;
     bool                  pending_full;
     bool                  acked_full; // the last acked configure was fullscreen
+    bool                  full_moving; // on the way to another display, which passes the normal state
     double                ptr_x, ptr_y;
     bool                  pending_max;
     uint32_t              ptr_button_serial;
@@ -277,6 +281,7 @@ typedef struct LinuxShell {
     uint8_t           x11_withdraw_state; // 0 = idle, 1 = pending, 2 = show pending
     bool              x11_mapped;         // non-synthetic MapNotify seen since open or last hide
     bool              x11_acked_full;     // last WM-observed _NET_WM_STATE_FULLSCREEN while mapped
+    bool              x11_full_aimed;     // the WM was told a monitor for fullscreen, and keeps it
 
     pthread_mutex_t mu;
     bool            mu_init;
@@ -379,6 +384,7 @@ UI_LINUX_INTERNAL bool     wayland_frame_ready(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_set_visible(LinuxShell *s);
 UI_LINUX_INTERNAL void     wayland_clear_remap_backoff(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s);
+UI_LINUX_INTERNAL uint64_t wayland_fullscreen_on(LinuxShell *s);
 UI_LINUX_INTERNAL void     wayland_set_title(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind);
 UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMetrics *out);
@@ -401,6 +407,7 @@ UI_LINUX_INTERNAL void     x11_wait(LinuxShell *s, uint64_t host, int timeout);
 UI_LINUX_INTERNAL void     x11_set_visible(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t x11_set_window_level(LinuxShell *s, uint64_t level);
 UI_LINUX_INTERNAL uint64_t x11_toggle_fullscreen(LinuxShell *s);
+UI_LINUX_INTERNAL uint64_t x11_fullscreen_on(LinuxShell *s);
 UI_LINUX_INTERNAL void     x11_set_title(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t x11_set_cursor(LinuxShell *s, uint32_t kind);
 UI_LINUX_INTERNAL uint64_t fill_x11_display(LinuxShell *s, bool at_pointer, UiDisplayMetrics *out);

@@ -169,26 +169,49 @@ fn claim(a: App, mut v: ui.View<Msg>, c: gn.contract.PendingClaim) {
 
 // ---- The game editor ---------------------------------------------------------------------------
 
-/// Splits typed arguments at spaces; double quotes keep words together.
+/// Splits typed arguments at spaces; double quotes keep words together, with `\"` and `\\` escaped inside quotes.
 pub fn split_arguments(text: str) -> Vec<str> {
     let out: Vec<str> = []
     let word = ""
+    let has_word = false
     let quoted = false
+    let escaped = false
     for c in text.chars() {
-        if c == '"' { quoted = !quoted }
-        if !quoted && (c == ' ' || c == '\t' || c == '\n' || c == '\r') { if !word.is_empty() { out.push(plain_argument(word)) }; word = "" }
-        else { word.push_char(c) }
+        if escaped {
+            if c == '"' || c == '\\' { word.push_char(c) } else { word.push("\\"); word.push_char(c) }
+            escaped = false
+            has_word = true
+        } else if quoted && c == '\\' {
+            escaped = true
+        } else if c == '"' {
+            quoted = !quoted
+            has_word = true
+        } else if !quoted && (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            if has_word { out.push(word); word = ""; has_word = false }
+        } else {
+            word.push_char(c)
+            has_word = true
+        }
     }
-    if !word.is_empty() { out.push(plain_argument(word)) }
+    if escaped { word.push("\\"); has_word = true }
+    if has_word { out.push(word) }
     out
 }
-
-fn plain_argument(x: str) -> str { if x.len() >= 2u64 && x.starts_with("\"") && x.ends_with("\"") { x[1u64..x.len() - 1u64].clone() } else { x.clone() } }
 
 /// The arguments as text that `split_arguments` reads back.
 fn join_arguments(list: [str]) -> str {
     let out: Vec<str> = []
-    for x in list { out.push(if x.is_empty() || (x.contains(" ") || x.contains("\t")) && !x.contains("\"") { "\"$x\"" } else { x.clone() }) }
+    for x in list {
+        let quote = x.is_empty() || x.contains(" ") || x.contains("\t") || x.contains("\n") || x.contains("\r") || x.contains("\"")
+        if !quote { out.push(x.clone()); continue }
+        let buf = "\""
+        for c in x.chars() {
+            if c == '\\' || c == '"' { buf.push("\\") }
+            buf.push_char(c)
+        }
+        buf.push("\"")
+        out.push(move buf)
+    }
     std.text.join(out, " ")
 }
 

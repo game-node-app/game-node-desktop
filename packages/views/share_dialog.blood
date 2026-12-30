@@ -90,7 +90,7 @@ fn share_notices(mut a: App, s: gn.contract.Snapshot) {
     if x.running || a.seen.shared == x.id { return }
     a.seen.shared = x.id
     if a.dialogs.any(|d| d is .Share(key) && key == x.entry_key) { return }
-    if a.bp.active && a.bp.routes.any(|r| r is .GameShare(key) && key == x.entry_key) { return }
+    if a.bp.active && !a.bp.routes.is_empty() && a.bp.routes[a.bp.routes.len() - 1u64] is .GameShare(key) && key == x.entry_key { return }
     let title = share_result(a, x)
     let body = if x.trouble is .Some(t) { trouble_text(a, t) } else { "" }
     let see = a.t("Notify::View on GameNode")

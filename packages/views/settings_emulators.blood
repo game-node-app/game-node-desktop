@@ -1,9 +1,13 @@
 /// The settings page about emulators, and what the details show of an emulated game.
 namespace gn.views
 
-/// The engine fills the page only while it is open.
+/// The engine fills the page only while it is open (in desktop Settings or Big Picture emulator flows).
 fn watch_emulators(mut a: App) {
-    let on = a.showing(.Settings) && a.topic is .Emulators
+    let bp_on = a.bp.active && (
+        a.bp.routes.any(|r| r is .Settings(.Emulators) | .AddGame | .FileBrowser)
+        || !a.snap.emulation.offers.is_empty()
+    )
+    let on = (a.showing(.Settings) && a.topic is .Emulators) || bp_on
     if on == a.watching { return }
     a.watching = on
     if on { send(mut a, .Emulation(.DismissProblem)) }

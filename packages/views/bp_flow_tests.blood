@@ -85,11 +85,11 @@ test "bp plays a game that the filters of the library hide" {
     })
     bp_send(mut a, .PadButton(.A))
     assert a.out.any(|c| c is .Launch { key, kind: .Play } && key == "steam:1")
-    // Its page needs the details, and the engine has them only for a row.
+    // Opening its page inspects the game directly without clearing desktop search or filters.
     a.out = []
     bp_send(mut a, .PadButton(.Y))
-    assert a.out.any(|c| c is .Library(.SetSearch("")))
-    assert a.out.any(|c| c is .Library(.Select { .. }))
+    assert a.out.any(|c| c is .Library(.Inspect(.Some(k))) && k == "steam:1")
+    assert !a.out.any(|c| c is .Library(.SetSearch(_)) | .Library(.SetFilters(_)))
     assert a.bp.routes.len() == 1u64 && a.bp.routes[0] == BpRoute.Game("steam:1")
 }
 
@@ -237,8 +237,9 @@ test "bp puts back a copy of the saves only after the engine prepared it" {
 }
 
 test "bp arguments and variables keep their words" {
-    let lists: Vec<Vec<str>> = [["-a", "two words", "", "c:\\x"], ["--name=A B"]]
+    let lists: Vec<Vec<str>> = [["-a", "two words", "", "c:\\x"], ["--name=A B"], ["a\"b", "--flag"], ["a\\\"b", "c:\\dir\\", "--name=\"A B\""]]
     for list in lists { assert split_arguments(join_arguments(list)) == list }
+    assert split_arguments("${join_arguments(["a\"b"])} --flag") == ["a\"b", "--flag"]
     let vars: Vec<gn.contract.ProtonVariable> = [
         gn.contract.ProtonVariable { name: "A", value: "1" }
         gn.contract.ProtonVariable { name: "PATHS", value: "x;y=\"z\"\\" }
@@ -347,14 +348,99 @@ test "bp covers the chosen display, also when the choice comes late or changes" 
     assert bp_window_step(mut a) is .Some(.Cover(d)) && d == "DP-1"
 }
 
-test "the displays are read again when the user goes to choose one" {
+test "the displays are read again when Settings or the picker opens" {
     let a = bp_flow_app()
     watch_displays(mut a)
     a.out = []
     watch_displays(mut a)
     assert a.out.is_empty()
+    bp_send(mut a, .Bp(.Push(.Settings(.BigPicture))))
+    watch_displays(mut a)
+    watch_displays(mut a)
+    assert a.out.filter(|c| c is .LoadDisplays).len() == 1u64
+    a.out = []
     bp_send(mut a, .Bp(.OpenSheet(.OptionPicker(.Display))))
     watch_displays(mut a)
     watch_displays(mut a)
     assert a.out.filter(|c| c is .LoadDisplays).len() == 1u64
+}
+
+test "bp honors explicit Stories tab even when desktop was in Diary from Backlog" {
+    let a = bp_test_app()
+    a.page = .Diary
+    a.before_diary = .Insights
+    a.insights_part = .Backlog
+    bp_send(mut a, .Bp(.Enter))
+    a.out = []
+    bp_send(mut a, .Bp(.Tab(.Insights)))
+    assert a.insights_part is .Stories && a.out.any(|c| c is .Insights(.Open(.Stories)))
+}
+
+test "bp suppresses typing when an engine modal covers OSK" {
+    let a = bp_flow_app()
+    bp_send(mut a, .Bp(.OpenOsk { target: .DiaryNote("steam:1"), title: "Note", subtitle: "", text: "hi" }))
+    assert bp_typing(a)
+    a.snap.recap = .Some(gn.contract.RecapView { id: 1u64, entry_key: "steam:1", title: "Game", started_at: 1766490000, ended_at: 1766493600, open: true })
+    assert !bp_typing(a)
+}
+
+test "bp share toast is shown when GameShare is covered by another route" {
+    let a = bp_flow_app()
+    bp_send(mut a, .Bp(.Push(.GameShare("steam:1"))))
+    bp_send(mut a, .Bp(.Push(.Settings(.BigPicture))))
+    let s = a.snap.clone()
+    s.share = .Some(gn.contract.ShareView { id: 1u64, entry_key: "steam:1", total: 1u64, running: false, sent: 1u64 })
+    a.show(move s)
+    assert a.toasts.any(|t| t.id == "share")
+}
+
+test "bp opening a game inspects it without clearing library filters" {
+    let a = bp_flow_app()
+    bp_set_library(mut a, |mut l| { l.search = "zelda"; l.rows = [] })
+    a.out = []
+    bp_open_game(mut a, "steam:1")
+    assert a.out.any(|c| c is .Library(.Inspect(.Some(k))) && k == "steam:1")
+    assert !a.out.any(|c| c is .Library(.SetSearch(_)) | .Library(.SetFilters(_)) | .Library(.SetScope(_)))
+    a.out = []
+    bp_pop_route(mut a)
+    assert a.out.any(|c| c is .Library(.Inspect(.None)))
+}
+
+test "bp restores fullscreen after closing to the tray and coming back" {
+    let a = bp_flow_app()
+    a.snap.preferences.close_to_tray = true
+    a.snap.info.background_supported = true
+    let _ = bp_window_step(mut a)
+    assert bp_window_step(mut a) is .None
+    bp_send(mut a, .CloseAsked)
+    assert a.hidden
+    let s = a.snap.clone()
+    s.raise += 1u64
+    a.show(move s)
+    assert !a.hidden && bp_window_step(mut a) is .Some(.Cover(_))
+}
+
+test "bp completes emulator folder confirmation and existing-game claim" {
+    let a = bp_flow_app()
+    a.snap.emulation.names = [gn.contract.ConsoleName { id: "snes", name: "SNES" }, gn.contract.ConsoleName { id: "ps2", name: "PS2" }]
+    a.snap.emulation.offers = [gn.contract.FolderOffer { id: "f1", path: "/roms/games", console: "" }]
+    bp_watch(mut a)
+    // Cycle console with Right (auto-checks the offer), then confirm with X.
+    bp_send(mut a, .Bp(.Action(.Right)))
+    assert offer_console(a, "f1") == "snes" && offer_on(a, "f1")
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.X)))
+    assert a.out.any(|c| c is .Emulation(.AddFolders(list)) && list.len() == 1u64 && list[0].console == "snes")
+    a.snap.emulation.offers = []
+
+    // Existing-game claim confirmation.
+    a.snap.local.pending_claim = .Some(gn.contract.PendingClaim { store_key: "steam:1", store_provider: "steam", store_title: "Hades", local_title: "Hades", local_root: "/games/Hades" })
+    bp_watch(mut a)
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.Right)))
+    bp_send(mut a, .Bp(.Action(.A)))
+    assert a.out.any(|c| c is .Local(.ResolveClaim { keep_both: true }))
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.B)))
+    assert a.out.any(|c| c is .Local(.CancelClaim))
 }

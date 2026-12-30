@@ -381,6 +381,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .CloseAchievements => { w.snap.achievements = .None }
         .Pictures(x) => pictures(mut w, x)
         .Browse(x) => browse_mock(mut w, x)
+        .LoadDisplays => {}
         .SetPluginEnabled { plugin_id, enabled } => { for p in mut w.snap.plugins { if p.plugin_id == plugin_id { p.enabled = enabled; p.running = enabled } } }
         .RestartPlugin(id) => { for p in mut w.snap.plugins { if p.plugin_id == id { p.running = true } } }
         .Plugin(i) => plugin(mut w, i)
@@ -524,43 +525,39 @@ fn preference(mut w: World, p: gn.contract.AppPreferencePatch) {
 
 fn browse_mock(mut w: World, i: gn.contract.BrowseInput) {
     match i {
-        .Open { purpose, path } => {
-            let dir = if path.is_empty() { "/mnt/jogos/Celeste" } else { path.clone() }
-            w.snap.browser = .Some(gn.contract.BrowserView {
-                purpose: purpose.clone()
-                path: dir.clone()
-                parent: .Some("/mnt/jogos")
-                places: [
-                    gn.contract.BrowsePlace { label: "Home", path: "/home/ana", icon: "home" }
-                    gn.contract.BrowsePlace { label: "Jogos", path: "/mnt/jogos", icon: "folder" }
-                    gn.contract.BrowsePlace { label: "Downloads", path: "/home/ana/Downloads", icon: "download" }
-                    gn.contract.BrowsePlace { label: "/", path: "/", icon: "database" }
-                ]
-                entries: [
-                    gn.contract.BrowseEntry { name: "Content", path: "$dir/Content", kind: .Folder, items: .Some(41u64) }
-                    gn.contract.BrowseEntry { name: "Saves", path: "$dir/Saves", kind: .Folder, items: .Some(3u64) }
-                    gn.contract.BrowseEntry { name: "Celeste.exe", path: "$dir/Celeste.exe", kind: .Executable, size: 5_033_164u64, likely_game: true }
-                    gn.contract.BrowseEntry { name: "Celeste.exe.config", path: "$dir/Celeste.exe.config", kind: .File, size: 1024u64 }
-                    gn.contract.BrowseEntry { name: "unins000.exe", path: "$dir/unins000.exe", kind: .Executable, size: 3_250_585u64, uninstaller: true }
-                ]
-            })
-        }
-        .Go(path) => {
-            if w.snap.browser is .Some(b) {
-                let next = b.clone()
-                next.path = path.clone()
-                w.snap.browser = .Some(move next)
-            }
-        }
-        .ToggleProgramsOnly => {
-            if w.snap.browser is .Some(b) {
-                let next = b.clone()
-                next.programs_only = !next.programs_only
-                w.snap.browser = .Some(move next)
-            }
-        }
+        .Open { purpose, path } => browse_at(mut w, purpose, if path.is_empty() { "/mnt/jogos/Celeste" } else { path.clone() }, false)
+        .Go(path) => { if w.snap.browser is .Some(b) { let (purpose, only) = (b.purpose.clone(), b.programs_only); browse_at(mut w, purpose, path, only) } }
+        .ToggleProgramsOnly => { if w.snap.browser is .Some(b) { let (purpose, dir, only) = (b.purpose.clone(), b.path.clone(), !b.programs_only); browse_at(mut w, purpose, dir, only) } }
         .Choose(_) | .Close => { w.snap.browser = .None }
     }
+}
+
+/// Each folder of the fictional computer has the same files, under its own path.
+fn browse_at(mut w: World, purpose: gn.contract.BrowsePurpose, dir: str, only: bool) {
+    let up = gn.contract.folder_of(dir)
+    let base = if dir == "/" { "" } else { dir.clone() }
+    let entries: Vec<gn.contract.BrowseEntry> = [
+        gn.contract.BrowseEntry { name: "Content", path: "$base/Content", kind: .Folder, items: .Some(41u64) }
+        gn.contract.BrowseEntry { name: "Saves", path: "$base/Saves", kind: .Folder, items: .Some(3u64) }
+        gn.contract.BrowseEntry { name: "Celeste.exe", path: "$base/Celeste.exe", kind: .Executable, size: 5_033_164u64, likely_game: true }
+        gn.contract.BrowseEntry { name: "Celeste.exe.config", path: "$base/Celeste.exe.config", kind: .File, size: 1024u64 }
+        gn.contract.BrowseEntry { name: "unins000.exe", path: "$base/unins000.exe", kind: .Executable, size: 3_250_585u64, uninstaller: true }
+    ]
+    if purpose.picks_folder() { entries.retain(|e| e.kind is .Folder) }
+    else if only { entries.retain(|e| e.kind is .Folder | .Executable | .Image) }
+    w.snap.browser = .Some(gn.contract.BrowserView {
+        purpose: purpose.clone()
+        path: dir.clone()
+        parent: if dir == "/" || up.is_empty() { .None } else { .Some(up) }
+        places: [
+            gn.contract.BrowsePlace { label: "Home", path: "/home/ana", icon: "home" }
+            gn.contract.BrowsePlace { label: "Jogos", path: "/mnt/jogos", icon: "folder" }
+            gn.contract.BrowsePlace { label: "Downloads", path: "/home/ana/Downloads", icon: "download" }
+            gn.contract.BrowsePlace { label: "/", path: "/", icon: "database" }
+        ]
+        entries
+        programs_only: only
+    })
 }
 
 fn add_local(mut w: World, r: gn.contract.Registration) {

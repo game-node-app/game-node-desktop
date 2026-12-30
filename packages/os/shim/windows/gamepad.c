@@ -188,6 +188,28 @@ typedef struct {
     int index;
 } DispCtx;
 
+/* The name on the monitor itself. `EnumDisplayDevices` says "Generic PnP Monitor" for almost each one. */
+static BOOL monitor_name(const WCHAR *path, char *out, int cap) {
+    DISPLAYCONFIG_PATH_INFO paths[32];
+    DISPLAYCONFIG_MODE_INFO modes[64];
+    UINT32 np = 32, nm = 64;
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths, &nm, modes, NULL) != ERROR_SUCCESS) return FALSE;
+    for (UINT32 i = 0; i < np; i++) {
+        DISPLAYCONFIG_TARGET_DEVICE_NAME t;
+        memset(&t, 0, sizeof(t));
+        t.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+        t.header.size = sizeof(t);
+        t.header.adapterId = paths[i].targetInfo.adapterId;
+        t.header.id = paths[i].targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&t.header) != ERROR_SUCCESS || _wcsicmp(t.monitorDevicePath, path) != 0) continue;
+        return t.monitorFriendlyDeviceName[0] != 0
+            && WideCharToMultiByte(CP_UTF8, 0, t.monitorFriendlyDeviceName, -1, out, cap, NULL, NULL) > 0;
+    }
+    return FALSE;
+}
+
+/* The id is the interface path of the monitor, because Windows can number `\\.\DISPLAY1` again. The
+ * window accepts both: see `blood_ui_fullscreen_on`. */
 static BOOL CALLBACK enum_mon_proc(HMONITOR mon, HDC dc, LPRECT rect, LPARAM lp) {
     (void)dc;
     (void)rect;
@@ -197,7 +219,7 @@ static BOOL CALLBACK enum_mon_proc(HMONITOR mon, HDC dc, LPRECT rect, LPARAM lp)
     mi.cbSize = sizeof(mi);
     if (!GetMonitorInfoW(mon, (LPMONITORINFO)&mi)) return TRUE;
 
-    char id_utf8[64];
+    char id_utf8[512];
     int idn = WideCharToMultiByte(CP_UTF8, 0, mi.szDevice, -1, id_utf8, (int)sizeof(id_utf8), NULL, NULL);
     if (idn <= 0) snprintf(id_utf8, sizeof(id_utf8), "DISPLAY%d", ctx->index + 1);
 
@@ -206,8 +228,14 @@ static BOOL CALLBACK enum_mon_proc(HMONITOR mon, HDC dc, LPRECT rect, LPARAM lp)
     DISPLAY_DEVICEW dd;
     memset(&dd, 0, sizeof(dd));
     dd.cb = sizeof(dd);
-    if (EnumDisplayDevicesW(mi.szDevice, 0, &dd, 0) && dd.DeviceString[0] != 0) {
-        (void)WideCharToMultiByte(CP_UTF8, 0, dd.DeviceString, -1, name_utf8, (int)sizeof(name_utf8), NULL, NULL);
+    if (EnumDisplayDevicesW(mi.szDevice, 0, &dd, EDD_GET_DEVICE_INTERFACE_NAME)) {
+        char path[512];
+        if (dd.DeviceID[0] != 0 && WideCharToMultiByte(CP_UTF8, 0, dd.DeviceID, -1, path, (int)sizeof(path), NULL, NULL) > 0) {
+            memcpy(id_utf8, path, sizeof(id_utf8));
+        }
+        if (!monitor_name(dd.DeviceID, name_utf8, (int)sizeof(name_utf8)) && dd.DeviceString[0] != 0) {
+            (void)WideCharToMultiByte(CP_UTF8, 0, dd.DeviceString, -1, name_utf8, (int)sizeof(name_utf8), NULL, NULL);
+        }
     }
     if (name_utf8[0] == 0) {
         snprintf(name_utf8, sizeof(name_utf8), "Display %d", ctx->index + 1);
@@ -219,10 +247,10 @@ static BOOL CALLBACK enum_mon_proc(HMONITOR mon, HDC dc, LPRECT rect, LPARAM lp)
     int y = (int)mi.rcMonitor.top;
     int primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0 ? 1 : 0;
 
-    char line[320];
+    char line[768];
     int ln = snprintf(line, sizeof(line), "%s\t%s\t%d\t%d\t%d\t%d\t%d\n",
                       id_utf8, name_utf8, w, h, x, y, primary);
-    if (ln > 0 && ctx->pos + (size_t)ln <= ctx->cap) {
+    if (ln > 0 && ln < (int)sizeof(line) && ctx->pos + (size_t)ln <= ctx->cap) {
         memcpy(ctx->out + ctx->pos, line, (size_t)ln);
         ctx->pos += (size_t)ln;
     }

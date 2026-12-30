@@ -70,6 +70,7 @@ typedef struct {
     int rt_code;
     int lt_down;
     int rt_down;
+    int dropped;
     int64_t last_scan_ms;
     int64_t last_batt_ms;
 } LinuxGamepad;
@@ -127,31 +128,41 @@ static int read_int_file(const char *path, int *out) {
     return 1;
 }
 
+/* Battery of this controller only. The input device is a child of the device that also owns the
+ * battery (hid-playstation, hid-nintendo, xpadneo, xone), so the battery of a keyboard, a mouse
+ * or another controller never matches. The way it is connected does not follow from a battery:
+ * a DualSense on a USB cable has one too. */
 static void refresh_battery(void) {
     g_pad.battery = -1;
+    char link[320];
+    snprintf(link, sizeof(link), "/sys/class/input/%s/device", g_pad.event_name);
+    char *pad = realpath(link, NULL);
+    if (pad == NULL) return;
     DIR *dir = opendir("/sys/class/power_supply");
-    if (dir == NULL) return;
+    if (dir == NULL) {
+        free(pad);
+        return;
+    }
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL) {
         if (ent->d_name[0] == '.') continue;
-        /* Gamepad batteries in sysfs typically start with sony_controller_battery,
-         * ps-controller-battery, nintendo_switch_controller_battery, hid-*, or xpadneo. */
-        if (strstr(ent->d_name, "controller") == NULL &&
-            strncmp(ent->d_name, "hid-", 4) != 0 &&
-            strstr(ent->d_name, "gamepad") == NULL &&
-            strstr(ent->d_name, "xpad") == NULL) {
-            continue;
-        }
         char p[320];
+        snprintf(p, sizeof(p), "/sys/class/power_supply/%s/device", ent->d_name);
+        char *owner = realpath(p, NULL);
+        if (owner == NULL) continue;
+        size_t n = strlen(owner);
+        int same = strncmp(pad, owner, n) == 0 && (pad[n] == '/' || pad[n] == 0);
+        free(owner);
+        if (!same) continue;
         snprintf(p, sizeof(p), "/sys/class/power_supply/%s/capacity", ent->d_name);
         int cap = -1;
         if (read_int_file(p, &cap) && cap >= 0 && cap <= 100) {
             g_pad.battery = cap;
-            g_pad.wired = 0;
             break;
         }
     }
     closedir(dir);
+    free(pad);
 }
 
 static int try_open_event(const char *ev_name) {
@@ -327,6 +338,28 @@ static int trigger_next(int prev, int val, int mn, int mx) {
     return rel > (span * 35) / 100;
 }
 
+static void read_axis(int code, int *out) {
+    struct input_absinfo ai;
+    if (code >= 0 && ioctl(g_pad.fd, EVIOCGABS(code), &ai) == 0) *out = ai.value;
+}
+
+/* The kernel lost events: asks for the state of every button and axis that is in use. */
+static void gp_resync(void) {
+    unsigned long keys[NBITS(KEY_MAX)] = {0};
+    if (ioctl(g_pad.fd, EVIOCGKEY(sizeof(keys)), keys) >= 0) {
+        g_pad.btn_bits = 0;
+        for (int code = 0; code < KEY_MAX; code++) {
+            if (TEST_BIT(code, keys)) g_pad.btn_bits |= map_key((uint16_t)code, g_pad.kind);
+        }
+    }
+    read_axis(ABS_HAT0X, &g_pad.hat_x);
+    read_axis(ABS_HAT0Y, &g_pad.hat_y);
+    read_axis(ABS_X, &g_pad.lx);
+    read_axis(ABS_Y, &g_pad.ly);
+    read_axis(g_pad.lt_code, &g_pad.lt);
+    read_axis(g_pad.rt_code, &g_pad.rt);
+}
+
 int32_t gnos_gamepad_poll(uint32_t *buttons, int32_t *kind, int32_t *battery, int32_t *wired,
                           uint8_t *name_out, size_t name_cap) {
     int64_t t = now_ms();
@@ -348,6 +381,15 @@ int32_t gnos_gamepad_poll(uint32_t *buttons, int32_t *kind, int32_t *battery, in
     for (;;) {
         ssize_t n = read(g_pad.fd, &ev, sizeof(ev));
         if (n == (ssize_t)sizeof(ev)) {
+            /* After SYN_DROPPED, the events up to the next report are not complete. */
+            if (ev.type == EV_SYN && ev.code == SYN_DROPPED) g_pad.dropped = 1;
+            if (g_pad.dropped) {
+                if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
+                    g_pad.dropped = 0;
+                    gp_resync();
+                }
+                continue;
+            }
             if (ev.type == EV_KEY) {
                 uint32_t bit = map_key(ev.code, g_pad.kind);
                 if (bit != 0u) {
@@ -453,13 +495,14 @@ static void edid_monitor_name(const char *edid_path, char *out, size_t cap) {
     }
 }
 
-/* Lists connected displays from DRM sysfs as `id\tname\tw\th\tx\ty\tprimary\n`. */
+/* Lists connected displays from DRM sysfs as `id\tname\tw\th\tx\ty\tprimary\n`. The id has the card,
+ * because two cards can have a connector of the same name. The size is the one that the display
+ * prefers. sysfs does not say which display is the primary one, so none is. */
 uint64_t gnos_displays(uint8_t *out, size_t cap) {
     if (out == NULL || cap == 0) return 0;
     DIR *dir = opendir("/sys/class/drm");
     if (dir == NULL) return 0;
     size_t pos = 0;
-    int count = 0;
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL) {
         if (strncmp(ent->d_name, "card", 4) != 0) continue;
@@ -498,15 +541,12 @@ uint64_t gnos_displays(uint8_t *out, size_t cap) {
         snprintf(edid_path, sizeof(edid_path), "/sys/class/drm/%s/edid", ent->d_name);
         char friendly[64];
         edid_monitor_name(edid_path, friendly, sizeof(friendly));
-        const char *conn = dash + 1;
-        const char *label = friendly[0] != 0 ? friendly : conn;
+        const char *label = friendly[0] != 0 ? friendly : dash + 1;
         char line[256];
-        int ln = snprintf(line, sizeof(line), "%s\t%s\t%d\t%d\t0\t0\t%d\n",
-                          conn, label, w, h, count == 0 ? 1 : 0);
-        if (ln > 0 && pos + (size_t)ln <= cap) {
+        int ln = snprintf(line, sizeof(line), "%s\t%s\t%d\t%d\t0\t0\t0\n", ent->d_name, label, w, h);
+        if (ln > 0 && ln < (int)sizeof(line) && pos + (size_t)ln <= cap) {
             memcpy(out + pos, line, (size_t)ln);
             pos += (size_t)ln;
-            count++;
         }
     }
     closedir(dir);

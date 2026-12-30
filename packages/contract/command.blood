@@ -203,6 +203,8 @@ pub enum Command {
     Share(ShareInput)
     Pictures(PicturesInput)
     Browse(BrowseInput)
+    /// Reads the connected displays again: a TV can be turned on after the start.
+    LoadDisplays
     SetPlaytimeSource(PlaytimeSource)
     SetSyncEnabled(bool)
     MarkSyncExplained

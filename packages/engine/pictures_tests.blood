@@ -436,7 +436,7 @@ test "only an artwork in the small size of older versions is fetched again" {
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(p_lab())
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.net.Http.Lab(lab) } {
+        provide { Inbox.Lab(lab), gn.net.Http.Lab(lab) } {
             let dir = temp.path().clone()
             assert picture_size(p_jpeg(1172u32, 1080u32)) == (1172u32, 1080u32)
             let api = gn.account.Api {}

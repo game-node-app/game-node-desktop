@@ -178,6 +178,10 @@ pub struct Snapshot {
     pub raise: u64 = 0
     /// The game that the window must then show; empty for none.
     pub raise_game: str = ""
+    /// Grows each time a second start asks for Big Picture.
+    pub big_picture: u64 = 0
+    /// Files in the covers directory that changed after a picture was made from them. The list only grows.
+    pub renewed_pictures: Vec<str> = []
     /// The app must end, for example from the tray menu.
     pub quit: bool = false
     /// What is wrong with the saved data. It stays to the end of the run.

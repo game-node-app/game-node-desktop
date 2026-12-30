@@ -204,6 +204,17 @@ pub fn Loader.old(mut l: Loader) -> Vec<(str, ui.ImageId)> {
     out
 }
 
+/// Forgets the pictures that were made from `files`, because these files changed, and answers what to free. The next
+/// `want` reads them again.
+pub fn Loader.renew(mut l: Loader, files: Vec<str>) -> Vec<(str, ui.ImageId)> {
+    let out: Vec<(str, ui.ImageId)> = []
+    if files.is_empty() { return out }
+    for (name, s) in l.slots.entries() { if !s.id.is_none() && files.any(|f| name == f || name.ends_with(":$f")) { out.push((name.clone(), s.id)) } }
+    for (name, _) in out { let _ = l.slots.remove(name) }
+    l.held -= out.len()
+    out
+}
+
 /// Forgets every picture and the work for them, and answers what to free. They load again with the next window.
 pub fn Loader.clear(mut l: Loader, d: Desk) -> Vec<ui.ImageId> {
     if l.slots.is_empty() { return [] }

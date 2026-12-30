@@ -35,14 +35,6 @@ layer LiveGamepad: gn.app.Gamepad needs { gn.os.Gamepad } {
     fn rumble(strength_pct: u32, ms: u32) -> () { gn.os.Gamepad.rumble(strength_pct, ms) }
 }
 
-fn displays() -> Vec<gn.contract.DisplayInfo> needs { gn.os.Native } {
-    let out: Vec<gn.contract.DisplayInfo> = []
-    for d in gn.os.list_displays() {
-        out.push(gn.contract.DisplayInfo { id: d.id.clone(), name: d.name.clone(), width: d.width, height: d.height, x: d.x, y: d.y, primary: d.primary })
-    }
-    out
-}
-
 fn lines(path: str) -> Vec<str> needs { std.sys.Fs } {
     let text = try { std.sys.Fs.read_text(path)? } catch { _ => "" }
     if text.is_empty() { return [] }
@@ -109,7 +101,7 @@ fn run(start: Start, paths: gn.os.DataPaths, assets: str, plugins: str, home: st
     // A value that cannot be read gives no client: a test must never reach the real cloud by a typing error.
     let cloud = match std.sys.Env.var_non_empty("GAMENODE_GOOGLE_CLIENT") { .Some(text) => gn.drive.Client.given(text) ?? gn.drive.Client {}, .None => gn.drive.Client.packaged(packaged) }
     let computer = computer_name()
-    let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, hidden: start.background, info: info.clone(), displays: displays(), storage: if info.windows { .WindowsCredentialManager } else { .SecretService }, exe: exe.clone(), image: exe != own, extracted: exe != own && gn.os.extracted(own), home: home.clone(), apps: gn.os.applications_dir(std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "", home), autostart: gn.os.autostart_dir(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "", home), api: api.clone(), web: web.clone(), updates: updates.clone(), update_keys: [UPDATE_KEYS[0].clone(), UPDATE_KEYS[1].clone()], nightly_update_keys: [NIGHTLY_UPDATE_KEYS[0].clone(), NIGHTLY_UPDATE_KEYS[1].clone()], login_helper: helper, hash_program: hasher, official_dir: plugins.clone(), texts_en: host_texts(.En), texts_pt: host_texts(.PtBr), save_tool: gn.engine.SaveTool.beside(gn.contract.folder_of(own), paths.data_dir()), umu: gn.os.join(gn.contract.folder_of(own), "umu"), places: names.clone(), cloud, computer }
+    let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, hidden: start.background, info: info.clone(), displays: gn.engine.displays(), storage: if info.windows { .WindowsCredentialManager } else { .SecretService }, exe: exe.clone(), image: exe != own, extracted: exe != own && gn.os.extracted(own), home: home.clone(), apps: gn.os.applications_dir(std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "", home), autostart: gn.os.autostart_dir(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "", home), api: api.clone(), web: web.clone(), updates: updates.clone(), update_keys: [UPDATE_KEYS[0].clone(), UPDATE_KEYS[1].clone()], nightly_update_keys: [NIGHTLY_UPDATE_KEYS[0].clone(), NIGHTLY_UPDATE_KEYS[1].clone()], login_helper: helper, hash_program: hasher, official_dir: plugins.clone(), texts_en: host_texts(.En), texts_pt: host_texts(.PtBr), save_tool: gn.engine.SaveTool.beside(gn.contract.folder_of(own), paths.data_dir()), umu: gn.os.join(gn.contract.folder_of(own), "umu"), places: names.clone(), cloud, computer }
     // Until the tray answers, a start without a window must not open one.
     if start.background { setup.info.background_supported = true }
     icon(assets, if info.system_pt_br { setup.texts_pt } else { setup.texts_en })
@@ -191,7 +183,7 @@ pub fn main() -> u8 {
         // The data has the name, the e-mail address and the library of the user. Other users of a Linux computer cannot
         // look into the folder. A folder that the user chose keeps its rights.
         if std.sys.Env.var_non_empty("GAMENODE_DATA_DIR") is .None { let _ = gn.os.Native.chmod(paths.data_dir(), 448u32) }
-        let asked = if !start.address.is_empty() { start.address.clone() } else if start.background { "background" } else { "show" }
+        let asked = if !start.address.is_empty() { start.address.clone() } else if start.background { "background" } else if start.big_picture { gn.engine.BIG_PICTURE_LINE.clone() } else { "show" }
         match claimed(paths.data_dir(), asked, start.again) {
             .First => {}
             .Forwarded => return 0u8

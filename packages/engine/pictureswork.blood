@@ -35,6 +35,8 @@ pub enum PictureEvent {
     Listed { no: u64, kind: gn.contract.PictureKind, options: Option<Vec<gn.contract.PictureOption>> }
     DefaultDone { no: u64, game_id: u64, found: bool, ok: bool }
     DefaultsHere(Vec<u64>)
+    /// A better picture took the place of this file.
+    Renewed(str)
     /// An empty `file` is a failure.
     SmallDone { no: u64, kind: gn.contract.PictureKind, image_id: str, file: str }
     Fetched { no: u64, attempt: u64, kind: gn.contract.PictureKind, image_id: str, file: str }
@@ -150,7 +152,7 @@ pub fn picture_size(b: Vec<u8>) -> (u32, u32) {
 
 /// Ensures `art-<game_id>.jpg` exists on disk and upgrades legacy low-res cached JPEGs
 /// to `t_1080p` when reachable, keeping the existing file if offline or if no wider image exists.
-fn ensure_default_artwork(api: gn.account.Api, covers: str, game_id: u64) -> (bool, Option<gn.contract.ApiError>) needs { gn.net.Http, std.sys.Fs } {
+fn ensure_default_artwork(api: gn.account.Api, covers: str, game_id: u64) -> (bool, Option<gn.contract.ApiError>) needs { Inbox, gn.net.Http, std.sys.Fs } {
     let name = gn.library.artwork_file(game_id)
     let path = "$covers/$name"
     let had = std.sys.Fs.exists(path) ?? false
@@ -163,7 +165,7 @@ fn ensure_default_artwork(api: gn.account.Api, covers: str, game_id: u64) -> (bo
         let (new_w, _) = picture_size(bytes)
         if !had || new_w > old_w {
             let saved = save_picture(covers, name, bytes)
-            if had { return (true, .None) }
+            if had { if saved { tell_pictures(.Renewed(name)) }; return (true, .None) }
             return (saved, error)
         }
     }

@@ -79,6 +79,7 @@ pub enum Msg {
     Local(LocalEvent)
     Pictures(PictureEvent)
     Browse(BrowseEvent)
+    Displays(Vec<gn.contract.DisplayInfo>)
     Cloud(CloudEvent)
     Emulation(EmulationEvent)
     Proton(ProtonEvent)
@@ -166,6 +167,7 @@ pub enum Job {
     Local(LocalJob)
     Pictures(PictureJob)
     Browse(BrowseJob)
+    ReadDisplays
     Cloud(CloudJob)
     Emulation(EmulationJob)
     Proton(ProtonJob)

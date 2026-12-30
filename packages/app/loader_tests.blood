@@ -276,3 +276,18 @@ test "the small pictures of a closed window leave the card at once, and the othe
     d.close()
     Desk.release(move d)
 }
+
+test "a file that changed is read again, also in its other sizes" {
+    let d = Desk.new()
+    let x = Lab {}
+    let wants: Vec<gn.views.Want> = [gn.views.Want { file: "art-7.jpg", path: "art-7.jpg", w: 1u32, h: 1u32 }, gn.views.Want { file: "wide:art-7.jpg", path: "art-7.jpg", w: 9u32, h: 9u32 }, gn.views.Want { file: "art-17.jpg", path: "art-17.jpg", w: 1u32, h: 1u32 }]
+    x.want(d, wants)
+    let _ = x.settle(d)
+    assert x.shows(wants) && x.reads.len() == 3u64 && x.l.renew([]).is_empty()
+    assert x.l.renew(["art-7.jpg"]).len() == 2u64
+    x.want(d, wants)
+    let _ = x.settle(d)
+    assert x.reads.len() == 5u64 && x.reads.filter(|r| r.contains("art-17")).len() == 1u64
+    d.close()
+    Desk.release(move d)
+}

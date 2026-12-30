@@ -155,6 +155,18 @@ test "the positions have names, and the preview is one picture without its value
     assert r.w.a11y.speak(place("$preview/in")).is_empty()
 }
 
+test "a preview with many metrics scales the overlay down to fit" {
+    let s = hud_snapshot(true, [hud_row("shop:1")])
+    s.hud = .Some(gn.contract.HudView { installed: .Some(true), default_profile: gn.contract.HudProfile { metrics: [x for x in gn.contract.HUD_METRICS] } })
+    let r = rig(system_app(s))
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.send_msg(.Settings(.Hud))
+    let p = "settings/at/win/c/body/b/pane/p1/preview/p"
+    let .Some(box) = r.w.rect_of(place(p)) else { assert false; return }
+    let .Some(ov) = r.w.rect_of(place("$p/in/at/o")) else { assert false; return }
+    assert ov.x >= box.x && ov.x + ov.w <= box.x + box.w + 0.5 && ov.y >= box.y && ov.y + ov.h <= box.y + box.h + 0.5
+}
+
 test "a store without the start asks for it, and one that cannot do it shows no form" {
     let r = hud_rig(hud_editing(.Custom, .Missing))
     r.a.out = []

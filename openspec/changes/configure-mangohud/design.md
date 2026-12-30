@@ -114,7 +114,7 @@ In Big Picture, MangoHud is reached from **Settings > MangoHud** for the default
 
 Text and rectangles in `draw`, no image work. Rows in the order of MangoHud: Time, GPU, CPU, cores, VRAM, RAM, Battery, FPS, AVG and 1%, Wine, graph, Resolution. Example values are constants. Text sizes 9/12/15 for
 small/medium/large; background is black with the chosen opacity; 8 from the edge. Label colours: GPU `#2E9762`, CPU `#2E97CB`, VRAM `#AD64C1`, RAM `#C26693`, FPS `#EB5B5B`, graph `#00FF00`; they are the colours of MangoHud, so
-they are constants of the preview and not of the theme. In the window it is over the artwork of the game when that is already loaded, otherwise over the flat surface. An overlay that is too large is cut at the edge. Off and "Start hidden" show
+they are constants of the preview and not of the theme. In the window it is over the artwork of the game when that is already loaded, otherwise over the flat surface. An overlay that is larger than its preview scales down to fit, so that every selected metric stays visible. Off and "Start hidden" show
 "Hidden" over a veil. Mode Default with the user's file shows "Uses your MangoHud.conf" and no values. For a screen reader the preview is one image named "Preview of MangoHud".
 
 ### States of the window

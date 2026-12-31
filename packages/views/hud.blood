@@ -49,11 +49,22 @@ fn hud_bad_line(a: App, name: str) -> Option<u64> {
 
 fn hud_notices(mut a: App, s: gn.contract.Snapshot) {
     let .Some(h) = s.hud else { return }
+    rtss_notice(mut a, h.rtss.trouble)
     if h.done.run == a.seen.hud { return }
     a.seen.hud = h.done.run
     if h.done.run == 0u64 { return }
     let title = a.t1(if h.done.removed { "hud.removed" } else { "hud.active" }, h.done.store)
     a.toast(Toast { id: "hud", tone: .Success, title })
+}
+
+/// A change that did not happen in RTSS. The top of the page says it too, but "Apply" can be far below it.
+fn rtss_notice(mut a: App, trouble: Option<gn.contract.RtssTrouble>) {
+    let old: Option<gn.contract.RtssTrouble> = match a.snap.hud { .Some(h) => h.rtss.trouble, .None => .None }
+    if old == trouble { return }
+    if trouble is .Some(t) {
+        let (title, body) = rtss_trouble_text(a, t)
+        a.toast(Toast { id: "rtss", tone: .Danger, title, body })
+    } else { a.toasts.retain(|t| t.id != "rtss") }
 }
 
 // ---- The preview -------------------------------------------------------------------------------

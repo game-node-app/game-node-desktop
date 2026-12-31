@@ -340,3 +340,16 @@ test "an FPS limit of RTSS waits for Apply" {
     assert rtss_limit_line(r.a, h.clone(), false).draft && rtss_limit_line(r.a, h, false).value == "60"
     assert !rtss_limit_line(r.a, rtss_view(), false).draft
 }
+
+test "a refused change of RTSS says so at any place of the page" {
+    let s = rtss_snapshot([hud_row("shop:1")])
+    let a = system_app(s.clone())
+    let v = rtss_view()
+    s.hud = .Some(gn.contract.HudView { rtss: gn.contract.RtssView { trouble: .Some(.Refused), ..v.rtss.clone() }, ..v })
+    a.show(s.clone())
+    assert a.toasts.any(|t| t.id == "rtss" && t.title == a.t("rtss.refused"))
+    // The next try takes the old words away.
+    s.hud = .Some(rtss_view())
+    a.show(move s)
+    assert !a.toasts.any(|t| t.id == "rtss")
+}

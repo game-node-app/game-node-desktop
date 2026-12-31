@@ -25,6 +25,16 @@ The app has no analytics and no telemetry. This is what leaves your computer:
 - **RetroAchievements**: signed in, with that account connected to your GameNode profile, the app asks GameNode for the
   achievements of your emulated games. It compares the game files on your computer and never sends a hash, a file name or a
   list of files. The icons come from `media.retroachievements.org`.
+- **Achievements of DRM-free games**: the app reads the files where such a game records its achievements, in the folder of the game and in known
+  folders of user data ([the list](local-achievements.md)). It only reads, and what it finds stays on this computer; it is not sent to
+  GameNode and not to your profile. Only the copies of the saves take these folders, also to your own Google Drive when you turned that on. Two questions help to find and name them:
+  - for a matched game whose folder names no store id, the app asks GameNode for the store ids of that game, with its GameNode number;
+  - only when it found such files, it asks the store of the id for the public list of achievements, with only the id of the game and the language,
+    without your account. For now this is Steam (`api.steampowered.com`), so Steam sees the id and the address of your computer. The app asks again
+    after seven days, after a change of the language, or once a day while an achievement is missing in the list. The icons come from the servers of
+    that store.
+
+  Stop the plugin *Local achievements* in *Settings > Plugins* to end all of this. When your saves go to your own Google Drive, these files go with them.
 - **GitHub**: the app looks for a new version some minutes after its start and then once a day, with only the name and the
   version of the app; you can switch it off in *Settings > About*. A copy that was built without a public key for updates never
   looks. Also the lists of versions of the game tools (`optiscaler/OptiScaler`, `optiscaler/OptiScaler-nightly` and

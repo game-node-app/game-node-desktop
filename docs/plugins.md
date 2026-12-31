@@ -88,9 +88,23 @@ The first message is the event `start`. Its `params`:
 | `owned`, `shared` | `session` | `games`: `id`, `name`, `fields` |
 | `counters` | `session` or null | `counters`: `id`, `seconds`, `last_played` |
 | `achievements` | `session`, `id`, `locale` | `known`, `achievements` |
+| `achievements.list` | `id`, `locale` | `known`, `achievements`; see [Public achievements](#public-achievements) |
 | `launch.get` | `id` | `variables`, `wrapper`, `windows`; see [Launch changes](#launch-changes) |
 | `launch.set` | `id`, `variables`, `wrapper` | `{}` |
 | `sign_out` | `session` | |
+
+An achievement has `id` (its code), `name`, `description`, `hidden`, `icon`, `icon_gray`, `unlocked`, `unlocked_at`
+and `global_centi` (hundredths of a percent: 1234 is 12.34%).
+
+#### Public achievements
+
+`achievements.list` gives the achievements that the store publishes for one game id, without a sign-in: the
+question carries only `id` and `locale` (`en` or `pt-BR`), and the answer has `known` and `achievements`. The answer
+carries no unlock, and no account, file name or path goes into the question. A provider with `achievements.read`
+may answer it; one that does not answer it refuses with `unsupported`, and its other questions work as before. An
+id that the store does not know, or a store that publishes no list, gives `"known": false` and no achievements,
+which is not a failure. Names, descriptions, hidden flags, icons and rarity come from the list; `unlocked` is
+always false there.
 
 A scan that could read only a part of its sources may name in `keep` the ids of the games that it could not read. The app leaves
 the stored entries of those ids unchanged, while the records that came keep their usual effect. Without `keep`, the app acts as before.
@@ -153,6 +167,41 @@ and closes it after the answer, which must come in five minutes.
 | `event` with `name` and `data` | One of the `events` of the manifest: `app.started`, `game.started`, `game.stopped` (`data.key`), `library.changed`, `settings.changed` |
 | `settings.form` | The user opens the settings; needs `configuration.declarative` |
 | `configure` | The user opens the plugin's own window; needs `configuration.external` |
+| `achievements.local` | The app reads the achievements of a DRM-free game; needs `achievements.local`; see [Local achievements](#local-achievements) |
+
+#### Local achievements
+
+An extension with the permission `achievements.local` reads the achievements that a DRM-free game records in its
+files on this computer. Only an extension that comes with the app may have the permission. The question carries
+no session:
+
+| Field | Contents |
+|---|---|
+| `id` | The key of the game in the library |
+| `root` | The folder of the game |
+| `executable` | The program of the game, or empty |
+| `places` | The folders of user data by role: `roaming`, `local`, `documents`, `public_documents`, `program_data`, `linux_data`. For a Windows game in a prefix they are below `drive_c`; a Linux game has only `linux_data` |
+| `ids` | The store ids of the game: a list of `category` (the number of the store in GameNode) and `uid` (its id there) |
+| `locale` | `en` or `pt-BR` |
+| `last` | The files that the last answer named |
+
+The answer has:
+
+| Field | Contents |
+|---|---|
+| `known` | `false` when no file was found; this is not a failure |
+| `category`, `uid` | The id that was used, also when no file was found; `category` is 0 and `uid` empty when no id is known |
+| `complete` | `true` when the files hold the full list, with names and descriptions |
+| `files` | The files that this answer used |
+| `places` | The full path of every folder or file where the game may keep achievements, and saves that go through the same program: at most 128, also when nothing is there yet. A part `*` is any one folder. The app adds them, with everything in them, to the copies of the saves |
+| `achievements` | The rows, in the form of an achievement; `name` is the code when the files have no name. A file can have only the CRC-32 of the code: `id` is then `crc32:` and eight hexadecimal digits, and the app finds the code in the list of the store |
+
+The error `try_again` means that a file is not complete, because the game writes it now. The app keeps what it has and asks again a minute later.
+
+A row from the files carries `unlocked`, `unlocked_at` and, when the files have them, `name`, `description`,
+`hidden`, `icon` and `icon_gray`. `icon` and `icon_gray` may be an address of the store or a file inside the folder
+of the game. Two files of one game are joined: an achievement is unlocked when one file says so, with the earliest
+time that is known.
 
 The app opens an extension for an event and closes it after the answer. An event has two minutes, a form one. With `"resident": true` it stays open,
 and an event comes as `{"method":"game.stopped","params":{"key":"…"}}`, without an `id`. An
@@ -189,6 +238,10 @@ app; the plugin waits up to four minutes.
 | `backups.read`, `backups.create`, `backups.restore` | `backups.list`; `backups.create`; `backups.restore` (asks) |
 | `saves.write` | `saves.set` (`key`, `place`) |
 | `tools.read`, `tools.write` | `tools.list`; `tools.apply`, `tools.remove` (asks): the app opens its own window for the tool |
+
+The permission `achievements.local` is for the app's question to an extension. It is not in the table above: a
+plugin has no call that needs it, and an extension asks the app for nothing with it. The app and the screens
+keep the `native_access` of the extension in its manifest; reading files of a game needs `"files"`.
 
 A plugin has without asking only the kinds of shared data that are its own id and one more part, such as
 `com.example.shelf` for `com.example` or `com.example.shelf.games` for `com.example.shelf`. Every other kind,
@@ -251,7 +304,7 @@ the Linux packages uses it for the packages of Steam, Heroic, Lutris and GameNod
 category Game.
 
 Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
-`install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, `compat_folders`, `launch_options`, `launch_changes`, or these fields of `provider`. All of them
+`install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, `compat_folders`, `launch_options`, `launch_changes`, the permission `achievements.local`, or these fields of `provider`. All of them
 are optional.
 
 `launch`, `install`, `uninstall` and `details` are addresses with `{id}` for the id of the game. They can also name a

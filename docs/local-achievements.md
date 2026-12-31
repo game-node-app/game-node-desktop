@@ -43,7 +43,7 @@ Places with another id, for Windows games. No source is cited for them.
 `*` is the folder of a user. In the folder of a Windows game, these places are known too: `user_stats.ini`, `SteamData/user_stats.ini`,
 `3DMGAME/*`, `Profile/*/Stats` and `UniverseLANData`.
 
-**Checked.** Only `GSE Saves` was checked with files of a program (our own, on Linux and in a Wine prefix, not on native Windows). Every other row is
+**Checked.** Only `GSE Saves` was checked with files of a program (our own, on Linux and in a Wine prefix, and one game with Proton; not on native Windows). Every other row is
 *not confirmed*: the tests use samples written by hand.
 
 ## Saves in the same folders
@@ -58,7 +58,7 @@ Beside the library of the game, the folder `steam_settings` can change this:
 |---|---|
 | `steam_appid.txt` | The store id |
 | `configs.user.ini`: `saves_folder_name`, `local_save_path` | Another name or place of the folder. The app follows it only to a place inside the game folder or below a known place |
-| `achievements.json` | The full list with names, descriptions and pictures ([example](https://github.com/Detanup01/gbe_fork/blob/HEAD/post_build/steam_settings.EXAMPLE/achievements_EXAMPLE.json)) |
+| `achievements.json` | The full list with names, descriptions and pictures. The app uses it only when the store of the id gives no list, or one without an unlocked achievement ([example](https://github.com/Detanup01/gbe_fork/blob/HEAD/post_build/steam_settings.EXAMPLE/achievements_EXAMPLE.json)) |
 
 The app also looks in the game folder for files with the names `achievements.json`, `achievements.ini`, `achievements.bin`, `achiev.ini` and `user_stats.ini`:
 at most 5 levels, 1,000 folders and 2 seconds, without links.

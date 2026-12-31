@@ -58,6 +58,10 @@ The user SHALL be able to take the setup out of RTSS with one administrator requ
 - **WHEN** the user changed one of these settings in RTSS after the setup
 - **THEN** the removal keeps the value of the user
 
+#### Scenario: A game profile that the user saved
+- **WHEN** GameNode made the RTSS profile of a game, and the user saved that profile in RTSS later
+- **THEN** the removal keeps the profile and takes out only the FPS limit of GameNode
+
 ### Requirement: Mode of a game on Windows
 Each game SHALL be Off, use the Default profile, or have a Custom profile. A game SHALL be Off until the user chooses another mode. The window SHALL say that some online games do not accept an overlay.
 

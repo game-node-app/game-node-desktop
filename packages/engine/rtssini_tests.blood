@@ -31,12 +31,13 @@ test "rtss ini: a missing file, a missing section, and the line breaks of the fi
     assert ini_put("[A]\r\nx=1", "A", "y", "2") == "[A]\r\nx=1\r\ny=2"
     assert ini_put("[A]\r\nx=1", "B", "y", "2") == "[A]\r\nx=1\r\n[B]\r\ny=2"
     assert ini_put("[A]", "A", "y", "2") == "[A]\r\ny=2"
+    assert ini_put("[A]\r\nx=1\n", "A", "y", "2") == "[A]\r\nx=1\ny=2\n"
 }
 
 test "rtss ini: a removal gives back the same bytes" {
     let files = [
         "", "[Settings]\r\nLayout=old\r\n", "[Settings]\r\nLayout = old  \r\nb=2\r\n", "[Settings]\r\nb=2\r\n", "[Settings]\r\nb=2", "[Settings]\r\n",
-        "[Settings]\r\n\r\n[Other]\r\n", "[Other]\r\na=1\r\n", "[Other]\r\na=1", "\u{FEFF}[Settings]\r\nLayout=\r\n"
+        "[Settings]\r\n\r\n[Other]\r\n", "[Settings]\r\nb=2\n", "[Settings]\nb=2\r\n[Other]\r\n", "[Other]\r\na=1\r\n", "[Other]\r\na=1", "\u{FEFF}[Settings]\r\nLayout=\r\n"
     ]
     for f in files {
         let (with, back) = ini_round(f, "Settings", "Layout")

@@ -124,7 +124,10 @@ pub fn rtss_ini_set(b: [u8], section: str, key: str, value: [u8]) -> Vec<u8> {
         return out
     }
     if at.section is .Some(_) {
-        let stop = at.lines[at.last].stop
+        let last = at.lines[at.last]
+        let stop = last.stop
+        // The line before the new one keeps its own line break, also in a file that mixes them.
+        if last.next > stop { eol = if last.next - stop == 2u64 { "\r\n" } else { "\n" } }
         ini_add(mut out, b, 0u64, stop)
         ini_add_str(mut out, eol)
         ini_add_str(mut out, key)

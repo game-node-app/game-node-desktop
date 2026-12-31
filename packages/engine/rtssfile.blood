@@ -1,0 +1,208 @@
+/// The layout that the plugin OverlayEditor of RTSS loads: one layer with all rows, its place, its background and the
+/// sources that it reads. RTSS draws it and reads the sensors. The file has only ASCII and CRLF.
+namespace gn.engine
+
+/// The text of a layout, and the mark that RTSS shows in its shared memory after it loaded this text.
+pub struct RtssLayout { pub text: str, pub mark: str }
+
+/// One value of a row: the tag that RTSS replaces with it, and its unit.
+struct RtssValue { tag: str, unit: str }
+
+/// One row: its label, the colour of the label, the number of characters that the label shows, and its values.
+struct RtssRow { label: str, color: u64, shown: u64, values: Vec<RtssValue> }
+
+// The colours of the preview, which are those of MangoHud. The text names each one once and then uses its number, as
+// OverlayEditor does itself, because a text has room for few characters.
+const RTSS_GPU: u64 = 0
+const RTSS_CPU: u64 = 1
+const RTSS_VRAM: u64 = 2
+const RTSS_RAM: u64 = 3
+const RTSS_FPS: u64 = 4
+const RTSS_TEXT: u64 = 5
+const RTSS_NAMES: str = "<C0=2E9762><C1=2E97CB><C2=AD64C1><C3=C26693><C4=EB5B5B><C5=FFFFFF><A0=-5><A1=-4>"
+
+/// The most values of a row before the next line, as in the preview.
+const RTSS_COLUMNS: u64 = 3
+/// The most cores that a layout shows. OverlayEditor reads at most 4095 characters of a text.
+const RTSS_CORES: u64 = 64
+
+fn rtss_value(tag: str, unit: str) -> RtssValue { RtssValue { tag: tag.clone(), unit: unit.clone() } }
+fn rtss_source(name: str, unit: str) -> RtssValue { RtssValue { tag: "%$name%", unit: unit.clone() } }
+fn rtss_row(label: str, color: u64, move values: Vec<RtssValue>) -> RtssRow { RtssRow { label: label.clone(), color, shown: label.len(), values: move values } }
+
+/// The rows of a profile, in the order of the preview. The graph and the resolution are not rows.
+fn rtss_rows(p: gn.contract.HudProfile, cores: u64) -> Vec<RtssRow> {
+    let out: Vec<RtssRow> = []
+    let on = p.metrics.clone()
+    if on.contains(.Time) { out.push(RtssRow { label: "<TIME=%H:%M>", color: RTSS_TEXT, shown: 5u64, values: [] }) }
+    if on.contains(.GpuUse) {
+        let values: Vec<RtssValue> = [rtss_source("GPU1 usage", "%")]
+        if on.contains(.GpuTemp) { values.push(rtss_source("GPU1 temperature", "C")) }
+        if on.contains(.GpuPower) { values.push(rtss_source("GPU1 power", "W")) }
+        if on.contains(.GpuClock) { values.push(rtss_source("GPU1 clock", "MHz")) }
+        out.push(rtss_row("GPU", RTSS_GPU, move values))
+    }
+    if on.contains(.CpuUse) {
+        let values: Vec<RtssValue> = [rtss_source("CPU usage", "%")]
+        if on.contains(.CpuTemp) { values.push(rtss_source("CPU temperature", "C")) }
+        if on.contains(.CpuPower) { values.push(rtss_source("CPU power", "W")) }
+        out.push(rtss_row("CPU", RTSS_CPU, move values))
+    }
+    if on.contains(.Cores) { for n in 1u64..=std.num.min<u64>(cores, RTSS_CORES) { out.push(rtss_row("CPU$n", RTSS_CPU, [rtss_source("CPU$n usage", "%")])) } }
+    if on.contains(.Vram) { out.push(rtss_row("VRAM", RTSS_VRAM, [rtss_source("GPU1 memory usage", "GB")])) }
+    if on.contains(.Ram) { out.push(rtss_row("RAM", RTSS_RAM, [rtss_source("RAM usage", "GB")])) }
+    if on.contains(.Fps) {
+        let values: Vec<RtssValue> = [rtss_value("<FR>", "FPS")]
+        if on.contains(.Frametime) { values.push(rtss_value("<FT>", "ms")) }
+        out.push(rtss_row("FPS", RTSS_FPS, move values))
+    }
+    if on.contains(.Lows) {
+        out.push(rtss_row("AVG", RTSS_FPS, [rtss_value("<FRAVG>", "FPS")]))
+        out.push(rtss_row("1%", RTSS_FPS, [rtss_value("<FR10L>", "FPS")]))
+    }
+    out
+}
+
+/// The lines of the layer, and the characters of the widest one.
+struct RtssLines { lines: Vec<str>, width: u64, height: u64 }
+
+fn RtssLines.add(mut l: RtssLines, move text: str, width: u64) {
+    l.lines.push(move text)
+    if width > l.width { l.width = width }
+    l.height += 1
+}
+
+fn rtss_colored(color: u64, text: str) -> str { "<C$color>$text<C>" }
+
+fn rtss_spaces(n: u64) -> str {
+    let out = ""
+    for _ in 0u64..n { out.push(" ") }
+    out
+}
+
+/// A value in a column of its own width, so that the numbers do not move.
+/// `column` is 0 for five characters and 1 for four.
+fn rtss_cell(v: RtssValue, column: u64) -> str { "<A$column>${v.tag}<A>${v.unit}" }
+
+/// The rows under each other, with the graph and the resolution below them.
+fn rtss_tall(rows: Vec<RtssRow>, graph: bool, size: bool, compact: bool) -> RtssLines {
+    let out = RtssLines { lines: [], width: 0u64, height: 0u64 }
+    let side: u64 = if compact { 0 } else { 1 }
+    let column: u64 = if compact { 1 } else { 0 }
+    let digits: u64 = 5u64 - column
+    let label: u64 = 0
+    for r in rows { if !r.values.is_empty() && r.shown > label { label = r.shown } }
+    for r in rows {
+        if r.values.is_empty() { out.add("${rtss_spaces(side)}${rtss_colored(r.color, r.label)}", r.shown + side * 2u64); continue }
+        loop (from: u64 = 0) {
+            if from >= r.values.len() { break }
+            let to = std.num.min<u64>(r.values.len(), from + RTSS_COLUMNS)
+            let line = rtss_spaces(side)
+            line.push(if from == 0u64 { "${rtss_colored(r.color, r.label)}${rtss_spaces(label + 1u64 - r.shown)}" } else { rtss_spaces(label + 1u64) })
+            let width = side * 2u64 + label + 1u64
+            let values = ""
+            for n in from..to {
+                if n > from { values.push(" "); width += 1 }
+                values.push(rtss_cell(r.values[n], column))
+                // The units line up.
+                if n + 1u64 < to { values.push(rtss_spaces(3u64 - r.values[n].unit.len())) }
+                width += digits + if n + 1u64 < to { 3u64 } else { r.values[n].unit.len() }
+            }
+            line.push(rtss_colored(RTSS_TEXT, values))
+            out.add(line, width)
+            continue(to)
+        }
+    }
+    if graph {
+        let wide = std.num.max<u64>(out.width, if compact { 14u64 } else { 22u64 })
+        if !compact { out.add("${rtss_spaces(side)}${rtss_colored(RTSS_FPS, "Frametime")}", side * 2u64 + 9u64) }
+        out.add("${rtss_spaces(side)}<G=Frametime,-${wide - side * 2u64},-2,1,0,50,0>", wide)
+        // The graph is two lines high.
+        out.height += 1
+    }
+    if size { out.add("${rtss_spaces(side)}${rtss_colored(RTSS_TEXT, "<RES>")}", 9u64 + side * 2u64) }
+    out
+}
+
+/// All rows in one line.
+fn rtss_wide(rows: Vec<RtssRow>, graph: bool, size: bool) -> RtssLines {
+    let parts: Vec<str> = []
+    let width: u64 = 0
+    for r in rows {
+        let part = rtss_colored(r.color, r.label)
+        width += r.shown
+        let values = ""
+        for v in r.values {
+            values.push(" ")
+            values.push(rtss_cell(v, 1u64))
+            width += 5u64 + v.unit.len()
+        }
+        if !values.is_empty() { part.push(rtss_colored(RTSS_TEXT, values)) }
+        parts.push(part)
+    }
+    if graph { parts.push("<G=Frametime,-7,-1,1,0,50,0>"); width += 7 }
+    if size { parts.push(rtss_colored(RTSS_TEXT, "<RES>")); width += 9 }
+    let out = RtssLines { lines: [], width: 0u64, height: 0u64 }
+    let gaps = if parts.is_empty() { 0u64 } else { (parts.len() - 1u64) * 2u64 }
+    out.add(" ${std.text.join(parts, "  ")}", width + gaps + 2u64)
+    out
+}
+
+fn rtss_sticky(p: gn.contract.HudPosition) -> u64 {
+    match p {
+        .TopLeft => 0, .TopCenter => 1, .TopRight => 2, .MiddleLeft => 3, .MiddleRight => 5
+        .BottomLeft => 6, .BottomCenter => 7, .BottomRight => 8
+    }
+}
+
+/// The sources of the file: those that the text reads.
+fn rtss_sources(text: str, cores: u64) -> Vec<str> {
+    let names: Vec<str> = ["GPU1 usage", "GPU1 temperature", "GPU1 power", "GPU1 clock", "GPU1 memory usage", "CPU usage", "CPU temperature", "CPU power", "RAM usage"]
+    for n in 1u64..=std.num.min<u64>(cores, RTSS_CORES) { names.push("CPU$n usage") }
+    [n.clone() for n in names if text.contains("%$n%")]
+}
+
+/// The whole file. `text` is empty for a layout that shows nothing.
+fn rtss_file(height: u32, text: str, sticky: u64, extent: Option<(u64, u64)>, background: u32, cores: u64) -> RtssLayout {
+    let sources = rtss_sources(text, cores)
+    let layer = ""
+    match extent {
+        .Some(e) => {
+            layer.push("PositionSticky=$sticky\nExtentX=-${e.0}\nExtentY=-${e.1}\nExtentOrigin=0\nFixedAlignment=1\n")
+            let alpha = match background { 0u32 => "", 25u32 => "40", 50u32 => "80", 75u32 => "BF", _ => "FF" }
+            if !alpha.is_empty() { layer.push("BgndColor=${alpha}000000\n") }
+        }
+        .None => {}
+    }
+    let head = "[Master]\nImplementation=2\nFontFace=Unispace\nFontHeight=-$height\nFontWeight=400\nZoomRatio=2\n[Settings]\nName=GameNode\nRefreshPeriod=500\nLockUserSettings=1\nEmbeddedImage=\nPingAddr=\n[General]\nSources=${sources.len()}\nTables=0\nLayers=1\n"
+    for i in 0u64..sources.len() {
+        let name = sources[i].clone()
+        // RTSS gives memory in MB.
+        let (unit, format, formula) = if name.ends_with("memory usage") || name == "RAM usage" { ("GB", "%.1f", "x/1024") } else { ("", "", "") }
+        head.push("[Source$i]\nName=$name\nUnits=$unit\nFormat=$format\nFormula=$formula\nProvider=HAL\nID=$name\n")
+    }
+    let body = "${head}[Layer0]\nName=GameNode\n$layer"
+    // The mark is an empty colour tag: it shows nothing, and it changes with every other byte of the file.
+    let mark = "<C=${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$body$text")))[0u64..6u64]}><C>"
+    RtssLayout { text: std.text.replace("${body}Text=$text$mark\n", "\n", "\r\n"), mark: mark.clone() }
+}
+
+/// The layout that shows nothing. A layout without layers leaves no text to check, so it has one with the mark only.
+pub fn rtss_empty_layout() -> RtssLayout { rtss_file(9u32, "", 0u64, .None, 0u32, 0u64) }
+
+/// The layout of a profile on a computer with `cores` logical processors. A hidden overlay is the empty layout.
+pub fn rtss_layout(p: gn.contract.HudProfile, cores: u64, hidden: bool) -> RtssLayout {
+    let rows = rtss_rows(p, cores)
+    let graph = p.metrics.contains(.Graph)
+    let size = p.metrics.contains(.Resolution)
+    if hidden || rows.is_empty() && !graph && !size { return rtss_empty_layout() }
+    let lines = match p.layout {
+        .Vertical => rtss_tall(rows, graph, size, false)
+        .Compact => rtss_tall(rows, graph, size, true)
+        .Horizontal => rtss_wide(rows, graph, size)
+    }
+    // A break of a line is the two characters `\n` in this file.
+    let text = "$RTSS_NAMES${std.text.join(lines.lines, "\\n")}"
+    let height: u32 = match p.size { 18u32 => 9, 32u32 => 16, _ => 12 }
+    rtss_file(height, text, rtss_sticky(p.position), .Some((lines.width, lines.height)), p.background, cores)
+}

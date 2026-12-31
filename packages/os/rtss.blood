@@ -35,6 +35,8 @@ pub shareable service Rtss {
     fn ansi(text: str) -> Vec<u8> fails { DeskError } { fail DeskError.Unsupported }
     /// Runs `args[0]` with administrator rights and waits for it: its exit code. `Denied`: the user said no.
     fn elevate(args: Vec<str>) -> i64 fails { DeskError } { fail DeskError.Unsupported }
+    /// Starts a program of the folder `dir`; Windows asks first when it needs administrator rights.
+    fn start(dir: str, program: str) -> () fails { DeskError } { fail DeskError.Unsupported }
     /// Ends RTSS and waits for it; whether it ran. `TimedOut`: it did not end.
     fn close(milliseconds: u64) -> bool fails { DeskError } { fail DeskError.Unsupported }
     /// Writes the FPS limit of a profile with the library `dll` of RTSS; `.None` only makes RTSS read its profiles
@@ -74,6 +76,7 @@ pub layer Rtss.Live: Rtss needs { Native, std.tasks.Tasks } {
         let text = work_text(20i32, args.clone())?
         std.num.parse_i64(text) catch { _ => fail DeskError.Failed }
     }
+    fn start(dir: str, program: str) -> () fails { DeskError } { let _ = work(8i32, [dir.clone(), program.clone()])? }
     fn close(milliseconds: u64) -> bool fails { DeskError } { work_text(21i32, ["$milliseconds"])? == "1" }
     fn limit(dll: str, profile: str, fps: Option<u32>) -> u32 fails { DeskError } {
         let value = match fps { .Some(n) => "$n", .None => "".clone() }

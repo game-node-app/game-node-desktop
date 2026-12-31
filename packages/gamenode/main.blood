@@ -3,6 +3,7 @@
 ///     gamenode [--background] [ADDRESS]
 ///     gamenode --restart                      (the program starts this itself; see `Start.again`)
 ///     gamenode --install-package CHANNEL FOLDER  (`pkexec` starts this for an update; see `package_install`)
+///     gamenode --rtss-ACTION VALUE...         (the program starts this itself, with administrator rights; see `rtss_action`)
 ///     gamenode --recap-image TEXT... [FILE]    (the program starts this itself; see `card_image`)
 ///     gamenode --summary-image TEXT... [FILE]  (the same for a month or a year)
 ///
@@ -158,6 +159,15 @@ fn package_install() -> Option<u8> needs { gn.os.Desk, gn.os.Native, std.sys.Env
     .Some(gn.engine.install_package(args[1], args[2], r))
 }
 
+/// This process changes the files of RTSS for the one of the user, with administrator rights: see
+/// `packages/engine/rtssadmin.blood`. It opens no window and no database, and takes the folder of RTSS from the registry only.
+fn rtss_action() -> Option<u8> needs { gn.os.Registry, gn.os.Rtss, std.sys.Env, std.sys.Fs } {
+    let args = std.os.args()
+    if args.len() == 0u64 || !args[0].starts_with(gn.engine.RTSS_ARG) { return .None }
+    if !std.os.windows() { return .Some(gn.engine.RTSS_BAD_ARGUMENT) }
+    .Some(gn.engine.rtss_admin(args, gn.engine.rtss_folder()))
+}
+
 /// Whether this process is the one that runs. After a change of the saved data the old process still saves and
 /// ends, so a new one waits for it: the word "background" changes nothing there.
 fn claimed(dir: str, asked: str, again: bool) -> gn.os.Instance needs { gn.os.Native, std.tasks.Tasks } {
@@ -175,6 +185,9 @@ pub fn main() -> u8 {
         // Before anything of the user is read or written: this process can be the one of root.
         provide { gn.os.Desk.Live("/nonexistent", "") } { if package_install() is .Some(code) { return code } }
         let image = gn.os.take_image()
+        provide { gn.os.Registry.Live } {
+            provide { gn.os.Rtss.Live } { if rtss_action() is .Some(code) { return code } }
+        }
         if card_image() is .Some(code) { return code }
         let start = arguments()
         let paths = gn.os.DataPaths.resolve() ?? gn.os.DataPaths.at(".")

@@ -189,3 +189,32 @@ fn ini_same(a: [u8], b: [u8]) -> bool {
     for i in 0u64..a.len() { if a[i] != b[i] { return false } }
     true
 }
+
+/// The names of the keys of a section, in the order of the file.
+pub fn rtss_ini_keys(b: [u8], section: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let lines = ini_lines(b)
+    let inside = false
+    let seen = false
+    for line in lines {
+        let (a, z) = ini_trim(b, line.start, line.stop)
+        if a == z { continue }
+        if b[a] == '[' && b[z - 1u64] == ']' {
+            if seen { break }
+            inside = ini_is(b, a + 1u64, z - 1u64, section)
+            seen = inside
+            continue
+        }
+        if !inside || b[a] == ';' { continue }
+        let eq = a
+        while eq < z && b[eq] != '=' { eq += 1 }
+        if eq == z { continue }
+        let (from, to) = ini_trim(b, a, eq)
+        let name: Vec<u8> = []
+        ini_add(mut name, b, from, to)
+        // A name that is not ASCII is none of those that GameNode looks for.
+        let text = try { std.text.from_utf8(name)? } catch { _ => continue }
+        out.push(move text)
+    }
+    out
+}

@@ -15,7 +15,7 @@ pub enum RtssFormer {
 
 /// The files of RTSS that the setup writes.
 @derive(Copy, Eq, Show, std.Json)
-pub enum RtssFile { Config, Overlay, Hotkey, Gamenode }
+pub enum RtssFile { Config, Overlay, Hotkey, Global, Gamenode }
 
 /// One key that the setup writes, and what it had.
 @derive(Eq, Show)

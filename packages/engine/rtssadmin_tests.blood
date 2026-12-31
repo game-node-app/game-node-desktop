@@ -1,0 +1,214 @@
+namespace gn.engine
+
+const RA_LAYOUT: str = "C:\\Users\\ana\\AppData\\Local\\GameNode\\rtss\\gamenode.ovl"
+const RA_CONFIG: str = "[Settings]\r\nStartMinimized=1\r\n[Plugins]\r\nOverlayEditor.dll=0\r\nOther.dll=1\r\n"
+const RA_OVERLAY: str = "[Settings]\r\nLayout=Mine.ovl\r\n"
+const RA_HOTKEY: str = "[Settings]\r\nOSDToggleHotkey=0002004D\r\nOVM1Hotkey=00010041\r\nOVM1Desc=\r\nOVM2Hotkey=00000000\r\n"
+const RA_GLOBAL: str = "[OSD]\r\nEnableOSD=1\r\nEnableStat=1\r\n[Framerate]\r\nLimit=0\r\nLimitDenominator=1\r\n"
+
+/// What the fake RTSS did, and how it answers.
+struct RaLog { runs: bool = true, stuck: bool = false, keeps: bool = true, closed: u64 = 0, started: u64 = 0, limits: Vec<str> = [] }
+
+layer RaRtss(log: std.sync.Shared<std.sync.Mutex<RaLog>>): gn.os.Rtss {
+    fn ansi(text: str) -> Vec<u8> fails { gn.os.DeskError } { std.bytes.of_str(text) }
+    fn close(milliseconds: u64) -> bool fails { gn.os.DeskError } {
+        let (stuck, runs) = std.sync.Shared.with_mutex(log, |mut held| {
+            held.closed += 1
+            (held.stuck, held.runs)
+        })
+        if stuck { fail gn.os.DeskError.TimedOut }
+        runs
+    }
+    fn start(folder: str, program: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(log, |mut held| held.started += 1) }
+    fn limit(dll: str, profile: str, fps: Option<u32>) -> u32 fails { gn.os.DeskError } {
+        let said = "$profile ${match fps { .Some(n) => "$n", .None => "update".clone() }}"
+        let keeps = std.sync.Shared.with_mutex(log, |mut held| {
+            held.limits.push(said.clone())
+            held.keeps
+        })
+        match fps { .Some(n) => if keeps { n } else { n + 1u32 }, .None => 0u32 }
+    }
+}
+
+/// The closes and the starts so far.
+fn ra_ends(log: std.sync.Shared<std.sync.Mutex<RaLog>>) -> (u64, u64) { std.sync.Shared.with_mutex(log, |mut held| (held.closed, held.started)) }
+
+fn ra_limits(log: std.sync.Shared<std.sync.Mutex<RaLog>>) -> Vec<str> { std.sync.Shared.with_mutex(log, |mut held| held.limits.clone()) }
+
+fn ra_stuck(log: std.sync.Shared<std.sync.Mutex<RaLog>>) { std.sync.Shared.with_mutex(log, |mut held| held.stuck = true) }
+
+fn ra_forgets(log: std.sync.Shared<std.sync.Mutex<RaLog>>) { std.sync.Shared.with_mutex(log, |mut held| held.keeps = false) }
+
+fn ra_put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+fn ra_get(path: str) -> str needs { std.sys.Fs } { try { std.sys.Fs.read_text(path)? } catch { _ => "missing".clone() } }
+
+/// A folder of RTSS with its usual files, and no profile for GameNode.
+fn ra_folder(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/Profiles")?
+    std.sys.Fs.make_dir_all("$dir/Plugins/Client")?
+    ra_put(rtss_file_path(dir, .Config), RA_CONFIG)?
+    ra_put(rtss_file_path(dir, .Overlay), RA_OVERLAY)?
+    ra_put(rtss_file_path(dir, .Hotkey), RA_HOTKEY)?
+    ra_put(rtss_file_path(dir, .Global), RA_GLOBAL)?
+}
+
+fn ra_files(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let files: [gn.store.RtssFile; 5] = [.Config, .Overlay, .Hotkey, .Global, .Gamenode]
+    [ra_get(rtss_file_path(dir, f)) for f in files]
+}
+
+fn ra_run(dir: str, log: std.sync.Shared<std.sync.Mutex<RaLog>>, args: Vec<str>) -> u8 needs { std.sys.Fs } {
+    let code: u8 = 99
+    provide { RaRtss(log) } { code = rtss_admin(args, .Some(dir.clone())) }
+    code
+}
+
+fn ra_setup(dir: str) -> gn.store.RtssSetup needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.bytes.of_str(RA_LAYOUT)
+    let slot = rtss_slot(std.sys.Fs.read(rtss_file_path(dir, .Hotkey))?, path) ?? assert false
+    gn.store.RtssSetup { slot, kept: rtss_former(dir, slot, path)? }
+}
+
+test "rtss admin: setup writes the keys, and removal gives the same bytes" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-rtss")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        ra_folder(dir)?
+        let before = ra_files(dir)
+        let log = std.sync.Shared.new_mutex(RaLog {})
+        defer log.release_mutex()
+        let setup = ra_setup(dir)?
+        assert setup.slot == 2u32 && !rtss_set_up(dir, std.bytes.of_str(RA_LAYOUT))?
+        assert ra_run(dir, log, rtss_setup_args(RA_LAYOUT, setup.slot)) == RTSS_DONE
+        assert rtss_set_up(dir, std.bytes.of_str(RA_LAYOUT))?
+        assert ra_get(rtss_file_path(dir, .Config)) == "[Settings]\r\nStartMinimized=1\r\n[Plugins]\r\nOverlayEditor.dll=1\r\nOther.dll=1\r\nHotkeyHandler.dll=1\r\n"
+        assert ra_get(rtss_file_path(dir, .Overlay)) == "[Settings]\r\nLayout=$RA_LAYOUT\r\n"
+        assert ra_get(rtss_file_path(dir, .Hotkey)).contains("OVM2Hotkey=0003007B\r\nOVM2Desc=GameNode\r\nOVM2Message=Load\r\nOVM2Params=$RA_LAYOUT\r\n")
+        assert ra_get(rtss_file_path(dir, .Global)).contains("EnableStat=0\r\n")
+        assert ra_get(rtss_file_path(dir, .Gamenode)) == "[Hooking]\r\nEnableHooking=0\r\n"
+        assert ra_ends(log) == (1u64, 1u64)
+        // A second setup keeps what was there before the first one.
+        let again = ra_setup(dir)?
+        assert again.slot == 2u32 && rtss_keep_former(.Some(setup.clone()), again.kept, 2u32, std.bytes.of_str(RA_LAYOUT)) == setup.kept
+        assert ra_run(dir, log, rtss_setup_args(RA_LAYOUT, 2u32)) == RTSS_DONE
+        assert ra_run(dir, log, rtss_remove_args(RA_LAYOUT, setup, [])) == RTSS_DONE
+        assert ra_files(dir) == before && ra_get(rtss_file_path(dir, .Gamenode)) == "missing"
+    }
+}
+
+test "rtss admin: a removal keeps what somebody changed" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-rtss")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        ra_folder(dir)?
+        let log = std.sync.Shared.new_mutex(RaLog { runs: false })
+        defer log.release_mutex()
+        let setup = ra_setup(dir)?
+        assert ra_run(dir, log, rtss_setup_args(RA_LAYOUT, 2u32)) == RTSS_DONE
+        // RTSS did not run, so it does not start.
+        assert ra_ends(log).1 == 0u64
+        ra_put(rtss_file_path(dir, .Overlay), "[Settings]\r\nLayout=Theirs.ovl\r\n")?
+        ra_put(rtss_file_path(dir, .Hotkey), std.text.replace(ra_get(rtss_file_path(dir, .Hotkey)), "OVM2Params=$RA_LAYOUT", "OVM2Params=Theirs.ovl"))?
+        ra_put(rtss_file_path(dir, .Gamenode), "[Hooking]\r\nEnableHooking=0\r\nMore=1\r\n")?
+        let hotkeys = ra_get(rtss_file_path(dir, .Hotkey))
+        assert ra_run(dir, log, rtss_remove_args(RA_LAYOUT, setup, [])) == RTSS_DONE
+        assert ra_get(rtss_file_path(dir, .Overlay)) == "[Settings]\r\nLayout=Theirs.ovl\r\n"
+        assert ra_get(rtss_file_path(dir, .Hotkey)) == hotkeys
+        // The file that GameNode made stays while somebody else uses it.
+        assert ra_get(rtss_file_path(dir, .Gamenode)) == "[Hooking]\r\nMore=1\r\n"
+        assert ra_get(rtss_file_path(dir, .Config)) == RA_CONFIG && ra_get(rtss_file_path(dir, .Global)) == RA_GLOBAL
+    }
+}
+
+test "rtss admin: a combination in use, no free place, RTSS that stays, and bad arguments change nothing" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-rtss")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        ra_folder(dir)?
+        let path = std.bytes.of_str(RA_LAYOUT)
+        let used = std.bytes.of_str("[Settings]\r\nScreenCaptureHotkey=0003007b\r\n")
+        let full = std.bytes.of_str("[Settings]\r\nOVM1Hotkey=00000001\r\nOVM2Hotkey=00000002\r\nOVM3Hotkey=00000003\r\nOVM4Hotkey=00000004\r\n")
+        let other = std.bytes.of_str("[Settings]\r\nOVM1Hotkey=0003007B\r\nOVM1Params=Theirs.ovl\r\n")
+        let ours = std.bytes.of_str("[Settings]\r\nOVM3Hotkey=0003007B\r\nOVM3Params=$RA_LAYOUT\r\n")
+        assert rtss_slot(used, path) is .None && rtss_slot(full, path) is .None && rtss_slot(other, path) is .None
+        assert rtss_slot(ours, path) == .Some(3u32) && rtss_slot([], path) == .Some(1u32)
+        let log = std.sync.Shared.new_mutex(RaLog {})
+        defer log.release_mutex()
+        ra_put(rtss_file_path(dir, .Hotkey), "[Settings]\r\nScreenCaptureHotkey=0003007B\r\n")?
+        let before = ra_files(dir)
+        assert rtss_taken(dir, path)?
+        assert ra_run(dir, log, rtss_setup_args(RA_LAYOUT, 1u32)) == RTSS_IN_USE
+        ra_put(rtss_file_path(dir, .Hotkey), RA_HOTKEY)?
+        let usual = ra_files(dir)
+        let bad: Vec<Vec<str>> = [
+            [], ["--rtss-setup"], rtss_setup_args(RA_LAYOUT, 9u32), rtss_setup_args("gamenode.ovl", 2u32), rtss_setup_args("C:\\Windows\\win.ini", 2u32)
+            rtss_setup_args("C:\\a\r\nb\\rtss\\gamenode.ovl", 2u32), ["--rtss-other", "x", "y"], ["--rtss-remove", RA_LAYOUT, "2", "nokey"]
+            rtss_limit_args("..\\evil.exe", .Some(60u32)), rtss_limit_args("game.dll", .Some(60u32)), ["--rtss-limit", "global", "61"], ["--rtss-limit", "global", "default"]
+        ]
+        for args in bad { assert ra_run(dir, log, args) == RTSS_BAD_ARGUMENT }
+        assert ra_files(dir) == usual
+        assert ra_ends(log).0 == 0u64 && ra_limits(log).is_empty()
+        // A removal checks its limits before it changes anything.
+        let remove = rtss_remove_args(RA_LAYOUT, gn.store.RtssSetup { slot: 2u32 }, [gn.store.RtssLimitRow { program: "game.exe", fps: .Some(60u32) }])
+        remove[remove.len() - 2u64] = "5000".clone()
+        assert ra_run(dir, log, remove) == RTSS_BAD_ARGUMENT
+        ra_stuck(log)
+        assert ra_run(dir, log, rtss_setup_args(RA_LAYOUT, 2u32)) == RTSS_STILL_RUNS
+        assert ra_files(dir) == usual
+        let code: u8 = 0
+        provide { RaRtss(log) } { code = rtss_admin(rtss_setup_args(RA_LAYOUT, 2u32), .None) }
+        assert code == RTSS_MISSING
+    }
+}
+
+test "rtss admin: the versions" {
+    for v in ["7.3.7", "7.3.8", "7.4", "8.0.0", "7.3.7.1"] { assert rtss_new_enough(v) }
+    for v in ["7.3.6", "7.3", "6.9.9", "", "x.y"] { assert !rtss_new_enough(v) }
+}
+
+test "rtss admin: the FPS limit, and its removal" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-rtss")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        ra_folder(dir)?
+        let log = std.sync.Shared.new_mutex(RaLog {})
+        defer log.release_mutex()
+        assert ra_run(dir, log, rtss_limit_args("", .Some(60u32))) == RTSS_DONE
+        assert ra_run(dir, log, rtss_limit_args("game.exe", .Some(0u32))) == RTSS_DONE
+        assert ra_limits(log) == [" 60", "game.exe 0"] && ra_ends(log).0 == 0u64
+        // A save that did not happen.
+        ra_forgets(log)
+        assert ra_run(dir, log, rtss_limit_args("game.exe", .Some(30u32))) == RTSS_NOT_KEPT
+        // "Same as default" takes the keys of the limit out, and nothing else.
+        let file = "$dir/Profiles/game.exe.cfg"
+        ra_put(file, "[OSD]\r\nZoomRatio=2\r\n[Framerate]\r\nLimit=30\r\nLimitDenominator=1\r\nSyncDisplay=0\r\n")?
+        assert rtss_profile_limit(dir, "game.exe")? == (Option.Some(30u32), true) && rtss_profile_limit(dir, "other.exe")? == (Option<u32>.None, false)
+        assert ra_run(dir, log, rtss_limit_args("game.exe", .None)) == RTSS_DONE
+        assert ra_get(file) == "[OSD]\r\nZoomRatio=2\r\n[Framerate]\r\nSyncDisplay=0\r\n"
+        assert ra_limits(log).contains(" update")
+        assert ra_run(dir, log, rtss_limit_args("other.exe", .None)) == RTSS_DONE
+
+        // The removal: a former value, none, a profile of ours, and a value that somebody changed.
+        let setup = ra_setup(dir)?
+        ra_put(rtss_file_path(dir, .Global), "[Framerate]\r\nLimit=60\r\nLimitDenominator=1\r\n")?
+        ra_put("$dir/Profiles/made.exe.cfg", "[Framerate]\r\nLimit=30\r\n")?
+        ra_put("$dir/Profiles/had.exe.cfg", "[Framerate]\r\nLimit=45\r\n")?
+        ra_put("$dir/Profiles/changed.exe.cfg", "[Framerate]\r\nLimit=90\r\n")?
+        let limits: Vec<gn.store.RtssLimitRow> = [
+            gn.store.RtssLimitRow { fps: .Some(60u32), former: .Some(144u32) }
+            gn.store.RtssLimitRow { program: "game.exe", former: .Some(500u32) }
+            gn.store.RtssLimitRow { program: "made.exe", fps: .Some(30u32), made: true }
+            gn.store.RtssLimitRow { program: "had.exe", fps: .Some(45u32) }
+            gn.store.RtssLimitRow { program: "changed.exe", fps: .Some(60u32), former: .Some(30u32) }
+        ]
+        assert ra_run(dir, log, rtss_remove_args(RA_LAYOUT, setup, limits)) == RTSS_DONE
+        assert ra_get(rtss_file_path(dir, .Global)) == "[Framerate]\r\nLimit=144\r\nLimitDenominator=1\r\n"
+        assert ra_get(file) == "[OSD]\r\nZoomRatio=2\r\n[Framerate]\r\nSyncDisplay=0\r\nLimit=500\r\nLimitDenominator=1\r\n"
+        assert ra_get("$dir/Profiles/made.exe.cfg") == "missing" && ra_get("$dir/Profiles/had.exe.cfg") == "[Framerate]\r\n"
+        assert ra_get("$dir/Profiles/changed.exe.cfg") == "[Framerate]\r\nLimit=90\r\n"
+    }
+}

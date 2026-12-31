@@ -1,0 +1,413 @@
+/// What GameNode writes in the folder of RTSS, and the start of GameNode with administrator rights that does it
+/// (designs D4 and D5 of configure-rtss). The arguments of that start come from a program without rights, so it takes
+/// the folder of RTSS from the registry only, checks every argument and writes only the keys below.
+namespace gn.engine
+
+/// The arguments of the start with administrator rights begin like this.
+pub const RTSS_ARG: str = "--rtss-"
+const RTSS_SETUP: str = "--rtss-setup"
+const RTSS_REMOVE: str = "--rtss-remove"
+const RTSS_LIMIT: str = "--rtss-limit"
+
+/// The answers of that start, as exit codes.
+pub const RTSS_DONE: u8 = 0
+pub const RTSS_BAD_ARGUMENT: u8 = 2
+pub const RTSS_MISSING: u8 = 3
+/// The combination of GameNode has another use in RTSS, or no place for a shortcut is free.
+pub const RTSS_IN_USE: u8 = 4
+/// RTSS did not end, so nothing was written.
+pub const RTSS_STILL_RUNS: u8 = 5
+pub const RTSS_FAILED: u8 = 6
+/// RTSS did not keep the limit.
+pub const RTSS_NOT_KEPT: u8 = 7
+
+const RTSS_REGISTRY: str = "HKLM\\SOFTWARE\\WOW6432Node\\Unwinder\\RTSS"
+/// Ctrl+Shift+F12, which loads the layout.
+const RTSS_COMBINATION: str = "0003007B"
+/// How long RTSS has to end.
+const RTSS_ENDS: u64 = 15_000
+/// The name of the program of GameNode, which RTSS must not draw on.
+const RTSS_OWN: str = "gamenode.exe"
+
+/// The actions of HotkeyHandler that can hold a combination.
+const RTSS_ACTIONS: [str; 20] = ["OSDOn", "OSDOff", "OSDToggle", "LimiterOn", "LimiterOff", "LimiterToggle", "ScreenCapture", "VideoCapture", "PTT", "PTT2", "VideoPrerecord", "BenchmarkBegin", "BenchmarkEnd", "PPM1", "PPM2", "PPM3", "PPM4", "OVM1", "OVM2", "OVM3"]
+
+/// One key that the setup writes, with its value.
+pub struct RtssKey { pub file: gn.store.RtssFile, pub section: str, pub key: str, pub value: Vec<u8> }
+
+/// The folder of the installed RTSS, when its program is there.
+pub fn rtss_folder() -> Option<str> needs { gn.os.Registry, std.sys.Fs } {
+    let dir = gn.os.Registry.text(RTSS_REGISTRY, "InstallDir") ?? return .None
+    while dir.ends_with("\\") { dir = dir[0u64..dir.len() - 1u64].clone() }
+    if dir.is_empty() || !rtss_there(rtss_in(dir, "RTSS.exe")) { return .None }
+    .Some(dir.clone())
+}
+
+/// The version that the installer of RTSS wrote, such as `7.3.7`. The file version of `RTSS.exe` says less.
+pub fn rtss_version() -> str needs { gn.os.Registry } { gn.os.Registry.text(RTSS_REGISTRY, "ProductVersion") ?? "" }
+
+/// Whether this version has what GameNode needs: 7.3.7 and later.
+pub fn rtss_new_enough(version: str) -> bool {
+    let parts = version.split(".")
+    let need: [u64; 3] = [7u64, 3u64, 7u64]
+    for i in 0u64..3u64 {
+        let n = if i < parts.len() { std.num.parse_u64(parts[i]) catch { _ => return false } } else { 0u64 }
+        if n != need[i] { return n > need[i] }
+    }
+    true
+}
+
+fn rtss_there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.exists(path)? } catch { _ => false } }
+
+/// A file of the folder of RTSS. `name` has `\` between its parts.
+fn rtss_in(dir: str, name: str) -> str { if dir.contains("\\") { "$dir\\$name" } else { "$dir/${std.text.replace(name, "\\", "/")}" } }
+
+pub fn rtss_file_path(dir: str, file: gn.store.RtssFile) -> str {
+    rtss_in(dir, match file {
+        .Config => "Profiles\\Config"
+        .Overlay => "Plugins\\Client\\OverlayEditor.cfg"
+        .Hotkey => "Plugins\\Client\\HotkeyHandler.cfg"
+        .Global => "Profiles\\Global"
+        .Gamenode => "Profiles\\gamenode.exe.cfg"
+    })
+}
+
+/// The profile of a program; "" is the global one.
+fn rtss_profile_path(dir: str, program: str) -> str { rtss_in(dir, if program.is_empty() { "Profiles\\Global" } else { "Profiles\\$program.cfg" }) }
+
+/// The bytes of a file; `.None` when it is not there. A file that cannot be read fails: nothing may replace it.
+fn rtss_read(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return .None }
+    .Some(std.sys.Fs.read(path)?)
+}
+
+fn rtss_write(path: str, move bytes: Vec<u8>) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let next = "$path.gamenode"
+    std.sys.Fs.write(next, bytes)?
+    std.sys.Fs.rename(next, path)?
+}
+
+fn rtss_key(file: gn.store.RtssFile, section: str, key: str, value: [u8]) -> RtssKey {
+    let v: Vec<u8> = []
+    ini_add(mut v, value, 0u64, value.len())
+    RtssKey { file, section: section.clone(), key: key.clone(), value: v }
+}
+
+/// Every key of the setup, with the place `slot` of the shortcut and the path of the layout in the code page of Windows.
+pub fn rtss_keys(slot: u32, layout: [u8]) -> Vec<RtssKey> {
+    [
+        rtss_key(.Config, "Plugins", "OverlayEditor.dll", std.bytes.of_str("1"))
+        rtss_key(.Config, "Plugins", "HotkeyHandler.dll", std.bytes.of_str("1"))
+        rtss_key(.Overlay, "Settings", "Layout", layout)
+        rtss_key(.Hotkey, "Settings", "OVM${slot}Hotkey", std.bytes.of_str(RTSS_COMBINATION))
+        rtss_key(.Hotkey, "Settings", "OVM${slot}Desc", std.bytes.of_str("GameNode"))
+        rtss_key(.Hotkey, "Settings", "OVM${slot}Message", std.bytes.of_str("Load"))
+        rtss_key(.Hotkey, "Settings", "OVM${slot}Params", layout)
+        // RTSS shows no statistics of its own, so that only the layout of GameNode is on the screen.
+        rtss_key(.Global, "OSD", "EnableStat", std.bytes.of_str("0"))
+        rtss_key(.Gamenode, "Hooking", "EnableHooking", std.bytes.of_str("0"))
+    ]
+}
+
+fn rtss_is(b: [u8], section: str, key: str, value: [u8]) -> bool {
+    let .Some(now) = rtss_ini_get(b, section, key) else { return false }
+    ini_same(now, value)
+}
+
+/// The place for the shortcut of GameNode: the one that has it already, else the first free one. `.None` when the
+/// combination has another use, or no place is free.
+pub fn rtss_slot(hotkeys: [u8], layout: [u8]) -> Option<u32> {
+    let wanted = std.bytes.of_str(RTSS_COMBINATION)
+    let ours: u32 = 0
+    for name in rtss_ini_keys(hotkeys, "Settings") {
+        if !name.ends_with("Hotkey") { continue }
+        let .Some(value) = rtss_ini_get(hotkeys, "Settings", name) else { continue }
+        if !rtss_same_text(value, wanted) { continue }
+        for n in 1u32..=4u32 { if name == "OVM${n}Hotkey" && rtss_is(hotkeys, "Settings", "OVM${n}Params", layout) { ours = n } }
+        if ours == 0u32 || name != "OVM${ours}Hotkey" { return .None }
+    }
+    if ours > 0u32 { return .Some(ours) }
+    for n in 1u32..=4u32 {
+        let value = rtss_ini_get(hotkeys, "Settings", "OVM${n}Hotkey") ?? []
+        if value.is_empty() || ini_same(value, std.bytes.of_str("00000000")) { return .Some(n) }
+    }
+    .None
+}
+
+/// Two hex numbers, without regard to case.
+fn rtss_same_text(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() { if ini_lower(a[i]) != ini_lower(b[i]) { return false } }
+    true
+}
+
+/// What each key of the setup has now.
+pub fn rtss_former(dir: str, slot: u32, layout: [u8]) -> Vec<gn.store.RtssKept> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<gn.store.RtssKept> = []
+    for k in rtss_keys(slot, layout) {
+        let former = match rtss_read(rtss_file_path(dir, k.file))? {
+            .Some(bytes) => rtss_ini_former(bytes, k.section, k.key)
+            .None => gn.store.RtssFormer.NoFile
+        }
+        out.push(gn.store.RtssKept { file: k.file, section: k.section.clone(), key: k.key.clone(), former })
+    }
+    out
+}
+
+/// The former values of a setup that is made again: a key that has our value still has what it had before the first
+/// one, which the saved setup knows.
+pub fn rtss_keep_former(saved: Option<gn.store.RtssSetup>, now: Vec<gn.store.RtssKept>, slot: u32, layout: [u8]) -> Vec<gn.store.RtssKept> {
+    let ours = rtss_keys(slot, layout)
+    let out: Vec<gn.store.RtssKept> = []
+    for k in now {
+        let former = k.former.clone()
+        if saved is .Some(s) {
+            for old in s.kept {
+                if old.file != k.file || old.section != k.section || old.key != k.key { continue }
+                for o in ours {
+                    if o.file == k.file && o.key == k.key && k.former is .Value(v) && ini_same(v, o.value) { former = old.former.clone() }
+                }
+            }
+        }
+        out.push(gn.store.RtssKept { file: k.file, section: k.section.clone(), key: k.key.clone(), former })
+    }
+    out
+}
+
+/// Whether RTSS has every value of the setup, in some place of the shortcuts.
+pub fn rtss_set_up(dir: str, layout: [u8]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let hotkeys = rtss_read(rtss_file_path(dir, .Hotkey))? ?? []
+    let .Some(slot) = rtss_slot(hotkeys, layout) else { return false }
+    for k in rtss_keys(slot, layout) {
+        let bytes = rtss_read(rtss_file_path(dir, k.file))? ?? return false
+        if !rtss_is(bytes, k.section, k.key, k.value) { return false }
+    }
+    true
+}
+
+/// Whether the combination has another use, or no place is free.
+pub fn rtss_taken(dir: str, layout: [u8]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    rtss_slot(rtss_read(rtss_file_path(dir, .Hotkey))? ?? [], layout) is .None
+}
+
+fn rtss_number(bytes: [u8]) -> Option<u32> {
+    let text = try { std.text.from_utf8_slice(bytes)? } catch { _ => return .None }
+    let n = std.num.parse_u64(text) catch { _ => return .None }
+    if n > 0xFFFFFFFFu64 { return .None }
+    .Some(n.to_u32())
+}
+
+/// The limit that a profile has of its own, and whether the file is there.
+pub fn rtss_profile_limit(dir: str, program: str) -> (Option<u32>, bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(bytes) = rtss_read(rtss_profile_path(dir, program))? else { return (Option<u32>.None, false) }
+    let value = rtss_ini_get(bytes, "Framerate", "Limit") ?? return (Option<u32>.None, true)
+    (rtss_number(value), true)
+}
+
+/// Whether a path can be the layout of GameNode: absolute, `...\rtss\gamenode.ovl`, without control characters.
+fn rtss_layout_ok(path: str) -> bool {
+    if path.len() > 1024u64 || !path.ends_with("\\rtss\\gamenode.ovl") { return false }
+    for i in 0u64..path.len() { let c = path.byte(i); if c < 32u8 || c == 127u8 { return false } }
+    path.starts_with("\\\\") || path.len() > 3u64 && std.text.is_ascii_alnum(path.byte(0)) && path.byte(1) == ':' && path.byte(2) == '\\'
+}
+
+/// Whether a name is a program file of its own, so that its profile stays in the folder of the profiles.
+pub fn rtss_program_ok(name: str) -> bool {
+    if name.len() < 5u64 || name.len() > 255u64 { return false }
+    for i in 0u64..name.len() {
+        let c = name.byte(i)
+        if c < 32u8 || c == 127u8 || c == '\\' || c == '/' || c == ':' || c == '"' || c == '*' || c == '?' || c == '<' || c == '>' || c == '|' { return false }
+    }
+    let end = name.byte(name.len() - 4u64) == '.' && ini_lower(name.byte(name.len() - 3u64)) == 'e' && ini_lower(name.byte(name.len() - 2u64)) == 'x' && ini_lower(name.byte(name.len() - 1u64)) == 'e'
+    end
+}
+
+fn rtss_fps(text: str) -> Option<u32> {
+    let .Some(n) = rtss_number(std.bytes.of_str(text)) else { return .None }
+    for limit in gn.contract.HUD_LIMITS { if limit == n { return .Some(n) } }
+    .None
+}
+
+pub fn rtss_setup_args(layout: str, slot: u32) -> Vec<str> { [RTSS_SETUP.clone(), layout.clone(), "$slot"] }
+
+fn rtss_former_text(f: gn.store.RtssFormer) -> str {
+    match f { .NoFile => "nofile".clone(), .NoSection => "nosection".clone(), .NoKey => "nokey".clone(), .Value(v) => "v${std.enc.hex_str(v)}" }
+}
+
+fn rtss_former_of(text: str) -> Option<gn.store.RtssFormer> {
+    if text == "nofile" { return .Some(.NoFile) }
+    if text == "nosection" { return .Some(.NoSection) }
+    if text == "nokey" { return .Some(.NoKey) }
+    if !text.starts_with("v") { return .None }
+    let bytes = std.enc.hex_decode_vec(text[1u64..text.len()]) ?? return .None
+    for c in bytes { if c == '\r' || c == '\n' || c == 0u8 { return .None } }
+    .Some(.Value(move bytes))
+}
+
+/// The arguments of a removal: the layout, the place of the shortcut, the former value of each key in the order of
+/// `rtss_keys`, and four for each limit.
+pub fn rtss_remove_args(layout: str, setup: gn.store.RtssSetup, limits: Vec<gn.store.RtssLimitRow>) -> Vec<str> {
+    let out: Vec<str> = [RTSS_REMOVE.clone(), layout.clone(), "${setup.slot}"]
+    for k in rtss_keys(setup.slot, []) {
+        let former = gn.store.RtssFormer.NoKey
+        for x in setup.kept { if x.file == k.file && x.section == k.section && x.key == k.key { former = x.former.clone() } }
+        out.push(rtss_former_text(former))
+    }
+    for l in limits {
+        out.push(if l.program.is_empty() { "global".clone() } else { l.program.clone() })
+        out.push(match l.fps { .Some(n) => "$n", .None => "default".clone() })
+        out.push(match l.former { .Some(n) => "$n", .None => "none".clone() })
+        out.push(if l.made { "1".clone() } else { "0".clone() })
+    }
+    out
+}
+
+/// `program` "" is the global limit; `.None` is "Same as default".
+pub fn rtss_limit_args(program: str, fps: Option<u32>) -> Vec<str> {
+    [RTSS_LIMIT.clone(), if program.is_empty() { "global".clone() } else { program.clone() }, match fps { .Some(n) => "$n", .None => "default".clone() }]
+}
+
+/// Does what the arguments say in the folder of RTSS, and gives the exit code.
+pub fn rtss_admin(args: Vec<str>, folder: Option<str>) -> u8 needs { std.sys.Fs, gn.os.Rtss } {
+    if args.is_empty() { return RTSS_BAD_ARGUMENT }
+    let dir = folder ?? return RTSS_MISSING
+    try {
+        if args[0] == RTSS_SETUP && args.len() == 3u64 { return rtss_do_setup(dir, args[1], args[2])? }
+        if args[0] == RTSS_REMOVE && args.len() >= 3u64 { return rtss_do_remove(dir, args)? }
+        if args[0] == RTSS_LIMIT && args.len() == 3u64 { return rtss_do_limit(dir, args[1], args[2])? }
+        RTSS_BAD_ARGUMENT
+    } catch {
+        std.sys.IoError { .. } => RTSS_FAILED
+    }
+}
+
+/// Ends RTSS; whether it ran. The second part is the exit code when it could not be ended.
+fn rtss_end() -> (bool, u8) needs { gn.os.Rtss } {
+    try { (gn.os.Rtss.close(RTSS_ENDS)?, 0u8) } catch {
+        gn.os.DeskError.TimedOut => (false, RTSS_STILL_RUNS)
+        _ => (false, RTSS_FAILED)
+    }
+}
+
+/// RTSS runs again when it ran before. When it cannot start, its state says that it does not run.
+fn rtss_again(dir: str, ran: bool) needs { gn.os.Rtss } {
+    if ran { try { gn.os.Rtss.start(dir, rtss_in(dir, "RTSS.exe"))? } catch { _ => {} } }
+}
+
+fn rtss_slot_of(text: str) -> Option<u32> {
+    let n = rtss_number(std.bytes.of_str(text)) ?? return .None
+    if n >= 1u32 && n <= 4u32 { .Some(n) } else { .None }
+}
+
+fn rtss_do_setup(dir: str, layout: str, place: str) -> u8 needs { std.sys.Fs, gn.os.Rtss } fails { std.sys.IoError } {
+    let .Some(slot) = rtss_slot_of(place) else { return RTSS_BAD_ARGUMENT }
+    if !rtss_layout_ok(layout) { return RTSS_BAD_ARGUMENT }
+    let path = try { gn.os.Rtss.ansi(layout)? } catch { _ => return RTSS_BAD_ARGUMENT }
+    if rtss_slot(rtss_read(rtss_file_path(dir, .Hotkey))? ?? [], path) != .Some(slot) { return RTSS_IN_USE }
+    let (ran, stop) = rtss_end()
+    if stop != 0u8 { return stop }
+    defer rtss_again(dir, ran)
+    for k in rtss_keys(slot, path) {
+        let file = rtss_file_path(dir, k.file)
+        rtss_write(file, rtss_ini_set(rtss_read(file)? ?? [], k.section, k.key, k.value))?
+    }
+    RTSS_DONE
+}
+
+fn rtss_blank(b: [u8]) -> bool {
+    for c in b { if c != '\r' && c != '\n' && c != ' ' && c != '\t' { return false } }
+    true
+}
+
+fn rtss_do_remove(dir: str, args: Vec<str>) -> u8 needs { std.sys.Fs, gn.os.Rtss } fails { std.sys.IoError } {
+    let layout = args[1].clone()
+    let .Some(slot) = rtss_slot_of(args[2]) else { return RTSS_BAD_ARGUMENT }
+    if !rtss_layout_ok(layout) { return RTSS_BAD_ARGUMENT }
+    let path = try { gn.os.Rtss.ansi(layout)? } catch { _ => return RTSS_BAD_ARGUMENT }
+    let keys = rtss_keys(slot, path)
+    let limits_at = 3u64 + keys.len()
+    if args.len() < limits_at || (args.len() - limits_at) % 4u64 != 0u64 { return RTSS_BAD_ARGUMENT }
+    // Every argument is checked before the first change.
+    let former: Vec<gn.store.RtssFormer> = []
+    for i in 3u64..limits_at {
+        let .Some(f) = rtss_former_of(args[i]) else { return RTSS_BAD_ARGUMENT }
+        former.push(move f)
+    }
+    let limits: Vec<gn.store.RtssLimitRow> = []
+    loop (at: u64 = limits_at) {
+        if at >= args.len() { break }
+        let program = if args[at] == "global" { "".clone() } else if rtss_program_ok(args[at]) { args[at].clone() } else { return RTSS_BAD_ARGUMENT }
+        let fps = if args[at + 1u64] == "default" { Option<u32>.None } else { Option.Some(rtss_fps(args[at + 1u64]) ?? return RTSS_BAD_ARGUMENT) }
+        let was = if args[at + 2u64] == "none" { Option<u32>.None } else {
+            let n = rtss_number(std.bytes.of_str(args[at + 2u64])) ?? return RTSS_BAD_ARGUMENT
+            if n > 1000u32 { return RTSS_BAD_ARGUMENT }
+            Option.Some(n)
+        }
+        let made = args[at + 3u64] == "1"
+        if !made && args[at + 3u64] != "0" { return RTSS_BAD_ARGUMENT }
+        limits.push(gn.store.RtssLimitRow { program, fps, former: was, made })
+        continue(at + 4u64)
+    }
+    let (ran, stop) = rtss_end()
+    if stop != 0u8 { return stop }
+    defer rtss_again(dir, ran)
+    let hotkeys = rtss_read(rtss_file_path(dir, .Hotkey))? ?? []
+    // The shortcut goes only while its place still loads our layout.
+    let slot_is_ours = rtss_is(hotkeys, "Settings", "OVM${slot}Params", path)
+    let files: [gn.store.RtssFile; 5] = [.Config, .Overlay, .Hotkey, .Global, .Gamenode]
+    for f in files {
+        if f == gn.store.RtssFile.Hotkey && !slot_is_ours { continue }
+        let file = rtss_file_path(dir, f)
+        let .Some(was) = rtss_read(file)? else { continue }
+        let now = was.clone()
+        let made = true
+        for n in 0u64..keys.len() {
+            // In the reverse order of the setup, so that a file without a line break at its end stays so.
+            let i = keys.len() - 1u64 - n
+            if keys[i].file != f { continue }
+            if !(former[i] is .NoFile) { made = false }
+            now = rtss_ini_restore(now, keys[i].section, keys[i].key, keys[i].value, former[i])
+        }
+        if made && rtss_blank(now) { std.sys.Fs.remove(file)? } else if !ini_same(now, was) { rtss_write(file, move now)? }
+    }
+    for l in limits { rtss_give_back(dir, l)? }
+    RTSS_DONE
+}
+
+/// The limit of a profile as it was before GameNode, only while it has the one of GameNode.
+fn rtss_give_back(dir: str, l: gn.store.RtssLimitRow) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (now, there) = rtss_profile_limit(dir, l.program)?
+    if !there || now != l.fps { return }
+    let file = rtss_profile_path(dir, l.program)
+    // A profile that GameNode made for a program goes as a whole.
+    if l.made && !l.program.is_empty() { std.sys.Fs.remove(file)?; return }
+    let bytes = rtss_read(file)? ?? return
+    let out = match l.former {
+        .Some(n) => rtss_ini_set(rtss_ini_set(bytes, "Framerate", "Limit", std.bytes.of_str("$n")), "Framerate", "LimitDenominator", std.bytes.of_str("1"))
+        .None => rtss_without_limit(bytes)
+    }
+    rtss_write(file, move out)?
+}
+
+fn rtss_without_limit(bytes: [u8]) -> Vec<u8> {
+    rtss_ini_remove(rtss_ini_remove(bytes, "Framerate", "Limit", false), "Framerate", "LimitDenominator", false)
+}
+
+fn rtss_do_limit(dir: str, name: str, value: str) -> u8 needs { std.sys.Fs, gn.os.Rtss } fails { std.sys.IoError } {
+    let program = if name == "global" { "".clone() } else if rtss_program_ok(name) { name.clone() } else { return RTSS_BAD_ARGUMENT }
+    let dll = rtss_in(dir, "RTSSHooks64.dll")
+    if value == "default" {
+        // "Same as default": the profile of the program has no limit of its own.
+        if program.is_empty() { return RTSS_BAD_ARGUMENT }
+        let file = rtss_profile_path(dir, program)
+        let .Some(bytes) = rtss_read(file)? else { return RTSS_DONE }
+        rtss_write(file, rtss_without_limit(bytes))?
+        try { let _ = gn.os.Rtss.limit(dll, "", .None)? } catch { _ => return RTSS_NOT_KEPT }
+        let (now, _) = rtss_profile_limit(dir, program)?
+        return if now is .None { RTSS_DONE } else { RTSS_NOT_KEPT }
+    }
+    let fps = rtss_fps(value) ?? return RTSS_BAD_ARGUMENT
+    // RTSS reports success also when nothing was saved, so the profile is read again.
+    let kept = try { gn.os.Rtss.limit(dll, program, .Some(fps))? } catch { _ => return RTSS_NOT_KEPT }
+    if kept == fps { RTSS_DONE } else { RTSS_NOT_KEPT }
+}

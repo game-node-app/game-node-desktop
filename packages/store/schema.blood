@@ -1403,7 +1403,7 @@ const RTSS: str = """
         slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 4)
     ) STRICT;
     CREATE TABLE rtss_former (
-        file TEXT NOT NULL CHECK (file IN ('Config', 'Overlay', 'Hotkey', 'Gamenode')),
+        file TEXT NOT NULL CHECK (file IN ('Config', 'Overlay', 'Hotkey', 'Global', 'Gamenode')),
         section TEXT NOT NULL,
         name TEXT NOT NULL,
         state TEXT NOT NULL CHECK (state IN ('NoFile', 'NoSection', 'NoKey', 'Value')),
@@ -2452,7 +2452,7 @@ const FRESH_SCHEMA: str = """
         slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 4)
     ) STRICT;
     CREATE TABLE rtss_former (
-        file TEXT NOT NULL CHECK (file IN ('Config', 'Overlay', 'Hotkey', 'Gamenode')),
+        file TEXT NOT NULL CHECK (file IN ('Config', 'Overlay', 'Hotkey', 'Global', 'Gamenode')),
         section TEXT NOT NULL,
         name TEXT NOT NULL,
         state TEXT NOT NULL CHECK (state IN ('NoFile', 'NoSection', 'NoKey', 'Value')),

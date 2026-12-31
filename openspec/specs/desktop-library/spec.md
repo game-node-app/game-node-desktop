@@ -9,6 +9,14 @@ Keep one local library of the games installed on this PC, from every loaded prov
 ### Requirement: Library entries are keyed by provider
 Each detected game SHALL be one library entry with the key `<provider>:<id>`. The same game found by two providers SHALL be two entries. A later scan SHALL update an entry with the same key and SHALL NOT duplicate it.
 
+#### Scenario: One game from two providers
+- **WHEN** two providers detect the same game
+- **THEN** the library has one entry for each provider, with the key `<provider>:<id>`
+
+#### Scenario: Later scan
+- **WHEN** a scan finds a game with the key of an existing entry
+- **THEN** the entry is updated and there is no second entry
+
 ### Requirement: Combine duplicate games across stores
 While "Combine duplicate games" is enabled (the default) and the library is not grouped by Store, entries that match the same GameNode `game_id` SHALL combine into one row in library lists, counts, and Home recommendations. The winning copy SHALL follow the priority order: running, user-preferred copy for that `game_id`, installed, owned over shared-only, higher playtime, then deterministic provider and key order. Sidebar store counts SHALL remain per-store. When a game has two or more non-hidden copies, grid tiles and list rows SHALL indicate the extra copies (`+N`) and the detail pane SHALL offer a store/platform switcher that selects the chosen copy and remembers it as the preferred copy for that `game_id`.
 

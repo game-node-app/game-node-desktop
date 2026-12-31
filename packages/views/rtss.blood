@@ -137,11 +137,13 @@ fn rtss_limit(a: App, mut v: ui.View<Msg>, game: bool, w: f32) {
     let apply = a.t("rtss.apply")
     let busy = h.rtss.busy == .Some(gn.contract.RtssAction.Limit)
     let show = l.draft || busy
-    let side = 150.0 + (if show { btn_w(mut v, apply, true) + 8.0 } else { 0.0 })
+    // Wide enough for "Same as default" in the menu of a game.
+    let pick = if game { 184.0 } else { 150.0 }
+    let side = pick + (if show { btn_w(mut v, apply, true) + 8.0 } else { 0.0 })
     let scope = hud_scope(game)
     line(a, mut v, "limit", w, SettingLine { label: a.t("hud.limit"), help: l.help.clone(), help_warn: l.warn, side }, |mut v| {
         v.row("c", ui.Box { w: .Fixed { pt: side }, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-            picker(a, mut v, "c", "rtss-limit:$scope", l.value, !l.enabled, true, 150.0)
+            picker(a, mut v, "c", "rtss-limit:$scope", l.value, !l.enabled, true, pick)
             if show { act(mut v, "apply", apply, gn.uikit.Btn { kind: .Primary, icon: .Some(.ShieldCheck), loading: busy, disabled: !l.enabled }, .Do(.Hud(if game { .ApplyGameLimit } else { .ApplyLimit }))) }
         })
     })

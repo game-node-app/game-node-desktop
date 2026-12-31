@@ -2,8 +2,9 @@
 
 ## 1. Evidence
 
-- [ ] 1.1 Write a table of the layouts and places from public documentation: layout, places on Windows, in a prefix and on Linux, times,
-  definition list, link to the source and its license; verify that each row has a link and that the maintainer agrees with the list
+- [x] 1.1 Write a table of the layouts and places from public documentation: layout, places on Windows, in a prefix and on Linux, times,
+  definition list, link to the source and its license; verify that each row has a link or says *None cited*, and that the
+  maintainer agrees with the list (agreed on 2026-12-30)
 - [x] 1.2 Make real files without a game: outside the repository, a small program of ours calls the exported functions of the
   open-source layer of D4 with a test id, unlocks two achievements and ends, on Linux and on Windows or in a prefix; verify that the
   files agree with the table. If this is not possible on one system, mark its rows *not confirmed*

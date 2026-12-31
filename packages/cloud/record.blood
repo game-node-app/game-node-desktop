@@ -132,8 +132,8 @@ fn valid_record(r: Record) -> bool {
 pub fn read(text: str, limit: u64) -> Read {
     if text.is_empty() || text.len() > limit { return .Bad }
     let form = try { std.json.Cursor.new(std.bytes.of_str(text.clone())).field("form")?.as_u64()? } catch { _ => return .Bad }
-    if form > FORM { return .NewerForm }
-    if form != FORM { return .Bad }
+    if form > LAST_FORM { return .NewerForm }
+    if form == 0u64 { return .Bad }
     let r = try { std.json.decode<Record>(text.clone())? } catch { _ => return .Bad }
     r.sha256 = gn.text.lower(r.sha256.clone())
     r.content.registry = gn.text.lower(r.content.registry.clone())
@@ -152,7 +152,7 @@ pub fn key_mark(key: str) -> str {
 pub fn props(record: Record) -> Map<str, str> {
     let p: Map<str, str> = Map.new()
     p.insert("kind", "record")
-    p.insert("form", "${FORM}")
+    p.insert("form", "${record.form}")
     p.insert("game", record.game.clone())
     p.insert("version", record.version.clone())
     p.insert("content", record.content.mark())
@@ -197,7 +197,7 @@ pub fn known(props: Map<str, str>) -> Option<Known> {
     }
     if (props.lookup("kind") ?? "") != "record" { return .None }
     let form = std.num.parse_u64(props.lookup("form") ?? return .None) ?? return .None
-    if form != FORM { return .None }
+    if form == 0u64 || form > LAST_FORM { return .None }
     if props.lookup("more") is .Some(_) { return .None }
     let game = props.lookup("game") ?? return .None
     if !valid_id(game) { return .None }

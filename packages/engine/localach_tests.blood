@@ -194,13 +194,13 @@ test "a stored unlock stays, and a list of another game is dropped" {
             give_files(lab, "oak", [la("A", true), la("B", true), la("C", true)], "77")
             later(mut c, lab, LOCAL_FRESH + 1)
             assert la_sum(c, OAK) == "Ready 3/3 false"
-            // The full list of the files needs no store.
+            // The store has no list, so the full list of the files gives the total.
             let n = list_asks(lab).len()
             give_files(lab, "oak", [la("A", true), la("B", false), la("C", false), la("D", false)], "77", true)
             c.now += LIST_DAYS
             c.handle(.Command(.RefreshAchievements(OAK)))
             settle_all(mut c, lab)
-            assert la_sum(c, OAK) == "Ready 3/4 true" && list_asks(lab).len() == n
+            assert la_sum(c, OAK) == "Ready 3/4 true" && list_asks(lab).len() == n + 1u64
             // The game leaves the library with its achievements, and nothing is left after a new start.
             c.handle(.Command(.Local(.Remove { id: "oak", allow_rediscovery: true })))
             settle_all(mut c, lab)
@@ -239,6 +239,47 @@ test "a missing code asks the store again one time in a day" {
             c.handle(.Command(.RefreshAchievements(OAK)))
             settle_all(mut c, lab)
             assert list_asks(lab)[2] == "77 true" && la_sum(c, OAK) == "Ready 2/3 true"
+        }
+    }
+}
+
+test "the list of the store comes before the full list of the files" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-la")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            // The store does not answer: the files have the names and the total.
+            give_list(lab, "77", .Err("unreachable"))
+            give_files(lab, "oak", [la("A", true), la("B", false)], "77", true)
+            let c = oak_games(dir, lab, ["oak"])
+            for _ in 0..2u64 { later(mut c, lab, 5) }
+            assert la_sum(c, OAK) == "Ready 1/2 true" && !list_asks(lab).is_empty()
+            // Then it does, and its names and pictures are used.
+            give_list(lab, "77", .Ok([listed_one("A", "First"), listed_one("B", "Second")]))
+            c.now += LIST_AGAIN
+            c.handle(.Command(.RefreshAchievements(OAK)))
+            settle_all(mut c, lab)
+            c.handle(.Command(.LoadAchievements(OAK)))
+            settle_all(mut c, lab)
+            assert la_sum(c, OAK) == "Ready 1/2 true" && c.snap.achievements is .Some(v) && v.has_rarity && v.achievements[0].name == "First" && v.achievements[0].icon_file is .Some(_)
+            // The stored list is enough for the next reads, also for a new unlock.
+            let n = list_asks(lab).len()
+            give_files(lab, "oak", [la("A", true), la("B", true)], "77", true)
+            c.now += HOUR
+            c.handle(.Command(.RefreshAchievements(OAK)))
+            settle_all(mut c, lab)
+            assert list_asks(lab).len() == n && la_sum(c, OAK) == "Ready 2/2 true"
+            assert c.snap.achievements is .Some(v) && v.achievements.all(|r| r.icon_file is .Some(_))
+            // An unlock that the store does not list is not lost: the list of the files has it.
+            give_files(lab, "oak", [la("A", true), la("B", true), la("NEW", true), la("D", false)], "77", true)
+            c.now += HOUR
+            c.handle(.Command(.RefreshAchievements(OAK)))
+            settle_all(mut c, lab)
+            assert la_sum(c, OAK) == "Ready 3/4 true"
         }
     }
 }

@@ -17,8 +17,8 @@ Set `GNB_VIEWS` as in `AGENTS.md`, and use `-k` while you work. Read `research.m
 
 ## 3. Windows shim
 
-- [ ] 3.1 Add an elevated start that waits and gives the exit code, with "refused" as an answer of its own.
-- [ ] 3.2 Add: send a key combination and tell which modifiers are down; register and release a global key; read the state of the RTSS shared memory; turn on the statistics of a process; the profile exports of `RTSSHooks64.dll`. On Linux each one answers "unsupported".
+- [x] 3.1 Add an elevated start that waits and gives the exit code, with "refused" as an answer of its own.
+- [x] 3.2 Add: send a key combination and tell which modifiers are down; register and release a global key; read the state of the RTSS shared memory; turn on the statistics of a process; the profile exports of `RTSSHooks64.dll`. On Linux each one answers "unsupported".
 
 ## 4. Elevated actions
 

@@ -1,5 +1,6 @@
 /* Windows: Credential Manager, file dialogs, processes, registry, tray and the single instance. */
 #include "../work.h"
+#include "helpers.h"
 
 #include <windows.h>
 #include <initguid.h>
@@ -25,9 +26,9 @@ static wchar_t *wide_n(const char *text, size_t len) {
     }
     return out;
 }
-static wchar_t *wide(const char *text) { return wide_n(text, strlen(text)); }
+wchar_t *wide(const char *text) { return wide_n(text, strlen(text)); }
 
-static void add_wide(GnosBuffer *out, const wchar_t *text) {
+void add_wide(GnosBuffer *out, const wchar_t *text) {
     int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, NULL, 0, NULL, NULL);
     if (n <= 1) return;
     char *narrow = malloc((size_t)n);
@@ -37,7 +38,7 @@ static void add_wide(GnosBuffer *out, const wchar_t *text) {
     free(narrow);
 }
 
-static int32_t status_of(DWORD error) {
+int32_t status_of(DWORD error) {
     switch (error) {
         case ERROR_FILE_NOT_FOUND:
         case ERROR_PATH_NOT_FOUND:
@@ -268,7 +269,7 @@ static void add_argument(GnosBuffer *line, const char *text) {
     gnos_buffer_text(line, "\"");
 }
 
-static wchar_t *command_line(char **arg, int from, int count) {
+wchar_t *command_line(char **arg, int from, int count) {
     GnosBuffer line = {0};
     for (int n = from; n < count; n++) add_argument(&line, arg[n]);
     wchar_t *out = line.data != NULL ? wide((char *)line.data) : NULL;
@@ -459,6 +460,7 @@ int32_t gnos_copy_image(const uint8_t *png, size_t png_len, const uint8_t *pixel
 int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait);
 
 int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
+    if (op >= GNOS_OP_ELEVATE) return gnos_rtss_work(op, arg, count, out);
     if (op == GNOS_OP_PROCESSES) return processes(out);
     if (op == GNOS_OP_ARGUMENTS && count == 1) return arguments(arg[0], out);
     if (op == GNOS_OP_SECRET_GET && count == 2) return secret_get(arg[0], arg[1], out);

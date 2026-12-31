@@ -36,7 +36,7 @@ Set `GNB_VIEWS` as in `AGENTS.md`, and use `-k` while you work. Read `research.m
 ## 6. Screens
 
 - [x] 6.1 Add the texts in both languages. `scripts/gnb texts --check` passes.
-- [x] 6.2 Settings > RTSS and the window of a game, with every state of D6, the confirmation of the setup and the FPS limit with *Apply*. Add scenarios to `gn.mock` and `gn.demo`.
+- [x] 6.2 Settings > Overlay and the window of a game, with every state of D6, the confirmation of the setup and the FPS limit with *Apply*. Add scenarios to `gn.mock` and `gn.demo`.
 - [x] 6.3 The menu item, the row in "On this PC" and Game settings. Tests: on Windows only, one installed game only, and MangoHud on Linux as before.
 - [x] 6.4 Big Picture: the same states and actions. Compare 1280×800, 1920×1080 and 3440×1440.
 

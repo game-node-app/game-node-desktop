@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Navegação por tópicos
-A navegação lateral SHALL listar os tópicos em três grupos rotulados, nesta ordem: Conta (Conta e sincronização); Biblioteca (Lojas, Jogos DRM-free, Proton, MangoHud, RTSS, Emuladores, Backups); Aplicativo (Geral, Big Picture, Ferramentas, Plugins, Sobre). Proton e MangoHud SHALL aparecer só no Linux, e RTSS só no Windows. Cada tópico SHALL ter ícone e rótulo, e exatamente um SHALL aparecer selecionado. O rodapé SHALL mostrar "GameNode Desktop" e a versão instalada.
+A navegação lateral SHALL listar os tópicos em três grupos rotulados, nesta ordem: Conta (Conta e sincronização); Biblioteca (Lojas, Jogos DRM-free, Compatibilidade, Overlay, Emuladores, Backups); Aplicativo (Geral, Big Picture, Ferramentas, Plugins, Sobre). Compatibilidade, o painel do Proton, SHALL aparecer só no Linux. Overlay SHALL configurar o MangoHud no Linux e o RTSS no Windows. Cada tópico SHALL ter ícone e rótulo, e exatamente um SHALL aparecer selecionado. O rodapé SHALL mostrar "GameNode Desktop" e a versão instalada.
 
 #### Scenario: Grupos da navegação
 - **WHEN** o usuário abre as configurações
@@ -23,12 +23,12 @@ A navegação lateral SHALL listar os tópicos em três grupos rotulados, nesta 
 
 #### Scenario: Tópicos de cada sistema
 - **WHEN** o usuário abre as configurações no Windows
-- **THEN** a navegação mostra RTSS, e não mostra Proton nem MangoHud
+- **THEN** a navegação mostra Overlay, e não mostra Compatibilidade
 
 ## ADDED Requirements
 
 ### Requirement: Painel RTSS
-No Windows, o painel RTSS SHALL mostrar o estado do RTSS com a ação que falta, o perfil padrão com uma prévia, e quantos jogos o usam.
+No Windows, o painel Overlay SHALL mostrar o estado do RTSS com a ação que falta, o perfil padrão com uma prévia, e quantos jogos o usam.
 
 #### Scenario: Editar o perfil padrão
 - **WHEN** o usuário muda uma opção do perfil padrão

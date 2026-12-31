@@ -182,7 +182,7 @@ across Xbox, PlayStation, and Nintendo drivers, plus sysfs/DRM EDID) and Windows
 - **AND** opening Settings reads the connected displays again so a display turned on after startup appears in the list
 
 ### Requirement: RTSS screens in Big Picture
-On Windows, Big Picture SHALL edit the default RTSS profile in **Settings → RTSS** and one game's profile in its **RTSS** screen, opened from **Game Options** of an installed game. The screens SHALL show the preview, the state of RTSS and its actions, and SHALL work with a controller.
+On Windows, Big Picture SHALL edit the default RTSS profile in **Settings → Overlay** and one game's profile in its **RTSS** screen, opened from **Game Options** of an installed game. The screens SHALL show the preview, the state of RTSS and its actions, and SHALL work with a controller.
 
 #### Scenario: Game screen
 - **WHEN** the user opens the RTSS screen of an installed game

@@ -11,7 +11,7 @@ administrator rights. The facts and their limits are in [research.md](research.m
 ## What Changes
 
 - On Windows the user configures **RTSS** inside GameNode with the profiles of MangoHud: what it shows, position, layout, size, background, start hidden and shortcuts.
-- One default profile is in **Settings > RTSS**. Each game is *Off*, uses the *Default profile*, or has a *Custom* profile. Changes show at once in a running game.
+- One default profile is in **Settings > Overlay**. Each game is *Off*, uses the *Default profile*, or has a *Custom* profile. Changes show at once in a running game.
 - The user installs RTSS. GameNode finds it and says what is missing: not installed, too old, not set up, or not running.
 - **GameNode does the setup of RTSS**, once, after a click and one administrator request. It turns on two plugins of RTSS, sets the layout of GameNode, and binds
   `Ctrl+Shift+F12` as the key that loads the layout again. It keeps the former values, and *Remove from RTSS* puts them back.
@@ -31,7 +31,7 @@ shortcut that switches the FPS limit; Wine/Proton and battery as metrics; two di
 
 ### Modified Capabilities
 
-- `desktop-settings`: the topic RTSS, on Windows only.
+- `desktop-settings`: the topic Overlay for RTSS on Windows. The Proton topic is now Compatibility, and the MangoHud topic is now Overlay.
 - `desktop-big-picture`: the RTSS screens.
 - `desktop-local-state`: the former values of RTSS and the applied limits.
 

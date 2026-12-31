@@ -119,6 +119,10 @@ application reach RTSS while a program with administrator rights is in front; th
 - **WHEN** the user chooses Off while the game runs
 - **THEN** the overlay goes away at once
 
+#### Scenario: RTSS cannot show the overlay
+- **WHEN** a game runs and RTSS is not installed, not set up or not running
+- **THEN** the window does not say that changes show in the game
+
 ### Requirement: Applying an FPS limit on Windows
 An FPS limit SHALL change only after "Apply" and an administrator request. The application SHALL report success only when RTSS kept the limit.
 

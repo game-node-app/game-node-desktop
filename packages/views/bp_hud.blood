@@ -109,6 +109,8 @@ fn bpHudRowHeight(a: App, m: gn.uikit.BpMetrics, game: bool, row: BpHudRow, hv: 
     match row {
         .Metric(_) | .StartHidden => m.px(64.0) + ring
         .UseDefaultLimit => m.px(92.0) + ring
+        // With words under the label the row is higher.
+        .ToggleKey => m.px(if hv.rtss.key_busy { 92.0 } else { 76.0 }) + ring
         .Limit => {
             let note = if hv.overlay is .Rtss { bpHudLimitNoteHeight(m, rtss_limit_line(a, hv.clone(), game).help) } else { 0.0 }
             m.px(76.0) + ring + (if note > 0.0 { m.px(8.0) + note } else { 0.0 })

@@ -91,6 +91,10 @@ When a game with the mode Default or Custom starts, RTSS SHALL show its profile,
 - **WHEN** a store starts a game with the mode Custom
 - **THEN** the game shows its custom profile
 
+#### Scenario: Play from the application
+- **WHEN** the user starts from the application a game with an overlay that asks for administrator rights
+- **THEN** the game shows its profile
+
 #### Scenario: Game that is Off
 - **WHEN** the only running game has the mode Off
 - **THEN** the application shows no overlay in it
@@ -100,11 +104,16 @@ When a game with the mode Default or Custom starts, RTSS SHALL show its profile,
 - **THEN** both show the profile of the game that is in front
 
 ### Requirement: Changes reach a running game on Windows
-A change of the look or of the mode SHALL apply without a Save button and without an administrator request, and SHALL reach a running game.
+A change of the look or of the mode SHALL apply without a Save button and without an administrator request, and SHALL reach a running game. Windows does not let the
+application reach RTSS while a program with administrator rights is in front; then the change SHALL arrive when another window is in front, and the window SHALL say so.
 
 #### Scenario: Change during a game
 - **WHEN** the user changes the metrics or the position while the game runs
 - **THEN** the game shows the change without a restart
+
+#### Scenario: Game with administrator rights
+- **WHEN** a game that runs as administrator is in front and the layout changes
+- **THEN** the game shows the change after another window was in front
 
 #### Scenario: Off during a game
 - **WHEN** the user chooses Off while the game runs

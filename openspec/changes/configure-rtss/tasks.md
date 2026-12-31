@@ -4,9 +4,9 @@ Set `GNB_VIEWS` as in `AGENTS.md`, and use `-k` while you work. Read `research.m
 
 ## 1. Proof before code
 
-- [ ] 1.1 With UAC on: write a layout and send Ctrl+Shift+F12 from a program with normal rights while RTSS runs with administrator rights. Repeat with a game that has administrator rights, and with a held Shift, Ctrl or Alt. Correct D2 if it fails.
-- [ ] 1.2 Find how RTSS closes without a forced end, and whether it then writes `Profiles\Config` and the files of the plugins (D4).
-- [ ] 1.3 Check that detection level 0 for `gamenode.exe` keeps RTSS off our window (D4), and whether the shared memory shows that a load arrived.
+- [x] 1.1 With UAC on: write a layout and send Ctrl+Shift+F12 from a program with normal rights while RTSS runs with administrator rights. Repeat with a game that has administrator rights, and with a held Shift, Ctrl or Alt. Correct D2 if it fails.
+- [x] 1.2 Find how RTSS closes without a forced end, and whether it then writes `Profiles\Config` and the files of the plugins (D4).
+- [x] 1.3 Check that detection level 0 for `gamenode.exe` keeps RTSS off our window (D4), and whether the shared memory shows that a load arrived.
 - [ ] 1.4 On a computer with a GPU: the sensors of D1, exclusive full screen, and one Vulkan game. This needs a person. Record all of group 1 in `docs/windows-verification.md`.
 
 ## 2. Pure parts and storage
@@ -28,7 +28,7 @@ Set `GNB_VIEWS` as in `AGENTS.md`, and use `-k` while you work. Read `research.m
 ## 5. Engine
 
 - [ ] 5.1 Add the states of D6 and the look on a worker, without a timer.
-- [ ] 5.2 Choose the layout (D3) and load it (D2). Tests: start, end, two games, Off during a game, changes in a burst, modifiers held, RTSS not running, the end of GameNode.
+- [ ] 5.2 Choose the layout (D3) and load it (D2). Tests: start, end, two games, Off during a game, changes in a burst, modifiers held, an administrator window in front, a load without its marker, load at *Play* and a failed launch, RTSS not running, the end of GameNode.
 - [ ] 5.3 Setup and removal: save the former values first, refuse while a game runs, a refused request, a failed save. Tests for each.
 - [ ] 5.4 The FPS limit: draft, apply, default and custom, "Same as default", unknown program, shared name, limit left after Off (D5). Tests for each.
 - [ ] 5.5 Shortcuts (D8) and statistics (D7).

@@ -49,6 +49,20 @@ without administrator rights. The FPS limit is the exception: it needs administr
 The key `Ctrl+Shift+F12` worked, from the keyboard and from `SendInput`. `Ctrl+Shift+F13` from `SendInput` did not, although the source has F13 to F15.
 The cause is not known.
 
+## With UAC on (second run, 2026-12-31)
+
+RTSS with High integrity, the other programs with Medium. Details in [windows-verification.md](../../../docs/windows-verification.md).
+
+| # | Question | Result |
+|---|---|---|
+| 13 | Sent key from Medium, normal window in front | Loads |
+| 14 | Sent key, window of an administrator program in front | **Nothing happens**, and `SendInput` reports success. The physical key loads |
+| 15 | Sent key while a modifier is held | Shift and Ctrl: loads. Alt: does not |
+| 16 | Close RTSS without a forced end | `WM_QUIT` to the thread of the window `RivaTunerStatisticsServer`. `WM_CLOSE` leaves the process. RTSS writes `Profiles\Config` at its end, not the plugin files |
+| 17 | `EnableHooking=0` in `Profiles\gamenode.exe.cfg` | RTSS draws nothing on that program |
+| 18 | Proof that a load arrived | The slot `RTSSOverlayEditor` holds the text of the layout in `szOSDEx2`, also with no 3D program |
+| 19 | Shared memory after RTSS ends | Gone, also while a game that had RTSS still runs |
+
 ## Metrics of MangoHud in RTSS
 
 "HAL" is the internal sensor provider of OverlayEditor. OverlayEditor also reads HWiNFO, AIDA64, MSI Afterburner, LibreHardwareMonitor, PresentMon
@@ -131,7 +145,7 @@ The scope is in [proposal.md](proposal.md).
 On a real Windows computer:
 
 1. GPU and CPU sensors on NVIDIA, AMD and Intel.
-2. The reload key with UAC on, in exclusive full screen, and with a game that has administrator rights.
+2. The reload key in exclusive full screen.
 3. Vulkan, OpenGL and Direct3D 9 games, and the Steam overlay.
 4. The cost of the statistics flag, and whether each new process needs it again.
 

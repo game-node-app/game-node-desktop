@@ -25,16 +25,26 @@ background, and `LockUserSettings=1` the font and the size of GameNode. The file
 
 `Wine` and `Battery` have no source, so the form does not show them on Windows. They stay in the profile. So do the text lines of MangoHud.
 
+Every layout ends its first layer with a marker: an empty colour tag, `<C=xxxxxx><C>`, whose six digits change with the text. It shows nothing and it stays in the text that
+OverlayEditor puts in the shared memory (D2). An empty layout is one layer with only the marker, without a background, because a layout without layers leaves no text to check.
+
 A sensor without a value (no driver, other hardware) shows as RTSS gives it. The preview says that its values are examples.
 
 ### D2. A new layout reaches RTSS with a key
 
 RTSS reads the file only on a load. The setup binds `Load <path>` to **Ctrl+Shift+F12** (`0003007B`) in HotkeyHandler. A worker writes the file with an atomic rename and then sends the key with `SendInput`, with scan codes.
 
-- HotkeyHandler counts the modifiers that are down. If the player holds Ctrl, Shift or Alt, the worker waits, at most 2 s, and tries once more at the next change.
+- HotkeyHandler counts the modifiers that are down, and a sent release would also reach the game. So the worker does not send while Ctrl, Shift or Alt is down.
+- Windows blocks a sent key while the window in front belongs to a process with higher rights, and `SendInput` still reports success. The worker does not send while such a window is in front.
+- After a send, the worker reads the text of the slot `RTSSOverlayEditor` and looks for the marker. Without it, the load did not arrive.
+- While a load waits or did not arrive, the worker tries again. It does this once each second, and only while a game with an overlay runs. A newer state replaces the old one.
+- When the user chooses *Play*, GameNode loads the layout of that game before the game takes the front. So a game that asks for administrator rights gets it too. When the launch fails, the state of D3 returns.
 - One job at a time, with the rest of 150 ms that `HUD_REST` already has. The last state wins.
 - A key is sent only when RTSS runs, the setup is present, and the text is different from the last one that was loaded.
 - The game also gets this key. The shortcut screen refuses Ctrl+Shift+F12 for the shortcuts of the user.
+
+**Limit:** a game that runs as administrator, and that started outside GameNode, gets its layout only after another window was in front. The game window says it.
+A scheduled task with administrator rights could send the key at any time. It was not chosen: it leaves a permanent elevated entry point for a rare case.
 
 ### D3. One layout for the computer
 
@@ -68,13 +78,14 @@ Rules for the elevated process, because its arguments come from a process withou
 | `Profiles\Config`, `[Plugins]` | `OverlayEditor.dll=1`, `HotkeyHandler.dll=1` | Former values |
 | `OverlayEditor.cfg`, `[Settings]` | `Layout=LAYOUT` | Former value |
 | `HotkeyHandler.cfg`, `[Settings]` | The first free slot of `OVM1` to `OVM4`: key, name, message `Load`, path | That slot empty, only if it still has our path |
-| `Profiles\gamenode.exe.cfg` | Detection level 0, so that RTSS does not draw on GameNode | Deleted, if GameNode made it |
+| `Profiles\gamenode.exe.cfg` | `[Hooking]` `EnableHooking=0` (detection level 0), so that RTSS does not draw on GameNode | Former value; deleted, if GameNode made the file |
 
 Every user can read these files. So the main process reads the former values **before** the request and saves them in the database; without that save there is no setup. A removal keeps a value that somebody changed after the setup.
 
 Setup stops with a clear answer, and with nothing changed, when Ctrl+Shift+F12 already has another use in RTSS, or when all four slots are in use.
 
-RTSS reads these files at its start and may write them at its end. The elevated process closes RTSS, writes, and starts it again. GameNode refuses the setup and the removal while a game runs: a restart
+RTSS reads these files at its start, and writes `Profiles\Config` at its end. The elevated process closes RTSS, waits until the process ends, writes, and starts it again. It closes
+RTSS with `WM_QUIT` to the thread of the window `RivaTunerStatisticsServer`; `WM_CLOSE` leaves the process running. When RTSS does not end in 15 s, nothing is written. GameNode refuses the setup and the removal while a game runs: a restart
 takes the overlay away, and RTSS that starts during a Vulkan game can harm it.
 
 ### D5. The FPS limit
@@ -110,7 +121,7 @@ A worker looks when a page or window opens, on *Check again*, and when a game wi
 | Too old | File version below 7.3.7 | The same |
 | Not set up | A value of D4 is missing or different | **Set up RTSS** |
 | Key or slots in use | HotkeyHandler has another use | Check again |
-| Not running | No valid `RTSSSharedMemoryV2` | "Start RTSS", which Windows confirms; not while a game runs |
+| Not running | No valid `RTSSSharedMemoryV2` (Windows drops it when RTSS ends) | "Start RTSS", which Windows confirms; not while a game runs |
 | Ready | All of the above are good | Remove from RTSS |
 
 `HudReach` belongs to the stores. Windows gets an enum of its own in the contract, and `HudView` says which overlay the computer has, so that the screens need no question about the system.
@@ -145,13 +156,12 @@ Every start of the feature is off. The window tells that some online games do no
 
 ## Risks / Trade-offs
 
-- **UAC and full screen are not tested** → group 1 of the tasks comes before any code.
-- **A game with administrator rights**: `SendInput` may not reach RTSS and RTSS may not see the game → group 1 finds out; the window says it.
+- **Exclusive full screen is not tested** → it needs a real GPU (task 1.4).
+- **A game with administrator rights** in front blocks the key (tested) → D2 waits, checks the marker, and loads at *Play*; the window says the limit.
 - **RTSS changes its format** → the check of D6 compares the values, and a missing one shows "Not set up". Nothing else breaks.
 - **The user has a layout of their own** → it is replaced for all programs. The confirmation says it, and the removal gives it back.
 - **The user removes GameNode without the removal** → RTSS keeps the last layout. The uninstaller cannot ask for rights in quiet mode; `docs/rtss.md` tells how to do it by hand.
 
 ## Open Questions
 
-1. How to close RTSS without a forced end, and does it then write its files? (task 1.2)
-2. Can GameNode know that a load arrived? A marker in the text that OverlayEditor puts in the shared memory may show it. (task 1.3)
+None. Group 1 answered them: RTSS closes with `WM_QUIT` (D4), and the marker in the shared memory shows that a load arrived (D2).

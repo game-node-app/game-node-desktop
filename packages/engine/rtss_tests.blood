@@ -22,6 +22,9 @@ struct Rt {
     /// The exit code of the next such start; `.None` when the user says no.
     answer: Option<i64> = .Some(0)
     started: u64 = 0
+    /// How often RTSS is not to be seen after an elevated start closed it and started it again.
+    slow: u64 = 0
+    warming: u64 = 0
 }
 
 struct RtWorld { dir: str, rt: std.sync.Shared<std.sync.Mutex<Rt>> }
@@ -45,7 +48,11 @@ layer RtFake(rt: std.sync.Shared<std.sync.Mutex<Rt>>, dir: str, data: str): gn.o
     }
     fn hotkey(modifiers: u32, key: u32) -> bool fails { gn.os.DeskError } { std.sync.Shared.with_mutex(rt, |mut m| { m.hotkeys.push((modifiers, key)); !m.taken }) }
     fn shared() -> Option<gn.os.RtssShared> fails { gn.os.DeskError } {
-        std.sync.Shared.with_mutex(rt, |mut m| if m.running { Option.Some(gn.os.RtssShared { version: 0x20015u32, overlay: m.overlay.clone(), apps: m.apps.clone() }) } else { Option<gn.os.RtssShared>.None })
+        std.sync.Shared.with_mutex(rt, |mut m| {
+            if m.warming > 0u64 { m.warming -= 1u64; Option<gn.os.RtssShared>.None }
+            else if m.running { Option.Some(gn.os.RtssShared { version: 0x20015u32, overlay: m.overlay.clone(), apps: m.apps.clone() }) }
+            else { Option<gn.os.RtssShared>.None }
+        })
     }
     fn statistics(pid: u32) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(rt, |mut m| m.stats.push(pid)) }
     fn ansi(text: str) -> Vec<u8> fails { gn.os.DeskError } { std.bytes.of_str(text) }
@@ -53,6 +60,7 @@ layer RtFake(rt: std.sync.Shared<std.sync.Mutex<Rt>>, dir: str, data: str): gn.o
         let asked: Vec<str> = [a.clone() for a in args[1u64..args.len()]]
         let answer = std.sync.Shared.with_mutex(rt, |mut m| { m.asked.push(asked.clone()); m.answer })
         let code = answer ?? fail gn.os.DeskError.Denied
+        if code == 0i64 { std.sync.Shared.with_mutex(rt, |mut m| { m.warming = m.slow }) }
         if code == 0i64 && asked[0] == "--rtss-setup" { rt_install(dir, asked[1], (std.num.parse_u64(asked[2]) ?? 1u64).to_u32()) }
         code
     }
@@ -175,8 +183,8 @@ test "rtss: the state of RTSS, and the setup" {
             rtss_send(mut c, lab, .RtssSetup)
             assert rtss_shown(c).rtss.trouble == .Some(.Refused) && !rtss_shown(c).rtss.set_up && rtss_shown(c).rtss.busy is .None && rtss_shown(c).rtss.state is .NotSetUp
             assert sql"SELECT count(*) FROM rtss_setup".scalar<i64>()? == 0
-            // The user says yes. The layout is there before RTSS starts again.
-            std.sync.Shared.with_mutex(rt, |mut m| { m.answer = .Some(0) })
+            // The user says yes. The layout is there before RTSS starts again. RTSS takes a moment until others see it.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.answer = .Some(0); m.slow = 3u64 })
             rtss_send(mut c, lab, .RtssSetup)
             assert rtss_shown(c).rtss.trouble is .None && rtss_shown(c).rtss.set_up && rtss_shown(c).rtss.state is .Ready
             assert rtss_on_disk(dir) == rtss_empty_layout().text && sql"SELECT count(*) FROM rtss_setup".scalar<i64>()? == 1 && sql"SELECT count(*) FROM rtss_former".scalar<i64>()? == 9

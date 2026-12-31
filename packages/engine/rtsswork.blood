@@ -105,6 +105,8 @@ fn rtss_job(j: RtssJob) needs { Inbox, gn.os.Registry, gn.os.Rtss, std.sys.Fs, s
         .BeforeLimit { program, fps, saved } => tell_rtss(.LimitRead(rtss_before_limit(program, fps, saved)))
         .Elevate { action, args } => {
             let code: Option<i64> = try { .Some(gn.os.Rtss.elevate(args)?) } catch { gn.os.DeskError.Denied => Option<i64>.None, _ => Option.Some(RTSS_FAILED.to_i64()) }
+            // The setup and the removal start RTSS again. The state that follows must not see it before it is there.
+            if code == .Some(RTSS_DONE.to_i64()) && (action is .Setup | .Remove) { rtss_wait_shared() }
             tell_rtss(.Ran { action, code })
         }
         .Start => tell_rtss(.Ran { action: .Start, code: rtss_start_job() })
@@ -114,6 +116,9 @@ fn rtss_job(j: RtssJob) needs { Inbox, gn.os.Registry, gn.os.Rtss, std.sys.Fs, s
 fn rtss_pause() needs { std.tasks.Tasks } { let _ = try { std.tasks.sleep(std.time.millis(RTSS_STEP))?; true } catch { _ => false } }
 
 fn rtss_now_shared() -> Option<gn.os.RtssShared> needs { gn.os.Rtss } { try { gn.os.Rtss.shared()? } catch { _ => Option<gn.os.RtssShared>.None } }
+
+/// RTSS takes a moment after its start until others can see it.
+fn rtss_wait_shared() needs { gn.os.Rtss, std.tasks.Tasks } { for _ in 0u64..RTSS_STARTS { if rtss_now_shared() is .Some(_) { break }; rtss_pause() } }
 
 fn rtss_look_at(places: RtssPlaces, program: str) -> RtssSeen needs { gn.os.Registry, gn.os.Rtss, std.sys.Fs } {
     let seen = RtssSeen { program: program.clone(), state: .NotInstalled }
@@ -184,8 +189,7 @@ fn rtss_start_job() -> Option<i64> needs { gn.os.Registry, gn.os.Rtss, std.sys.F
     let .Some(dir) = rtss_folder() else { return .Some(RTSS_MISSING.to_i64()) }
     try {
         gn.os.Rtss.start(dir, rtss_in(dir, "RTSS.exe"))?
-        // RTSS takes a moment until others can see it.
-        for _ in 0u64..RTSS_STARTS { if rtss_now_shared() is .Some(_) { break }; rtss_pause() }
+        rtss_wait_shared()
         Option.Some(RTSS_DONE.to_i64())
     } catch { gn.os.DeskError.Denied => Option<i64>.None, _ => Option.Some(RTSS_FAILED.to_i64()) }
 }

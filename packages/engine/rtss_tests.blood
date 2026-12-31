@@ -416,7 +416,8 @@ test "rtss: the FPS limit" {
             rtss_settle(mut c, lab)
             rtss_send(mut c, lab, .Open("manual:three"))
             rtss_send(mut c, lab, .SetMode(.Custom))
-            assert rtss_editor(c).key == "manual:three" && rtss_editor(c).rtss.program.is_empty()
+            // The default profile has 60, which is no limit of this game.
+            assert rtss_editor(c).key == "manual:three" && rtss_editor(c).rtss.program.is_empty() && rtss_editor(c).rtss.limit is .Default
             let asked = std.sync.Shared.with_mutex(rt, |mut m| m.asked.len())
             rtss_send(mut c, lab, .DraftGameLimit(.Fps(30u32)))
             rtss_send(mut c, lab, .ApplyGameLimit)

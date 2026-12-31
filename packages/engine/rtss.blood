@@ -541,7 +541,9 @@ fn rtss_undo(mut c: Core, next: RtssNext) {
 
 fn rtss_game(c: Core, key: str) -> gn.contract.RtssGame {
     let program = rtss_program(c, key)
-    let limit: gn.contract.RtssLimit = if !program.is_empty() && gn.text.lower(c.rtss.seen.program) == gn.text.lower(program) { c.rtss.seen.own }
+    // An empty program is the row of the global limit, which is not the one of this game.
+    let limit: gn.contract.RtssLimit = if program.is_empty() { .Default }
+        else if gn.text.lower(c.rtss.seen.program) == gn.text.lower(program) { c.rtss.seen.own }
         else { match rtss_limit_row(c, program) { .Some(l) => match l.fps { .Some(n) => .Fps(n), .None => .Default }, .None => .Default } }
     gn.contract.RtssGame { shares: rtss_shares(c, key, program), program: move program, limit, draft: c.rtss.game_draft }
 }

@@ -351,6 +351,14 @@ test "rtss: Play loads the layout before the game takes the front" {
             c.handle(.Command(.Launch { key: RT_TWO, kind: .Play }))
             rtss_settle(mut c, lab)
             assert std.sync.Shared.with_mutex(rt, |mut m| m.sent) == sent && c.rtss.starting.is_empty()
+            // The program ends while the load of Play is on its way: the overlay still leaves the screen.
+            c.handle(.Command(.Launch { key: RT_ONE, kind: .Play }))
+            c.jobs.retain(|j| j is .Rtss(_))
+            c.handle(.Launched { seq: c.launch_seq, error: .Some(.Unsupported), pid: 0u32 })
+            for j in rtss_last(c) { c.jobs.push(j.clone()) }
+            assert c.jobs.filter { j => j is .Rtss(.Load(_)) }.len() == 2u64
+            rtss_settle(mut c, lab)
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rtss_empty_layout().text
         }
     }
 }

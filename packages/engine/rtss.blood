@@ -148,8 +148,10 @@ fn rtss_load(mut c: Core, rest: bool) {
 /// The last job of the program: an overlay of GameNode must not stay on the screen.
 fn rtss_last(c: Core) -> Vec<Job> {
     let idle = rtss_empty_layout()
-    if !rtss_usable(c) || c.rtss.games.is_empty() && !c.rtss.retry && (c.rtss.loaded.is_empty() || c.rtss.loaded == idle.text) { return [] }
-    [.Rtss(.Load(RtssLoad { places: rtss_places(c), idle: idle.clone(), loaded: c.rtss.loaded.clone() }))]
+    // A load on its way can still put the layout of a game, so what RTSS has is then unknown.
+    if !rtss_usable(c) || c.rtss.games.is_empty() && !c.rtss.loading && !c.rtss.retry && (c.rtss.loaded.is_empty() || c.rtss.loaded == idle.text) { return [] }
+    let loaded = if c.rtss.loading { "".clone() } else { c.rtss.loaded.clone() }
+    [.Rtss(.Load(RtssLoad { places: rtss_places(c), idle: idle.clone(), loaded }))]
 }
 
 // --- shortcuts ---------------------------------------------------------------------------------

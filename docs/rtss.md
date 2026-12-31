@@ -48,6 +48,8 @@ RTSS shows without one, and the other lines still work. The values were not yet 
 
 ## Limits
 
+- RTSS has one layout for the whole computer. While two games run, both show the profile of the game with an overlay that is in front. A game that is *Off*
+  shows it too, as long as a game with an overlay runs.
 - A game that runs **as administrator**, and that started outside GameNode, gets a change only after another window was in front. The window of the game says so.
 - **Exclusive full screen** was not tested.
 - A program that has its own RTSS profile with *Show own statistics* on still shows the statistics of RTSS.

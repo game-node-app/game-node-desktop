@@ -454,3 +454,54 @@ Verified:
 - `RTSSSharedMemoryV2` is gone after RTSS ends, also while a game that it drew on still runs.
 
 Not verified: a real GPU and its sensors, exclusive full screen, Vulkan, OpenGL, a real game, anti-cheat, and another administrator account for the request.
+
+## The RTSS overlay in the app — 2026-12-31
+
+The branch of `configure-rtss`, cross-built on Linux. Machine: the same virtual machine as the proof above (Windows 11, WinBoat, no GPU, UAC on, RTSS 7.3.7,
+one user in the Administrators group). No sign-in; the server, web and update addresses pointed at a closed port; own data folder. The games were two small
+Direct3D test programs, added as DRM-free games. The first setup ran the staged build. The later steps ran `gamenode.exe` from `blood build` of the same
+branch, which opens a console window and has no manifest.
+
+Verified:
+
+- *Settings* shows RTSS, and no Proton or MangoHud.
+- With another action of RTSS on Ctrl+Shift+F12: "GameNode cannot add its shortcut to RTSS" and *Check again*.
+- Setup: the confirmation, then the request of Windows for `gamenode.exe`, publisher unknown. *No*: "Windows did not give permission", nothing changed. *Yes*:
+  the files had the values of [rtss.md](rtss.md), RTSS started again, and it no longer drew its FPS number on the window of GameNode.
+- *Custom* and *Play*: the game showed the overlay.
+- While the game ran: another preset, the horizontal layout, the 100% background, the lower left position and *Average and worst 1%* showed at once.
+- Two games: both showed the profile of the game in front, also after the focus changed. A game that was *Off* showed the layout of the other game.
+- *Off* with one game open removed the overlay. *Custom* again returned the former profile.
+- *Average and worst 1%* had numbers, with no statistics line of RTSS, in a program without an RTSS profile of its own. The program that had one, with statistics
+  on, showed the line of RTSS.
+- F10 hid the overlay and showed it again.
+- A game with administrator rights, started outside GameNode: no overlay while it was in front; it showed after the window of GameNode was in front. While it was
+  in front and another layout was due, the open RTSS window said that a program with administrator rights is in front.
+- Default limit 60: a refused request changed nothing; an allowed one was saved. A game with its own limit stayed at 30. A limit of 45 for that game applied
+  while it ran, and *Use the default limit* then gave 60.
+- *Remove from RTSS* while a game ran: "Close the game first". After the game closed: `Profiles\Config`, `OverlayEditor.cfg` and `HotkeyHandler.cfg` were the same,
+  byte for byte, as before the setup; `Profiles\Global` and the profile of the test game differed only in the `Timestamp` line that RTSS writes;
+  `Profiles\gamenode.exe.cfg` was gone.
+- With RTSS running, the shortcut field of GameNode did not receive Ctrl+Shift+F12: Windows gave it to RTSS. So the message of GameNode about that key did not
+  appear.
+
+Found and fixed in this run:
+
+- Right after the setup, the app said "RTSS is not running". The state was read before others could see RTSS. A second setup with the fix showed "RTSS is ready".
+- The message about a refused request was at the top of the page, out of sight. It is now also a notification.
+- "Same as default" was cut off in the menu of the FPS limit.
+
+Memory, private working set in MB, two runs each after one start to warm up, each build with a new data folder. "Before" is the commit where the branch started.
+
+| State | Before | With the change |
+|---|---|---|
+| Started with `--background` (tray only) | 7.3 / 7.3 | 7.7 / 7.6 |
+| Window open, first page | 84.2 / 81.4 | 84.9 / 81.5 |
+| Tray 60 s after the window was closed | 10.8 / 9.5 | 12.0 / 10.0 |
+
+With RTSS set up, one run: 9.3 MB in the tray, 8.3 MB while a game with a custom profile ran, 8.3 MB after it. No tray value is above the table of
+[development.md](development.md). The open window is above it here, before and after the change alike; this machine has no GPU.
+
+Not verified: a real GPU and its sensors (here the lines for temperature, clock and power of the graphics card had no number, and video memory said 4096.0GB),
+exclusive full screen, Vulkan, OpenGL, a real game, a game of a store, anti-cheat, *Play* of a game that asks for administrator rights, *Start hidden*, a controller
+shortcut, Big Picture on Windows, a request answered with another administrator account, and a data folder whose path is not in the code page of Windows.

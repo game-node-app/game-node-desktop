@@ -204,9 +204,53 @@ test "the play time below a root that is a link is read once" {
         let real = "${dir.path()}/debian-installation"
         place(real, "userdata/7/config/localconfig.vdf", "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { \"10\" { \"Playtime\" \"3\" \"LastPlayed\" \"99\" } } } } } }")?
         std.sys.Fs.symlink(real, "${dir.path()}/steam")?
-        assert counters(["${dir.path()}/steam", real]) == [("10", 180, Option.Some(99))]
-        assert counters(["${dir.path()}/steam"]) == [("10", 180, Option.Some(99))]
+        assert counters(["${dir.path()}/steam", real], "", []) == [gn.plugin.Count { id: "10", seconds: 180, last_played: .Some(99) }]
+        assert counters(["${dir.path()}/steam"], "", []).len() == 1u64
     }
+}
+
+fn t_played(root: str, account: str, apps: Vec<(str, i64, i64)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let list = std.text.join(["\"${a.0}\" { \"Playtime\" \"${a.1}\" \"LastPlayed\" \"${a.2}\" }" for a in apps], " ")
+    place(root, "userdata/$account/config/localconfig.vdf", "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { $list } } } } }")?
+}
+
+test "the counters of the signed-in account join its files and win over other accounts" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-steam")?
+        defer dir.close()?
+        let root = "${dir.path()}/steam"
+        // Account 8 is signed in. Account 7 played 10 and 20 later, and only it has 30.
+        t_played(root, "7", [("10", 500, 900), ("20", 500, 900), ("30", 5, 50)])?
+        t_played(root, "8", [("10", 3, 99), ("20", 4, 98)])?
+        let online: Vec<gn.plugin.Count> = [gn.plugin.Count { id: "10", seconds: 120, last_played: .Some(80), first_played: .Some(20) }, gn.plugin.Count { id: "40", seconds: 60, last_played: .Some(70), first_played: .Some(70) }]
+        let got: Map<str, gn.plugin.Count> = Map.new()
+        for x in counters([root.clone()], "8", online) { got.insert(x.id.clone(), x.clone()) }
+        assert got.len() == 4u64
+        assert got.lookup("10") == .Some(gn.plugin.Count { id: "10", seconds: 180, last_played: .Some(99), first_played: .Some(20) })
+        assert got.lookup("20") == .Some(gn.plugin.Count { id: "20", seconds: 240, last_played: .Some(98) })
+        assert got.lookup("30") == .Some(gn.plugin.Count { id: "30", seconds: 300, last_played: .Some(50) })
+        assert got.lookup("40") == .Some(online[1].clone())
+        // Without a session, the account that played last gives the value.
+        for x in counters([root], "", []) { if x.id == "10" { assert x.seconds == 30000 && x.first_played is .None } }
+    }
+}
+
+test "the play times of the account have their dates" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    let answers = no_answers()
+    let address = "https://api.steampowered.com/IPlayerService/ClientGetLastPlayedTimes/v1/?access_token=t%26k&"
+    answers.push((address.clone(), 200u32, "{\"response\":{\"games\":[{\"appid\":10,\"playtime_forever\":3,\"first_playtime\":20,\"last_playtime\":99},{\"appid\":11,\"playtime_forever\":1},{\"playtime_forever\":1},{\"appid\":12,\"playtime_forever\":-1}]}}", "", ""))
+    answers.push((address.clone(), 200u32, "{\"response\":{}}", "", ""))
+    answers.push((address.clone(), 200u32, "<html>", "", ""))
+    answers.push((address, 401u32, "", "", ""))
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, Fake(move log, answers) } {
+        let s = Session { id: "765", token: "t&k", cookie: "" }
+        assert played_times(s)? == [gn.plugin.Count { id: "10", seconds: 180, last_played: .Some(99), first_played: .Some(20) }, gn.plugin.Count { id: "11", seconds: 60 }]
+        assert played_times(s)?.is_empty()
+        assert (try { let _ = played_times(s)?; false } catch { StoreError.Changed => true, _ => false })
+        assert (try { let _ = played_times(s)?; false } catch { StoreError.Expired => true, _ => false })
+    }
+    assert account_number("76561197960265736") == "8" && account_number("765").is_empty() && account_number("x").is_empty()
 }
 
 test "a linked library, steamapps and game folder give their games" {
@@ -278,7 +322,7 @@ test "a broken link and a loop leave the other games" {
         let s = t_scan(["$home/broken", "$home/two", root.clone()])
         assert [r.id.clone() for r in s.records] == ["20", "10"]
         assert s.folders == 2u64 && s.root == .Some(root)
-        assert counters(["$home/broken", "$home/one"]).is_empty()
+        assert counters(["$home/broken", "$home/one"], "", []).is_empty()
         assert t_scan(["$home/broken", "$home/one"]).root is .None
     }
 }

@@ -1,30 +1,43 @@
 /// The play time Steam counts itself, from `userdata/<account>/config/localconfig.vdf`.
 namespace gn.steam
 
-fn whole(s: str) -> Option<i64> { try { let n = std.num.parse_i64(s.trim())?; if n < 0 { Option<i64>.None } else { .Some(n) } } catch { _ => Option<i64>.None } }
+const MOST_MINUTES: i64 = 100_000_000
 
-/// Store id, seconds and the last start in Unix seconds. The account that played a game last wins.
-pub fn counters(roots: Vec<str>) -> Vec<(str, i64, Option<i64>)> needs { std.sys.Fs } {
-    let best: Map<str, (i64, i64)> = Map.new()
+fn whole(s: str) -> Option<i64> { try { let n = std.num.parse_i64(s.trim())?; if n < 0 { Option<i64>.None } else { .Some(n) } } catch { _ => Option<i64>.None } }
+fn date(at: i64) -> Option<i64> { if at > 0 { .Some(at) } else { .None } }
+
+/// The counters of this computer joined with `online`, the ones Steam's pages gave for the account whose folder is
+/// `mine`. That account wins; for its games the higher count is the newer one. For a game that it never played, the
+/// account that played it last wins.
+pub fn counters(roots: Vec<str>, mine: str, online: Vec<gn.plugin.Count>) -> Vec<gn.plugin.Count> needs { std.sys.Fs } {
+    let best: Map<str, (gn.plugin.Count, bool)> = Map.new()
+    for x in online { best.insert(x.id.clone(), (x.clone(), true)) }
     let seen: Set<str> = Set.new()
     for r in roots {
         let root = real(r)
         if root.is_empty() || !seen.insert(std.text.lower(root)) { continue }
         for account in names_in(join(root, "userdata")) {
             if !is_number(account) { continue }
+            let own = account == mine
             let file = join(root, "userdata/$account/config/localconfig.vdf")
             let (config, _) = tree(file, "UserLocalConfigStore")
             for app in list(inner(inner(inner(inner(config, "Software"), "Valve"), "Steam"), "apps")) {
                 if !is_number(app.0) || app.0.len() > 20u64 { continue }
                 let .Some(minutes) = whole(plain(app.1, "Playtime")) else { continue }
                 let .Some(at) = whole(plain(app.1, "LastPlayed")) else { continue }
-                if minutes > 100_000_000 { continue }
-                if best.lookup(app.0) is .Some(old) { if old.1 >= at { continue } }
-                best.insert(app.0.clone(), (minutes * 60, at))
+                if minutes > MOST_MINUTES { continue }
+                let next = gn.plugin.Count { id: app.0.clone(), seconds: minutes * 60, last_played: date(at) }
+                if best.lookup(app.0) is .Some(old) {
+                    let last = old.0.last_played ?? 0
+                    if old.1 && own {
+                        next.seconds = std.num.max(next.seconds, old.0.seconds)
+                        next.last_played = date(std.num.max(at, last))
+                        next.first_played = old.0.first_played
+                    } else if old.1 || !own && last >= at { continue }
+                }
+                best.insert(app.0.clone(), (next, own))
             }
         }
     }
-    let out: Vec<(str, i64, Option<i64>)> = []
-    for (id, v) in best.entries() { out.push((id.clone(), v.0, if v.1 == 0 { .None } else { .Some(v.1) })) }
-    out
+    [v.0.clone() for v in best.values()]
 }

@@ -23,7 +23,13 @@ layer gn.plugin_sdk.Store.Steam(extra_compat: str): gn.plugin_sdk.Store needs { 
     }
     fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { try { owned_games(session_of(session))? } catch { e => fail fault(e) } }
     fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { try { family_games(session_of(session))? } catch { e => fail fault(e) } }
-    fn counters(session: Option<gn.plugin.Session>) -> Vec<gn.plugin.Count> fails { gn.plugin.Fault } { [gn.plugin.Count { id: c.0.clone(), seconds: c.1, last_played: c.2 } for c in counters(gn.plugin_sdk.Link.context().roots)] }
+    fn counters(session: Option<gn.plugin.Session>) -> Vec<gn.plugin.Count> fails { gn.plugin.Fault } {
+        let roots = gn.plugin_sdk.Link.context().roots
+        let .Some(s) = session else { return counters(roots, "", []) }
+        // The files of this computer are enough when Steam's pages do not answer.
+        let online = try { played_times(session_of(s))? } catch { StoreError.Expired => fail fault(.Expired), _ => [] }
+        counters(roots, account_number(s.id), online)
+    }
     fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } {
         let found = try { achievements(session_of(ask.session), ask.id, language(ask.locale == "pt-BR"))? } catch { e => fail fault(e) }
         let .Some(list) = found else { return gn.plugin.AchievementsAnswer { known: false } }

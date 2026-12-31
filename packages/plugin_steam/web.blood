@@ -282,8 +282,8 @@ fn renew(credential: str, nonce: str) -> str needs { gn.net.Http, std.tasks.Task
 
 /// The public name of account `id`, for sessions whose page did not tell the account name.
 fn public_name(id: str) -> Option<str> needs { gn.net.Http, std.tasks.Tasks } {
-    let short = (std.num.parse_u64(id) ?? 0u64).saturating_sub(STEAM_ID_BASE)
-    if short == 0u64 { return .None }
+    let short = account_number(id)
+    if short.is_empty() { return .None }
     try {
         let r = gn.net.Http.send(gn.net.Request { url: "$COMMUNITY/miniprofile/$short/json", agent: AGENT.clone(), headers: [("accept", ACCEPT_JSON.clone())], max_bytes: 262_144u64, total_ms: 10_000u32 })?
         if !r.ok() { return .None }
@@ -341,6 +341,30 @@ pub fn owned_games(s: Session) -> Vec<gn.plugin.Owned> needs { gn.net.Http, std.
         if games is .None { fail StoreError.Privacy }
         game_list(games, false)?
     } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
+}
+
+/// The play time of the account's games, with the first and the last date.
+pub fn played_times(s: Session) -> Vec<gn.plugin.Count> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
+    let body = api_body(api_url("/IPlayerService/ClientGetLastPlayedTimes/v1/", [("access_token", s.token.clone()), ("min_last_played", "0")]))?
+    let out: Vec<gn.plugin.Count> = []
+    try {
+        let .Some(r) = std.json.Cursor.new(body).opt_field("response")? else { fail StoreError.Changed }
+        let .Some(found) = r.opt_field("games")? else { return out }
+        let all = found
+        while all.next_elem()? is .Some(g) {
+            let id = id_text(g, "appid")
+            let minutes = g.i64_or("playtime_forever", 0)?
+            if id.is_empty() || minutes < 0 || minutes > MOST_MINUTES { continue }
+            out.push(gn.plugin.Count { id, seconds: minutes * 60, last_played: date(g.i64_or("last_playtime", 0)?), first_played: date(g.i64_or("first_playtime", 0)?) })
+        }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
+    out
+}
+
+/// The name of the folder that Steam has for account `id` on this computer.
+pub fn account_number(id: str) -> str {
+    let n = number(id)
+    if n > STEAM_ID_BASE { "${n - STEAM_ID_BASE}" } else { "" }
 }
 
 /// The games other people of the Steam Family share. No family gives an empty list.

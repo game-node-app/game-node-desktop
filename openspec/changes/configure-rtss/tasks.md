@@ -42,8 +42,8 @@ Set `GNB_VIEWS` as in `AGENTS.md`, and use `-k` while you work. Read `research.m
 
 ## 7. Guides
 
-- [ ] 7.1 Write `docs/rtss.md`: what changes in RTSS, sensors, online games, removal by hand. Update `docs/development.md` and `DESIGN.md`.
-- [ ] 7.2 Add a note in `.changeset` with `release: minor`, in both languages.
+- [x] 7.1 Write `docs/rtss.md`: what changes in RTSS, sensors, online games, removal by hand. Update `docs/development.md` and `DESIGN.md`.
+- [x] 7.2 Add a note in `.changeset` with `release: minor`, in both languages.
 
 ## 8. The whole
 

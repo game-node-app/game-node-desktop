@@ -173,6 +173,8 @@ test "rtss: the state of RTSS, and the setup" {
             assert rtss_shown(c).rtss.trouble == .Some(.GameRunning) && rtss_shown(c).rtss.game_running && std.sync.Shared.with_mutex(rt, |mut m| m.asked.is_empty())
             rtss_tick(mut c, lab, 20, [])
             rtss_tick(mut c, lab, 20, [])
+            // The game ended, so "close the game first" is no longer true.
+            assert rtss_shown(c).rtss.trouble is .None
             // The former values cannot be saved: nothing is asked.
             std.sync.Shared.with_mutex(lab, |mut l| { l.saving = .NotNow })
             rtss_send(mut c, lab, .RtssSetup)

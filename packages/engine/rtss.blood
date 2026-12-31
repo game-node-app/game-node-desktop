@@ -95,6 +95,7 @@ fn rtss_changed(mut c: Core) {
 /// Once a second: a game that began or ended, another window in front, or a load that did not arrive.
 fn rtss_follow(mut c: Core) {
     if !rtss_on(c) { return }
+    if c.rtss.trouble == .Some(.GameRunning) && !rtss_game_runs(c) { c.rtss.trouble = .None; c.dirty = true }
     let before = c.rtss.games.clone()
     if rtss_games(mut c) {
         if c.rtss.games.any(|k| !before.contains(k)) { rtss_look(mut c) }

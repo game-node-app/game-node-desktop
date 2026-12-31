@@ -48,5 +48,5 @@ Set `GNB_VIEWS` as in `AGENTS.md`, and use `-k` while you work. Read `research.m
 ## 8. The whole
 
 - [x] 8.1 Run once: the full tests of the changed packages, `scripts/gnb check gamenode`, `texts --check`, `icons --check` and `openspec validate configure-rtss --strict`.
-- [ ] 8.2 On Windows with UAC on: setup, a change during a game, two games, Off, default and custom limit, shortcuts, removal. Compare the files of RTSS before and after. Record only what was run.
-- [ ] 8.3 Measure the memory in the tray against the table in `docs/development.md`.
+- [x] 8.2 On Windows with UAC on: setup, a change during a game, two games, Off, default and custom limit, shortcuts, removal. Compare the files of RTSS before and after. Record only what was run.
+- [x] 8.3 Measure the memory in the tray against the table in `docs/development.md`.

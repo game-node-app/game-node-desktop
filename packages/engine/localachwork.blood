@@ -46,6 +46,9 @@ fn list_fits(list: Vec<gn.contract.AchievementRecord>, rows: Vec<gn.contract.Ach
     !list.is_empty() && (rows.is_empty() || rows.any(|r| codes.find(r.id) is .Some(_)))
 }
 
+/// Whether a list has every achievement that these rows unlock.
+fn has_unlocks(list: Vec<gn.contract.AchievementRecord>, rows: Vec<gn.contract.AchievementRecord>) -> bool { let codes = codes_of(list); rows.all(|r| !r.unlocked || codes.find(r.id) is .Some(_)) }
+
 /// The folders of user data for one game, by the names of `LocalAchievementsAsk.places`.
 fn local_ach_places(x: LocalReading, a: LocalAsk) -> Map<str, str> needs { gn.os.Desk, std.sys.Fs } {
     let out: Map<str, str> = Map.new()
@@ -82,25 +85,26 @@ fn local_rows(x: LocalReading, a: LocalAsk, found: gn.plugin.LocalAchievementsAn
     // After another match, rows that share no code with the files are the ones of another game.
     let kept: Vec<gn.contract.AchievementRecord> = if a.fresh && !fits { [] } else { a.stored.clone() }
     let full: Vec<gn.contract.AchievementRecord> = []
-    if found.complete { full = rows.clone(); list.read_at = .None } else {
-        let usable = a.complete && !a.fresh && fits
-        let age = match a.list_read_at { .Some(at) => x.now - at, .None => std.i64.MAX }
-        let known = codes_of(a.stored)
-        let missing = rows.any(|r| r.unlocked && known.find(r.id) is .None)
-        let due = if usable { a.list_pt_br != x.pt_br || age >= LIST_DAYS || (missing && age >= LIST_AGAIN) } else { a.fresh || age >= LIST_AGAIN }
-        if due && !found.uid.is_empty() && !rows.is_empty() {
-            for s in x.lists {
-                if s.category != found.category { continue }
-                if Stores.achievement_list(s.start, found.uid, x.pt_br) is .Ok(got) {
-                    // A list with none of the codes is the one of another game.
-                    list.read_at = .Some(x.now)
-                    if list_fits(got, rows) { full = got.clone(); list.store = .Some(s.store.clone()) }
-                }
-                break
+    // The list of the store comes first, as for its own games: it has the pictures and the rarity. The full list of the
+    // files is for a game that the store does not tell, or tells without an achievement that is unlocked here.
+    let usable = a.complete && !a.fresh && fits && (!found.complete || (a.list_store is .Some(_) && has_unlocks(a.stored, rows)))
+    let age = match a.list_read_at { .Some(at) => x.now - at, .None => std.i64.MAX }
+    let known = codes_of(a.stored)
+    let missing = rows.any(|r| r.unlocked && known.find(r.id) is .None)
+    let due = if usable { a.list_pt_br != x.pt_br || age >= LIST_DAYS || (missing && age >= LIST_AGAIN) } else { a.fresh || age >= LIST_AGAIN }
+    if due && !found.uid.is_empty() && !rows.is_empty() {
+        for s in x.lists {
+            if s.category != found.category { continue }
+            if Stores.achievement_list(s.start, found.uid, x.pt_br) is .Ok(got) {
+                // A list with none of the codes is the one of another game.
+                list.read_at = .Some(x.now)
+                if list_fits(got, rows) && (!found.complete || has_unlocks(got, rows)) { full = got.clone(); list.store = .Some(s.store.clone()) }
             }
+            break
         }
-        if full.is_empty() && usable { full = a.stored.clone(); list.store = a.list_store.clone(); list.pt_br = a.list_pt_br }
     }
+    if full.is_empty() && usable { full = a.stored.clone(); list.store = a.list_store.clone(); list.pt_br = a.list_pt_br }
+    if full.is_empty() && found.complete { full = rows.clone() }
     if full.is_empty() {
         list.complete = false
         for r in rows { if r.unlocked { full.push(r.clone()) } }

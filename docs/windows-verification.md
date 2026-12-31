@@ -433,3 +433,24 @@ Not verified: a real GPU, frame times, live DPI scale changes, multi-monitor sca
 
 Nothing of the change `add-drm-free-achievements` ran on native Windows. The files of a Windows program were made only in a Wine prefix on Linux
 ([local-achievements.md](local-achievements.md)). No real game was tested.
+
+## RTSS with UAC on: the proof for `configure-rtss` — 2026-12-31
+
+No GameNode code ran here, apart from the window of `gn.demo`. A small test program sent keys and read the shared memory. Machine: Windows 11 in a virtual
+machine (WinBoat, QEMU/KVM) without a GPU, UAC on, RTSS 7.3.7, one user in the Administrators group. RTSS ran with High integrity and the other programs with Medium.
+
+Verified:
+
+- A program with normal rights wrote the layout and sent Ctrl+Shift+F12 with `SendInput` while RTSS ran with administrator rights. A game with normal rights in front showed the new layout.
+- With a game that has administrator rights **in front**, the same key did nothing, and `SendInput` still reported success. The key from the keyboard loaded the layout.
+  With a window of normal rights in front, the sent key loaded it, and the administrator game behind showed it.
+- With Shift or Ctrl held on the keyboard the sent key loaded the layout. With Alt held it did not.
+- `WM_CLOSE` to the main window of RTSS closed its windows but left the process running. `WM_QUIT` to the thread of the window `RivaTunerStatisticsServer` ended
+  RTSS and its helper programs. At its end RTSS wrote `Profiles\Config`, and did not write `OverlayEditor.cfg` or `HotkeyHandler.cfg`.
+- With `[Hooking]` `EnableHooking=0` in `Profiles\gamenode.exe.cfg`, RTSS drew nothing on a program named `gamenode.exe` and did not list it in the shared memory.
+  Without that file it drew on the window. The hook library was in the process in both cases.
+- The text of the layout is in `szOSDEx2` of the slot `RTSSOverlayEditor` after each load, also with no 3D program. An empty colour tag (`<C=1A2B3C><C>`) stays in that
+  text and shows nothing. A layout without layers leaves no such text.
+- `RTSSSharedMemoryV2` is gone after RTSS ends, also while a game that it drew on still runs.
+
+Not verified: a real GPU and its sensors, exclusive full screen, Vulkan, OpenGL, a real game, anti-cheat, and another administrator account for the request.

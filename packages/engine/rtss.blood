@@ -519,8 +519,7 @@ fn rtss_ran(mut c: Core, action: gn.contract.RtssAction, code: Option<i64>) {
             }
             .Limit => {
                 if next is .Some(n) && n.limit is .Some(row) {
-                    c.rtss.docs.limits.retain(|l| gn.text.lower(l.program) != gn.text.lower(row.program))
-                    c.rtss.docs.limits.push(row.clone())
+                    rtss_keep_limit(mut c, row.clone())
                     if row.program.is_empty() { c.rtss.seen.limit = row.fps; c.rtss.draft = .None }
                     else { c.rtss.seen.own = match row.fps { .Some(n) => .Fps(n), .None => .Default }; c.rtss.game_draft = .None }
                 }
@@ -532,13 +531,19 @@ fn rtss_ran(mut c: Core, action: gn.contract.RtssAction, code: Option<i64>) {
             .None => .Refused
             .Some(x) => if x == RTSS_NOT_KEPT.to_i64() { .NotKept } else { .Failed }
         })
-        // Nothing was written in RTSS, so the database gets back what it had.
+        // Nothing changed in RTSS, so the database gets back what it had.
         let untouched = code is .None || code == .Some(RTSS_BAD_ARGUMENT.to_i64()) || code == .Some(RTSS_MISSING.to_i64()) || code == .Some(RTSS_IN_USE.to_i64()) || code == .Some(RTSS_STILL_RUNS.to_i64()) || code == .Some(RTSS_NOT_KEPT.to_i64())
         if untouched && next is .Some(n) { rtss_undo(mut c, n) }
-        // A setup that ended half done stays known, so that it can be removed.
+        // A setup or a limit that ended half done stays known, so that a removal can give back what was there.
         if action is .Setup && !untouched && next is .Some(n) { c.rtss.docs.setup = n.setup.clone() }
+        if action is .Limit && !untouched && next is .Some(n) && n.limit is .Some(row) { rtss_keep_limit(mut c, row.clone()) }
     }
     rtss_look(mut c)
+}
+
+fn rtss_keep_limit(mut c: Core, move row: gn.store.RtssLimitRow) {
+    c.rtss.docs.limits.retain(|l| gn.text.lower(l.program) != gn.text.lower(row.program))
+    c.rtss.docs.limits.push(move row)
 }
 
 fn rtss_undo(mut c: Core, next: RtssNext) {

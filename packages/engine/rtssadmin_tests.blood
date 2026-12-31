@@ -7,7 +7,7 @@ const RA_HOTKEY: str = "[Settings]\r\nOSDToggleHotkey=0002004D\r\nOVM1Hotkey=000
 const RA_GLOBAL: str = "[OSD]\r\nEnableOSD=1\r\nEnableStat=1\r\n[Framerate]\r\nLimit=0\r\nLimitDenominator=1\r\n"
 
 /// What the fake RTSS did, and how it answers.
-struct RaLog { runs: bool = true, stuck: bool = false, keeps: bool = true, closed: u64 = 0, started: u64 = 0, saves: u64 = 0, limits: Vec<str> = [] }
+struct RaLog { runs: bool = true, stuck: bool = false, keeps: bool = true, closed: u64 = 0, started: u64 = 0, saves: u64 = 0, torn: bool = false, limits: Vec<str> = [] }
 
 layer RaRtss(log: std.sync.Shared<std.sync.Mutex<RaLog>>): gn.os.Rtss needs { std.sys.Fs } {
     fn ansi(text: str) -> Vec<u8> fails { gn.os.DeskError } { std.bytes.of_str(text) }
@@ -22,15 +22,16 @@ layer RaRtss(log: std.sync.Shared<std.sync.Mutex<RaLog>>): gn.os.Rtss needs { st
     fn start(folder: str, program: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(log, |mut held| held.started += 1) }
     fn limit(dll: str, profile: str, fps: Option<u32>) -> u32 fails { gn.os.DeskError } {
         let said = "$profile ${match fps { .Some(n) => "$n", .None => "update".clone() }}"
-        let (keeps, save) = std.sync.Shared.with_mutex(log, |mut held| {
+        let (keeps, torn, save) = std.sync.Shared.with_mutex(log, |mut held| {
             held.limits.push(said.clone())
             held.saves += 1
-            (held.keeps, held.saves)
+            (held.keeps, held.torn, held.saves)
         })
+        if fps is .Some(n) && (keeps || torn) { ra_save(dll[0u64..dll.len() - "/RTSSHooks64.dll".len()].clone(), profile, n, save) }
+        // Saved, and then no answer.
+        if torn { fail gn.os.DeskError.TimedOut }
         let n = fps ?? return 0u32
-        if !keeps { return n + 1u32 }
-        ra_save(dll[0u64..dll.len() - "/RTSSHooks64.dll".len()].clone(), profile, n, save)
-        n
+        if keeps { n } else { n + 1u32 }
     }
 }
 
@@ -252,5 +253,26 @@ test "rtss admin: a removal deletes a profile that it made only while nobody sav
         assert ra_get(made) == "missing"
         let left = ra_get(saved)
         assert left.contains("ZoomRatio=2\r\n") && !left.contains("Limit=")
+    }
+}
+
+test "rtss admin: a limit that fails leaves the profile as it was" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-rtss")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        ra_folder(dir)?
+        let file = "$dir/Profiles/game.exe.cfg"
+        ra_put(file, "[Framerate]\r\nLimit=30\r\nLimitDenominator=1\r\n")?
+        let log = std.sync.Shared.new_mutex(RaLog { torn: true })
+        defer log.release_mutex()
+        assert ra_run(dir, log, rtss_limit_args("", .Some(60u32))) == RTSS_NOT_KEPT
+        assert ra_get(rtss_file_path(dir, .Global)) == RA_GLOBAL
+        assert ra_run(dir, log, rtss_limit_args("game.exe", .Some(60u32))) == RTSS_NOT_KEPT
+        assert ra_get(file) == "[Framerate]\r\nLimit=30\r\nLimitDenominator=1\r\n"
+        assert ra_run(dir, log, rtss_limit_args("game.exe", .None)) == RTSS_NOT_KEPT
+        assert ra_get(file) == "[Framerate]\r\nLimit=30\r\nLimitDenominator=1\r\n"
+        assert ra_run(dir, log, rtss_limit_args("new.exe", .Some(60u32))) == RTSS_NOT_KEPT
+        assert ra_get("$dir/Profiles/new.exe.cfg") == "missing"
     }
 }

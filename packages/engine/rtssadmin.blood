@@ -18,7 +18,7 @@ pub const RTSS_IN_USE: u8 = 4
 /// RTSS did not end, so nothing was written.
 pub const RTSS_STILL_RUNS: u8 = 5
 pub const RTSS_FAILED: u8 = 6
-/// RTSS did not keep the limit.
+/// RTSS did not keep the limit, and the profile is as before.
 pub const RTSS_NOT_KEPT: u8 = 7
 
 const RTSS_REGISTRY: str = "HKLM\\SOFTWARE\\WOW6432Node\\Unwinder\\RTSS"
@@ -416,6 +416,22 @@ fn rtss_without_limit(bytes: [u8]) -> Vec<u8> {
     rtss_ini_remove(rtss_ini_remove(bytes, "Framerate", "Limit", false), "Framerate", "LimitDenominator", false)
 }
 
+/// Gives a profile the bytes from before a change that did not work; `.None` was no file. Whether it changed it.
+fn rtss_put_back(file: str, before: Option<Vec<u8>>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let now = rtss_read(file)?
+    if before is .Some(was) {
+        if now is .Some(n) && ini_same(n, was) { return false }
+        rtss_write(file, was.clone())?
+    } else {
+        if now is .None { return false }
+        std.sys.Fs.remove(file)?
+    }
+    true
+}
+
+/// Makes a running RTSS read its profiles again; whether it did.
+fn rtss_read_again(dll: str) -> bool needs { gn.os.Rtss } { try { let _ = gn.os.Rtss.limit(dll, "", .None)?; true } catch { _ => false } }
+
 fn rtss_do_limit(dir: str, name: str, value: str) -> u8 needs { std.sys.Fs, gn.os.Rtss } fails { std.sys.IoError } {
     let program = if name == "global" { "".clone() } else if rtss_program_ok(name) { name.clone() } else { return RTSS_BAD_ARGUMENT }
     let dll = rtss_in(dir, "RTSSHooks64.dll")
@@ -425,17 +441,22 @@ fn rtss_do_limit(dir: str, name: str, value: str) -> u8 needs { std.sys.Fs, gn.o
         let file = rtss_profile_path(dir, program)
         let .Some(bytes) = rtss_read(file)? else { return RTSS_DONE }
         rtss_write(file, rtss_without_limit(bytes))?
-        try { let _ = gn.os.Rtss.limit(dll, "", .None)? } catch { _ => return RTSS_NOT_KEPT }
-        let (now, _) = rtss_profile_limit(dir, program)?
-        return if now is .None { RTSS_DONE } else { RTSS_NOT_KEPT }
+        if rtss_read_again(dll) && rtss_profile_limit(dir, program)?.0 is .None { return RTSS_DONE }
+        let _ = rtss_put_back(file, .Some(bytes.clone()))?
+        return RTSS_NOT_KEPT
     }
     let fps = rtss_fps(value) ?? return RTSS_BAD_ARGUMENT
     let file = rtss_profile_path(dir, program)
+    let before = rtss_read(file)?
     // A profile that this limit makes, or that nobody saved since GameNode did.
-    let ours = match rtss_read(file)? { .Some(before) => rtss_ours(before), .None => true }
+    let ours = if before is .Some(was) { rtss_ours(was) } else { true }
     // RTSS reports success also when nothing was saved, so the profile is read again.
-    let kept = try { gn.os.Rtss.limit(dll, program, .Some(fps))? } catch { _ => return RTSS_NOT_KEPT }
-    if kept != fps { return RTSS_NOT_KEPT }
+    let kept = try { Option.Some(gn.os.Rtss.limit(dll, program, .Some(fps))?) } catch { _ => Option<u32>.None }
+    if kept != .Some(fps) {
+        // RTSS can have saved a part of it.
+        if rtss_put_back(file, before)? { let _ = rtss_read_again(dll) }
+        return RTSS_NOT_KEPT
+    }
     if ours && !program.is_empty() { rtss_sign(file)? }
     RTSS_DONE
 }

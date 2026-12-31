@@ -428,6 +428,10 @@ test "rtss: the FPS limit" {
                 assert rtss_shown(c).rtss.trouble == .Some(why) && rtss_shown(c).rtss.limit == .Some(144u32) && rtss_shown(c).rtss.draft == .Some(60u32)
                 assert sql"SELECT count(*) FROM rtss_limits".scalar<i64>()? == 0
             }
+            // A failure can come after the write, so what the removal needs stays.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.answer = .Some(RTSS_FAILED.to_i64()) })
+            rtss_send(mut c, lab, .ApplyLimit)
+            assert rtss_shown(c).rtss.trouble == .Some(.Failed) && c.rtss.docs.limits.len() == 1u64 && sql"SELECT count(*) FROM rtss_limits".scalar<i64>()? == 1
             std.sync.Shared.with_mutex(rt, |mut m| { m.answer = .Some(0) })
             rtss_send(mut c, lab, .ApplyLimit)
             assert rtss_shown(c).rtss.trouble is .None && rtss_shown(c).rtss.draft is .None

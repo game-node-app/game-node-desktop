@@ -62,6 +62,10 @@ RTSS with High integrity, the other programs with Medium. Details in [windows-ve
 | 17 | `EnableHooking=0` in `Profiles\gamenode.exe.cfg` | RTSS draws nothing on that program |
 | 18 | Proof that a load arrived | The slot `RTSSOverlayEditor` holds the text of the layout in `szOSDEx2`, also with no 3D program |
 | 19 | Shared memory after RTSS ends | Gone, also while a game that had RTSS still runs |
+| 20 | Version of RTSS 7.3.7 | `RTSS.exe` says file version 7.3.5.28314. `ProductVersion` of `HKLM\SOFTWARE\WOW6432Node\Unwinder\RTSS` says 7.3.7 |
+| 21 | Statistics of a process on (`dwStatFlags=1`) | `<FRAVG>` and `<FR10L>` get values. With `EnableStat=1` ("Show own statistics", the value of the global profile) RTSS also draws its benchmark line |
+| 22 | `EnableStat=0` in the profile | No benchmark line and no FPS number of RTSS; the values of `<FRAVG>` and `<FR10L>` stay |
+| 23 | Layout of task 2.1 | Vertical, horizontal, compact and empty draw as intended in a Direct3D program |
 
 ## Metrics of MangoHud in RTSS
 

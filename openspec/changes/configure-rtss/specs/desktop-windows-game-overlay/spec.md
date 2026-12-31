@@ -29,7 +29,7 @@ The application SHALL use only an RTSS that the user installed, SHALL NOT instal
 - **THEN** the window says that the overlay does not show until RTSS runs, and offers to start it while no game runs
 
 ### Requirement: Setup of RTSS
-The application SHALL set up RTSS only after the user chooses it and confirms, with one administrator request. The confirmation SHALL say what changes in RTSS and that the present layout is replaced and kept.
+The application SHALL set up RTSS only after the user chooses it and confirms, with one administrator request. The confirmation SHALL say what changes in RTSS and that the present layout is replaced and kept. The setup SHALL turn off the statistics that RTSS shows by itself, and the confirmation SHALL say it.
 
 #### Scenario: Setup
 - **WHEN** the user confirms the setup and allows the administrator request

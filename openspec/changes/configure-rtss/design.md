@@ -78,6 +78,7 @@ Rules for the elevated process, because its arguments come from a process withou
 | `Profiles\Config`, `[Plugins]` | `OverlayEditor.dll=1`, `HotkeyHandler.dll=1` | Former values |
 | `OverlayEditor.cfg`, `[Settings]` | `Layout=LAYOUT` | Former value |
 | `HotkeyHandler.cfg`, `[Settings]` | The first free slot of `OVM1` to `OVM4`: key, name, message `Load`, path | That slot empty, only if it still has our path |
+| `Profiles\Global`, `[OSD]` | `EnableStat=0`: RTSS does not show its own FPS number or benchmark line (D7) | Former value |
 | `Profiles\gamenode.exe.cfg` | `[Hooking]` `EnableHooking=0` (detection level 0), so that RTSS does not draw on GameNode | Former value; deleted, if GameNode made the file |
 
 Every user can read these files. So the main process reads the former values **before** the request and saves them in the database; without that save there is no setup. A removal keeps a value that somebody changed after the setup.
@@ -118,7 +119,7 @@ A worker looks when a page or window opens, on *Check again*, and when a game wi
 | State | Found by | Action |
 |---|---|---|
 | Not installed | No `InstallDir` with `RTSS.exe` | Open the page of Guru3D, Check again |
-| Too old | File version below 7.3.7 | The same |
+| Too old | `ProductVersion` of the RTSS registry key below 7.3.7 (the file version of `RTSS.exe` says 7.3.5) | The same |
 | Not set up | A value of D4 is missing or different | **Set up RTSS** |
 | Key or slots in use | HotkeyHandler has another use | Check again |
 | Not running | No valid `RTSSSharedMemoryV2` (Windows drops it when RTSS ends) | "Start RTSS", which Windows confirms; not while a game runs |
@@ -130,6 +131,9 @@ A worker looks when a page or window opens, on *Check again*, and when a game wi
 
 RTSS measures them only while the statistics of the process are on. When a game with *Lows* gets its layout, the worker sets `dwStatFlags = 1` in the entry of that process, with the offsets of the header and only for versions that it knows. It must not touch
 `dwOSDX` and `dwOSDY`: 0 there means centered.
+
+With the statistics on, RTSS also draws its benchmark line, and an empty layout leaves its own FPS number. Both go away with `EnableStat=0` (research.md rows 21 and 22), so the setup writes it in the global profile
+(D4). A program with a profile of its own that has `EnableStat=1` still shows them; GameNode does not write the profile of each program.
 
 ### D8. Shortcuts
 

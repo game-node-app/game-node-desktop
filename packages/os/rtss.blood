@@ -23,6 +23,8 @@ pub shareable service Rtss {
     fn modifiers() -> u32 { 0u32 }
     /// Whether the window in front belongs to a program with more rights, so Windows would drop a sent key.
     fn front_elevated() -> bool { false }
+    /// The process of the window in front, or 0.
+    fn front_pid() -> u32 { 0u32 }
     fn send_key(modifiers: u32, key: u32) -> () fails { DeskError } { fail DeskError.Unsupported }
     /// Takes a global combination, which then gives the event `hotkey`; `false` when another program has it. A `key` of
     /// 0 releases it.
@@ -65,6 +67,7 @@ pub fn read_rtss_shared(text: str) -> RtssShared {
 pub layer Rtss.Live: Rtss needs { Native, std.tasks.Tasks } {
     fn modifiers() -> u32 { Native.modifiers() }
     fn front_elevated() -> bool { Native.front_elevated() != 0i32 }
+    fn front_pid() -> u32 { Native.front_pid() }
     fn send_key(modifiers: u32, key: u32) -> () fails { DeskError } { let s = Native.send_key(modifiers, key); if s != 0i32 { fail desk_error(s) } }
     fn hotkey(modifiers: u32, key: u32) -> bool fails { DeskError } { work_text(22i32, ["$modifiers", "$key"])? == "ok" }
     fn shared() -> Option<RtssShared> fails { DeskError } {

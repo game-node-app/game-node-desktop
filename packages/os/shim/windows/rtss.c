@@ -82,6 +82,13 @@ int32_t gnos_front_elevated(void) {
     return theirs > level_of(GetCurrentProcess()) ? 1 : 0;
 }
 
+uint32_t gnos_front_pid(void) {
+    HWND front = GetForegroundWindow();
+    DWORD pid = 0;
+    if (front != NULL) GetWindowThreadProcessId(front, &pid);
+    return pid;
+}
+
 static void key_input(INPUT *input, UINT vk, int up) {
     input->type = INPUT_KEYBOARD;
     input->ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);

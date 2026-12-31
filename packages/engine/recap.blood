@@ -167,7 +167,7 @@ fn recap_unlocks(mut c: Core, store: str, id: str, list: Option<Vec<gn.contract.
             if last || list is .Some(_) { r.checked = true }
         })
     }
-    if !icons.is_empty() { ach_ask_icons(mut c, store, icons) }
+    if !icons.is_empty() { ach_ask_icons(mut c, store, icons, id) }
 }
 
 fn earned_in(list: Vec<gn.contract.AchievementRecord>, started: i64, ended: i64) -> Vec<gn.contract.AchievementRecord> {
@@ -195,13 +195,14 @@ fn recap_publish(mut c: Core) {
     // The counter of a store learns of the session only later.
     if row.playtime.seconds is .Some(all) && all >= v.seconds() { v.total_seconds = .Some(all) }
     let store = gn.contract.provider_of(r.key)
-    let asked = if store == EMULATED { ach_offered(c, r.key) && progress_link(c) is .Ready }
+    let asked = if source_of(store) is .Progress { ach_offered(c, r.key) && progress_link(c) is .Ready }
+        else if source_of(store) is .Local { ach_offered(c, r.key) && (r.checked || ach_askable(c, store)) }
         else { ach_supported(c, store) && ach_at(c, store) is .Some(k) && !c.ach.stores[k].stopped && account_at(c, store) is .Some(n) && c.stores[n].state is .Connected | .Checking }
     if asked && !(r.checked && !r.listed) {
         v.achievements = if r.checked { .Ready } else { .Checking }
         v.earned = r.earned.clone()
         for a in mut v.earned { a.icon_file = icon_file(c, a.icon_file); a.icon_gray_file = .None }
-        if ach_summary(c, r.key) is .Some(s) { v.unlocked = s.unlocked; v.all = s.total }
+        if ach_summary(c, r.key) is .Some(s) { v.unlocked = s.unlocked; v.all = if s.complete { s.total } else { 0u64 } }
     }
     c.snap.recap = .Some(move v)
 }

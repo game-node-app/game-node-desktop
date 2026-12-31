@@ -55,7 +55,7 @@ pub fn bp_game_page(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.u
                         bp_stat_col(mut v, "s0", m, col_w, a.t("Library::Playtime"), pt, .None, false)
                         bp_stat_col(mut v, "s1", m, col_w, a.t("Detail::Last session"), ls, .None, false)
                         let (ach_val, ach_ratio): (str, Option<f32>) = if detail is .Some(d) && d.achievements is .Some(ac) && ac.total > 0u64 {
-                            (a.t2("bp.game.achOf", "${ac.unlocked}", "${ac.total}"), .Some(ac.unlocked.to_f32() / ac.total.to_f32()))
+                            if ac.complete { (bp_ach_count(a, ac.unlocked, ac.total, true), .Some(ac.unlocked.to_f32() / ac.total.to_f32())) } else { ("${ac.unlocked}", .None) }
                         } else { ("—", .None) }
                         bp_stat_col(mut v, "s2", m, col_w, a.t("Detail::Achievements"), ach_val, ach_ratio, false)
                         let rate_val = if detail is .Some(d) && d.rating.value is .Known(.Some(v10)) && v10 > 0u64 { "${v10 / 10u64},${v10 % 10u64} / 5" } else { "—" }
@@ -158,9 +158,13 @@ fn bp_stat_col(mut v: ui.View<Msg>, key: str, m: gn.uikit.BpMetrics, w: f32, lab
     })
 }
 
-/// The achievements of the open tab.
+/// "2 of 5", or only the count when the total is not known.
+fn bp_ach_count(a: App, unlocked: u64, all: u64, complete: bool) -> str { if complete { a.t2("bp.game.achOf", "$unlocked", "$all") } else { a.tn("Library::1 achievement unlocked", "Library::{} achievements unlocked", unlocked) } }
+
+/// The achievements of the open tab. A list without a total has no tabs.
 fn bp_ach_list(a: App) -> Vec<gn.contract.AchievementRecord> {
     let .Some(x) = a.snap.achievements else { return [] }
+    if !x.complete { return x.achievements.clone() }
     x.achievements.filter(|it| if a.bp.ach_tab == 1u64 { it.unlocked } else if a.bp.ach_tab == 2u64 { !it.unlocked } else { true })
 }
 
@@ -185,20 +189,21 @@ fn bp_pic_grid(a: App, m: gn.uikit.BpMetrics, is_art: bool, items: u64) -> BpGri
 /// D12 · Conquistas do jogo.
 pub fn bp_game_achievements(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.uikit.BpGlyphStyle, key: str) {
     let title = bp_title_of(a, key)
-    let sub = if a.snap.achievements is .Some(x) { "$title · ${a.t2("bp.game.achOf", "${x.unlocked}", "${x.all}")}" } else { title }
+    let sub = if a.snap.achievements is .Some(x) { "$title · ${bp_ach_count(a, x.unlocked, x.all, x.complete)}" } else { title }
     v.col("bp-ach", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
         bp_sub_header(a, mut v, m, a.t("Detail::Achievements"), sub)
         gn.uikit.gap_v(mut v, "g0", m.px(24.0))
         let all_n = if a.snap.achievements is .Some(x) { x.all } else { 0u64 }
         let unl_n = if a.snap.achievements is .Some(x) { x.unlocked } else { 0u64 }
         let lck_n = if a.snap.achievements is .Some(x) { x.locked } else { 0u64 }
-        v.row("tabs", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0), align: .Center }, |mut v| {
+        let tabs = !(a.snap.achievements is .Some(x) && !x.complete)
+        if tabs { v.row("tabs", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0), align: .Center }, |mut v| {
             gn.uikit.bp_glyph(mut v, "lt", m, gs, .LT)
             gn.uikit.bp_choice(mut v, "t0", m, a.t("Library::All"), .Some(all_n), a.bp.ach_tab == 0u64, false, .Bp(.AchTab(0u64)))
             gn.uikit.bp_choice(mut v, "t1", m, a.t("bp.ach.unlocked"), .Some(unl_n), a.bp.ach_tab == 1u64, false, .Bp(.AchTab(1u64)))
             gn.uikit.bp_choice(mut v, "t2", m, a.t("bp.ach.locked"), .Some(lck_n), a.bp.ach_tab == 2u64, false, .Bp(.AchTab(2u64)))
             gn.uikit.bp_glyph(mut v, "rt", m, gs, .RT)
-        })
+        }) }
         gn.uikit.gap_v(mut v, "g1", m.px(24.0))
         let list = bp_ach_list(a)
         if list.is_empty() {

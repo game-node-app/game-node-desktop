@@ -135,7 +135,7 @@ fn bp_ultrawide_preview(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
             bp_kv(mut v, "pt", m, a.t("Library::Playtime"), long_time(a, r.playtime.seconds))
             bp_kv(mut v, "ls", m, a.t("Detail::Last session"), last_session(a, r.playtime.last_played_at))
             if l.detail is .Some(d) && d.row.key == r.key && d.achievements is .Some(ac) && ac.total > 0u64 {
-                bp_kv(mut v, "ac", m, a.t("Detail::Achievements"), a.t2("bp.game.achOf", "${ac.unlocked}", "${ac.total}"))
+                bp_kv(mut v, "ac", m, a.t("Detail::Achievements"), if ac.complete { bp_ach_count(a, ac.unlocked, ac.total, true) } else { "${ac.unlocked}" })
             }
             v.spacer("sp", .Fixed { pt: 1.0 }, .Fill)
             v.row("acts", ui.Box { w: .Fill, h: .Hug, gap: m.px(12.0) }, |mut v| {

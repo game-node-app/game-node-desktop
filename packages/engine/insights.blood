@@ -370,7 +370,7 @@ fn insights_ask(mut c: Core) {
 /// The accounts whose achievements count. The saved identity is enough: without a connection no store confirms it.
 fn insight_owners(c: Core) -> Vec<(str, str)> {
     let out = [(s.info.id.clone(), s.owner()) for s in c.stores if s.enabled && s.info.has_achievements && !s.owner().is_empty()]
-    for s in c.ach.stores { if s.store == EMULATED && !s.owner.is_empty() { out.push((s.store.clone(), s.owner.clone())) } }
+    for s in c.ach.stores { if !(s.source is .Store) && !s.owner.is_empty() { out.push((s.store.clone(), s.owner.clone())) } }
     out
 }
 

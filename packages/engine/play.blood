@@ -117,6 +117,7 @@ fn play_loaded(mut c: Core, d: gn.store.PlayDocs) {
     c.play.summary = d.summary.clone()
     measured_loaded(mut c, d)
     emulated_loaded(mut c, d.emulated, d.progress_account)
+    local_ach_account(mut c)
     ratings_loaded(mut c, d.ratings)
     c.local.inferred = Map.new()
     for n in d.names { c.local.inferred.insert(n.0.clone(), n.1.clone()) }

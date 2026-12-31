@@ -838,7 +838,7 @@ fn cld_apply_look(mut c: Core, files: Vec<CloudListFile>) {
         let form = std.num.parse_u64(props.lookup("form") ?? "") ?? 0u64
         let game = props.lookup("game") ?? ""
         if form == 0u64 || game.is_empty() { continue }
-        if form > gn.cloud.FORM {
+        if form > gn.cloud.LAST_FORM {
             let tv = props.lookup("time") ?? ""
             let created = std.num.parse_i64(tv) ?? 0i64
             let v = gn.store.CloudVersion { id: version.clone(), game: game.clone(), record_file: first.id.clone(), folder: first.parent.clone(), content: props.lookup("content") ?? "".clone(), computer_id: props.lookup("computer_id") ?? "".clone(), created_at: created, newer_form: true }
@@ -847,7 +847,6 @@ fn cld_apply_look(mut c: Core, files: Vec<CloudListFile>) {
             groups.insert(game, glist)
             continue
         }
-        if form != gn.cloud.FORM { continue }
         let known_opt = gn.cloud.known(props.clone())
         if known_opt is .Some(k) {
             let keys = gn.cloud.key_marks(props.clone())
@@ -1080,7 +1079,7 @@ fn cld_upload_ask_for(c: Core, row: gn.store.CloudUpload, inspect: CloudInspectR
     let zip_folder = if row.destination.starts_with(cloud_zips_root(c.setup.paths.clone())) { row.destination.clone() } else { "".clone() }
     CloudUploadAsk {
         version: row.version.clone(), owner: row.owner.clone(), profile: row.profile.clone(), destination: row.destination.clone(), copy, zip_path, mapping_path
-        title, game, parents: row.parents.clone(), ancestors, keys, places: inspect.places.clone(), content: inspect.content.clone()
+        title, game, parents: row.parents.clone(), ancestors, keys, places: inspect.places.clone(), own: c.local.achievement_places.lookup(row.owner) ?? [], content: inspect.content.clone()
         seconds: row.play_seconds, time: row.created_at, computer, computer_id, zip_folder
     }
 }

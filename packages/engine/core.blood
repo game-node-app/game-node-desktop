@@ -217,6 +217,8 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .MeasuredRead { gen, list, error } => measured_read(mut c, gen, list, error)
         .MeasuredSent { gen, list, taken, error } => measured_sent(mut c, gen, list, taken, error)
         .Achievements { store, gen, results } => ach_answer(mut c, store, gen, results)
+        .LocalAchievementsStored { reading, ok } => local_ach_stored(mut c, reading, ok)
+        .LocalAchievements { account, results, ids } => local_ach_answer(mut c, account, results, ids)
         .AchievementCache { store, account, games } => ach_loaded(mut c, store, account, games)
         .AchievementList { store, account, id, list } => { diary_listed(mut c, store, id, list); ach_read(mut c, store, account, id, list) }
         .Opened(ok) => { if !ok { c.snap.open_errors += 1u64; c.dirty = true } }

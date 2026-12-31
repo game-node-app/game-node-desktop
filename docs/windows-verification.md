@@ -428,3 +428,8 @@ Verified:
   game context menu and Esc dismissed it, and double-clicking the frameless title bar maximized the window.
 
 Not verified: a real GPU, frame times, live DPI scale changes, multi-monitor scale moves, a real sign-in, and the `.msi`.
+
+## Achievements of DRM-free games
+
+Nothing of the change `add-drm-free-achievements` ran on native Windows. The files of a Windows program were made only in a Wine prefix on Linux
+([local-achievements.md](local-achievements.md)). No real game was tested.

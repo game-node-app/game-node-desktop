@@ -112,6 +112,10 @@ pub shareable service Stores {
     /// The games of the account, and the ones another account shares. Without `known` it opens a session first.
     fn sync(start: gn.plugin_host.Start, credential: str, known: Option<StoreSession>, shared: bool) -> StoreSync
     fn achievements(start: gn.plugin_host.Start, session: StoreSession, ids: Vec<str>, pt_br: bool) -> Vec<AchResult>
+    /// The achievement files of DRM-free games, by the extension `start`: an answer or the code of the failure for each ask.
+    fn local_achievements(start: gn.plugin_host.Start, asks: Vec<gn.plugin.LocalAchievementsAsk>) -> Vec<Result<gn.plugin.LocalAchievementsAnswer, str>>
+    /// The public list of a store for one game, without an account. Empty when it has none; else the code of the failure.
+    fn achievement_list(start: gn.plugin_host.Start, id: str, pt_br: bool) -> Result<Vec<gn.contract.AchievementRecord>, str>
     fn counters(start: gn.plugin_host.Start, session: Option<StoreSession>) -> StoreCounters
     fn compat_list(start: gn.plugin_host.Start, id: str) -> Result<gn.plugin.CompatListAnswer, gn.contract.CompatError>
     fn compat_set(start: gn.plugin_host.Start, id: str, tool: Option<str>) -> Option<gn.contract.CompatError>
@@ -266,6 +270,20 @@ pub layer Stores.Live(names: Map<str, str>): Stores needs { gn.plugin_host.Servi
         for id in ids { out.push(AchResult { id: id.clone(), answer: achievements_of(mut live, session, id, pt_br) }) }
         gn.plugin_host.Live.close(move live)
         out
+    }
+    fn local_achievements(start: gn.plugin_host.Start, asks: Vec<gn.plugin.LocalAchievementsAsk>) -> Vec<Result<gn.plugin.LocalAchievementsAnswer, str>> {
+        let live = try { open_store(start, names)? } catch { gn.plugin.Fault { code, .. } => return [Result<gn.plugin.LocalAchievementsAnswer, str>.Err(code.clone()) for _ in asks] }
+        let out: Vec<Result<gn.plugin.LocalAchievementsAnswer, str>> = []
+        for a in asks { out.push(try { .Ok(gn.plugin.decode<gn.plugin.LocalAchievementsAnswer>(live.ask("achievements.local", gn.plugin.encode(a), gn.plugin_host.LONG)?)?) } catch { gn.plugin.Fault { code, .. } => .Err(code) }) }
+        gn.plugin_host.Live.close(move live)
+        out
+    }
+    fn achievement_list(start: gn.plugin_host.Start, id: str, pt_br: bool) -> Result<Vec<gn.contract.AchievementRecord>, str> {
+        try {
+            let a = gn.plugin.decode<gn.plugin.AchievementListAnswer>(ask_store(start, names, "achievements.list", gn.plugin.encode(gn.plugin.AchievementListAsk { id: id.clone(), locale: if pt_br { "pt-BR" } else { "en" } }))?)?
+            // A public list has no unlock, whatever the plugin says.
+            .Ok(if a.known { [gn.contract.AchievementRecord { unlocked: false, unlocked_at: Option.None, ..achievement(x) } for x in a.achievements] } else { [] })
+        } catch { gn.plugin.Fault { code, .. } => if code == "unsupported" { .Ok([]) } else { .Err(code) } }
     }
     fn counters(start: gn.plugin_host.Start, session: Option<StoreSession>) -> StoreCounters {
         try {

@@ -53,6 +53,16 @@ GameNode Saves/
   names and check sums of the files. So the name of your user on the computer is in it.
 - The app asks for the scope `drive.file`. It sees only files that it made, not the rest of your Drive.
 
+### Achievement files
+
+A copy of a DRM-free game also has the folders where the game records its achievements ([places](local-achievements.md)), with everything in them. Some
+games keep their saves there too, and not in the usual folder. A record of a version with a file from such a folder has
+`"form": 2`; all others have `"form": 1`. The fields are the same. An app from before this does not know where these files belong, and would refuse the
+whole version. With form 2 it leaves the version alone, says that an update is necessary, and keeps the saves of both sides. This app reads both forms.
+
+On a computer that never had such a folder, the restore first waits for one read of the game, which tells where its files belong. An older version
+without the file leaves the present one as it is.
+
 ## Between Windows and Linux
 
 The files go to the folders of this computer: its user, its Documents folder (also when Windows keeps it in OneDrive), its game folder, its prefix. Every target is shown before a restore, and one target without a

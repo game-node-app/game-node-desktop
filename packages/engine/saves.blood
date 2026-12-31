@@ -69,12 +69,14 @@ fn next_in_lane(mut c: Core) {
     c.long.push(.Local(all[0].clone()))
 }
 
+fn own_places(c: Core, id: str) -> OwnPlaces { OwnPlaces { places: c.local.achievement_places.lookup(id) ?? [], files: c.ach.local.last.lookup(id) ?? [] } }
+
 fn exec_of(c: Core, g: gn.store.LocalGame, s: gn.store.Save, dest: str) -> Exec {
     let keep = s.p.retention ?? c.local.settings.retention
     let prefix = if !c.setup.windows && gn.contract.runs_with_proton(g.r.executable.clone(), c.setup.windows) { prefix_of(c.setup.paths.data_dir(), g.r.clone()) } else { "" }
     let base = if keep_valid(keep) { keep } else { KEEP_USUAL }
     let open = [m.backup.clone() for m in c.local.metas if m.installation == g.r.id && m.profile == s.p.id && m.reason is .WhileOpen]
-    Exec { tool: c.setup.save_tool.clone(), game: g.clone(), save: s.clone(), dest: dest.clone(), keep: base, open, prefix, wine: store_wine(c, g.r.id.clone()) }
+    Exec { tool: c.setup.save_tool.clone(), game: g.clone(), save: s.clone(), dest: dest.clone(), keep: base, open, own: own_places(c, g.r.id), prefix, wine: store_wine(c, g.r.id.clone()) }
 }
 
 /// The raw `wine_prefix` of a store record, only on Linux.
@@ -147,7 +149,7 @@ fn usage_names(c: Core) -> Vec<(str, str)> {
 fn make_save(mut c: Core, id: str, wish: SaveWish) {
     if !start(mut c) { return }
     let .Some(g) = owner_game(c, id) else { finish(mut c, bad_target()); return }
-    lane(mut c, .MakeSave { game: g, wish: wish.clone(), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), windows: c.setup.windows, wine: store_wine(c, id.clone()) })
+    lane(mut c, .MakeSave { game: g, wish: wish.clone(), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), windows: c.setup.windows, wine: store_wine(c, id.clone()), own: own_places(c, id) })
 }
 
 /// The places of the emulator again: the rule keeps its history and what the user chose for it.
@@ -194,7 +196,7 @@ fn copy_after_play(mut c: Core, owner: str, period: str, at: i64, seconds: i64, 
     if proton && c.local.prefix_waits.contains(g.r.id.clone()) {
         let prefix = prefix_of(c.setup.paths.data_dir(), g.r.clone())
         if save_of(c, g.r.id) is .Some(s) {
-            lane(mut c, .RefreshSaves { game: g.clone(), save: s, prefix, dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), period: period.clone(), seconds })
+            lane(mut c, .RefreshSaves { game: g.clone(), save: s, prefix, dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), period: period.clone(), seconds, own: own_places(c, g.r.id) })
         } else { find_saves(mut c, g.r.id, period.clone(), seconds) }
         return
     }

@@ -442,3 +442,17 @@ Not verified:
 - Any real game, and a DRM-free Windows game with Proton.
 - Steam, Heroic and Lutris with their real files: activation, a change during the game, *Off*, removal, and the file before and after. The tests of the plugins use made-up files.
 - An emulator, the FPS limit and the toggle key in a game, and a game that rejects overlays.
+
+## Achievements of DRM-free games — 2026-12-30
+
+Change `add-drm-free-achievements`, on CachyOS. The whole engine without a window, the real extension `gn.local_achievements` and Ludusavi 0.32.1 ran in temporary folders
+without a network. The "game" was our own program from [local-achievements.md](local-achievements.md), which unlocks two made-up achievements and ends. No real game was tested.
+
+Verified:
+
+- The program was added as a DRM-free game, with a save folder chosen by hand, and started from the engine. Before its first unlock there was no achievement section.
+- After it ended, the details had 2 of 4 achievements with their names, and the diary had both. After a session of more than five minutes, the recap had both too.
+- The copy of the saves had the save, `GSE Saves/990001/achievements.json`, and a file that we put in `GSE Saves/990001/remote`.
+- `gn.demo` drew the details, the window and Big Picture with and without a total, in English and Portuguese.
+
+Not verified: a real game, every other place of [local-achievements.md](local-achievements.md) (only samples written by hand), the same run through the window of the app, a DRM-free Windows game started with Proton, the public list of a store over the network, and Google Drive.

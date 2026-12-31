@@ -256,6 +256,20 @@ fn achievements(now: i64) -> Vec<gn.contract.AchievementRecord> {
     out
 }
 
+/// Two DRM-free games have achievements in their files: Drift with the full list, and Brasa only with the unlocked ones.
+const LISTED_KEY: str = "manual:drift"
+const UNLISTED_KEY: str = "manual:brasa"
+fn file_achievements(key: str, now: i64) -> Vec<gn.contract.AchievementRecord> {
+    let out: Vec<gn.contract.AchievementRecord> = []
+    if key == LISTED_KEY {
+        for n in 0..12u64 { out.push(gn.contract.AchievementRecord { id: "LAP_$n", name: "Lap ${n + 1u64}", description: "Fictional lap ${n + 1u64}.", unlocked: n < 5u64, unlocked_at: if n < 5u64 { .Some(now - 7200 - n.to_i64() * 86_400) } else { .None }, global_centi: .Some(300u64 + n * 610u64), position: n }) }
+    }
+    if key == UNLISTED_KEY {
+        for name in ["ACH_FIRST_FIRE", "ACH_LONG_NIGHT", "ACH_ASHES"] { let n = out.len(); out.push(gn.contract.AchievementRecord { id: name.clone(), name: name.clone(), unlocked: true, unlocked_at: .Some(now - 900 - n.to_i64() * 5400), position: n }) }
+    }
+    out
+}
+
 const EMULATED_UNLOCKED: u64 = 24
 const EMULATED_ALL: u64 = 41
 

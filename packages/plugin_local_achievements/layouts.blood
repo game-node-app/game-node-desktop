@@ -1,0 +1,388 @@
+/// The layouts of achievement files. A reader looks only at the content, never at the name or the place of the file.
+/// docs/local-achievements.md names the public description of each layout.
+namespace gn.local_achievements
+
+/// A larger file is not one of achievements.
+pub const MAX_FILE: u64 = 4194304
+const MAX_ROWS: u64 = 5000
+const MAX_CODE: u64 = 256
+/// 2000-01-01. An earlier time is a counter or a zero, not a date.
+const FIRST_TIME: i64 = 946684800
+
+/// What a file is: the progress of a user, or the list of all the achievements with their names.
+@derive(std.Eq, Copy)
+enum Holds { Progress, List }
+
+struct Sheet { holds: Holds, rows: Vec<gn.plugin.Achievement> }
+
+/// `Cut` is a file that starts like a known layout and does not end: the game may be writing it now.
+enum Read { Known { sheet: Sheet }, Cut, Other }
+
+const FLAGS: Vec<str> = ["earned", "achieved", "unlocked", "unlock", "haveachieved", "state"]
+const TIMES: Vec<str> = ["earned_time", "unlocktime", "unlock_time", "haveachievedtime", "time", "timestamp", "timeunlocked"]
+/// Sections that are not the name of an achievement.
+const NOT_CODES: Vec<str> = ["steamachievements", "achievements", "stats", "steamstats", "settings"]
+
+/// Text of two bytes a character without a mark: every second byte of plain letters is zero.
+fn is_wide(bytes: [u8]) -> bool {
+    let n = bytes.len()
+    if n < 4u64 || n % 2u64 != 0u64 { return false }
+    let zeros: u64 = 0
+    let i: u64 = 1
+    while i < n { if bytes[i] == 0u8 && bytes[i - 1u64] != 0u8 { zeros += 1u64 }; i += 2u64 }
+    zeros * 4u64 >= n
+}
+
+/// The text of a file: UTF-8, or UTF-16 with or without its mark.
+fn text_from(bytes: [u8]) -> Option<str> {
+    let n = bytes.len()
+    let marked = n >= 2u64 && ((bytes[0u64] == 0xffu8 && bytes[1u64] == 0xfeu8) || (bytes[0u64] == 0xfeu8 && bytes[1u64] == 0xffu8))
+    if marked || is_wide(bytes) {
+        let low = if !marked || bytes[0u64] == 0xffu8 { 0u64 } else { 1u64 }
+        let units: Vec<u16> = []
+        let i: u64 = if marked { 2u64 } else { 0u64 }
+        while i + 1u64 < n {
+            units.push(bytes[i + low].to_u16() | (bytes[i + 1u64 - low].to_u16() << 8u16))
+            i += 2u64
+        }
+        return try { Option.Some(std.sys.utf16_to_utf8(units)?) } catch { _ => .None }
+    }
+    let from = if n >= 3u64 && bytes[0u64] == 0xefu8 && bytes[1u64] == 0xbbu8 && bytes[2u64] == 0xbfu8 { 3u64 } else { 0u64 }
+    try { Option.Some(std.text.from_utf8_slice(bytes[from..n])?) } catch { _ => .None }
+}
+
+/// A time in seconds that can be the one of an unlock. Some programs write milliseconds, or only the first seven digits.
+fn real_time(at: i64, now: i64) -> Option<i64> {
+    let t = if at >= 1000000 && at <= 9999999 { at * 1000 } else if at >= 100000000000 { at / 1000 } else { at }
+    if t < FIRST_TIME || t > now { .None } else { .Some(t) }
+}
+
+fn number(text: str) -> Option<i64> { try { Option.Some(std.num.parse_i64(text.trim())?) } catch { _ => .None } }
+
+fn yes(text: str) -> Option<bool> {
+    match std.text.lower(text.trim()) {
+        "1" => .Some(true)
+        "true" => .Some(true)
+        "yes" => .Some(true)
+        "0" => .Some(false)
+        "false" => .Some(false)
+        "no" => .Some(false)
+        _ => .None
+    }
+}
+
+/// Eight hexadecimal digits: a number of four bytes, the lowest one first.
+fn hex_number(text: str) -> Option<u64> {
+    let t = std.text.lower(text.trim())
+    if t.len() != 8u64 { return .None }
+    let out: u64 = 0
+    for i in 0u64..4u64 {
+        let one: u64 = 0
+        for k in 0u64..2u64 {
+            let b = t.byte((3u64 - i) * 2u64 + k)
+            one = one * 16u64 + if b >= '0' && b <= '9' { (b - '0').to_u64() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u64() + 10u64 } else { return .None }
+        }
+        out = out * 256u64 + one
+    }
+    .Some(out)
+}
+
+/// A code that a file has only as its CRC-32: `crc32:` and eight digits. A list with the codes gives it a name.
+const CRC: str = "crc32:"
+fn crc_text(n: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = CRC.clone()
+    for i in 0u32..8u32 { let d = ((n >> (28u32 - i * 4u32)) & 15u32).to_u64(); out.push(digits[d..d + 1u64]) }
+    out
+}
+fn crc_code(code: str) -> str { crc_text(std.hash.crc32(std.bytes.of_str(code))) }
+
+/// A value of JSON as a flag: programs write `true`, `1` or `"1"`.
+fn flag_of(v: std.json.Value) -> Option<bool> {
+    match v {
+        .Bool { value } => .Some(value)
+        .Number { value } => yes(value.text)
+        .Str { value } => yes(value)
+        _ => .None
+    }
+}
+
+fn time_of(v: std.json.Value) -> Option<i64> {
+    match v {
+        .Number { value } => number(value.text)
+        .Str { value } => number(value)
+        _ => .None
+    }
+}
+
+/// The first member with one of these names, in any case.
+fn member(v: std.json.Value, names: Vec<str>) -> Option<std.json.Value> {
+    if v is .Object { keys, values } {
+        for i in 0u64..keys.len() { if names.contains(std.text.lower(keys[i])) { return .Some(values[i].clone()) } }
+    }
+    .None
+}
+
+/// A text, or one text for each language.
+fn words(v: Option<std.json.Value>, locale: str) -> str {
+    let .Some(x) = v else { return "" }
+    if x.as_str() is .Some(s) { return s.trim().clone() }
+    let order: Vec<str> = if locale == "pt-BR" { ["brazilian", "portuguese", "english"] } else { ["english"] }
+    for name in order { if member(x, [name.clone()]) is .Some(t) { if t.as_str() is .Some(s) { if !s.trim().is_empty() { return s.trim().clone() } } } }
+    ""
+}
+
+fn code_ok(code: str) -> bool { !code.is_empty() && code.len() <= MAX_CODE }
+
+fn row(code: str, on: bool, at: Option<i64>, now: i64) -> gn.plugin.Achievement {
+    let when: Option<i64> = if on { if at is .Some(t) { real_time(t, now) } else { .None } } else { .None }
+    gn.plugin.Achievement { id: code.clone(), name: code.clone(), unlocked: on, unlocked_at: when }
+}
+
+/// The flag of a row. In a known place a row without one is unlocked when it has a time.
+fn row_flag(v: std.json.Value, known: bool) -> Option<bool> {
+    if member(v, FLAGS) is .Some(f) { return flag_of(f) }
+    if !known { return .None }
+    let .Some(t) = member(v, TIMES) else { return .None }
+    let .Some(at) = time_of(t) else { return .None }
+    .Some(at > 0)
+}
+
+/// `{ "CODE": { "earned": true, "earned_time": 1700000000 } }`
+fn by_code(keys: buf<str>, values: buf<std.json.Value>, known: bool, now: i64) -> Option<Sheet> {
+    let rows: Vec<gn.plugin.Achievement> = []
+    for i in 0u64..keys.len() {
+        if !code_ok(keys[i]) { return .None }
+        let .Some(on) = row_flag(values[i], known) else { return .None }
+        rows.push(row(keys[i], on, if member(values[i], TIMES) is .Some(t) { time_of(t) } else { .None }, now))
+    }
+    .Some(Sheet { holds: .Progress, rows })
+}
+
+/// `[{ "name": "CODE", "displayName": "…", "hidden": "0", "icon": "…" }]`, with or without the progress.
+fn by_list(items: buf<std.json.Value>, locale: str, known: bool, now: i64) -> Option<Sheet> {
+    let rows: Vec<gn.plugin.Achievement> = []
+    let progress = false
+    let named = false
+    for i in 0u64..items.len() {
+        let v = items[i].clone()
+        let .Some(c) = member(v, ["name", "apiname", "id", "achievementid"]) else { return .None }
+        let code = c.as_str() ?? ""
+        if !code_ok(code) { return .None }
+        let on = false
+        if member(v, FLAGS) is .Some(_) || (known && member(v, TIMES) is .Some(_)) { let .Some(x) = row_flag(v, known) else { return .None }; on = x; progress = true }
+        let r = row(code, on, if member(v, TIMES) is .Some(t) { time_of(t) } else { .None }, now)
+        let title = words(member(v, ["displayname"]), locale)
+        if !title.is_empty() { r.name = title; named = true }
+        r.description = words(member(v, ["description"]), locale)
+        r.hidden = if member(v, ["hidden"]) is .Some(h) { flag_of(h) ?? false } else { false }
+        r.icon = if member(v, ["icon"]) is .Some(p) { p.as_str() } else { .None }
+        r.icon_gray = if member(v, ["icongray", "icon_gray"]) is .Some(p) { p.as_str() } else { .None }
+        rows.push(r)
+    }
+    if rows.is_empty() || (!progress && !named) { return .None }
+    .Some(Sheet { holds: if progress { .Progress } else { .List }, rows })
+}
+
+struct Section { name: str, keys: Vec<str>, values: Vec<str> }
+
+fn unquoted(s: str) -> str { let t = s.trim(); if t.len() >= 2u64 && t.starts_with("\"") && t.ends_with("\"") { t[1u64..t.len() - 1u64].clone() } else { t.clone() } }
+
+/// The sections of an INI file. `.None` when a line is not one of INI; in a known place such a line is left out.
+fn sections(text: str, known: bool = false) -> Option<Vec<Section>> {
+    let out: Vec<Section> = []
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with(";") || line.starts_with("#") { continue }
+        if line.starts_with("[") {
+            if !line.ends_with("]") || line.len() < 3u64 { return .None }
+            out.push(Section { name: unquoted(line[1u64..line.len() - 1u64]), keys: [], values: [] })
+            if out.len() > MAX_ROWS { return .None }
+            continue
+        }
+        let at = line.find("=") ?? { if known { continue }; return .None }
+        if out.is_empty() { continue }
+        let last = out.len() - 1u64
+        out[last].keys.push(unquoted(line[0u64..at]))
+        out[last].values.push(unquoted(line[at + 1u64..line.len()]))
+    }
+    .Some(out)
+}
+
+/// The value of the first of these names in a section, in any case.
+fn setting(s: Section, names: Vec<str>) -> Option<str> {
+    for i in 0u64..s.keys.len() { if names.contains(std.text.lower(s.keys[i])) { return .Some(s.values[i].clone()) } }
+    .None
+}
+
+/// One section for each achievement: `[CODE]`, `Achieved=1`, `UnlockTime=1700000000`. Some programs write `State` and
+/// `Time` as hexadecimal numbers.
+fn by_section(all: Vec<Section>, now: i64) -> Option<Sheet> {
+    let rows: Vec<gn.plugin.Achievement> = []
+    for s in all {
+        if NOT_CODES.contains(std.text.lower(s.name)) || !code_ok(s.name) { continue }
+        let .Some(f) = setting(s, FLAGS) else { continue }
+        let time = setting(s, TIMES)
+        if yes(f) is .Some(on) { rows.push(row(s.name, on, if time is .Some(t) { number(t) } else { .None }, now)); continue }
+        let .Some(state) = hex_number(f) else { continue }
+        rows.push(row(s.name, state == 1u64, if time is .Some(t) { hex_time(t) } else { .None }, now))
+    }
+    if rows.is_empty() { .None } else { .Some(Sheet { holds: .Progress, rows }) }
+}
+fn hex_time(text: str) -> Option<i64> { if hex_number(text) is .Some(n) { .Some(n.to_i64()) } else { .None } }
+
+fn named(all: Vec<Section>, name: str) -> Option<Section> { for s in all { if std.text.lower(s.name) == name { return .Some(s.clone()) } }; .None }
+
+/// Two lists with the same codes: `[State]` with `CODE=0101`, and `[Time]` with a hexadecimal number.
+fn by_state(all: Vec<Section>, now: i64) -> Option<Sheet> {
+    let .Some(state) = named(all, "state") else { return .None }
+    let .Some(time) = named(all, "time") else { return .None }
+    let rows: Vec<gn.plugin.Achievement> = []
+    for i in 0u64..state.keys.len() {
+        if !code_ok(state.keys[i]) || state.values[i].len() != 4u64 || !digits(state.values[i]) { return .None }
+        let at = time.keys.find_index(|k| k == state.keys[i])
+        rows.push(row(state.keys[i], state.values[i] == "0101", if at is .Some(n) { hex_time(time.values[n]) } else { .None }, now))
+    }
+    if rows.is_empty() { .None } else { .Some(Sheet { holds: .Progress, rows }) }
+}
+
+/// The flag and the time of one value: `1`, `unlocked`, `1@1700000000`, `1@…@1700000000` or
+/// `{unlocked = true, time = 1700000000}`.
+fn value_of(text: str) -> Option<(bool, Option<i64>)> {
+    let v = text.trim()
+    if v.starts_with("{") {
+        if !v.ends_with("}") { return .None }
+        let s = Section { name: "", keys: [], values: [] }
+        let inner = v[1u64..v.len() - 1u64].clone()
+        for part in inner.split(",") {
+            let at = part.find("=") ?? continue
+            s.keys.push(unquoted(part[0u64..at]))
+            s.values.push(unquoted(part[at + 1u64..part.len()]))
+        }
+        let .Some(f) = setting(s, FLAGS) else { return .None }
+        let .Some(on) = yes(f) else { return .None }
+        return .Some((on, if setting(s, TIMES) is .Some(t) { number(t) } else { .None }))
+    }
+    let low = std.text.lower(v)
+    if low == "unlocked" || low == "locked" { return .Some((low == "unlocked", .None)) }
+    let fields = v.split("@")
+    let .Some(on) = yes(fields[0u64]) else { return .None }
+    .Some((on, if fields.len() > 1u64 { number(fields[fields.len() - 1u64]) } else { .None }))
+}
+
+/// One list of codes in `[Achievements]`; `value_of` has the forms of a value.
+fn by_line(all: Vec<Section>, now: i64) -> Option<Sheet> {
+    for s in all {
+        if std.text.lower(s.name) != "achievements" { continue }
+        let rows: Vec<gn.plugin.Achievement> = []
+        for i in 0u64..s.keys.len() {
+            if std.text.lower(s.keys[i]) == "count" { continue }
+            if !code_ok(s.keys[i]) { return .None }
+            let .Some(v) = value_of(s.values[i]) else { return .None }
+            rows.push(row(s.keys[i], v.0, v.1, now))
+        }
+        if !rows.is_empty() { return .Some(Sheet { holds: .Progress, rows }) }
+    }
+    .None
+}
+
+/// Lines of `CODE 1 1700000000`. Any text can look like this, so it is read only in a known place.
+fn by_words(text: str, now: i64) -> Option<Sheet> {
+    let rows: Vec<gn.plugin.Achievement> = []
+    for raw in text.lines() {
+        if raw.trim().is_empty() { continue }
+        let w = [x.clone() for x in raw.trim().split(" ") if !x.is_empty()]
+        if w.len() < 2u64 || w.len() > 3u64 || !code_ok(w[0u64]) || !(w[1u64] == "0" || w[1u64] == "1") { return .None }
+        rows.push(row(w[0u64], w[1u64] == "1", if w.len() == 3u64 { number(w[2u64]) } else { .None }, now))
+    }
+    if rows.is_empty() { .None } else { .Some(Sheet { holds: .Progress, rows }) }
+}
+
+fn four(b: [u8], at: u64) -> u64 { b[at].to_u64() | (b[at + 1u64].to_u64() << 8u64) | (b[at + 2u64].to_u64() << 16u64) | (b[at + 3u64].to_u64() << 24u64) }
+
+/// A table of numbers of four bytes, the lowest one first: the count, then 24 bytes for each row with the CRC-32 of the
+/// code at 0, the time at 8 and the flag at 20. The size must agree with the count, which no text file does.
+fn by_table(b: [u8], now: i64) -> Option<Sheet> {
+    if b.len() < 4u64 { return .None }
+    let count = four(b, 0u64)
+    if count > MAX_ROWS || b.len() != 4u64 + count * 24u64 { return .None }
+    let rows: Vec<gn.plugin.Achievement> = []
+    for i in 0u64..count {
+        let at = 4u64 + i * 24u64
+        rows.push(row(crc_text(four(b, at).to_u32()), four(b, at + 20u64) == 1u64, .Some(four(b, at + 8u64).to_i64()), now))
+    }
+    .Some(Sheet { holds: .Progress, rows })
+}
+
+/// What the bytes of a file are. `known`: the file is in a place that only holds achievements, so a looser form is enough.
+fn read_layout(bytes: [u8], locale: str, now: i64, known: bool = false) -> Read {
+    if bytes.len() > MAX_FILE { return .Other }
+    if by_table(bytes, now) is .Some(t) { return if known || !t.rows.is_empty() { .Known { sheet: t } } else { .Other } }
+    let .Some(whole) = text_from(bytes) else { return .Other }
+    let text = whole.trim()
+    // A program that writes a file makes it empty first.
+    if text.is_empty() { return .Cut }
+    let sheet: Option<Sheet> = .None
+    if text.starts_with("{") || text.starts_with("[{") || (text.starts_with("[") && !text.lines()[0u64].trim().ends_with("]")) || text == "[]" {
+        let v = try { std.json.Value.parse(text)? } catch { _ => return if text.ends_with("}") || text.ends_with("]") { .Other } else { .Cut } }
+        sheet = match v {
+            .Object { keys, values } => by_code(keys, values, known, now)
+            .List { items } => by_list(items, locale, known, now)
+            _ => .None
+        }
+    } else if sections(text, known) is .Some(all) {
+        sheet = by_state(all, now)
+        if sheet is .None { sheet = by_section(all, now) }
+        if sheet is .None { sheet = by_line(all, now) }
+        if sheet is .None && known {
+            // The file of a game without an unlock has only the head of its list.
+            if all.any(|s| (std.text.lower(s.name) == "achievements" || std.text.lower(s.name) == "steamachievements") && s.keys.filter(|k| std.text.lower(k) != "count").is_empty()) { sheet = .Some(Sheet { holds: .Progress, rows: [] }) }
+            else if all.is_empty() { sheet = by_words(text, now) }
+        }
+    }
+    let .Some(s) = sheet else { return .Other }
+    if s.rows.len() > MAX_ROWS { return .Other }
+    .Known { sheet: s }
+}
+
+/// The one row with this code: the same text, or else the only one that differs just in its case.
+fn row_of(rows: Vec<gn.plugin.Achievement>, code: str) -> Option<u64> {
+    for i in 0u64..rows.len() { if rows[i].id == code { return .Some(i) } }
+    if code.starts_with(CRC) { return rows.find_index(|r| crc_code(r.id) == code) }
+    let low = std.text.lower(code)
+    let found: Option<u64> = .None
+    for i in 0u64..rows.len() { if std.text.lower(rows[i].id) == low { if found is .Some(_) { return .None }; found = .Some(i) } }
+    found
+}
+
+/// Puts the unlock of one row into another: unlocked when one says so, at the earliest time that is known.
+fn join_unlock(mut into: gn.plugin.Achievement, from: gn.plugin.Achievement) {
+    if !from.unlocked { return }
+    if from.unlocked_at is .Some(t) { if into.unlocked_at is .Some(old) { if t < old { into.unlocked_at = .Some(t) } } else { into.unlocked_at = .Some(t) } }
+    into.unlocked = true
+}
+
+/// The rows of all the files, each achievement one time. With a list, only its achievements: a code that it does not
+/// have is not a part of the total. A list that has none of the unlocked codes belongs to something else.
+fn joined(progress: Vec<Sheet>, list: Option<Sheet>) -> (Vec<gn.plugin.Achievement>, bool) {
+    let rows: Vec<gn.plugin.Achievement> = []
+    let at: Map<str, u64> = Map.new()
+    // A row with only the CRC-32 of its code comes last, when the codes are known.
+    let bare: Vec<gn.plugin.Achievement> = []
+    for s in progress { for r in s.rows {
+        if r.id.starts_with(CRC) { bare.push(r.clone()); continue }
+        let low = std.text.lower(r.id)
+        if at.lookup(low) is .Some(i) { join_unlock(mut rows[i], r); if rows[i].name == rows[i].id && r.name != r.id { let old = rows[i].clone(); rows[i] = gn.plugin.Achievement { unlocked: old.unlocked, unlocked_at: old.unlocked_at, ..r.clone() } } }
+        else { at.insert(low, rows.len()); rows.push(r.clone()) }
+    } }
+    if !bare.is_empty() {
+        let sums: Map<str, u64> = Map.new()
+        for i in 0u64..rows.len() { sums.insert(crc_code(rows[i].id), i) }
+        for r in bare { if sums.lookup(r.id) is .Some(i) { join_unlock(mut rows[i], r) } else { sums.insert(r.id.clone(), rows.len()); rows.push(r.clone()) } }
+    }
+    let .Some(l) = list else { return (rows, false) }
+    let full = l.rows.clone()
+    let fits = rows.is_empty()
+    for r in rows { if row_of(full, r.id) is .Some(i) { fits = true; join_unlock(mut full[i], r) } }
+    if fits { (full, true) } else { (rows, false) }
+}

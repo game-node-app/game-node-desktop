@@ -685,3 +685,32 @@ test "a game with Proton has its prefix, also in a second library" {
         assert field(scan([root.clone()], false, mut last), "30", "wine_prefix").is_empty()
     }
 }
+
+test "the public list needs no account" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    let answers = no_answers()
+    answers.push(("https://api.steampowered.com/IPlayerService/GetGameAchievements/v1/?appid=10&language=brazilian&", 200u32, "{\"response\":{\"achievements\":[{\"internal_name\":\"A1\",\"localized_name\":\"Um\",\"localized_desc\":\"Faça  isso\",\"icon\":\"a.jpg\",\"icon_gray\":\"b.jpg\",\"hidden\":true,\"player_percent_unlocked\":\"33.5\"},{\"internal_name\":\"A2\",\"icon\":\"../x.jpg\"},{\"localized_name\":\"No code\"}]}}", "", ""))
+    answers.push(("https://api.steampowered.com/IPlayerService/GetGameAchievements/v1/?appid=11&", 200u32, "{\"response\":{}}", "", ""))
+    answers.push(("https://api.steampowered.com/IPlayerService/GetGameAchievements/v1/?appid=12&", 403u32, "<html>", "", ""))
+    answers.push(("https://api.steampowered.com/IPlayerService/GetGameAchievements/v1/?appid=13&", 200u32, "<html>", "", ""))
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, Fake(std.sync.Shared.share(log), answers.clone()) } {
+        let .Some(a) = public_achievements("10", "brazilian")? else { assert false; return }
+        assert a.len() == 2u64 && a[0].id == "A1" && a[0].name == "Um" && a[0].description == "Faça isso" && a[0].hidden && !a[0].unlocked && a[0].global_centi == .Some(3350u64)
+        assert a[0].icon == .Some("https://shared.akamai.steamstatic.com/community_assets/images/apps/10/a.jpg") && a[0].icon_gray == .Some("https://shared.akamai.steamstatic.com/community_assets/images/apps/10/b.jpg")
+        assert a[1].name == "A2" && a[1].icon is .None && a[1].global_centi is .None
+        assert public_achievements("11", "english")? is .None
+        // An id that is no number is not asked about.
+        assert public_achievements("10&x=1", "english")? is .None
+        assert (try { let _ = public_achievements("12", "english")?; false } catch { _ => true })
+        assert (try { let _ = public_achievements("13", "english")?; false } catch { StoreError.Changed => true, _ => false })
+    }
+    std.sync.Shared.with_mutex(log, |mut l| {
+        assert l.len() == 4u64
+        for x in l { let low = std.text.lower("${x.url} ${x.cookie}"); for word in ["token", "key=", "steamid", "765"] { assert !low.contains(word) } }
+    })
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert said(answers, [], "achievements.list", "{\"id\":\"11\",\"locale\":\"en\"}") == "{\"known\":false,\"achievements\":[]}"
+        assert said(answers, [], "achievements.list", "{\"id\":\"10\",\"locale\":\"pt-BR\"}").starts_with("{\"known\":true,\"achievements\":[{\"id\":\"A1\",\"name\":\"Um\"")
+    }
+}

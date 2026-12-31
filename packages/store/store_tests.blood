@@ -299,6 +299,42 @@ fn unlocked_in_a_time() needs { sql.Db } fails { sql.Error } {
 }
 test "the achievements of a time come with the rarest one" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { unlocked_in_a_time()? } }
 
+fn local_achievements() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let game = LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/a", root: "/g" }, identity: "" }
+    let sum = gn.contract.AchievementSummary { state: .Ready, unlocked: 1u64, total: 1u64, last_success_at: .Some(8), complete: false }
+    let row = gn.contract.AchievementRecord { id: "A", name: "A", unlocked: true }
+    let saved = AchGame { summary: sum.clone(), attempt_at: 8, list_store: .Some("shop"), list_read_at: .Some(7), list: [row] }
+    let rows: Vec<Change> = [.LocalGame(game.clone()), .Achievements { store: "manual", account: GUEST, games: [AchSave { id: "g", game: saved.clone() }] }, .LocalAchievementPlaces { game: "g", places: ["/b", "/a"] }]
+    write(rows.clone())?
+    write(rows)?
+    let g = load_achievements("manual", GUEST)?
+    assert g.len() == 1u64 && g[0].1.summary == sum && g[0].1.list_store == .Some("shop") && g[0].1.list_read_at == .Some(7)
+    assert load_start()?.local.achievement_places.lookup("g") == .Some(["/b", "/a"])
+    // Fewer places take the place of the others.
+    write([.LocalAchievementPlaces { game: "g", places: ["/c"] }])?
+    assert load_start()?.local.achievement_places.lookup("g") == .Some(["/c"])
+    // The guest's achievements go to the account that signs in, and what it has stays.
+    write([.Hidden { account: GUEST, keys: ["shop:1"], hidden: true }, .Adopt("u")])?
+    assert load_achievements("manual", GUEST)?.is_empty() && load_achievements("manual", "u")?.len() == 1u64 && load_achievement_list("manual", "u", "g")?.len() == 1u64
+    // A removed game loses its rows in every library, and another game keeps them.
+    let other = AchSave { id: "h", game: saved.clone() }
+    write([.Achievements { store: "manual", account: "v", games: [AchSave { id: "g", game: saved }, other] }, .LocalGame(LocalGame { r: gn.contract.Registration { removed: true, ..game.r.clone() }, ..game.clone() })])?
+    assert load_achievements("manual", "u")?.is_empty() && load_achievements("manual", "v")?.len() == 1u64 && load_start()?.local.achievement_places.is_empty()
+    assert count(sql"SELECT count(*) FROM achievements")? == 1
+}
+test "the achievements of DRM-free games survive the database and go with their game" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { local_achievements()? } }
+
+fn older_achievements() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([m.clone() for m in migrations() if m.version <= 25])?
+    sql"INSERT INTO achievement_games (store, store_account_id, store_game_id, state, unlocked, total, tried_at, in_portuguese) VALUES ('shop', '7', '1', 'Ready', 1, 2, 5, 0)".exec()?
+    prepare()?
+    let g = load_achievements("shop", "7")?
+    assert g.len() == 1u64 && g[0].1.summary.complete && g[0].1.summary.total == 2u64 && g[0].1.list_store is .None && g[0].1.list_read_at is .None
+    assert load_start()?.local.achievement_places.is_empty()
+}
+test "a database from before local achievements keeps its lists as complete" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_achievements()? } }
+
 fn local_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
     let game = LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/a", root: "/g", working_directory: "/g", arguments: ["-x"], gameplay: ["a", "b"], launchers: ["l"], revision: 2u64, removed: true, available: true }, identity: "1:2", rediscovery: true, transferred: "shop:1", size_bytes: .Some(6u64), sized_at: .Some(7) }

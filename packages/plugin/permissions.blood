@@ -26,6 +26,7 @@ pub fn permissions() -> Vec<Known> {
         Known { provider: true, official: true, ..high("account.session") }
         Known { provider: true, official: true, ..low("playtime.counter") }
         Known { provider: true, official: true, ..low("achievements.read") }
+        Known { extension: true, official: true, ..medium("achievements.local") }
         low("storage.private")
         medium("network.fetch")
         low("notifications.publish")

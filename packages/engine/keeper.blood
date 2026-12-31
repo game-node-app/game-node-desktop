@@ -121,6 +121,12 @@ pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, std.s
             let list: Option<Vec<gn.contract.AchievementRecord>> = try { .Some(gn.store.load_achievement_list(store, account, id)?) } catch { e => { unread(e, mut saving); .None } }
             Inbox.put(.AchievementList { store: store.clone(), account: account.clone(), id: id.clone(), list })
         }
+        .ReadLocalAchievements(x) => {
+            let reading = x.clone()
+            let ok = saving is .Works
+            if ok { try { for a in mut reading.asks { a.stored = gn.store.load_achievement_list(MANUAL, x.account, a.id)? } } catch { e => { unread(e, mut saving); ok = false } } }
+            Inbox.put(.LocalAchievementsStored { reading, ok })
+        }
         .ReadSummary { period, utc_offset, since, owners } => {
             let days = summary_days(period, |at| zone_at(at, utc_offset))
             if since is .Some(at) { days.since_offset = .Some(zone_at(at, utc_offset)) }

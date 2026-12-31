@@ -28,12 +28,12 @@ pub enum LocalJob {
     Measure(Measure)
     MeasureUsage { dest: str, names: Vec<(str, str)> }
     // These own the backup program, one after the other.
-    Enrich { games: Vec<gn.store.LocalGame>, blank: Vec<str>, dest: str, tool: SaveTool, windows: bool }
-    MakeSave { game: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool, windows: bool, wine: str }
+    Enrich { games: Vec<gn.store.LocalGame>, blank: Vec<str>, dest: str, tool: SaveTool, windows: bool, own: Map<str, OwnPlaces> }
+    MakeSave { game: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool, windows: bool, wine: str, own: OwnPlaces }
     /// Looks up the saves of a game of a store, or with `emulator` of an emulated one. `period` is the session that asked.
     FindSaves { game: gn.store.LocalGame, place: StorePlace, emulator: Option<EmulatorPlace>, dest: str, tool: SaveTool, period: str, seconds: i64, windows: bool, wine: str }
     /// The prefix exists now; reads the saves of a game again.
-    RefreshSaves { game: gn.store.LocalGame, save: gn.store.Save, prefix: str, dest: str, tool: SaveTool, period: str, seconds: i64 }
+    RefreshSaves { game: gn.store.LocalGame, save: gn.store.Save, prefix: str, dest: str, tool: SaveTool, period: str, seconds: i64, own: OwnPlaces }
     Backup { work: gn.store.Work, exec: Exec }
     ReadHistory { id: str, list: Vec<Exec>, metas: Vec<gn.store.Meta> }
     PlanRestore { version: gn.contract.BackupVersion, exec: Exec }

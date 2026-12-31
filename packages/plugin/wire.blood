@@ -175,6 +175,49 @@ pub struct Achievement {
 @derive(std.Json)
 pub struct AchievementsAnswer { pub known: bool = true, pub achievements: Vec<Achievement> = [] }
 
+/// `achievements.list`, for one game of a store without a session. `known` is false when the store has no list.
+/// The list is public: it carries names, descriptions, hidden flags, icons and rarity, and no unlock.
+@derive(std.Json)
+pub struct AchievementListAsk { pub id: str, pub locale: str }
+@derive(std.Json)
+pub struct AchievementListAnswer { pub known: bool = true, pub achievements: Vec<Achievement> = [] }
+
+/// `achievements.local`, for one DRM-free game. No session: the files of the game are on this computer.
+/// `root` is the folder of the program, `executable` the program itself and `places` the folders of user data by
+/// role (`roaming`, `local`, `documents`, `public_documents`, `program_data`, `linux_data`). `ids` are the store ids
+/// of the game, as pairs of the store number and the id. `last` holds the files that the last answer named.
+@derive(std.Json)
+pub struct LocalAchievementsAsk {
+    pub id: str
+    pub root: str = ""
+    pub executable: str = ""
+    pub places: Map<str, str> = Map.new()
+    pub ids: Vec<StoreId> = []
+    /// `en` or `pt-BR`.
+    pub locale: str = "en"
+    pub last: Vec<str> = []
+}
+
+/// A game in a store: the number of the store in GameNode's list of external games, and its id there.
+@derive(Eq, std.Json)
+pub struct StoreId { pub category: u64, pub uid: str }
+
+/// The answer of `achievements.local`. `known` is false when no file was found. `category` and `uid` name the store id
+/// that was used, also when no file was found; 0 and "" when no id is known. `complete` is true when the files hold
+/// the full list with names. `files` are the files that this answer used, and `places` the full path of every folder or
+/// file where the game may keep achievements and the saves beside them, also when it is not there yet; a part `*` is any one
+/// folder. The `id` of a row can be `crc32:` and the CRC-32 of the code, when a file has only that.
+@derive(std.Json)
+pub struct LocalAchievementsAnswer {
+    pub known: bool = false
+    pub category: u64 = 0
+    pub uid: str = ""
+    pub complete: bool = false
+    pub files: Vec<str> = []
+    pub places: Vec<str> = []
+    pub achievements: Vec<Achievement> = []
+}
+
 /// `compat.list` and `compat.set`: Linux compatibility tools for one game.
 @derive(Eq, std.Json)
 pub struct CompatToolOption {

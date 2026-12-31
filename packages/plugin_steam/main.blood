@@ -29,6 +29,11 @@ layer gn.plugin_sdk.Store.Steam(extra_compat: str): gn.plugin_sdk.Store needs { 
         let .Some(list) = found else { return gn.plugin.AchievementsAnswer { known: false } }
         gn.plugin.AchievementsAnswer { achievements: list }
     }
+    fn achievement_list(ask: gn.plugin.AchievementListAsk) -> gn.plugin.AchievementListAnswer fails { gn.plugin.Fault } {
+        let found = try { public_achievements(ask.id, language(ask.locale == "pt-BR"))? } catch { e => fail fault(e) }
+        let .Some(list) = found else { return gn.plugin.AchievementListAnswer { known: false } }
+        gn.plugin.AchievementListAnswer { achievements: list }
+    }
     fn compat_list(id: str) -> gn.plugin.CompatListAnswer fails { gn.plugin.Fault } {
         compat_list(gn.plugin_sdk.Link.context().roots, id, extra_compat)
     }

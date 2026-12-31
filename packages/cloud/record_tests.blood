@@ -50,12 +50,12 @@ test "a record goes to text and comes back" {
     assert read("", 100u64) is .Bad
     assert read("{", 100u64) is .Bad
     // Another form: a newer app leaves it alone, an older or broken one is bad.
-    assert read(text.replace("\"form\":1", "\"form\":2"), 10000u64) is .NewerForm
+    assert read(text.replace("\"form\":1", "\"form\":3"), 10000u64) is .NewerForm
     assert read(text.replace("\"form\":1", "\"form\":0"), 10000u64) is .Bad
     assert read(text.replace("\"form\":1,", ""), 10000u64) is .Bad
     // Unknown fields are not guessed.
     assert read(text.replace("\"form\":1", "\"form\":1,\"extra\":1"), 10000u64) is .Bad
-    assert read("{\"form\":2,\"what\":true}", 10000u64) is .NewerForm
+    assert read("{\"form\":3,\"what\":true}", 10000u64) is .NewerForm
 }
 
 test "read refuses what an untrusted record may not say" {
@@ -159,7 +159,10 @@ test "properties of a record give what a list call needs" {
     q.insert("kind", "zip")
     assert known(q) is .None
     let q = p.clone()
-    q.insert("form", "2")
+    q.insert("form", "3")
+    assert known(q) is .None
+    let q = p.clone()
+    q.insert("form", "0")
     assert known(q) is .None
     let q = p.clone()
     q.insert("version", "bad")
@@ -209,4 +212,15 @@ test "many parents and keys use the spare properties and say when to read" {
     let p = props(r.clone())
     assert p.len() == 30u64 && p.lookup("more") == .Some("1") && p.lookup("k9") == .Some(key_mark("store:x:9"))
     assert known(p) is .None
+}
+
+test "a version with an achievement file has form 2, and form 1 stays the same text" {
+    let one = rec_record()
+    let two = Record { form: FORM_ACHIEVEMENTS, ..one.clone() }
+    assert to_text(one).starts_with("{\"form\":1,\"version\":\"version-0001\",")
+    assert to_text(two) == to_text(one).replace("{\"form\":1,", "{\"form\":2,")
+    match read(to_text(two), 100000u64) { .Good(got) => assert got == two, _ => assert false }
+    let p = props(two)
+    assert p.lookup("form") == .Some("2") && props(one).lookup("form") == .Some("1")
+    assert known(p) is .Some(k) && k.id == two.version && k.content == two.content.mark()
 }

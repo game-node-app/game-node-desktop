@@ -326,3 +326,17 @@ test "the artworks are the wide ones, without transparency first, and the defaul
     }
     std.sync.Shared.with_mutex(log, |mut l| { for s in l { assert s.method == "POST" && s.url.ends_with("/v1/game/repository/7") && !s.body.contains("personalizeCovers") } })
 }
+
+test "the store ids of a game are asked without the account" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { Fake(std.sync.Shared.share(log), [
+        (200u32, "[{\"id\":1,\"uid\":\"220\",\"category\":1,\"media\":null},{\"uid\":\"220\",\"category\":1},{\"uid\":\"half\",\"category\":5},{\"uid\":\"\",\"category\":5},{\"uid\":\"9\",\"category\":null},{\"category\":5}]")
+        (200u32, "[]"), (404u32, "{}"), (503u32, ""), (200u32, "<html>"), (200u32, "[{\"uid\":\"1\",\"category\":\"x\"}]")
+    ]) } {
+        assert api().store_ids(7u64)? == [(1u64, "220"), (5u64, "half")]
+        assert api().store_ids(8u64)?.is_empty() && api().store_ids(9u64)?.is_empty()
+        for want in [gn.contract.ApiError.Unavailable, .Failed, .Failed] { assert (try { let _ = api().store_ids(7u64)?; false } catch { e => e == want }) }
+    }
+    std.sync.Shared.with_mutex(log, |mut l| { assert l[0].url == "https://server.gamenode.app/v1/game/repository/7/external-stores" && l[0].bearer.is_empty() })
+}

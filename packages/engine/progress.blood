@@ -59,7 +59,15 @@ fn ach_keys(c: Core, store: str, id: str) -> Vec<str> {
 }
 
 /// Whether the details of a game have a part about achievements.
-fn ach_offered(c: Core, key: str) -> bool { let (store, id) = ach_place(c, key); if store == EMULATED { !id.is_empty() } else { ach_supported(c, store) } }
+fn ach_offered(c: Core, key: str) -> bool {
+    let (store, id) = ach_place(c, key)
+    match source_of(store) {
+        .Progress => !id.is_empty()
+        // Most DRM-free games record nothing, so only what was found once is shown.
+        .Local => ach_summary(c, key) is .Some(s) && s.state is .Ready
+        .Store => ach_supported(c, store)
+    }
+}
 
 /// Another library opened. A guest has no progress.
 fn progress_account(mut c: Core, member: str) {
@@ -67,7 +75,7 @@ fn progress_account(mut c: Core, member: str) {
     c.ach.member = Member { account: member.clone() }
     c.ach.last_selected = ""
     if c.m.account.is_empty() || c.m.account == gn.store.GUEST { return }
-    c.ach.stores.push(AchStore { store: EMULATED.clone(), owner: c.m.account.clone() })
+    c.ach.stores.push(AchStore { store: EMULATED.clone(), source: .Progress, owner: c.m.account.clone() })
     c.writes.push(.LoadAchievements { store: EMULATED.clone(), account: c.m.account.clone() })
 }
 

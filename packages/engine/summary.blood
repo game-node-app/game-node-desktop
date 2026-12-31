@@ -196,7 +196,7 @@ fn summary_read(mut c: Core, period: gn.contract.Period, days: SummaryDays, unlo
     if c.summary.open != .Some(period) { return }
     c.summary.days = .Some(days.clone())
     c.summary.unlocked = [gn.store.Unlocked { key: shown_key(c, x.key), ..x.clone() } for x in unlocked]
-    if rarest(c) is .Some(x) && x.icon is .Some(_) { ach_ask_icons(mut c, gn.contract.provider_of(x.key), [gn.contract.AchievementRecord { id: "", name: x.name.clone(), icon_file: x.icon.clone(), unlocked: true }]) }
+    if rarest(c) is .Some(x) && x.icon is .Some(_) { ach_ask_icons(mut c, gn.contract.provider_of(x.key), [gn.contract.AchievementRecord { id: "", name: x.name.clone(), icon_file: x.icon.clone(), unlocked: true }], ach_place(c, x.key).1) }
     c.dirty = true
 }
 

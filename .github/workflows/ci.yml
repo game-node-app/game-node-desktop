@@ -143,7 +143,7 @@ jobs:
           GROUP: ${{ matrix.group }}
         run: |
           # Verify every package with `*_tests.blood` is assigned to a CI group so new packages are never skipped.
-          assigned=" gn.engine gn.store gn.views gn.uikit gn.app gn.login gamenode gn.cloud gn.contract gn.dev gn.emulation gn.i18n gn.library gn.mock gn.plugin gn.heroic gn.plugin_host gn.lutris gn.plugin_pack gn.packages gn.plugin_sdk gn.xbox gn.proton gn.text gn.account gn.drive gn.net gn.os gn.epic gn.gog gn.steam gn.plugin_tool gn.romhash gn.setup "
+          assigned=" gn.engine gn.store gn.views gn.uikit gn.app gn.login gamenode gn.cloud gn.contract gn.dev gn.emulation gn.i18n gn.library gn.mock gn.plugin gn.heroic gn.plugin_host gn.lutris gn.plugin_pack gn.packages gn.plugin_sdk gn.xbox gn.local_achievements gn.proton gn.text gn.account gn.drive gn.net gn.os gn.epic gn.gog gn.steam gn.plugin_tool gn.romhash gn.setup "
           for dir in packages/*/; do
             compgen -G "${dir}*_tests.blood" > /dev/null || continue
             name=$(sed -nE 's/^    name: "(.*)",?$/\1/p' "${dir}package.blood")
@@ -181,7 +181,7 @@ jobs:
               scripts/gnb group-test ci-core \
                 gn.cloud gn.contract gn.dev gn.emulation gn.i18n gn.library gn.mock \
                 gn.plugin gn.heroic gn.plugin_host gn.lutris gn.plugin_pack gn.packages \
-                gn.plugin_sdk gn.xbox gn.proton gn.text
+                gn.plugin_sdk gn.xbox gn.local_achievements gn.proton gn.text
               ;;
             net-plugins)
               scripts/gnb group-test ci-net-plugins \

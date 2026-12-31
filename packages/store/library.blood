@@ -183,6 +183,9 @@ fn adopt(tx: sql.Tx, account: str) needs { sql.Db } fails { sql.Error } {
     run(tx, sql"INSERT OR IGNORE INTO account_games (account_id, game_id, cover_file, cover_failed_at) SELECT ${account}, game_id, cover_file, cover_failed_at FROM account_games WHERE account_id = ${GUEST}")?
     run(tx, sql"INSERT OR IGNORE INTO local_game_matches (account_id, local_game_id, revision, game_id) SELECT ${account}, local_game_id, revision, game_id FROM local_game_matches WHERE account_id = ${GUEST}")?
     run(tx, sql"INSERT OR IGNORE INTO emulated_game_matches (account_id, emulated_game_id, title, console, game_id, retroachievements_id) SELECT ${account}, emulated_game_id, title, console, game_id, retroachievements_id FROM emulated_game_matches WHERE account_id = ${GUEST}")?
+    // The achievements of DRM-free games belong to the open library, not to a store account.
+    run(tx, sql"UPDATE OR IGNORE achievement_games SET store_account_id = ${account} WHERE store = ${gn.contract.MANUAL_PROVIDER} AND store_account_id = ${GUEST}")?
+    run(tx, sql"DELETE FROM achievement_games WHERE store = ${gn.contract.MANUAL_PROVIDER} AND store_account_id = ${GUEST}")?
     let known: Set<str> = Set.new()
     for k in tx.query_as<KeyRow>(sql"SELECT entry_key FROM library_entries WHERE account_id = ${account}")? { let _ = known.insert(k.entry_key.clone()) }
     for e in load_entries(tx, GUEST, .None)? { if !known.contains(e.key) { save_entry(tx, account, e)? } }

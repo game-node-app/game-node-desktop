@@ -1,8 +1,13 @@
 /// What a version of saves says about itself. See `openspec/specs/desktop-cloud-saves` and `docs/cloud-saves.md`.
 namespace gn.cloud
 
-/// The form of the records that this app writes. A record with a greater number is of a newer app and stays alone.
+/// The form of the usual records.
 pub const FORM: u64 = 1
+/// The form of a version with an achievement file of a DRM-free game. Its fields are the same. An older app has no rule for
+/// that file and would refuse the saves too, so the other number tells it to leave the version alone.
+pub const FORM_ACHIEVEMENTS: u64 = 2
+/// A record with a greater number is of a newer app and stays alone.
+pub const LAST_FORM: u64 = 2
 /// A record names at most this many versions before its parents.
 pub const ANCESTORS: u64 = 200
 

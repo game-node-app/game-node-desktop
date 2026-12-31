@@ -377,8 +377,8 @@ fn achievement_body(url: str) -> Option<Vec<u8>> needs { gn.net.Http, std.tasks.
 
 fn flat(s: str) -> str { std.text.join(std.text.split_whitespace(s), " ") }
 
-fn percent(c: std.json.Cursor) -> Option<u64> {
-    let x = try { match c.opt_field("percent")? { .Some(p) => match p.kind()? { .Str => std.num.parse_f64(p.as_str()?.trim())?, _ => p.as_f64()? }, .None => return .None } } catch { _ => return .None }
+fn percent(c: std.json.Cursor, key: str) -> Option<u64> {
+    let x = try { match c.opt_field(key)? { .Some(p) => match p.kind()? { .Str => std.num.parse_f64(p.as_str()?.trim())?, _ => p.as_f64()? }, .None => return .None } } catch { _ => return .None }
     if !(x >= 0.0) || x > 100.0 { return .None }
     .Some((x * 100.0 + 0.5).to_u64())
 }
@@ -435,10 +435,34 @@ pub fn achievements(s: Session, id: str, language: str) -> Option<Vec<gn.plugin.
         if achievement_body(api_url("/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/", [("gameid", id.clone()), ("format", "json")]))? is .Some(world) {
             if std.json.Cursor.new(world).opt_field("achievementpercentages")? is .Some(w) { if w.opt_field("achievements")? is .Some(found) {
                 let all = found
-                while all.next_elem()? is .Some(a) { if place.lookup((a.opt_str("name")? ?? "").trim()) is .Some(n) { out[n].global_centi = percent(a) } }
+                while all.next_elem()? is .Some(a) { if place.lookup((a.opt_str("name")? ?? "").trim()) is .Some(n) { out[n].global_centi = percent(a, "percent") } }
             } }
         }
     } catch { _ => {} }
     .Some(move out)
 }
 
+/// The address of a picture that the public list names only by its file.
+fn public_icon(id: str, file: str) -> Option<str> {
+    if file.is_empty() || file.contains("/") || file.contains("\\") || file.contains("..") { return .None }
+    .Some("$ICONS$id/$file")
+}
+
+/// The list that Steam publishes for a game. It needs no account, and the question has only the id and the language.
+/// `.None` when Steam knows no achievements for the id.
+pub fn public_achievements(id: str, language: str) -> Option<Vec<gn.plugin.Achievement>> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
+    if !is_number(id) { return .None }
+    let .Some(body) = achievement_body(api_url("/IPlayerService/GetGameAchievements/v1/", [("appid", id.clone()), ("language", language.clone()), ("format", "json")]))? else { return .None }
+    let out: Vec<gn.plugin.Achievement> = []
+    try {
+        let .Some(answer) = std.json.Cursor.new(body).opt_field("response")? else { fail StoreError.Changed }
+        let .Some(all) = answer.opt_field("achievements")? else { return .None }
+        while all.next_elem()? is .Some(a) {
+            let key = (a.opt_str("internal_name")? ?? "").trim()
+            if key.is_empty() { continue }
+            let name = flat(a.opt_str("localized_name")? ?? "")
+            out.push(gn.plugin.Achievement { id: key.clone(), name: if name.is_empty() { key } else { name }, description: flat(a.opt_str("localized_desc")? ?? ""), hidden: a.bool_or("hidden", false)?, icon: public_icon(id, a.opt_str("icon")? ?? ""), icon_gray: public_icon(id, a.opt_str("icon_gray")? ?? ""), global_centi: percent(a, "player_percent_unlocked") })
+        }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
+    if out.is_empty() { .None } else { .Some(move out) }
+}

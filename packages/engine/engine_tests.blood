@@ -1,7 +1,9 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { launch: gn.plugin.LaunchAnswer = gn.plugin.LaunchAnswer {}, launch_error: str = "", covers: str = "[]", artworks: str = "[]", no_picture: Vec<str> = [], no_options: bool = false, game_dir: str = "/games/Portal", more_games: Vec<(str, str, str)> = [], shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], spawned_env: Vec<Vec<(str, str)>> = [], spawned_logs: Vec<str> = [], spawned_dirs: Vec<str> = [], stopped_marks: Vec<(str, str)> = [], spawn_fails: bool = false, secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false, login_late: bool = false, limits: Vec<u64> = [], asked: Vec<str> = [], asked_args: Vec<Vec<str>> = [], helper_mode: str = "", save_file: str = "", mime: str = "", mime_missing: bool = false, pid: u32 = 1, search: str = "", hashes: Map<str, str> = Map.new(), progress: Map<str, (u32, str)> = Map.new(), arguments: Map<u32, Vec<str>> = Map.new(), asked_arguments: Vec<u32> = [], locked: bool = false, no_keyring: bool = false, waits: bool = false, long_wait: bool = false, hurried: bool = false, holds: bool = false, held: Vec<StoreJob> = [] }
+/// `local_files` has the answers about DRM-free games, by the id of the game, or by `id|uid` when an id of a store was
+/// given. `lists` has the public lists of the stores by their id.
+struct Lab { local_files: Map<str, Result<gn.plugin.LocalAchievementsAnswer, str>> = Map.new(), local_asks: Vec<gn.plugin.LocalAchievementsAsk> = [], lists: Map<str, Result<Vec<gn.contract.AchievementRecord>, str>> = Map.new(), list_asks: Vec<str> = [], store_ids: str = "[]", launch: gn.plugin.LaunchAnswer = gn.plugin.LaunchAnswer {}, launch_error: str = "", covers: str = "[]", artworks: str = "[]", no_picture: Vec<str> = [], no_options: bool = false, game_dir: str = "/games/Portal", more_games: Vec<(str, str, str)> = [], shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], spawned_env: Vec<Vec<(str, str)>> = [], spawned_logs: Vec<str> = [], spawned_dirs: Vec<str> = [], stopped_marks: Vec<(str, str)> = [], spawn_fails: bool = false, secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false, login_late: bool = false, limits: Vec<u64> = [], asked: Vec<str> = [], asked_args: Vec<Vec<str>> = [], helper_mode: str = "", save_file: str = "", mime: str = "", mime_missing: bool = false, pid: u32 = 1, search: str = "", hashes: Map<str, str> = Map.new(), progress: Map<str, (u32, str)> = Map.new(), arguments: Map<u32, Vec<str>> = Map.new(), asked_arguments: Vec<u32> = [], locked: bool = false, no_keyring: bool = false, waits: bool = false, long_wait: bool = false, hurried: bool = false, holds: bool = false, held: Vec<StoreJob> = [] }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -31,6 +33,7 @@ layer gn.net.Http.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.net.Http {
         else if path.contains("auth/get-session") { out = "{\"user\":{\"id\":\"u1\",\"name\":\"Ana\"}}" }
         else if path.contains("game/external") { out = "{\"data\":[{\"uid\":\"10\",\"gameId\":7,\"game\":{\"name\":\"Portal\",\"firstReleaseDate\":\"2007-10-10\",\"cover\":{\"url\":\"//images.igdb.com/igdb/image/upload/t_thumb/co1.jpg\"}}}]}" }
         else if path.contains("search/games") { out = "{\"data\":{\"items\":[{\"id\":7,\"name\":\"Portal\",\"firstReleaseDate\":\"2007-10-10\"}],\"hasNextPage\":false}}"; let mine = std.sync.Shared.with_mutex(lab, |mut l| l.search.clone()); if !mine.is_empty() { out = mine } }
+        else if path.ends_with("/external-stores") { out = std.sync.Shared.with_mutex(lab, |mut l| l.store_ids.clone()) }
         else if path.contains("game/cover/") || path.contains("game/repository/") {
             let (covers, artworks, broken) = std.sync.Shared.with_mutex(lab, |mut l| (l.covers.clone(), l.artworks.clone(), l.no_options))
             if broken { return gn.net.Response { status: 503u32 } }
@@ -138,6 +141,21 @@ layer Stores.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Stores {
         StoreSync { session: .Ok(s.clone()), owned: .Loaded([gn.library.CatalogRecord { id: "10", name: "Portal" }, gn.library.CatalogRecord { id: "20", name: "Hades" }]), shared: .Loaded([gn.library.CatalogRecord { id: "30", name: "Family Game" }]) }
     }
     fn achievements(start: gn.plugin_host.Start, session: StoreSession, ids: Vec<str>, pt_br: bool) -> Vec<AchResult> { [AchResult { id: id.clone(), answer: .Ready([gn.contract.AchievementRecord { id: "A", name: "First", icon_file: .Some("https://media.shop.example/a.jpg"), unlocked: true, unlocked_at: .Some(std.sync.Shared.with_mutex(lab, |mut l| l.unlocked_at)) }, gn.contract.AchievementRecord { id: "B", name: "Secret", hidden: true, position: 1u64 }]) } for id in ids] }
+    fn local_achievements(start: gn.plugin_host.Start, asks: Vec<gn.plugin.LocalAchievementsAsk>) -> Vec<Result<gn.plugin.LocalAchievementsAnswer, str>> {
+        std.sync.Shared.with_mutex(lab, |mut l| {
+            let out: Vec<Result<gn.plugin.LocalAchievementsAnswer, str>> = []
+            for a in asks {
+                l.local_asks.push(a.clone())
+                let answer = l.local_files.lookup(a.id)
+                for i in a.ids { if l.local_files.lookup("${a.id}|${i.uid}") is .Some(x) { answer = .Some(x.clone()); break } }
+                out.push(answer ?? Result<gn.plugin.LocalAchievementsAnswer, str>.Ok(gn.plugin.LocalAchievementsAnswer {}))
+            }
+            out
+        })
+    }
+    fn achievement_list(start: gn.plugin_host.Start, id: str, pt_br: bool) -> Result<Vec<gn.contract.AchievementRecord>, str> {
+        std.sync.Shared.with_mutex(lab, |mut l| { l.list_asks.push("$id $pt_br"); l.lists.lookup(id) ?? Result<Vec<gn.contract.AchievementRecord>, str>.Ok([]) })
+    }
     fn counters(start: gn.plugin_host.Start, session: Option<StoreSession>) -> StoreCounters { StoreCounters { list: [("10", Counter { seconds: 7200, last_played: .Some(900) })] } }
     fn compat_list(start: gn.plugin_host.Start, id: str) -> Result<gn.plugin.CompatListAnswer, gn.contract.CompatError> { .Ok(gn.plugin.CompatListAnswer {}) }
     fn compat_set(start: gn.plugin_host.Start, id: str, tool: Option<str>) -> Option<gn.contract.CompatError> { .None }

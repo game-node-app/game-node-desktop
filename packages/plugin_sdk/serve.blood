@@ -16,6 +16,8 @@ pub shareable service Store {
     fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { fail gn.plugin.fault("shared_unavailable", "") }
     fn counters(session: Option<gn.plugin.Session>) -> Vec<gn.plugin.Count> fails { gn.plugin.Fault } { [] }
     fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } { gn.plugin.AchievementsAnswer { known: false } }
+    /// The public list of the store for one game: no session and no unlock.
+    fn achievement_list(ask: gn.plugin.AchievementListAsk) -> gn.plugin.AchievementListAnswer fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "achievements.list") }
     fn compat_list(id: str) -> gn.plugin.CompatListAnswer fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "compat.list") }
     fn compat_set(id: str, tool: Option<str>) -> () fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "compat.set") }
     /// What the app put into the start of a game.
@@ -37,6 +39,7 @@ pub layer Plugin.Provider: Plugin needs { Store } {
             "shared" => gn.plugin.encode(gn.plugin.OwnedAnswer { games: Store.shared(signed_in(params)?)? })
             "counters" => gn.plugin.encode(gn.plugin.CountersAnswer { counters: Store.counters(gn.plugin.decode<gn.plugin.SessionGiven>(params)?.session)? })
             "achievements" => gn.plugin.encode(Store.achievements(gn.plugin.decode<gn.plugin.AchievementsAsk>(params)?)?)
+            "achievements.list" => gn.plugin.encode(Store.achievement_list(gn.plugin.decode<gn.plugin.AchievementListAsk>(params)?)?)
             "compat.list" => gn.plugin.encode(Store.compat_list(gn.plugin.decode<gn.plugin.CompatListAsk>(params)?.id)?)
             "compat.set" => { let a = gn.plugin.decode<gn.plugin.CompatSetAsk>(params)?; Store.compat_set(a.id, a.tool)?; "{}" }
             "launch.get" => gn.plugin.encode(Store.launch_get(gn.plugin.decode<gn.plugin.LaunchGetAsk>(params)?.id)?)

@@ -1,0 +1,295 @@
+/// Where achievement files are: the known places, the settings beside the program, and the folder of the game.
+namespace gn.local_achievements
+
+/// The numbers of the stores in GameNode's list of external games.
+const STEAM: u64 = 1
+const GOG: u64 = 5
+const MAX_PLACES: u64 = 128
+
+/// The folder of one game in the place of one program. `role` is a name in `LocalAchievementsAsk.places`; `{id}` is the id
+/// of the game, and a part `*` any one folder, such as the one of a user. The folder has the saves that go through the
+/// program too, so the copies of the saves take all of it. `files` are its achievement files.
+/// docs/local-achievements.md has the source of each row.
+struct Place { role: str, folder: str, files: Vec<str> }
+
+/// Places with the ids of Steam.
+fn known_places() -> Vec<Place> {
+    let out: Vec<Place> = []
+    for role in ["roaming", "linux_data"] { for name in ["GSE Saves", "Goldberg SteamEmu Saves"] {
+        out.push(Place { role: role.clone(), folder: "$name/{id}", files: ["achievements.json", "*/achievements.json"] })
+    } }
+    for x in [
+        Place { role: "public_documents", folder: "Steam/CODEX/{id}", files: ["achievements.ini"] }
+        Place { role: "roaming", folder: "Steam/CODEX/{id}", files: ["achievements.ini"] }
+        Place { role: "public_documents", folder: "Steam/RUNE/{id}", files: ["achievements.ini"] }
+        Place { role: "public_documents", folder: "OnlineFix/{id}", files: ["Stats/Achievements.ini", "Achievements.ini"] }
+        Place { role: "roaming", folder: "EMPRESS/remote/{id}", files: ["achievements.json"] }
+        Place { role: "public_documents", folder: "EMPRESS/{id}", files: ["remote/{id}/achievements.json"] }
+        Place { role: "program_data", folder: "RLD!/{id}", files: ["achievements.ini"] }
+        Place { role: "program_data", folder: "Steam/RLD!/{id}", files: ["stats/achievements.ini"] }
+        Place { role: "program_data", folder: "Steam/Player/{id}", files: ["stats/achievements.ini"] }
+        Place { role: "program_data", folder: "Steam/dodi/{id}", files: ["stats/achievements.ini"] }
+        Place { role: "documents", folder: "SKIDROW/{id}", files: ["SteamEmu/UserStats/achiev.ini"] }
+        Place { role: "documents", folder: "Player/{id}", files: ["SteamEmu/UserStats/achiev.ini"] }
+        Place { role: "local", folder: "SKIDROW/{id}", files: ["SteamEmu/UserStats/achiev.ini"] }
+        Place { role: "roaming", folder: "CreamAPI/{id}", files: ["stats/CreamAPI.Achievements.cfg"] }
+        Place { role: "roaming", folder: "SmartSteamEmu/{id}", files: ["User/Achievements.ini", "User/stats.bin"] }
+        Place { role: "roaming", folder: "RLE/{id}", files: ["achievements.ini", "Achievements.ini"] }
+        Place { role: "roaming", folder: ".1911/{id}", files: ["achievement"] }
+        Place { role: "local", folder: "anadius/LSX emu/achievement_watcher/{id}", files: ["achievements.ini"] }
+    ] { out.push(x.clone()) }
+    out
+}
+
+/// Places with the ids of GOG.
+fn gog_places() -> Vec<Place> {
+    [
+        Place { role: "roaming", folder: "NemirtingasGalaxyEmu/*/{id}", files: ["achievements.json"] }
+        Place { role: "local", folder: "UniverseLAN/{id}", files: ["UniverseLANData/Achievements.ini"] }
+    ]
+}
+
+/// Places with the namespace of a game of Epic, and with the name that `epic_emu.ini` gives it.
+const EPIC_FOLDER: str = "NemirtingasEpicEmu/*/{id}"
+fn epic_places() -> Vec<Place> { [Place { role: "roaming", folder: EPIC_FOLDER.clone(), files: ["achievements.json"] }] }
+fn epic_name_places() -> Vec<Place> { [Place { role: "public_documents", folder: "Epic/RUNE/{id}", files: ["achievements.ini"] }] }
+
+/// Places of Ubisoft games. Their folders have numbers that nothing in the game names, so the list of codes decides.
+const UBISOFT: Vec<str> = ["Goldberg UplayEmu Saves", "R1 UplayEmu Saves"]
+
+/// What programs keep in the folder of a Windows game itself.
+const IN_GAME: Vec<str> = ["user_stats.ini", "SteamData/user_stats.ini", "3DMGAME/*", "Profile/*/Stats", "UniverseLANData"]
+/// Folders with one folder for each user. A folder of digits there is a user and not a game.
+const USERS: Vec<str> = ["3dmgame", "profile", "nemirtingasepicemu", "nemirtingasgalaxyemu"]
+
+/// The names that an achievement file of a game folder has, in lower case.
+const FILES: Vec<str> = ["achievements.json", "achievements.ini", "achievements.bin", "achiev.ini", "user_stats.ini"]
+/// Files that name the game in a store or move its saves.
+fn is_mark(name: str) -> bool {
+    (name.starts_with("goggame-") && name.ends_with(".info")) || name.ends_with(".mancpn") || name == "epic_emu.ini" || name == "nemirtingasepicemu.json" || name == "achievements_schema.json"
+}
+const SETTINGS: str = "steam_settings"
+const ID_FILE: str = "steam_appid.txt"
+const USER_FILE: str = "configs.user.ini"
+const MAX_SETTINGS: u64 = 1048576
+
+const MAX_DEPTH: u64 = 5
+const MAX_FOLDERS: u64 = 1000
+const MAX_FOUND: u64 = 32
+const MAX_NS: i64 = 2000000000
+
+/// A path below a folder, with the separator that the folder has.
+fn below(folder: str, name: str) -> str {
+    let windows = folder.contains("\\")
+    let sep = if windows { "\\" } else { "/" }
+    let tail = if windows { std.text.replace(name, "/", "\\") } else { name.clone() }
+    if folder.ends_with(sep) { "$folder$tail" } else { "$folder$sep$tail" }
+}
+
+/// The folder of a path, and "" for a path without one.
+fn folder_of(path: str) -> str {
+    let i = path.len()
+    while i > 0u64 { i -= 1u64; if path.byte(i) == '/' || path.byte(i) == '\\' { return path[0u64..i].clone() } }
+    ""
+}
+
+/// The parts of a path. Windows does not see a difference between cases.
+fn parts(path: str) -> Vec<str> {
+    let text = if std.os.windows() { std.text.lower(std.text.replace(path, "\\", "/")) } else { path.clone() }
+    [p.clone() for p in text.split("/") if !p.is_empty() && p != "."]
+}
+
+/// True when `path` is `folder` or something below it. Both are real paths.
+fn inside(path: str, folder: str) -> bool {
+    let (a, b) = (parts(path), parts(folder))
+    if b.is_empty() || a.len() < b.len() || a.contains("..") { return false }
+    for i in 0u64..b.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+fn is_id(text: str) -> bool {
+    if text.is_empty() || text.len() > 20u64 || text.starts_with("0") { return false }
+    digits(text)
+}
+fn digits(text: str) -> bool {
+    for i in 0u64..text.len() { if text.byte(i) < '0' || text.byte(i) > '9' { return false } }
+    !text.is_empty()
+}
+
+/// Folders that many programs share. A program directly in one of them does not make it the folder of a game.
+const SHARED: Vec<str> = [
+    "usr", "usr/bin", "usr/games", "usr/local", "usr/local/bin", "usr/local/games", "usr/lib", "usr/share", "bin", "sbin", "lib", "lib64", "etc", "var", "opt", "tmp", "home", "root", "mnt", "media", "srv", "run", "run/media"
+    "windows", "windows/system32", "program files", "program files (x86)", "programdata", "users", "users/public"
+]
+const OF_HOME: Vec<str> = ["desktop", "downloads", "documents", "games"]
+
+/// False for the root of a disk, the home folder, a folder of the system, and a folder that holds the places of the user.
+fn may_search(root: str, home: str, places: Map<str, str>) -> bool {
+    let r = parts(std.text.lower(std.text.replace(root, "\\", "/")))
+    let drive = !r.is_empty() && r[0u64].len() == 2u64 && r[0u64].ends_with(":")
+    // The disk of a prefix is a folder of Linux.
+    let from = if drive { 1u64 } else { 0u64 }
+    for i in 0u64..r.len() { if r[i] == "drive_c" { from = i + 1u64 } }
+    if r.len() <= from { return false }
+    let rest = std.text.join(r.slice(from, r.len()), "/")
+    if SHARED.contains(rest) { return false }
+    if rest.starts_with("mnt/") && r.len() - from <= 2u64 { return false }
+    if rest.starts_with("media/") && r.len() - from <= 3u64 { return false }
+    if rest.starts_with("run/media/") && r.len() - from <= 4u64 { return false }
+    if !home.is_empty() {
+        if inside(home, root) { return false }
+        for name in OF_HOME { if parts(std.text.lower(below(home, name))) == parts(std.text.lower(root)) { return false } }
+    }
+    for place in places.values_view() {
+        if place.is_empty() || !inside(place, root) { continue }
+        // A prefix inside the folder of the game does not make this folder a shared one.
+        let more = parts(place).slice(parts(root).len(), parts(place).len())
+        if !more.contains("drive_c") { return false }
+    }
+    true
+}
+
+/// What the search of a game folder found: files with the name of an achievement file, folders with settings, and
+/// the files of `is_mark`.
+struct Found { files: Vec<str>, settings: Vec<str>, marks: Vec<str> }
+
+/// Searches breadth first, so that a limit leaves out the deepest folders. It follows no link.
+fn search(root: str) -> Found needs { std.sys.Fs, std.sys.Clock } {
+    let out = Found { files: [], settings: [], marks: [] }
+    let end = std.sys.Clock.wall().ns + MAX_NS
+    let queue: Vec<(str, u64)> = [(root.clone(), 0u64)]
+    let i: u64 = 0
+    while i < queue.len() && i < MAX_FOLDERS && std.sys.Clock.wall().ns < end {
+        let (dir, depth) = queue[i].clone()
+        i += 1u64
+        let entries = std.sys.Fs.list(dir) ?? continue
+        entries.sort_by(|a, b| a.name.cmp(b.name))
+        for e in entries {
+            let name = std.text.lower(e.name)
+            let path = below(dir, e.name)
+            if e.kind is .File {
+                if FILES.contains(name) && out.files.len() < MAX_FOUND { out.files.push(path) }
+                else if is_mark(name) && out.marks.len() < MAX_FOUND { out.marks.push(path) }
+                else if name == ID_FILE && !out.settings.contains(dir) { out.settings.push(dir.clone()) }
+            } else if e.kind is .Dir {
+                // The disk of a prefix has the files of the user, not the ones of the game.
+                if name == "drive_c" || name == "dosdevices" { continue }
+                if name == SETTINGS && out.settings.len() < MAX_FOUND { out.settings.push(path.clone()) }
+                if depth < MAX_DEPTH && queue.len() < MAX_FOLDERS { queue.push((path, depth + 1u64)) }
+            }
+        }
+    }
+    out
+}
+
+/// A file in a folder of digits is the one of that id. It is used only for a game with this id.
+fn of_another(path: str, root: str, ids: Vec<str>) -> bool {
+    let p = parts(path)
+    let n = parts(root).len()
+    if p.len() <= n + 1u64 { return false }
+    for i in n..p.len() - 1u64 { if digits(p[i]) && !ids.contains(p[i]) && !(i > 0u64 && USERS.contains(std.text.lower(p[i - 1u64]))) { return true } }
+    false
+}
+
+/// The paths that a path with parts `*` stands for now.
+fn expand(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let sep = if path.contains("\\") { "\\" } else { "/" }
+    let at = path.find("$sep*$sep") ?? return [path.clone()]
+    let head = path[0u64..at].clone()
+    let tail = path[at + 3u64..path.len()].clone()
+    let out: Vec<str> = []
+    let list = std.sys.Fs.list(head) ?? return []
+    list.sort_by(|a, b| a.name.cmp(b.name))
+    for e in list {
+        if !(e.kind is .Dir) { continue }
+        for p in expand("$head$sep${e.name}$sep$tail") { if out.len() < MAX_FOUND { out.push(p.clone()) } }
+    }
+    out
+}
+
+fn is_namespace(text: str) -> bool {
+    if text.len() != 32u64 { return false }
+    for i in 0u64..32u64 { let b = text.byte(i); if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false } }
+    true
+}
+
+/// A name that is one folder and no way out of it.
+fn is_name(text: str) -> bool { !text.is_empty() && text.len() <= 256u64 && text != "." && text != ".." && !["/", "\\", ":", "*", "?"].any(|x| text.contains(x)) }
+
+/// What the files of `is_mark` tell.
+struct Marks { gog: Vec<str> = [], epic: Vec<str> = [], names: Vec<str> = [], moved: Vec<str> = [], codes: Vec<str> = [] }
+
+fn json_in(path: str) -> std.json.Value needs { std.sys.Fs } { try { std.json.Value.parse(settings_text(path))? } catch { _ => std.json.Value.Null } }
+fn text_in(v: std.json.Value, name: str) -> str { if member(v, [name.clone()]) is .Some(x) { (x.as_str() ?? std.json.encode(x)).trim().clone() } else { "" } }
+
+fn marks_in(files: Vec<str>) -> Marks needs { std.sys.Fs } {
+    let m = Marks {}
+    for path in files {
+        let dir = folder_of(path)
+        let name = std.text.lower(path[dir.len() + 1u64..path.len()])
+        if name.starts_with("goggame-") {
+            let v = json_in(path)
+            for id in [text_in(v, "rootgameid"), text_in(v, "gameid"), name[8u64..name.len() - 5u64].clone()] { if is_id(id) { add(mut m.gog, id) } }
+        } else if name.ends_with(".mancpn") {
+            let id = std.text.lower(text_in(json_in(path), "catalognamespace"))
+            if is_namespace(id) { add(mut m.epic, id) }
+        } else if name == "epic_emu.ini" {
+            for line in settings_text(path).lines() {
+                let at = line.find("=") ?? continue
+                let value = unquoted(line[at + 1u64..line.len()])
+                if std.text.lower(line[0u64..at].trim()) == "appname" && is_name(value) { add(mut m.names, value) }
+            }
+        } else if name == "nemirtingasepicemu.json" {
+            // A place that is not below the folder of the program is not followed.
+            let folder = text_in(json_in(path), "savepath")
+            let own = if std.text.lower(dir).ends_with("nepice_settings") { folder_of(dir) } else { dir.clone() }
+            if folder.is_empty() || folder == "null" || std.text.lower(folder) == "appdata" || folder.starts_with("/") || folder.starts_with("\\") || folder.contains(":") || folder.contains("*") { continue }
+            add(mut m.moved, tidy(below(own, if std.os.windows() { folder } else { std.text.replace(folder, "\\", "/") })))
+        } else if json_in(path) is .Object { keys, .. } { for i in 0u64..keys.len() { add(mut m.codes, keys[i]) } }
+    }
+    m
+}
+
+fn settings_text(path: str) -> str needs { std.sys.Fs } {
+    let real = gn.plugin_sdk.real_file(path)
+    if real.is_empty() { return "" }
+    let bytes = try { std.sys.Fs.read_regular_bounded(real, MAX_SETTINGS)? } catch { _ => return "" }
+    text_from(bytes) ?? ""
+}
+
+/// The settings beside a program: the id, and another folder or another name for the folder of all games.
+struct Settings { id: str = "", folder: str = "", name: str = "", files: Vec<str> = [] }
+
+fn settings_in(dir: str) -> Settings needs { std.sys.Fs } {
+    let s = Settings {}
+    let file = below(dir, ID_FILE)
+    let id = settings_text(file).trim().clone()
+    if is_id(id) { s.id = id; s.files.push(file) }
+    let user = below(dir, USER_FILE)
+    if sections(settings_text(user)) is .Some(all) { for x in all {
+        if std.text.lower(x.name) != "user::saves" { continue }
+        let name = setting(x, ["saves_folder_name"]) ?? ""
+        if !name.is_empty() && !name.contains("/") && !name.contains("\\") && !name.contains(":") && name != "." && name != ".." { s.name = name }
+        let folder = setting(x, ["local_save_path"]) ?? ""
+        if !folder.is_empty() {
+            let full = folder.starts_with("/") || folder.starts_with("\\") || (folder.len() > 1u64 && folder.byte(1u64) == ':')
+            // The program that reads this setting takes it from the folder of its library.
+            let tail = if std.os.windows() { folder } else { std.text.replace(folder, "\\", "/") }
+            if full { s.folder = tail } else { s.folder = tidy(below(if std.text.lower(dir).ends_with(SETTINGS) { folder_of(dir) } else { dir.clone() }, tail)) }
+        }
+        s.files.push(user.clone())
+    } }
+    s
+}
+
+/// The path without `.` and `..`, in the form that it has.
+fn tidy(path: str) -> str {
+    let sep = if path.contains("\\") { "\\" } else { "/" }
+    let out: Vec<str> = []
+    for p in std.text.replace(path, "\\", "/").split("/") {
+        if p == "." || (p.is_empty() && !out.is_empty()) { continue }
+        if p == ".." { if out.len() > 1u64 { let _ = out.pop() ?? "" } else { return "" }; continue }
+        out.push(p.clone())
+    }
+    std.text.join(out, sep)
+}

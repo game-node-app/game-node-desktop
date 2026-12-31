@@ -8,14 +8,22 @@ const ICONS_AT_ONCE: u64 = 12
 const ICON_JOBS: u64 = PICTURES + 2
 
 pub enum AchAnswer { Ready(Vec<gn.contract.AchievementRecord>), None, Failed(gn.contract.CatalogError) }
-pub struct AchResult { pub id: str, pub answer: AchAnswer }
+/// About the list of a DRM-free game. The defaults are the ones of a store, whose answer is always the whole list.
+pub struct AchListInfo { pub store: Option<str> = .None, pub read_at: Option<i64> = .None, pub complete: bool = true, pub pt_br: bool = false }
+pub struct AchResult { pub id: str, pub answer: AchAnswer, pub list: AchListInfo = AchListInfo {} }
+
+/// Where the achievements of a part of the cache come from: the plugin of a store, GameNode for emulated games, or the
+/// files of DRM-free games.
+@derive(Copy, Eq)
+enum AchSource { Store, Progress, Local }
+fn source_of(store: str) -> AchSource { if store == EMULATED { .Progress } else if store == MANUAL { .Local } else { .Store } }
 
 @derive(Copy, Eq)
 enum Why { Selected, Exit, Import, Reconcile }
 
 struct Want { id: str, level: u64, due: i64, order: u64 }
 
-struct AchStore { store: str, games: Map<str, gn.store.AchGame> = Map.new(), queue: Vec<Want> = [], queued: Map<str, u64> = Map.new(), busy: bool = false, paused: i64 = 0, wait: i64 = 0, stopped: bool = false, next: i64 = 0, owner: str = "" }
+struct AchStore { store: str, source: AchSource = .Store, games: Map<str, gn.store.AchGame> = Map.new(), queue: Vec<Want> = [], queued: Map<str, u64> = Map.new(), busy: bool = false, paused: i64 = 0, wait: i64 = 0, stopped: bool = false, next: i64 = 0, owner: str = "" }
 
 /// The full list of the open game. The database is asked only in `Waiting`, so a read that failed is not repeated.
 enum AchList { Waiting, Here(Vec<gn.contract.AchievementRecord>), Unreadable }
@@ -23,17 +31,20 @@ enum AchList { Waiting, Here(Vec<gn.contract.AchievementRecord>), Unreadable }
 /// Pictures that no worker has yet. Without `ask` their hosts are silent, and only the disk may have them.
 struct IconBatch { hosts: Vec<str>, urls: Vec<str>, ask: bool = true }
 
-pub struct Ach { stores: Vec<AchStore> = [], order: u64 = 0, reconcile_at: i64 = 0, last_selected: str = "", open: str = "", list: AchList = .Waiting, icons: Map<str, str> = Map.new(), asked: Set<str> = Set.new(), batches: Vec<IconBatch> = [], loading: u64 = 0, member: Member = Member {} }
+pub struct Ach { stores: Vec<AchStore> = [], order: u64 = 0, reconcile_at: i64 = 0, last_selected: str = "", open: str = "", list: AchList = .Waiting, icons: Map<str, str> = Map.new(), asked: Set<str> = Set.new(), batches: Vec<IconBatch> = [], loading: u64 = 0, member: Member = Member {}, local: LocalAch = LocalAch {} }
 
 fn ach_at(c: Core, store: str) -> Option<u64> { c.ach.stores.find_index(|s| s.store == store) }
+
+/// Whether a game of this store can be asked about now.
+fn ach_askable(c: Core, store: str) -> bool { if source_of(store) is .Local { local_reader(c) is .Some(_) } else { ach_supported(c, store) } }
 
 fn ach_supported(c: Core, store: str) -> bool { c.stores.any(|s| s.info.id == store && s.info.has_achievements && s.enabled) }
 
 fn ach_forget(mut c: Core, store: str) { c.ach.stores.retain(|s| s.store != store); c.m.set_store_achieved(store, []); summary_ask(mut c); insights_unlocked(mut c); c.dirty = true }
 
-/// What the lists show of a game: nothing until its achievements were read once, or when it has none.
+/// What the lists show of a game: nothing until its achievements were read once, when it has none, or without a total.
 fn ach_count(s: gn.contract.AchievementSummary) -> Option<gn.contract.AchievementCount> {
-    if !(s.state is .Ready) || s.total == 0u64 || s.total > 1_000_000u64 { return .None }
+    if !(s.state is .Ready) || !s.complete || s.total == 0u64 || s.total > 1_000_000u64 { return .None }
     .Some(gn.contract.AchievementCount { unlocked: std.num.min(s.unlocked, s.total).to_u32(), total: s.total.to_u32() })
 }
 
@@ -54,11 +65,11 @@ fn ach_loaded(mut c: Core, store: str, account: str, games: Vec<(str, gn.store.A
     let .Some(k) = ach_at(c, store) else { return }
     if c.ach.stores[k].owner != account { return }
     for g in games { if !c.ach.stores[k].games.contains(g.0) { c.ach.stores[k].games.insert(g.0.clone(), g.1.clone()) } }
-    if store == EMULATED { progress_counts(mut c); summary_ask(mut c); insights_unlocked(mut c); c.dirty = true; return }
+    if c.ach.stores[k].source is .Progress { progress_counts(mut c); summary_ask(mut c); insights_unlocked(mut c); c.dirty = true; return }
     let counts: Vec<(str, gn.contract.AchievementCount)> = []
     for (id, g) in c.ach.stores[k].games.entries() { if ach_count(g.summary) is .Some(n) { counts.push((id.clone(), n)) } }
     c.m.set_store_achieved(store, counts)
-    ach_import(mut c, store)
+    if c.ach.stores[k].source is .Local { c.ach.local.ready = true; local_ach_pass(mut c) } else { ach_import(mut c, store) }
     summary_ask(mut c); insights_unlocked(mut c)
     c.dirty = true
 }
@@ -68,6 +79,11 @@ fn retry_soon(g: gn.store.AchGame) -> bool {
     if !(s.state is .Failed) { return false }
     if s.failure is .Some(f) { if f is .RateLimited | .Unreachable | .Server { return true }; if f is .Privacy | .Expired { return false } }
     s.last_success_at is .None
+}
+
+/// Files of this computer cost little, so only a repeated selection waits.
+fn local_stale(found: Option<gn.store.AchGame>, why: Why, now: i64, pt_br: bool) -> bool {
+    match why { .Exit | .Import => true, .Reconcile => false, .Selected => match found { .Some(g) => g.pt_br != pt_br || now - g.attempt_at >= LOCAL_FRESH, .None => true } }
 }
 
 fn ach_stale(found: Option<gn.store.AchGame>, why: Why, now: i64, pt_br: bool) -> bool {
@@ -87,12 +103,14 @@ fn ach_stale(found: Option<gn.store.AchGame>, why: Why, now: i64, pt_br: bool) -
 }
 
 fn ach_want(mut c: Core, store: str, ids: Vec<str>, why: Why) {
-    if !ach_supported(c, store) { return }
+    if !ach_askable(c, store) { return }
     let .Some(k) = ach_at(c, store) else { return }
     let level: u64 = match why { .Selected => 1, .Exit => 2, .Import => 3, .Reconcile => 4 }
-    let due = c.now + if why is .Exit { 30 } else { 0 }
+    let local = c.ach.stores[k].source is .Local
+    let due = c.now + if why is .Exit { if local { LOCAL_LATE } else { 30 } } else { 0 }
     for id in ids {
-        if !ach_stale(c.ach.stores[k].games.lookup(id), why, c.now, pt_br(c)) { continue }
+        let old = c.ach.stores[k].games.lookup(id)
+        if !(if local { local_stale(old, why, c.now, pt_br(c)) } else { ach_stale(old, why, c.now, pt_br(c)) }) { continue }
         c.ach.order += 1u64
         let next = Want { id: id.clone(), level, due, order: c.ach.order }
         match c.ach.stores[k].queued.lookup(id) {
@@ -113,7 +131,7 @@ fn ach_exited(mut c: Core, key: str) { ach_want_key(mut c, key, .Exit) }
 
 fn ach_want_key(mut c: Core, key: str, why: Why) {
     let (store, id) = ach_place(c, key)
-    if store == EMULATED { progress_want(mut c, id, why) } else { ach_want(mut c, store, [id], why) }
+    if source_of(store) is .Progress { progress_want(mut c, id, why) } else { ach_want(mut c, store, [id], why) }
 }
 
 /// A recap wants the achievements at once. The store can know them late, so the question of `ach_exited` stays.
@@ -121,7 +139,12 @@ fn ach_now(mut c: Core, key: str) {
     let (store, id) = ach_place(c, key)
     if !ach_offered(c, key) { return }
     let .Some(k) = ach_at(c, store) else { return }
-    if store == EMULATED { progress_put(mut c, k, id, PROGRESS_FIRST, 0); progress_next(mut c, k); return }
+    match source_of(store) {
+        .Progress => { progress_put(mut c, k, id, PROGRESS_FIRST, 0); progress_next(mut c, k); return }
+        // The question of `ach_exited` comes soon enough.
+        .Local => return
+        .Store => {}
+    }
     c.ach.order += 1u64
     c.ach.stores[k].queue.push(Want { id, level: 1u64, due: c.now, order: c.ach.order })
     ach_next(mut c, k)
@@ -136,10 +159,11 @@ fn ach_selected(mut c: Core) {
 }
 
 fn ach_tick(mut c: Core) {
+    local_ach_tick(mut c)
     if c.ach.reconcile_at == 0 { c.ach.reconcile_at = c.now + RECONCILE_EVERY }
     if c.now >= c.ach.reconcile_at {
         c.ach.reconcile_at = c.now + RECONCILE_EVERY
-        for store in [s.store.clone() for s in c.ach.stores if s.store != EMULATED] { let ids = store_ids(c, store); ach_want(mut c, store, ids, .Reconcile) }
+        for store in [s.store.clone() for s in c.ach.stores if s.source is .Store] { let ids = store_ids(c, store); ach_want(mut c, store, ids, .Reconcile) }
     }
     for k in 0..c.ach.stores.len() { ach_next(mut c, k) }
 }
@@ -152,7 +176,7 @@ fn ach_requeue(mut store: AchStore, move list: Vec<Want>) {
 }
 
 fn ach_next(mut c: Core, k: u64) {
-    if c.ach.stores[k].store == EMULATED { progress_next(mut c, k); return }
+    match c.ach.stores[k].source { .Progress => { progress_next(mut c, k); return }, .Local => { local_ach_next(mut c, k); return }, .Store => {} }
     if c.ach.stores[k].busy || c.ach.stores[k].stopped || c.ach.stores[k].queue.is_empty() { return }
     let store = c.ach.stores[k].store.clone()
     let .Some(n) = account_at(c, store) else { return }
@@ -160,17 +184,34 @@ fn ach_next(mut c: Core, k: u64) {
     if a.state is .Expired { c.ach.stores[k].stopped = true; return }
     let .Some(session) = a.session else { return }
     if !(a.state is .Connected) { return }
+    let .Some(start) = start_of(c, a.info.plugin_id) else { return }
+    let ids = ach_pick(mut c, k)
+    if ids.is_empty() { return }
+    c.ach.stores[k].busy = true
+    c.long.push(.Achievements { store, start, gen: a.gen, session, ids, pt_br: pt_br(c) })
+}
+
+/// Puts a question into the queue without a look at what is stored.
+fn ach_put(mut c: Core, k: u64, id: str, level: u64, after: i64) {
+    c.ach.order += 1u64
+    let list: Vec<Want> = [w.clone() for w in c.ach.stores[k].queue if w.id != id]
+    list.push(Want { id: id.clone(), level, due: c.now + after, order: c.ach.order })
+    ach_requeue(mut c.ach.stores[k], move list)
+}
+
+/// Takes the next games out of the queue: the urgent ones, or a few of the others with a pause after them.
+fn ach_pick(mut c: Core, k: u64) -> Vec<str> {
     let now = c.now
     let throttled = now < c.ach.stores[k].paused || now < c.ach.stores[k].next
     // When paused/throttled, only consider urgent (level <= 2) items without cloning/sorting the full queue.
     let urgent = c.ach.stores[k].queue.any(|w| w.due <= now && w.level <= 2u64)
-    if throttled && !urgent { return }
+    if throttled && !urgent { return [] }
     let ready: Vec<Want> = if urgent {
         [w.clone() for w in c.ach.stores[k].queue if w.due <= now && w.level <= 2u64]
     } else {
         [w.clone() for w in c.ach.stores[k].queue if w.due <= now]
     }
-    if ready.is_empty() { return }
+    if ready.is_empty() { return [] }
     ready.sort_by(|x, y| if x.level != y.level { x.level.cmp(y.level) } else { x.order.cmp(y.order) })
     let limit = if urgent { 20u64 } else { 5u64 }
     let ids: Vec<str> = []
@@ -179,17 +220,14 @@ fn ach_next(mut c: Core, k: u64) {
         if ids.len() >= limit { break }
         if picked.insert(w.id.clone()) { ids.push(w.id.clone()) }
     }
-    if ids.is_empty() { return }
-    let .Some(start) = start_of(c, a.info.plugin_id) else { return }
     // The second question about a closed game stays until its time.
     let kept: Vec<Want> = []
     for w in c.ach.stores[k].queue {
         if w.due > now || !picked.contains(w.id) { kept.push(w.clone()) }
     }
     ach_requeue(mut c.ach.stores[k], move kept)
-    c.ach.stores[k].busy = true
     if !urgent { c.ach.stores[k].next = now + ids.len().to_i64() }
-    c.long.push(.Achievements { store, start, gen: a.gen, session, ids, pt_br: pt_br(c) })
+    ids
 }
 
 /// A missing rarity keeps the last known one (O(A) via Map).
@@ -228,9 +266,12 @@ fn ach_answer(mut c: Core, store: str, gen: u64, results: Vec<AchResult>) {
 /// Keeps and shows what a source said about games.
 fn ach_take(mut c: Core, k: u64, results: Vec<AchResult>) {
     let store = c.ach.stores[k].store.clone()
+    let local = c.ach.stores[k].source is .Local
     let saves: Vec<gn.store.AchSave> = []
     for r in results {
         let old = c.ach.stores[k].games.lookup(r.id)
+        // What was read once from the files of a game stays, also without them.
+        let stays = local && old is .Some(o) && o.summary.state is .Ready
         let g = match r.answer {
             .Ready(list) => {
                 let next = list.clone()
@@ -238,23 +279,25 @@ fn ach_take(mut c: Core, k: u64, results: Vec<AchResult>) {
                     if c.ach.list is .Here(shown) { keep_rarity(mut next, shown) }
                     c.ach.list = .Here(next.clone())
                 }
-                gn.store.AchGame { summary: summarize(next, c.now), pt_br: pt_br(c), attempt_at: c.now, list: next }
+                gn.store.AchGame { summary: gn.contract.AchievementSummary { complete: r.list.complete, ..summarize(next, c.now) }, pt_br: if local { r.list.pt_br } else { pt_br(c) }, attempt_at: c.now, list_store: r.list.store.clone(), list_read_at: r.list.read_at, list: next }
             }
+            .None if stays => kept_game(old, c.now)
             .None => {
                 if is_open(c, store, r.id) { c.ach.list = .Here([]) }
                 gn.store.AchGame { summary: gn.contract.AchievementSummary { state: .None, last_success_at: .Some(c.now) }, pt_br: pt_br(c), attempt_at: c.now }
             }
             .Failed(why) => {
                 let kept = match old { .Some(o) => o.clone(), .None => gn.store.AchGame { summary: gn.contract.AchievementSummary { state: .Failed } } }
-                kept.summary.failure = .Some(why)
-                if kept.summary.total == 0u64 { kept.summary.state = .Failed }
+                if !stays { kept.summary.failure = .Some(why) }
+                if !stays && kept.summary.total == 0u64 { kept.summary.state = .Failed }
                 kept.attempt_at = c.now
                 kept
             }
         }
-        let head = gn.store.AchGame { summary: g.summary.clone(), pt_br: g.pt_br, attempt_at: g.attempt_at }
+        let head = gn.store.AchGame { summary: g.summary.clone(), pt_br: g.pt_br, attempt_at: g.attempt_at, list_store: g.list_store.clone(), list_read_at: g.list_read_at }
         recap_unlocks(mut c, store, r.id, match r.answer { .Ready(list) => .Some(list.clone()), _ => .None }, !c.ach.stores[k].queue.any(|w| w.id == r.id))
-        saves.push(gn.store.AchSave { id: r.id.clone(), game: move g, keep_list: r.answer is .Failed(_) })
+        // Most DRM-free games record nothing, and each run looks again, so nothing is kept about them.
+        if !local || head.summary.state is .Ready { saves.push(gn.store.AchSave { id: r.id.clone(), game: move g, keep_list: !(r.answer is .Ready(_)) && (stays || r.answer is .Failed(_)) }) }
         for key in ach_keys(c, store, r.id) { c.m.set_achieved(key, ach_count(head.summary)) }
         c.ach.stores[k].games.insert(r.id.clone(), move head)
     }
@@ -287,9 +330,12 @@ fn icon_file(c: Core, saved: Option<str>) -> Option<str> {
 }
 
 /// Asks for the pictures of an open list. A library has far too many to get all of them ahead.
-fn ach_ask_icons(mut c: Core, store: str, list: Vec<gn.contract.AchievementRecord>) {
-    let hosts: Vec<str> = if store == EMULATED { [gn.emulation.PROGRESS_ICON_HOST] } else { [] }
-    for s in c.stores { if s.info.id == store { hosts = s.info.icon_hosts.clone() } }
+fn ach_ask_icons(mut c: Core, store: str, list: Vec<gn.contract.AchievementRecord>, id: str = "") {
+    // The list of a DRM-free game, and so its pictures, can come from a store.
+    let list_store: Option<str> = if ach_at(c, store) is .Some(k) && c.ach.stores[k].games.lookup(id) is .Some(g) { g.list_store.clone() } else { .None }
+    let hosts: Vec<str> = if source_of(store) is .Progress { [gn.emulation.PROGRESS_ICON_HOST] } else { [] }
+    let from = if source_of(store) is .Local { list_store ?? "" } else { store.clone() }
+    for s in c.stores { if s.info.id == from { hosts = s.info.icon_hosts.clone() } }
     let next: Vec<str> = []
     for r in list {
         let url = (if r.unlocked { r.icon_file.clone() } else { r.icon_gray_file.clone() }) ?? ""
@@ -348,11 +394,13 @@ fn ach_open(mut c: Core, key: str) {
     let title = match c.m.row(key) { .Some(r) => r.title.clone(), .None => key.clone() }
     let v = gn.contract.AchievementListView { entry_key: key.clone(), title, provider_name: store.clone() }
     for s in c.stores { if s.info.id == store { v.provider_name = s.info.name.clone(); v.connected = s.state is .Connected | .Checking | .Unreachable; v.has_provider_page = !fill_id(s.info.achievements_page, gn.contract.store_id_of(key)).is_empty() } }
-    if store == EMULATED { v.provider_name = gn.emulation.PROGRESS_NAME.clone(); v.link = progress_link(c); v.connected = v.link is .Ready; v.has_provider_page = !id.is_empty() }
+    if source_of(store) is .Local { v.from_files = true; v.connected = true }
+    if source_of(store) is .Progress { v.provider_name = gn.emulation.PROGRESS_NAME.clone(); v.link = progress_link(c); v.connected = v.link is .Ready; v.has_provider_page = !id.is_empty() }
     if ach_at(c, store) is .Some(k) {
         if c.ach.stores[k].games.lookup(id) is .Some(g) {
             // The counts have one source: the rows, or the summary while there are none.
             v.all = g.summary.total
+            v.complete = g.summary.complete
             v.unlocked = std.num.min(g.summary.unlocked, g.summary.total)
             v.locked = v.all - v.unlocked
             let list: Vec<gn.contract.AchievementRecord> = []
@@ -363,7 +411,7 @@ fn ach_open(mut c: Core, key: str) {
                 v.unlocked = list.filter(|r| r.unlocked).len()
                 v.locked = v.all - v.unlocked
             } else if c.ach.list is .Unreadable { v.unreadable = true } else if g.summary.total > 0u64 {
-                c.writes.push(.ReadAchievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), id })
+                c.writes.push(.ReadAchievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), id: id.clone() })
                 c.snap.achievements = .Some(move v)
                 c.dirty = true
                 return
@@ -373,7 +421,7 @@ fn ach_open(mut c: Core, key: str) {
             v.failure = g.summary.failure
             v.achievements = list.clone()
             for r in mut v.achievements { if r.global_centi is .Some(_) { v.has_rarity = true }; if r.hidden && !r.unlocked { r.name = ""; r.description = "" } }
-            ach_ask_icons(mut c, store, list)
+            ach_ask_icons(mut c, store, list, id)
             for r in mut v.achievements { r.icon_file = icon_file(c, r.icon_file); r.icon_gray_file = icon_file(c, r.icon_gray_file) }
         }
     }
@@ -384,10 +432,8 @@ fn ach_open(mut c: Core, key: str) {
 fn ach_refresh(mut c: Core, key: str) {
     let (store, id) = ach_place(c, key)
     let .Some(k) = ach_at(c, store) else { return }
-    if store == EMULATED { if !id.is_empty() { progress_put(mut c, k, id, PROGRESS_FIRST, 0); progress_next(mut c, k) }; return }
-    c.ach.order += 1u64
-    let list: Vec<Want> = [w.clone() for w in c.ach.stores[k].queue if w.id != id]
-    list.push(Want { id, level: 1u64, due: c.now, order: c.ach.order })
-    ach_requeue(mut c.ach.stores[k], move list)
+    if source_of(store) is .Progress { if !id.is_empty() { progress_put(mut c, k, id, PROGRESS_FIRST, 0); progress_next(mut c, k) }; return }
+    if source_of(store) is .Local && !ach_askable(c, store) { return }
+    ach_put(mut c, k, id, 1u64, 0)
     ach_next(mut c, k)
 }

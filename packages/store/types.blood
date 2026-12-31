@@ -84,6 +84,9 @@ pub struct AchGame {
     pub summary: gn.contract.AchievementSummary
     pub pt_br: bool = false
     pub attempt_at: i64 = 0
+    /// The store that gave the list of a DRM-free game, and when; its icons come from the hosts of that store.
+    pub list_store: Option<str> = .None
+    pub list_read_at: Option<i64> = .None
     /// Only in the database and on the way to it. All lists of a large library take more than 40 MB.
     pub list: Vec<gn.contract.AchievementRecord> = []
 }
@@ -146,6 +149,8 @@ pub struct LocalDocs {
     pub proton_default: Option<str> = .None
     /// The folders that the user added for Proton versions.
     pub proton_folders: Vec<str> = []
+    /// Where DRM-free games may keep their achievement files, by game.
+    pub achievement_places: Map<str, Vec<str>> = Map.new()
 }
 
 // --- saves in the cloud -------------------------------------------------------------------------
@@ -476,6 +481,8 @@ pub enum Change {
     ProtonFolder(str)
     DropProtonFolder(str)
     LocalMatch { account: str, id: str, inferred: Inferred }
+    /// Every path where a DRM-free game may keep an achievement file, in the place of those before.
+    LocalAchievementPlaces { game: str, places: Vec<str> }
     Watch(Watch)
     Found(gn.contract.Candidate)
     DropFound(str)

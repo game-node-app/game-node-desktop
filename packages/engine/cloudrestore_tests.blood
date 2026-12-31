@@ -97,6 +97,39 @@ test "cloud restore: saves of Windows come into the prefix of the game" {
     }
 }
 
+test "cloud restore: the achievement file of Windows comes into the prefix, also when it was never there" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-restore")?
+        defer temp.close()?
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let pfx = "$dir/pfx"
+            let (from, to) = ("C:/Users/ana/AppData/Roaming/Layer/77/achievements.json", "$pfx/drive_c/users/steamuser/AppData/Roaming/Layer/77/achievements.json")
+            let (r, bytes) = rt_version(rt_windows(), [("C:/Users/ana/OneDrive/Documentos/My Games/Portal/a.sav", "new"), (from.clone(), "unlocked"), ("C:/Users/ana/AppData/Roaming/Layer/77/remote/s.sav", "slot")], "")?
+            ct_put("$pfx/drive_c/users/steamuser/Documents/My Games/Portal/a.sav", "old")
+            ct_put("$dir/Portal/portal.exe", "exe")
+            // The other computer sent it as a version with an achievement file, and one without as before.
+            let sent = CloudUploadAsk { version: "v", owner: "g1", profile: "p", destination: "", copy: r.copy.clone(), zip_path: "", mapping_path: "", title: "Portal", game: "g", places: rt_windows(), own: [from.clone()] }
+            assert r.content.files.any(|f| f.path == "<user>/AppData/Roaming/Layer/77/achievements.json")
+            assert gn.cloud.portable(from, rt_windows()) == "<user>/AppData/Roaming/Layer/77/achievements.json"
+            // Without a place for it here, nothing is written.
+            let ask = rt_ask(dir, program, pfx, RT_RULE, r)
+            assert cloud_plan(ask).problem == .Some(.NoPlace)
+            ask.list[0].own = OwnPlaces { places: ["$pfx/drive_c/users/steamuser/AppData/Roaming/*/77"] }
+            let (plan, done) = rt_run(ask, bytes, .None)?
+            assert plan.problem is .None && plan.targets.len() == 3u64 && plan.targets.contains(to) && ct_read("$pfx/drive_c/users/steamuser/AppData/Roaming/Layer/77/remote/s.sav") == "slot"
+            assert done.problem is .None && ct_read(to) == "unlocked" && ct_read("$pfx/drive_c/users/steamuser/Documents/My Games/Portal/a.sav") == "new"
+            // What this computer sends next has the other form.
+            let here = done.inspect.places.clone()
+            let mine = CloudUploadAsk { places: here.clone(), own: [to.clone()], ..sent }
+            let .Some(content) = gn.cloud.content_of(gn.cloud.cut_mapping(ct_read(done.inspect.mapping_path), done.inspect.copy) ?? "", done.inspect.copy, here) else { assert false; return }
+            assert has_own_file(content, mine) && has_own_file(content, CloudUploadAsk { own: ["$pfx/drive_c/users/steamuser/AppData/Roaming/*/77"], ..mine.clone() }) && !has_own_file(content, CloudUploadAsk { own: ["$dir/other/achievements.json"], ..mine.clone() })
+        } }
+    }
+}
+
 test "cloud restore: another prefix, user and game folder" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""

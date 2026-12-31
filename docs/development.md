@@ -159,6 +159,7 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 | `gn.plugin_sdk` | The plugin's side, to write one in Blood |
 | `gn.plugin_tool` | `gnplugin`: makes keys, packages and update lists |
 | `gn.steam`, `gn.epic`, `gn.gog`, `gn.xbox`, `gn.heroic`, `gn.lutris`, `gn.packages` | The plugins that come with the app, in `packages/plugin_*`. No other package uses them |
+| `gn.local_achievements` | The extension that reads the achievements of DRM-free games from their files ([places and layouts](local-achievements.md)) |
 | `example.shelf`, `example.diary` | Example plugins, in `examples/plugins` |
 | `gn.account` | The GameNode API |
 | `gn.store` | The database: the tables (`schema.blood`), the changes that write them, the reads, and the copies of the file |
@@ -244,6 +245,9 @@ emulated games:
 | Window open, list of the emulated games and details | not measured | 91 MB |
 
 The memory while the files are read was not measured on Windows.
+
+500 DRM-free games with 40 achievements each in their files, engine without a window on the Linux computer below, release build of 2026-12-30, private memory 30 to 50 s
+after the start: 22.6–22.8 MB with the extension *Local achievements* and 19.7–19.8 MB without it, one run each. That is about 6 KB for each game with such files. A game without them keeps nothing.
 
 Insights, on Linux (CachyOS, kernel 7.4, 16 threads, AMD GPU), release build of 2026-12-28 in a virtual screen of 1280×800, as a
 guest without a network, with 500 made-up games over ten years, and 3,347 or 14,974 achievements. The jobs of the storage worker,

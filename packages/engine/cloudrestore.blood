@@ -246,7 +246,7 @@ fn cloud_ready(ask: CloudRestoreAsk, zip: str) -> CloudReady needs { gn.os.Desk,
     if content.files.is_empty() && !(registry_here && !content.registry.is_empty()) { fail CloudStop { problem: if content.registry.is_empty() { .Damaged } else { .OnlyRegistry } } }
 
     let (data, prefix) = real_places(x)
-    let .Some(rules) = execution_rules(title, x.save.definition, x.game.r.root, data, prefix) else { fail CloudStop { problem: .Local, detail: gn.contract.LocalProblem.NeedsPlace.text("the save rule has no place here") } }
+    let .Some(rules) = rules_of(x, data, prefix) else { fail CloudStop { problem: .Local, detail: gn.contract.LocalProblem.NeedsPlace.text("the save rule has no place here") } }
     let (files, keys) = cloud_rule_lines(rules)
     let own_rules = [cloud_rule_path(f, here) for f in files]
     own_rules.retain(|f| !f.is_empty())

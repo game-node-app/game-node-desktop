@@ -177,6 +177,43 @@ test "the parts of a changed start have limits" {
     assert !valid_launch(many, "")
 }
 
+test "only an official extension has the permission for local achievements" {
+    let ext = with("library.read", "achievements.local")
+    assert why(ext, false) == "permission_official"
+    let own = Manifest.read(std.bytes.of_str(std.text.replace(ext, "org.example.reader", "org.gamenode.reader")), true)?
+    let .Some(extended) = permission("achievements.local") else { assert false; return }
+    assert own.has("achievements.local") && extended.extension && extended.official
+    let store = std.text.replace(with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"shop\""), "library.read", "achievements.local")
+    assert why(store, true) == "permission_kind"
+    assert why(std.text.replace(ext, "org.example.reader", "org.gamenode.reader"), false) == "reserved"
+}
+
+test "what a store answers about a public list is a list without unlock" {
+    let a = decode<AchievementListAnswer>("{\"known\":true,\"achievements\":[{\"id\":\"A\",\"name\":\"Alpha\",\"description\":\"First\",\"hidden\":true,\"icon\":\"https://h/a.jpg\",\"icon_gray\":\"https://h/ag.jpg\",\"global_centi\":500}]}")?
+    assert a.known && a.achievements.len() == 1u64 && a.achievements[0].hidden && a.achievements[0].global_centi == Option.Some(500u64)
+    assert !a.achievements[0].unlocked && a.achievements[0].unlocked_at is .None
+    let empty = decode<AchievementListAnswer>("{\"known\":false}")?
+    assert !empty.known && empty.achievements.is_empty()
+    assert encode(AchievementListAsk { id: "10", locale: "pt-BR" }) == "{\"id\":\"10\",\"locale\":\"pt-BR\"}"
+}
+
+test "what a local answer carries, and what a local question gives" {
+    let ask = decode<LocalAchievementsAsk>("{\"id\":\"g1\",\"root\":\"/games/x\",\"executable\":\"/games/x/x.exe\",\"places\":{\"roaming\":\"/p/drive_c/users/a/AppData/Roaming\"},\"ids\":[{\"category\":1,\"uid\":\"440\"},{\"category\":2,\"uid\":\"abc\"}],\"locale\":\"pt-BR\",\"last\":[\"/p/a.bin\"]}")?
+    assert ask.id == "g1" && ask.root == "/games/x" && ask.executable == "/games/x/x.exe"
+    assert ask.places.lookup("roaming") == Option.Some("/p/drive_c/users/a/AppData/Roaming")
+    assert ask.ids.len() == 2u64 && ask.ids[0].category == 1u64 && ask.ids[0].uid == "440" && ask.ids[1].category == 2u64 && ask.ids[1].uid == "abc"
+    assert ask.locale == "pt-BR" && ask.last == ["/p/a.bin"]
+    let none = decode<LocalAchievementsAsk>("{\"id\":\"g2\"}")?
+    assert none.places.is_empty() && none.ids.is_empty() && none.last.is_empty() && none.locale == "en"
+    let a = decode<LocalAchievementsAnswer>("{\"known\":true,\"category\":1,\"uid\":\"440\",\"complete\":false,\"files\":[\"/p/a.bin\"],\"places\":[\"/p/a.bin\",\"/g/b.bin\"],\"achievements\":[{\"id\":\"ACH_A\",\"name\":\"ACH_A\",\"unlocked\":true,\"unlocked_at\":1700000000}]}")?
+    assert a.known && a.category == 1u64 && a.uid == "440" && !a.complete
+    assert a.files == ["/p/a.bin"] && a.places == ["/p/a.bin", "/g/b.bin"]
+    assert a.achievements.len() == 1u64 && a.achievements[0].id == "ACH_A" && a.achievements[0].name == "ACH_A" && a.achievements[0].unlocked && a.achievements[0].unlocked_at == Option.Some(1700000000)
+    let nothing = decode<LocalAchievementsAnswer>("{}")?
+    assert !nothing.known && nothing.category == 0u64 && nothing.uid.is_empty() && !nothing.complete && nothing.files.is_empty() && nothing.places.is_empty() && nothing.achievements.is_empty()
+    assert encode(StoreId { category: 1u64, uid: "440" }) == "{\"category\":1,\"uid\":\"440\"}"
+}
+
 test "what a store answers about a start is a list of pairs" {
     let a = decode<LaunchAnswer>("{\"variables\":[[\"A\",\"1\"],[\"B\",\"\"]],\"wrapper\":\"mangohud\",\"windows\":null}")?
     assert a.variables == [["A", "1"], ["B", ""]] && a.wrapper == "mangohud" && a.windows is .None

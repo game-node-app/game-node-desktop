@@ -348,6 +348,7 @@ fn stats(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
             for j in a.snap.local.jobs { if j.installation == id { last = std.num.max<i64>(last, j.ready_at) } }
             gn.uikit.stat_card(mut v, "c", a.t("Detail::Saves"), a.t1("Detail::{} copies", "$copies"), .None, each, if last > 0 { a.t1("Detail::Last {}", time_text(a, last)) } else { "" }, .Fixed { pt: STAT_H })
         }
+        else if d.achievements is .Some(s) && s.state is .Ready && !s.complete { gn.uikit.stat_card(mut v, "c", a.t("Detail::Achievements"), "${s.unlocked}", .None, each, "", .Fixed { pt: STAT_H }) }
         else if d.achievements is .Some(s) && s.state is .Ready { gn.uikit.stat_card(mut v, "c", a.t("Detail::Achievements"), a.t2("Detail::{} of {}", "${s.unlocked}", "${s.total}"), if s.total > 0u64 { .Some(s.unlocked.to_f32() / s.total.to_f32()) } else { .None }, each, "", .Fixed { pt: STAT_H }) }
         else { gn.uikit.stat_card(mut v, "c", a.t("Detail::Achievements"), "—", .None, each, "", .Fixed { pt: STAT_H }) }
     })
@@ -491,25 +492,26 @@ fn achievements(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f3
     let small = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
     // The answer comes a moment later and takes the room that the box has already.
     let waits = d.achievements is .None && !needs
-    let ready = d.achievements is .Some(s) && s.state is .Ready
+    let ready = d.achievements is .Some(s) && s.state is .Ready && s.complete
+    let from_files = gn.contract.is_manual_key(r.key)
     v.col("b", ui.Box { h: .Hug, min_h: if waits || ready { ACHIEVEMENTS_H } else { 0.0 }, gap: 8.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
         let text = ""
         if d.achievements is .Some(s) {
             let privacy = s.failure is .Some(e) && e is .Privacy
             if s.state is .Ready {
                 v.row("r", ui.Box { h: .Hug, align: .Center }, |mut v| {
-                    gn.uikit.txt_fill(mut v, "t", a.t2("Library::{} of {} unlocked", "${s.unlocked}", "${s.total}"), gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_PRIMARY })
-                    gn.uikit.txt(mut v, "p", if s.total > 0u64 { "${(s.unlocked * 200u64 / s.total + 1u64) / 2u64}%" } else { "—" }, small)
+                    gn.uikit.txt_fill(mut v, "t", unlocked_text(a, s.unlocked, s.total, s.complete), gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                    if s.complete { gn.uikit.txt(mut v, "p", if s.total > 0u64 { "${(s.unlocked * 200u64 / s.total + 1u64) / 2u64}%" } else { "—" }, small) }
                 })
-                v.row("bar", ui.Box { h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.radius_round(6.0) }) }, |mut v| {
+                if s.complete { v.row("bar", ui.Box { h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.radius_round(6.0) }) }, |mut v| {
                     if s.unlocked > 0u64 && s.total > 0u64 { v.rect("f", ui.Box { w: .Fixed { pt: (room - 24.0) * s.unlocked.to_f32() / s.total.to_f32() }, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)), radius: gn.uikit.radius_round(6.0) }) }) }
-                })
+                }) }
                 if s.latest_unlock is .Some(u) {
                     let when = if u.unlocked_at is .Some(at) { " · ${moment(a, at)}" } else { "" }
                     gn.uikit.para(mut v, "u", "${a.t("Library::Latest unlock")}: ${u.name}$when", room - 24.0, small)
                 }
                 if s.failure is .Some(_) { gn.uikit.para(mut v, "e", if privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", source) } else { a.t("Library::Achievements could not be updated. Showing the last saved data.") }, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }) }
-                if s.last_success_at is .Some(at) { gn.uikit.txt_fill(mut v, "at", a.t1("Library::Updated {}", moment(a, at)), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+                if s.last_success_at is .Some(at) { gn.uikit.txt_fill(mut v, "at", a.t1(if from_files { "Library::From the files of the game · {}" } else { "Library::Updated {}" }, moment(a, at)), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
                 return
             }
             text = if s.state is .None { a.t("Library::This game has no achievements.") } else if privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", source) } else { a.t("Library::Achievements could not be loaded.") }
@@ -519,6 +521,7 @@ fn achievements(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f3
             progress_button(a, mut v, link)
             return
         }
+        else if from_files { text = a.t("Library::Loading achievements…") }
         else if d.emulated is .Some(_) { text = a.t(if link is .Unreachable { "Library::Achievements could not be loaded." } else { "Library::Loading achievements…" }) }
         else {
             let state: gn.contract.StoreAccountState = .NotConnected

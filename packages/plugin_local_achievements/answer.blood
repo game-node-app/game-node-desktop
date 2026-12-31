@@ -1,0 +1,183 @@
+/// The answer for one game: its ids, its files and what they say.
+namespace gn.local_achievements
+
+/// A file that changed so recently may still be open in the game.
+const FRESH_NS: i64 = 120000000000
+
+fn add(mut to: Vec<str>, path: str) { if !path.is_empty() && !to.contains(path) { to.push(path.clone()) } }
+
+/// The real path of a folder or of the nearest folder above it that exists, with the rest of the path after it.
+fn real_from(path: str) -> str needs { std.sys.Fs } {
+    let at = path.clone()
+    let rest = ""
+    for _ in 0..64u64 {
+        let real = gn.plugin_sdk.real_folder(if at.is_empty() { "/" } else { at.clone() })
+        if !real.is_empty() { return if rest.is_empty() { real } else { below(real, rest) } }
+        let up = folder_of(at)
+        if up.len() >= at.len() { return "" }
+        let name = at[up.len() + 1u64..at.len()].clone()
+        rest = if rest.is_empty() { name } else { "$name/$rest" }
+        at = up
+    }
+    ""
+}
+
+/// True when a folder from a settings file may be used: in the folder of the game or below a known place.
+fn may_follow(folder: str, root: str, places: Map<str, str>) -> bool needs { std.sys.Fs } {
+    let real = real_from(folder)
+    if real.is_empty() { return false }
+    if !root.is_empty() && inside(real, root) { return true }
+    for place in places.values_view() {
+        if place.is_empty() { continue }
+        let p = gn.plugin_sdk.real_folder(place)
+        if !p.is_empty() && inside(real, p) && parts(real).len() > parts(p).len() { return true }
+    }
+    false
+}
+
+struct Opened { progress: Vec<Sheet>, lists: Vec<(str, Sheet)>, files: Vec<str>, cut: bool }
+
+/// Reads one file into the answer. True when it has the progress of the user.
+fn open_file(path: str, in_place: bool, locale: str, now_ns: i64, mut o: Opened) -> bool needs { std.sys.Fs } {
+    let real = gn.plugin_sdk.real_file(path)
+    if real.is_empty() || o.files.contains(path) { return false }
+    let changed = (std.sys.Fs.stat(real) ?? return false).modified.ns
+    let bytes = try { std.sys.Fs.read_regular_bounded(real, MAX_FILE)? } catch { _ => return false }
+    match read_layout(bytes, locale, now_ns / 1000000000, in_place) {
+        .Known { sheet } => {
+            // An object with nothing in it can be any file. Only a known place makes it one of achievements.
+            if sheet.rows.is_empty() && !in_place { return false }
+            o.files.push(path.clone())
+            if sheet.holds == .List { o.lists.push((folder_of(path), sheet.clone())); false } else { o.progress.push(sheet.clone()); true }
+        }
+        .Cut => { if now_ns - changed < FRESH_NS { o.cut = true }; false }
+        .Other => false
+    }
+}
+
+const PICTURES: Vec<str> = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"]
+
+/// The full path of a picture of the list, only when the file is really inside the folder of the game.
+fn picture(name: Option<str>, dir: str, root: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(n) = name else { return .None }
+    let low = std.text.lower(n)
+    if root.is_empty() || !PICTURES.any(|e| low.ends_with(e)) { return .None }
+    let real = gn.plugin_sdk.real_file(below(dir, n))
+    if real.is_empty() || !inside(real, root) { .None } else { .Some(real) }
+}
+
+/// Reads the files of the first id that has some, and gives the folders where this game can have files: the ones of that
+/// id, or of every id when nothing is there yet.
+fn read_places(ask: gn.plugin.LocalAchievementsAsk, known: Vec<Place>, moved: Vec<str>, ids: Vec<str>, now: i64, mut o: Opened, mut out: Vec<str>) -> str needs { std.sys.Fs } {
+    let all: Vec<str> = []
+    for id in ids {
+        let folders: Vec<str> = []
+        let files: Vec<str> = []
+        for dir in moved { let f = below(dir, id); add(mut folders, f); add(mut files, below(f, "achievements.json")) }
+        for k in known {
+            let place = ask.places.lookup(k.role) ?? ""
+            if place.is_empty() { continue }
+            let f = below(place, k.folder.replace("{id}", id))
+            add(mut folders, f)
+            for name in k.files { add(mut files, below(f, name.replace("{id}", id))) }
+        }
+        let hit = false
+        for pattern in files { for path in expand(pattern) { if open_file(path, true, ask.locale, now, mut o) { hit = true } } }
+        if hit { for f in folders { add(mut out, f) }; return id.clone() }
+        for f in folders { add(mut all, f) }
+    }
+    for f in all { add(mut out, f) }
+    ""
+}
+
+/// The files of a Ubisoft game: the ones that have every code of the list beside the program.
+fn read_ubisoft(roaming: str, codes: Vec<str>, locale: str, now: i64, mut o: Opened) needs { std.sys.Fs } {
+    if roaming.is_empty() || codes.is_empty() { return }
+    for name in UBISOFT { for path in expand(below(below(roaming, name), "*/achievements.json")) {
+        let one = Opened { progress: [], lists: [], files: [], cut: false }
+        if !open_file(path, true, locale, now, mut one) || !codes.all(|c| one.progress[0u64].rows.any(|r| r.id == c)) { continue }
+        o.progress.push(one.progress[0u64].clone())
+        o.files.push(path.clone())
+    } }
+}
+
+/// The answer to `achievements.local`. It reads files and changes none.
+fn answer(ask: gn.plugin.LocalAchievementsAsk, home: str) -> gn.plugin.LocalAchievementsAnswer needs { std.sys.Fs, std.sys.Clock } fails { gn.plugin.Fault } {
+    let root = if ask.root.is_empty() { "" } else { gn.plugin_sdk.real_folder(ask.root) }
+    let real_home = if home.is_empty() { "" } else { gn.plugin_sdk.real_folder(home) }
+    let real_places: Map<str, str> = Map.new()
+    for (role, place) in ask.places.entries() { let p = gn.plugin_sdk.real_folder(place); if !p.is_empty() { real_places.insert(role.clone(), p) } }
+    let own = !root.is_empty() && may_search(root, real_home, real_places)
+    // The folder of the program may be below the one of the game.
+    let program = if ask.executable.is_empty() { "" } else { gn.plugin_sdk.real_folder(folder_of(ask.executable)) }
+    let looked: Vec<str> = []
+    for dir in [program.clone(), root.clone()] { if !dir.is_empty() { add(mut looked, below(dir, SETTINGS)); add(mut looked, dir) } }
+    let found = Found { files: [], settings: [], marks: [] }
+    if own {
+        let kept: Vec<str> = []
+        for path in ask.last { let real = gn.plugin_sdk.real_file(path); if !real.is_empty() && inside(real, root) { add(mut kept, real) } }
+        if kept.is_empty() { found = search(root) } else {
+            for path in kept {
+                let name = std.text.lower(path[folder_of(path).len() + 1u64..path.len()])
+                if FILES.contains(name) { found.files.push(path.clone()) } else if is_mark(name) { found.marks.push(path.clone()) } else { add(mut found.settings, folder_of(path)) }
+            }
+        }
+    }
+    for dir in found.settings { add(mut looked, dir) }
+    let ids: Vec<str> = []
+    let moved: Vec<str> = []
+    let used: Vec<str> = []
+    for dir in looked {
+        let s = settings_in(dir)
+        if !s.id.is_empty() { add(mut ids, s.id) }
+        for f in s.files { add(mut used, f) }
+        if !s.folder.is_empty() && may_follow(s.folder, root, ask.places) { add(mut moved, s.folder) }
+        if !s.name.is_empty() { for role in ["roaming", "linux_data"] { if ask.places.lookup(role) is .Some(p) { if !p.is_empty() { add(mut moved, below(p, s.name)) } } } }
+    }
+    let of_folder = ids.len()
+    let m = marks_in(found.marks)
+    for f in found.marks { add(mut used, f) }
+    for x in ask.ids {
+        let low = std.text.lower(x.uid)
+        if x.category == STEAM && is_id(x.uid) { add(mut ids, x.uid) }
+        else if x.category == GOG && is_id(x.uid) { add(mut m.gog, x.uid) }
+        // Only Epic has ids of this form.
+        else if is_namespace(low) { add(mut m.epic, low) }
+    }
+    let out = gn.plugin.LocalAchievementsAnswer {}
+    let o = Opened { progress: [], lists: [], files: [], cut: false }
+    let now = std.sys.Clock.wall().ns
+    let hit = read_places(ask, known_places(), moved, ids, now, mut o, mut out.places)
+    let _ = read_places(ask, gog_places(), [], m.gog, now, mut o, mut out.places)
+    let inner: Vec<str> = []
+    for dir in m.moved { if may_follow(dir, root, Map.new()) { inner.push(below(dir, "NemirtingasEpicEmu/*")) } }
+    let _ = read_places(ask, epic_places(), inner, m.epic, now, mut o, mut out.places)
+    let _ = read_places(ask, epic_name_places(), [], m.names, now, mut o, mut out.places)
+    read_ubisoft(ask.places.lookup("roaming") ?? "", m.codes, ask.locale, now, mut o)
+    // A fixed list, so that another computer has the same places before the game wrote there.
+    if own && !(ask.places.lookup("roaming") ?? "").is_empty() { for dir in [root.clone(), program.clone()] { if !dir.is_empty() && inside(dir, root) { for name in IN_GAME { add(mut out.places, below(dir, name)) } } } }
+    out.places = out.places.slice(0u64, std.num.min(out.places.len(), MAX_PLACES))
+    for path in found.files { if !of_another(path, root, ids) && !o.files.contains(path) { let _ = open_file(path, false, ask.locale, now, mut o) } }
+    let uid = if !hit.is_empty() { hit } else if of_folder > 0u64 { ids[0u64].clone() } else if !o.progress.is_empty() && !ids.is_empty() { ids[0u64].clone() } else { "" }
+    if !uid.is_empty() { out.category = STEAM; out.uid = uid }
+    if o.progress.is_empty() {
+        // The stored achievements stay, and the app asks again.
+        if o.cut { fail gn.plugin.fault("try_again", "a file is not complete") }
+        return out
+    }
+    let list: Option<Sheet> = .None
+    if !o.lists.is_empty() {
+        let (dir, sheet) = o.lists[0u64].clone()
+        let rows: Vec<gn.plugin.Achievement> = []
+        for r in sheet.rows { rows.push(gn.plugin.Achievement { icon: picture(r.icon, dir, root), icon_gray: picture(r.icon_gray, dir, root), ..r.clone() }) }
+        list = .Some(Sheet { holds: .List, rows })
+    }
+    let (rows, complete) = joined(o.progress, list)
+    out.known = true
+    out.complete = complete
+    // A name of a picture in a file of progress has no known folder.
+    out.achievements = if complete { rows } else { [gn.plugin.Achievement { icon: Option.None, icon_gray: Option.None, ..r.clone() } for r in rows] }
+    out.files = o.files.clone()
+    for f in used { add(mut out.files, f) }
+    out
+}

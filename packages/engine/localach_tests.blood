@@ -1,0 +1,404 @@
+namespace gn.engine
+
+const READER: str = "{\"schema\":1,\"id\":\"org.example.reader\",\"kind\":\"extension\",\"name\":\"Reader\",\"version\":\"1.0.0\",\"api\":{\"min\":\"2.0.0\",\"max\":\"2.0.0\"},\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"entrypoint\":\"reader\"}],\"license\":{\"expression\":\"MIT\"},\"permissions\":[{\"id\":\"achievements.local\",\"reason\":\"x\"}],\"native_access\":[\"files\"]}"
+const OAK: str = "manual:oak"
+
+fn reader_setup(dir: str) -> Setup {
+    let list = shop()
+    try { list.push(Plugin { manifest: gn.plugin.Manifest.read(std.bytes.of_str(READER), true)?, exe: "/none", official: true }) } catch { _ => {} }
+    Setup { plugins: list, home: "$dir/home", ..setup("$dir/data") }
+}
+
+fn la(id: str, on: bool, at: Option<i64> = .None) -> gn.plugin.Achievement { gn.plugin.Achievement { id: id.clone(), name: id.clone(), unlocked: on, unlocked_at: at } }
+fn listed_one(id: str, name: str) -> gn.contract.AchievementRecord { gn.contract.AchievementRecord { id: id.clone(), name: name.clone(), icon_file: .Some("https://media.shop.example/$id.jpg"), icon_gray_file: .Some("https://media.shop.example/$id-gray.jpg"), global_centi: .Some(1200u64) } }
+
+/// What the extension answers from now on. `ask` is the id of the game, or `id|uid`.
+fn give_files(lab: std.sync.Shared<std.sync.Mutex<Lab>>, ask: str, rows: Vec<gn.plugin.Achievement>, uid: str = "", complete: bool = false) {
+    let a = gn.plugin.LocalAchievementsAnswer { known: true, category: if uid.is_empty() { 0u64 } else { 1u64 }, uid: uid.clone(), complete, files: ["/files/a.json"], places: ["/places/a.json"], achievements: rows.clone() }
+    std.sync.Shared.with_mutex(lab, |mut l| { l.local_files.insert(ask.clone(), Result<gn.plugin.LocalAchievementsAnswer, str>.Ok(a.clone())) })
+}
+fn give_nothing(lab: std.sync.Shared<std.sync.Mutex<Lab>>, ask: str, code: str = "") {
+    let r: Result<gn.plugin.LocalAchievementsAnswer, str> = if code.is_empty() { .Ok(gn.plugin.LocalAchievementsAnswer {}) } else { .Err(code.clone()) }
+    std.sync.Shared.with_mutex(lab, |mut l| { l.local_files.insert(ask.clone(), r.clone()) })
+}
+fn give_list(lab: std.sync.Shared<std.sync.Mutex<Lab>>, uid: str, list: Result<Vec<gn.contract.AchievementRecord>, str>) { std.sync.Shared.with_mutex(lab, |mut l| { l.lists.insert(uid.clone(), list.clone()) }) }
+fn file_asks(lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> u64 { std.sync.Shared.with_mutex(lab, |mut l| l.local_asks.len()) }
+fn list_asks(lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Vec<str> { std.sync.Shared.with_mutex(lab, |mut l| l.list_asks.clone()) }
+fn la_sum(c: Core, key: str) -> str { match ach_summary(c, key) { .Some(s) => "${if s.state is .Ready { "Ready" } else { "other" }} ${s.unlocked}/${s.total} ${s.complete}", .None => "-" } }
+
+/// A library with these DRM-free games, whose programs are on the disk.
+fn oak_games(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ids: Vec<str>, member: bool = false) -> Core needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = Core.new(reader_setup(dir), 1_800_000_000)
+    if member { enter(mut c, lab) } else { settle_all(mut c, lab) }
+    add_games(mut c, lab, dir, ids)
+    c
+}
+fn add_games(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, dir: str, ids: Vec<str>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    for id in ids {
+        let exe = "$dir/games/$id/$id"
+        put(exe, "x", true)
+        let g = p_game(id, "$dir/games/$id", exe)
+        put_game(mut c, gn.store.LocalGame { r: gn.contract.Registration { gameplay: [exe.clone()], ..g.r.clone() }, ..g.clone() })
+    }
+    c.m.request_scan()
+    c.tick()
+    settle_all(mut c, lab)
+}
+fn pick_entry(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, key: str) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    c.handle(.Command(.Library(.Select { key: "", mode: .Replace })))
+    settle_all(mut c, lab)
+    c.handle(.Command(.Library(.Select { key: key.clone(), mode: .Replace })))
+    c.tick()
+    settle_all(mut c, lab)
+    later(mut c, lab, 1)
+}
+
+test "the achievements in the files of a DRM-free game are shown, also to a guest" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-la")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            give_files(lab, "oak", [la("A", true, .Some(1_700_000_000)), la("B", true), la("C", false)], "77")
+            let c = oak_games(dir, lab, ["oak", "elm"])
+            for _ in 0..4u64 { later(mut c, lab, 5) }
+            assert c.m.account == gn.store.GUEST && la_sum(c, OAK) == "Ready 2/2 false"
+            // The store had no list, so there is no total: the game is in no count of finished games.
+            assert row(c, OAK) is .Some(r) && r.achievements is .None && list_asks(lab) == ["77 false"]
+            // Nothing recorded is no section, and no store was asked.
+            assert !ach_offered(c, "manual:elm") && ach_offered(c, OAK)
+            pick_entry(mut c, lab, OAK)
+            assert detail(c).achievement_backend && detail(c).achievements is .Some(s) && s.unlocked == 2u64 && !s.complete
+            c.handle(.Command(.LoadAchievements(OAK)))
+            settle_all(mut c, lab)
+            assert c.snap.achievements is .Some(v) && !v.complete && v.from_files && v.all == 2u64 && v.unlocked == 2u64 && v.locked == 0u64 && !v.has_provider_page && [a.id.clone() for a in v.achievements] == ["A", "B"] && v.achievements[1].unlocked_at is .None
+            // The places are kept for the copies of the saves.
+            assert c.local.achievement_places.lookup("oak") == .Some(["/places/a.json"])
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.local_asks[0].places.lookup("linux_data")) == .Some("$dir/home/.local/share")
+
+            // The store has a list at a later read. A day must pass, because it had none before.
+            give_list(lab, "77", .Ok([listed_one("a", "First"), listed_one("B", "Second"), listed_one("C", "Third"), gn.contract.AchievementRecord { icon_file: .Some("https://elsewhere.example/d.jpg"), icon_gray_file: .Some("https://elsewhere.example/d-gray.jpg"), ..listed_one("D", "Fourth") }]))
+            c.handle(.Command(.RefreshAchievements(OAK)))
+            settle_all(mut c, lab)
+            assert list_asks(lab).len() == 1u64
+            c.now += LIST_AGAIN
+            c.handle(.Command(.RefreshAchievements(OAK)))
+            settle_all(mut c, lab)
+            assert la_sum(c, OAK) == "Ready 2/4 true" && counted(c, OAK) == (2u32, 4u32)
+            assert c.snap.achievements is .Some(v) && v.complete && v.has_rarity && v.locked == 2u64 && v.achievements[0].name == "First" && v.achievements[0].unlocked_at == .Some(1_700_000_000)
+            // Its pictures come from the hosts of that store.
+            assert c.snap.achievements is .Some(v) && v.achievements[0].icon_file is .Some(f) && f.starts_with("achievement-icons/") && c.ach.stores[ach_at(c, MANUAL) ?? 0u64].games.lookup("oak") is .Some(g) && g.list_store == .Some("shop")
+
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|s| s.contains("media.shop.example")) && !l.sent.any(|s| s.contains("elsewhere.example")))
+
+            // The list is kept for seven days, and in one language.
+            let n = list_asks(lab).len()
+            c.now += HOUR
+            c.handle(.Command(.RefreshAchievements(OAK)))
+            settle_all(mut c, lab)
+            assert list_asks(lab).len() == n && la_sum(c, OAK) == "Ready 2/4 true"
+            // Without an answer of the store the old list stays.
+            give_list(lab, "77", .Err("unreachable"))
+            c.now += LIST_DAYS
+            c.handle(.Command(.RefreshAchievements(OAK)))
+            settle_all(mut c, lab)
+            assert list_asks(lab).len() == n + 1u64 && la_sum(c, OAK) == "Ready 2/4 true"
+            // No request had more than the id.
+            // The search for its name on GameNode is another function.
+            assert !std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|s| s.contains("a.json") || (s.contains("oak") && !s.contains("/v1/search/games"))))
+
+            // A second start has all of it, before any file is read.
+            give_nothing(lab, "oak")
+            let d = Core.new(reader_setup(dir), c.now + 10)
+            settle_all(mut d, lab)
+            assert la_sum(d, OAK) == "Ready 2/4 true"
+            for _ in 0..4u64 { later(mut d, lab, 5) }
+            assert la_sum(d, OAK) == "Ready 2/4 true" && ach_offered(d, OAK)
+        }
+    }
+}
+
+test "ids come from the game folder, then GameNode, then the list of saves" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-la")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { store_ids: "[{\"category\":1,\"uid\":\"500\"},{\"category\":5,\"uid\":\"g1\"}]" })
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            give_files(lab, "elm|500", [la("A", true)], "500")
+            give_files(lab, "oak", [la("A", true)], "77")
+            let c = oak_games(dir, lab, ["oak", "elm"])
+            for _ in 0..4u64 { later(mut c, lab, 5) }
+            // Without a match only the folder counts.
+            assert sent_to(lab, "external-stores").is_empty() && la_sum(c, OAK).starts_with("Ready") && !ach_offered(c, "manual:elm")
+            // A new match reads the games again. The game whose folder names an id asks nobody.
+            c.ach.local.saved_ids.insert("elm", [(1u64, "600"), (1u64, "500")])
+            for g in c.local.games.clone() { infer_game(mut c, g, .Some(gn.library.Game { id: 7u64, name: "Portal" })) }
+            settle_all(mut c, lab)
+            for _ in 0..4u64 { later(mut c, lab, 5) }
+            assert sent_to(lab, "external-stores").len() == 1u64 && la_sum(c, "manual:elm") == "Ready 1/1 false"
+            let last = std.sync.Shared.with_mutex(lab, |mut l| l.local_asks.filter(|a| a.id == "elm" && !a.ids.is_empty()))
+            assert last.len() == 1u64 && [i.uid.clone() for i in last[0].ids] == ["500", "g1", "600"]
+            // GameNode's answer is kept, and the files of the last answer are given back.
+            c.handle(.Command(.RefreshAchievements("manual:elm")))
+            settle_all(mut c, lab)
+            assert sent_to(lab, "external-stores").len() == 1u64
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.local_asks[l.local_asks.len() - 1u64].last.clone()) == ["/files/a.json"]
+            // Another match brings a list of another game: rows without a common code go away.
+            give_files(lab, "oak", [la("Z", true)], "78")
+            for g in c.local.games.clone() { infer_game(mut c, g, .Some(gn.library.Game { id: 8u64, name: "Hades" })) }
+            settle_all(mut c, lab)
+            for _ in 0..4u64 { later(mut c, lab, 5) }
+            c.handle(.Command(.LoadAchievements(OAK)))
+            settle_all(mut c, lab)
+            assert c.snap.achievements is .Some(v) && [a.id.clone() for a in v.achievements] == ["Z"]
+        }
+    }
+}
+
+test "a stored unlock stays, and a list of another game is dropped" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-la")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            give_list(lab, "77", .Ok([listed_one("X", "Other")]))
+            give_files(lab, "oak", [la("A", true, .Some(1_700_000_000)), la("B", true, .Some(1_700_000_500))], "77")
+            let c = oak_games(dir, lab, ["oak"])
+            for _ in 0..2u64 { later(mut c, lab, 5) }
+            assert la_sum(c, OAK) == "Ready 2/2 false"
+            // An older save came back: fewer unlocks, and a later time for one.
+            give_files(lab, "oak", [la("A", true, .Some(1_700_000_900)), la("B", false)], "77")
+            c.handle(.Command(.RefreshAchievements(OAK)))
+            c.handle(.Command(.LoadAchievements(OAK)))
+            settle_all(mut c, lab)
+            assert c.snap.achievements is .Some(v) && [(a.id.clone(), a.unlocked_at ?? 0) for a in v.achievements] == [("A", 1_700_000_000), ("B", 1_700_000_500)]
+            // The files are gone, or the extension fails: nothing changes, and the time is the one of the last good read.
+            let read_at = match c.snap.achievements { .Some(w) => w.last_success_at ?? 0, .None => 0 }
+            for code in ["", "closed", "try_again"] {
+                give_nothing(lab, "oak", code)
+                c.now += HOUR
+                c.handle(.Command(.RefreshAchievements(OAK)))
+                settle_all(mut c, lab)
+                assert la_sum(c, OAK) == "Ready 2/2 false" && c.snap.achievements is .Some(w) && w.last_success_at == .Some(read_at) && w.failure is .None && w.achievements.len() == 2u64
+            }
+            // A file that was not complete is read again soon.
+            give_files(lab, "oak", [la("A", true), la("B", true), la("C", true)], "77")
+            later(mut c, lab, LOCAL_FRESH + 1)
+            assert la_sum(c, OAK) == "Ready 3/3 false"
+            // The full list of the files needs no store.
+            let n = list_asks(lab).len()
+            give_files(lab, "oak", [la("A", true), la("B", false), la("C", false), la("D", false)], "77", true)
+            c.now += LIST_DAYS
+            c.handle(.Command(.RefreshAchievements(OAK)))
+            settle_all(mut c, lab)
+            assert la_sum(c, OAK) == "Ready 3/4 true" && list_asks(lab).len() == n
+            // The game leaves the library with its achievements, and nothing is left after a new start.
+            c.handle(.Command(.Local(.Remove { id: "oak", allow_rediscovery: true })))
+            settle_all(mut c, lab)
+            assert la_sum(c, OAK) == "-" && c.local.achievement_places.lookup("oak") is .None
+            let d = Core.new(reader_setup(dir), c.now + 10)
+            settle_all(mut d, lab)
+            assert la_sum(d, OAK) == "-"
+        }
+    }
+}
+
+test "a missing code asks the store again one time in a day" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-la")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            give_list(lab, "77", .Ok([listed_one("A", "First"), listed_one("B", "Second")]))
+            give_files(lab, "oak", [la("A", true)], "77")
+            let c = oak_games(dir, lab, ["oak"])
+            for _ in 0..2u64 { later(mut c, lab, 5) }
+            assert la_sum(c, OAK) == "Ready 1/2 true" && list_asks(lab).len() == 1u64
+            give_files(lab, "oak", [la("A", true), la("NEW", true)], "77")
+            for _ in 0..3u64 { c.handle(.Command(.RefreshAchievements(OAK))); settle_all(mut c, lab) }
+            assert la_sum(c, OAK) == "Ready 1/2 true" && list_asks(lab).len() == 1u64
+            c.now += LIST_AGAIN
+            give_list(lab, "77", .Ok([listed_one("A", "First"), listed_one("B", "Second"), listed_one("NEW", "Third")]))
+            for _ in 0..3u64 { c.handle(.Command(.RefreshAchievements(OAK))); settle_all(mut c, lab) }
+            assert la_sum(c, OAK) == "Ready 2/3 true" && list_asks(lab).len() == 2u64
+            // Another language needs other names.
+            c.handle(.Command(.Preference(.Locale(.PtBr))))
+            settle_all(mut c, lab)
+            c.handle(.Command(.RefreshAchievements(OAK)))
+            settle_all(mut c, lab)
+            assert list_asks(lab)[2] == "77 true" && la_sum(c, OAK) == "Ready 2/3 true"
+        }
+    }
+}
+
+test "the end of a game brings its unlocks into the recap, the diary, the summary and Insights" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-la")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            let c = oak_games(dir, lab, ["oak"])
+            for _ in 0..2u64 { later(mut c, lab, 5) }
+            assert !ach_offered(c, OAK)
+            let start = c.now + 10
+            c.now = start
+            let exe = "$dir/games/oak/oak"
+            play(mut c, lab, OAK, 40u32)
+            go(mut c, lab, start + 60, [emulator_runs(40u32, start, exe)])
+            assert row(c, OAK) is .Some(r) && r.running
+            let before = file_asks(lab)
+            go(mut c, lab, start + 1800, [emulator_runs(40u32, start, exe)])
+            // The files are not watched during play.
+            assert file_asks(lab) == before
+            give_list(lab, "77", .Ok([gn.contract.AchievementRecord { ..listed_one("A", "First") }, listed_one("B", "Second")]))
+            give_files(lab, "oak", [la("A", true, .Some(start + 300))], "77")
+            go(mut c, lab, start + 1830, [])
+            assert file_asks(lab) > before && la_sum(c, OAK) == "Ready 1/2 true"
+            assert c.snap.recap is .Some(r) && r.achievements is .Ready && r.unlocked == 1u64 && r.all == 2u64 && [a.name.clone() for a in r.earned] == ["First"]
+            c.handle(.Command(.Diary(.Open(OAK))))
+            settle_all(mut c, lab)
+            assert c.snap.diary is .Some(d) && d.earned.len() == 1u64 && d.all == 2u64
+            c.handle(.Command(.Summary(.Open(this_month(c)))))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(v) && v.unlocks == 1u64
+            assert insight_owners(c).contains((MANUAL.clone(), c.m.account.clone()))
+        }
+    }
+}
+
+test "a stopped extension reads nothing, and what is stored stays" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-la")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            give_files(lab, "oak", [la("A", true)], "77")
+            let c = oak_games(dir, lab, ["oak"])
+            for _ in 0..2u64 { later(mut c, lab, 5) }
+            for p in mut c.plugins { if p.manifest.id == "org.example.reader" { p.enabled = false } }
+            let (n, m) = (file_asks(lab), list_asks(lab).len())
+            c.now += LIST_DAYS
+            for _ in 0..3u64 { later(mut c, lab, 5) }
+            c.handle(.Command(.RefreshAchievements(OAK)))
+            ach_exited(mut c, OAK)
+            pick_entry(mut c, lab, OAK)
+            for _ in 0..3u64 { later(mut c, lab, 5) }
+            assert file_asks(lab) == n && list_asks(lab).len() == m && ach_offered(c, OAK) && detail(c).achievements is .Some(s) && s.unlocked == 1u64
+            // After the switch goes back, the games are read again.
+            for p in mut c.plugins { if p.manifest.id == "org.example.reader" { p.enabled = true } }
+            for _ in 0..3u64 { later(mut c, lab, 5) }
+            assert file_asks(lab) > n
+        }
+    }
+}
+
+test "many games are read a few at a time, and each library has its own achievements" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-la")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            for n in 0..23u64 { give_files(lab, "g$n", [la("A", true)]) }
+            let c = Core.new(reader_setup(dir), 1_800_000_000)
+            settle_all(mut c, lab)
+            later(mut c, lab, 1)
+            add_games(mut c, lab, dir, ["g$n" for n in 0..23u64])
+            assert file_asks(lab) == 0u64
+            later(mut c, lab, 1)
+            assert file_asks(lab) == 5u64
+            // A selected one does not wait for the others.
+            pick_entry(mut c, lab, "manual:g22")
+            assert la_sum(c, "manual:g22").starts_with("Ready") && file_asks(lab) < 23u64
+            for _ in 0..10u64 { later(mut c, lab, 5) }
+            assert [n for n in 0..23u64 if !ach_offered(c, "manual:g$n")].is_empty()
+            // The library of the account that signs in takes over the ones of the guest.
+            enter(mut c, lab)
+            later(mut c, lab, 1)
+            assert c.m.account != gn.store.GUEST && ach_offered(c, "manual:g3")
+            c.handle(.Command(.Auth(.SignOut)))
+            settle_all(mut c, lab)
+            assert c.m.account == gn.store.GUEST && !ach_offered(c, "manual:g3")
+        }
+    }
+}
+
+test "a restore waits for one read of a game whose places are not known" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-la")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(reader_setup(temp.path()), 1_800_000_000)
+            settle_all(mut c, lab)
+            give_files(lab, "oak", [])
+            give_nothing(lab, "elm", "failed")
+            // Games of a store and unknown games have no such file.
+            assert !local_ach_first(mut c, "shop:1") && !local_ach_first(mut c, "oak")
+            for id in ["oak", "elm"] {
+                put("${temp.path()}/games/$id/$id", "x", true)
+                let g = p_game(id, "${temp.path()}/games/$id", "${temp.path()}/games/$id/$id")
+                put_game(mut c, g)
+                c.ach.local.passed.insert(id.clone())
+                assert local_ach_first(mut c, id) && local_ach_first(mut c, id)
+                for _ in 0..3u64 { later(mut c, lab, 1) }
+                assert !local_ach_first(mut c, id) && file_asks(lab) >= 1u64
+            }
+            // The answer without a file has the places, and the read that failed does not hold the restore for ever.
+            assert c.local.achievement_places.lookup("oak") == .Some(["/places/a.json"]) && !c.local.achievement_places.contains("elm")
+        }
+    }
+}
+
+test "a code that a file has only as its sum finds its row" {
+    let a = gn.contract.AchievementRecord { id: "123456789", name: "One" }
+    let rows: Vec<gn.contract.AchievementRecord> = [a.clone(), gn.contract.AchievementRecord { id: "B", name: "Two" }]
+    let sum = gn.contract.AchievementRecord { id: "crc32:cbf43926", name: "crc32:cbf43926", unlocked: true, unlocked_at: .Some(5) }
+    assert list_fits(rows, [sum.clone()]) && !list_fits([rows[1].clone()], [sum.clone()])
+    unlock_rows(mut rows, [sum])
+    assert rows[0].unlocked && rows[0].unlocked_at == .Some(5) && !rows[1].unlocked
+}
+
+test "a game whose saves only the extension knows gets its save profile after the first read" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let helper_path = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if helper_path.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-la")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/tool/manifest.yaml", "Oak:\n  files:\n    \"<root>/userdata/<storeUserId>/77/remote\":\n      tags:\n        - save\n  installDir:\n    oak: {}\n  launch:\n    \"<base>/oak\":\n      - when:\n          - os: linux\n", false)
+            put("$dir/user/Layer/77/remote/a.sav", "one", false)
+            let c = Core.new(Setup { save_tool: SaveTool { helper: helper_path, manifest: "$dir/tool/manifest.yaml", data: "$dir/data" }, ..reader_setup(dir) }, 1_800_000_000)
+            settle_all(mut c, lab)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.local_files.insert("oak", Result<gn.plugin.LocalAchievementsAnswer, str>.Ok(gn.plugin.LocalAchievementsAnswer { places: ["$dir/user/Layer/77"] })) })
+            add_games(mut c, lab, dir, ["oak"])
+            for _ in 0..4u64 { later(mut c, lab, 5) }
+            assert c.local.saves.len() == 1u64 && c.local.saves[0].p.title == "Oak" && c.local.saves[0].p.files == ["$dir/user/Layer/77/remote/a.sav"]
+        } }
+    }
+}

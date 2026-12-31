@@ -1,0 +1,387 @@
+namespace gn.local_achievements
+
+const T_NOW: i64 = 1800000000
+
+fn t_row(r: gn.plugin.Achievement) -> str { let at = if r.unlocked_at is .Some(t) { "$t" } else { "-" }; "${r.id}:${r.unlocked}:$at" }
+fn t_rows(rows: Vec<gn.plugin.Achievement>) -> str { std.text.join([t_row(r) for r in rows], " ") }
+fn t_read(text: str) -> str { t_bytes(std.bytes.of_str(text)) }
+fn t_bytes(b: [u8]) -> str {
+    match read_layout(b, "en", T_NOW) { .Known { sheet } => "${if sheet.holds == .List { "list" } else { "progress" }} ${t_rows(sheet.rows)}", .Cut => "cut", .Other => "other" }
+}
+
+test "each layout is known by its content" {
+    assert t_read(S_OBJECT) == "progress T_ONE:true:1700000000 T_TWO:true:- T_THREE:false:-"
+    assert t_read(S_LIST) == "list T_ONE:false:- T_TWO:false:- T_THREE:false:-"
+    assert t_read(S_PROGRESS_LIST) == "progress T_ONE:true:1700000000 T_TWO:false:-"
+    assert t_read(S_SECTIONS) == "progress T_ONE:true:1700000000 T_TWO:false:-"
+    assert t_read(S_LINES) == "progress T_ONE:true:1700000000 T_TWO:true:- T_THREE:false:-"
+}
+
+test "a time that cannot be one is no time" {
+    for t in ["0", "946684799", "1800000001", "-5", "\"soon\"", "1e99"] { assert t_read("{\"A\":{\"earned\":true,\"earned_time\":$t}}") == "progress A:true:-" }
+    assert t_read("{\"A\":{\"earned\":false,\"earned_time\":1700000000}}") == "progress A:false:-"
+}
+
+test "UTF-16 and marks are read" {
+    for low in [true, false] {
+        let b: Vec<u8> = if low { [0xffu8, 0xfeu8] } else { [0xfeu8, 0xffu8] }
+        for x in std.bytes.of_str(S_SECTIONS) { if low { b.push(x); b.push(0u8) } else { b.push(0u8); b.push(x) } }
+        assert t_bytes(b) == "progress T_ONE:true:1700000000 T_TWO:false:-"
+    }
+    let b: Vec<u8> = [0xefu8, 0xbbu8, 0xbfu8]
+    for x in std.bytes.of_str(S_OBJECT) { b.push(x) }
+    assert t_bytes(b).starts_with("progress T_ONE")
+}
+
+test "damaged, cut, large and other files give nothing" {
+    assert t_read("") == "cut" && t_read(S_OBJECT[0u64..40u64]) == "cut" && t_read(S_LIST[0u64..60u64]) == "cut"
+    for text in ["{\"language\":\"en\"}", "{\"A\":{\"name\":\"x\"}}", "[1,2]", "[]", "{bad}", "hello", "[Video]\nWidth=1920\n", "[Achievements]\nA=maybe\n", "{\"A\":{\"earned\":\"maybe\"}}", "[{\"displayName\":\"x\"}]"] { assert t_read(text) == "other" }
+    assert t_bytes([0xc3u8, 0x28u8, 0u8, 1u8]) == "other"
+    assert t_bytes(Vec.filled<u8>(MAX_FILE + 1u64, ' ')) == "other"
+}
+
+fn t_one(code: str, on: bool, at: Option<i64>) -> gn.plugin.Achievement { gn.plugin.Achievement { id: code.clone(), name: code.clone(), unlocked: on, unlocked_at: at } }
+
+test "files join with the earliest time, and a list gives the total" {
+    let a = Sheet { holds: .Progress, rows: [t_one("A", true, .Some(1700000500)), t_one("C", false, .None)] }
+    let b = Sheet { holds: .Progress, rows: [t_one("A", true, .Some(1700000000)), t_one("B", true, .None), t_one("c", true, .Some(1700000009))] }
+    let (rows, whole) = joined([a.clone(), b.clone()], .None)
+    assert !whole && t_rows(rows) == "A:true:1700000000 C:true:1700000009 B:true:-"
+    let list = Sheet { holds: .List, rows: [gn.plugin.Achievement { id: "a", name: "First" }, gn.plugin.Achievement { id: "D", name: "Last" }] }
+    let (full, all) = joined([a, b.clone()], .Some(list))
+    assert all && t_rows(full) == "a:true:1700000000 D:false:-" && full[0].name == "First"
+    // A list of something else gives no total.
+    let (kept, no) = joined([b], .Some(Sheet { holds: .List, rows: [gn.plugin.Achievement { id: "Z", name: "Other" }] }))
+    assert !no && kept.len() == 3u64
+}
+
+test "shared folders are never searched" {
+    let home = "/home/me"
+    let no: Map<str, str> = Map.new()
+    for root in ["/", "/home", "/home/me", "/home/me/Downloads", "/usr", "/usr/bin", "/opt", "/mnt/disk", "/run/media/me/disk", "/pfx/drive_c", "/pfx/drive_c/Program Files", "/pfx/drive_c/windows/system32"] { assert !may_search(root, home, no) }
+    for root in ["/home/me/games/Oak", "/opt/oak", "/mnt/disk/Oak", "/run/media/me/disk/Oak", "/pfx/drive_c/Program Files/Oak"] { assert may_search(root, home, no) }
+    let places: Map<str, str> = Map.new()
+    places.insert("roaming", "/data/all/me/Roaming")
+    assert !may_search("/data/all", home, places) && !may_search("/data/all/me/Roaming", home, places)
+    let own: Map<str, str> = Map.new()
+    own.insert("roaming", "/data/Oak/pfx/drive_c/users/me/AppData/Roaming")
+    assert may_search("/data/Oak", home, own)
+    assert !may_search("C:\\", "C:\\Users\\me", no) && !may_search("C:\\Program Files", "C:\\Users\\me", no) && may_search("D:\\Oak", "C:\\Users\\me", no)
+}
+
+test "paths keep their form" {
+    assert below("C:\\Users\\me", "GSE Saves") == "C:\\Users\\me\\GSE Saves" && below("/a/", "b") == "/a/b"
+    assert tidy("/game/./x/../saves/") == "/game/saves/" || tidy("/game/./x/../saves/") == "/game/saves"
+    assert tidy("C:\\game\\..\\saves") == "C:\\saves" && tidy("/../../x") == ""
+    assert inside("/a/b/c", "/a/b") && !inside("/a/bc", "/a/b") && !inside("/a/b/../c", "/a/b")
+    assert is_id("480") && !is_id("0") && !is_id("../1") && !is_id("") && !is_id("123456789012345678901")
+}
+
+struct Room { dir: str, game: str, data: str }
+fn t_put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.make_dir_all(folder_of(path))?; std.sys.Fs.write(path, std.bytes.of_str(text))? }
+fn t_room(dir: str) -> Room needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let real = gn.plugin_sdk.real_folder(dir)
+    let r = Room { dir: real.clone(), game: below(real, "games/Oak"), data: below(real, "user/data") }
+    std.sys.Fs.make_dir_all(r.game)?
+    std.sys.Fs.make_dir_all(r.data)?
+    r
+}
+fn t_ask(r: Room, role: str) -> gn.plugin.LocalAchievementsAsk {
+    let places: Map<str, str> = Map.new()
+    places.insert(role.clone(), r.data.clone())
+    gn.plugin.LocalAchievementsAsk { id: "m1", root: r.game.clone(), executable: below(r.game, "oak"), places }
+}
+fn t_answer(a: gn.plugin.LocalAchievementsAsk) -> gn.plugin.LocalAchievementsAnswer needs { std.sys.Fs, std.sys.Clock } fails { gn.plugin.Fault } { answer(a, "/home/nobody")? }
+/// Every file below a folder, with its content and its time.
+fn t_state(dir: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    let list = std.sys.Fs.list(dir) ?? []
+    list.sort_by(|a, b| a.name.cmp(b.name))
+    for e in list {
+        let p = below(dir, e.name)
+        let at = try { std.sys.Fs.stat(p)?.modified.ns } catch { _ => 0i64 }
+        out = "$out|$p $at"
+        if e.kind is .Dir { out = "$out${t_state(p)}" } else if e.kind is .File { out = "$out=${std.sys.Fs.read_text(p) ?? "?"}" }
+    }
+    out
+}
+
+test "the id of the game folder finds a known place, and nothing changes" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-la-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        for role in ["roaming", "linux_data"] {
+            let r = t_room(below(t.path(), role))?
+            t_put(below(r.game, "steam_settings/steam_appid.txt"), "990001\n")?
+            t_put(below(r.game, "steam_settings/achievements.json"), S_LIST)?
+            t_put(below(r.game, "steam_settings/images/one.png"), "p")?
+            t_put(below(r.dir, "games/outside.png"), "p")?
+            t_put(below(r.data, "GSE Saves/990001/achievements.json"), S_OBJECT)?
+            t_put(below(r.data, "GSE Saves/990002/achievements.json"), "{\"OTHER\":{\"earned\":true}}")?
+            let before = t_state(r.dir)
+            let ask = t_ask(r, role)
+            ask.ids = [gn.plugin.StoreId { category: 1u64, uid: "990002" }]
+            ask.locale = "pt-BR"
+            let a = t_answer(ask)?
+            assert a.known && a.complete && a.category == 1u64 && a.uid == "990001"
+            assert t_rows(a.achievements) == "T_ONE:true:1700000000 T_TWO:true:- T_THREE:false:-"
+            assert a.achievements[1].name == "Dois" && a.achievements[1].hidden && !a.achievements[0].hidden
+            // A picture is used only when it is really inside the folder of the game.
+            assert a.achievements[0].icon == Option.Some(below(r.game, "steam_settings/images/one.png")) && a.achievements[0].icon_gray is .None
+            assert a.places.contains(below(r.data, "GSE Saves/990001")) && a.places.contains(below(r.data, "Goldberg SteamEmu Saves/990001")) && !a.places.any(|p| p.contains("990002"))
+            assert t_state(r.dir) == before
+        }
+    }
+}
+
+test "a picture behind a link out of the game folder is not used" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-la-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = t_room(t.path())?
+        t_put(below(r.dir, "secret/one.png"), "p")?
+        t_put(below(r.game, "steam_settings/steam_appid.txt"), "990001")?
+        t_put(below(r.game, "steam_settings/achievements.json"), S_LIST)?
+        t_put(below(r.data, "GSE Saves/990001/achievements.json"), S_OBJECT)?
+        std.sys.Fs.symlink(below(r.dir, "secret"), below(r.game, "steam_settings/images"))?
+        let a = t_answer(t_ask(r, "linux_data"))?
+        assert a.complete && a.achievements[0].icon is .None
+    }
+}
+
+test "ids that are given are used in order, and only the ones of the game" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-la-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = t_room(t.path())?
+        let ask = t_ask(r, "roaming")
+        let none = t_answer(ask)?
+        assert !none.known && none.uid == "" && none.category == 0u64 && none.places.all(|p| inside(p, r.game))
+        t_put(below(r.data, "GSE Saves/990009/achievements.json"), S_OBJECT)?
+        assert !t_answer(ask)?.known
+        ask.ids = [gn.plugin.StoreId { category: 5u64, uid: "990009" }]
+        assert !t_answer(ask)?.known
+        ask.ids = [gn.plugin.StoreId { category: 1u64, uid: "990008" }, gn.plugin.StoreId { category: 1u64, uid: "990009" }, gn.plugin.StoreId { category: 1u64, uid: "../990009" }]
+        let a = t_answer(ask)?
+        assert a.known && !a.complete && a.uid == "990009" && a.places.contains(below(r.data, "GSE Saves/990009")) && !a.places.any(|p| p.contains("990008"))
+        std.sys.Fs.remove_tree(below(r.data, "GSE Saves"))?
+        // Without a file every id has its folders, up to a limit.
+        assert t_answer(ask)?.places.contains(below(r.data, "GSE Saves/990008")) && t_answer(ask)?.places.contains(below(r.data, "GSE Saves/990009"))
+        for n in 0u64..60u64 { ask.ids.push(gn.plugin.StoreId { category: 1u64, uid: "${n + 1000u64}" }) }
+        assert t_answer(ask)?.places.len() == MAX_PLACES
+    }
+}
+
+test "the folder of the game is searched inside its limits" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-la-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = t_room(t.path())?
+        t_put(below(r.game, "data/any/achievements.ini"), S_SECTIONS)?
+        t_put(below(r.game, "saves/777/achievements.json"), "{\"OTHER\":{\"earned\":true}}")?
+        t_put(below(r.game, "a/b/c/d/e/achiev.ini"), "[T_DEEP]\nAchieved=1\n")?
+        t_put(below(r.game, "a/b/c/d/e/f/achiev.ini"), "[T_TOO_DEEP]\nAchieved=1\n")?
+        t_put(below(r.dir, "elsewhere/achievements.json"), "{\"LINKED\":{\"earned\":true}}")?
+        std.sys.Fs.symlink(below(r.dir, "elsewhere"), below(r.game, "link"))?
+        let ask = t_ask(r, "roaming")
+        let a = t_answer(ask)?
+        assert a.known && a.uid == ""
+        let codes = [x.id.clone() for x in a.achievements]
+        codes.sort()
+        assert codes == ["T_DEEP", "T_ONE", "T_TWO"]
+        // The folder with the digits of the game itself is used.
+        ask.ids = [gn.plugin.StoreId { category: 1u64, uid: "777" }]
+        assert t_answer(ask)?.achievements.any(|x| x.id == "OTHER")
+        // With a file of the last answer there is no second search.
+        ask.ids = []
+        ask.last = [below(r.game, "data/any/achievements.ini")]
+        assert t_rows(t_answer(ask)?.achievements) == "T_ONE:true:1700000000 T_TWO:false:-"
+        ask.last = [below(r.game, "gone.json"), below(r.dir, "elsewhere/achievements.json")]
+        assert t_answer(ask)?.achievements.len() == 3u64
+    }
+}
+
+test "the search stops at the limit of folders" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-la-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = t_room(t.path())?
+        for n in 0u64..1100u64 { std.sys.Fs.make_dir_all(below(r.game, "f${n + 1000u64}"))? }
+        t_put(below(r.game, "f2099/achievements.json"), S_OBJECT)?
+        assert search(r.game).files.is_empty()
+        t_put(below(r.game, "f1000/achievements.json"), S_OBJECT)?
+        assert search(r.game).files.len() == 1u64
+    }
+}
+
+test "settings that move the files are followed only to safe places" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-la-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = t_room(t.path())?
+        let user = below(r.game, "steam_settings/configs.user.ini")
+        t_put(below(r.game, "steam_settings/steam_appid.txt"), "990001")?
+        t_put(below(r.game, "own/990001/achievements.json"), S_OBJECT)?
+        t_put(below(r.data, "My Saves/990001/achievements.json"), S_PROGRESS_LIST)?
+        t_put(below(r.dir, "far/990001/achievements.json"), S_OBJECT)?
+        t_put(user, "[user::saves]\nlocal_save_path=./own\n")?
+        let a = t_answer(t_ask(r, "roaming"))?
+        assert a.known && a.places[0] == below(r.game, "own/990001")
+        std.sys.Fs.remove_tree(below(r.game, "own"))?
+        t_put(user, "[user::saves]\nsaves_folder_name=My Saves\n")?
+        let b = t_answer(t_ask(r, "roaming"))?
+        assert b.known && b.places[0] == below(r.data, "My Saves/990001")
+        for bad in ["local_save_path=../../far", "local_save_path=${below(r.dir, "far")}", "saves_folder_name=../far", "local_save_path=${r.data}"] {
+            t_put(user, "[user::saves]\n$bad\n")?
+            let c = t_answer(t_ask(r, "roaming"))?
+            assert !c.known && c.uid == "990001" && !c.places.any(|p| p.contains("far")) && c.places.contains(below(r.data, "GSE Saves/990001"))
+        }
+    }
+}
+
+test "a file that the game writes now is asked for again" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-la-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = t_room(t.path())?
+        t_put(below(r.game, "steam_appid.txt"), "990001")?
+        let file = below(r.data, "GSE Saves/990001/achievements.json")
+        t_put(file, S_OBJECT[0u64..50u64])?
+        let code = try { let _ = t_answer(t_ask(r, "roaming"))?; "" } catch { gn.plugin.Fault { code, .. } => code }
+        assert code == "try_again"
+        // A file without an unlock is one of achievements.
+        t_put(file, "{}")?
+        let a = t_answer(t_ask(r, "roaming"))?
+        assert a.known && a.achievements.is_empty()
+    }
+}
+
+fn t_known(b: [u8]) -> str { match read_layout(b, "en", T_NOW, true) { .Known { sheet } => "known ${t_rows(sheet.rows)}", .Cut => "cut", .Other => "other" } }
+fn t_known_text(text: str) -> str { t_known(std.bytes.of_str(text)) }
+
+test "the other forms of a value and of a time are read" {
+    assert t_read(S_BRACES) == "progress T_ONE:true:1700000000 T_TWO:false:- T_THREE:true:-"
+    assert t_read(S_FIELDS) == "progress T_ONE:true:1700000000 T_TWO:false:-"
+    assert t_read(S_WORDS) == "progress T_ONE:true:- T_TWO:false:-"
+    assert t_read(S_HEX) == "progress T_ONE:true:1700000000 T_TWO:false:-"
+    assert t_read(S_STATE) == "progress T_ONE:true:1700000000 T_TWO:false:-"
+    // The first seven digits, milliseconds, and the other name of a time.
+    assert t_read("[T_ONE]\nachieved=true\nunlocktime=1700000\n") == "progress T_ONE:true:1700000000"
+    assert t_read("[T_ONE]\nAchieved=true\nTimeUnlocked=1700000000000\n") == "progress T_ONE:true:1700000000"
+    for text in ["[State]\nA=maybe\n[Time]\nA=0\n", "[Achievements]\nA={time = 5}\n", "[Achievements]\nA={unlocked = true\n", "[A]\nState=0100\n"] { assert t_read(text) == "other" }
+}
+
+test "looser forms are read only in a known place" {
+    assert t_known_text(S_LINES_PLAIN) == "known T_ONE:true:1700000000 T_TWO:false:-" && t_read(S_LINES_PLAIN) == "other"
+    assert t_known_text(S_TIMES) == "known T_ONE:true:1700000000 T_TWO:false:-" && t_read(S_TIMES) == "other"
+    assert t_known_text(S_TIME_LIST) == "known T_ONE:true:1700000000 T_TWO:false:-" && t_read(S_TIME_LIST) == "other"
+    assert t_known_text("[SteamAchievements]\nCount=0\n") == "known " && t_read("[SteamAchievements]\nCount=0\n") == "other"
+    for text in ["hello world", "one 1 2 3", "[Video]\nWidth=1920\n", "{\"A\":{\"x\":1}}"] { assert t_known_text(text) == "other" }
+}
+
+fn t_put_four(mut b: Vec<u8>, n: u64) { for i in 0u64..4u64 { b.push(((n >> (i * 8u64)) & 255u64).to_u8()) } }
+fn t_table(rows: Vec<(str, u64, u64)>) -> Vec<u8> {
+    let b: Vec<u8> = []
+    t_put_four(mut b, rows.len())
+    for r in rows { t_put_four(mut b, std.hash.crc32(std.bytes.of_str(r.0)).to_u64()); t_put_four(mut b, 0u64); t_put_four(mut b, r.1); t_put_four(mut b, 0u64); t_put_four(mut b, 0u64); t_put_four(mut b, r.2) }
+    b
+}
+
+test "a table with sums of the codes joins the codes" {
+    // The known check value of CRC-32.
+    assert crc_code("123456789") == "crc32:cbf43926"
+    let b = t_table([("T_ONE", 1700000000u64, 1u64), ("T_TWO", 0u64, 0u64)])
+    assert t_bytes(b) == "progress ${crc_code("T_ONE")}:true:1700000000 ${crc_code("T_TWO")}:false:-"
+    assert t_bytes(b[0u64..b.len() - 1u64]) == "other" && t_known(t_table([])) == "known " && t_bytes(t_table([])) == "other"
+    let .Known { sheet } = read_layout(b, "en", T_NOW) else { assert false; return }
+    let plain = Sheet { holds: .Progress, rows: [t_one("T_ONE", true, .None)] }
+    let (rows, _) = joined([sheet.clone(), plain], .None)
+    assert t_rows(rows) == "T_ONE:true:1700000000 ${crc_code("T_TWO")}:false:-"
+    let list = Sheet { holds: .List, rows: [gn.plugin.Achievement { id: "T_ONE", name: "One" }, gn.plugin.Achievement { id: "T_TWO", name: "Two" }] }
+    let (full, all) = joined([sheet], .Some(list))
+    assert all && t_rows(full) == "T_ONE:true:1700000000 T_TWO:false:-" && full[0].name == "One"
+}
+
+test "every known place is read, and its folder is one for the copies" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-la-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let n: u64 = 0
+        for (list, category, id) in [(known_places(), STEAM, "990001"), (gog_places(), GOG, "990005"), (epic_places(), 1001u64, "0123456789abcdef0123456789abcdef")] {
+            for k in list { for name in k.files {
+                n += 1u64
+                let r = t_room(below(t.path(), "r$n"))?
+                let folder = below(r.data, k.folder.replace("{id}", id))
+                let file = below(folder, name.replace("{id}", id)).replace("*", "someone")
+                if name.ends_with(".bin") { std.sys.Fs.make_dir_all(folder_of(file))?; std.sys.Fs.write(file, t_table([("T_ONE", 1700000000u64, 1u64)]))? } else { t_put(file, if name.ends_with(".json") { S_OBJECT } else if name == "achievement" { S_LINES_PLAIN } else { S_SECTIONS })? }
+                let ask = t_ask(r, k.role)
+                assert !t_answer(ask)?.known
+                ask.ids = [gn.plugin.StoreId { category, uid: id.clone() }]
+                let before = t_state(r.dir)
+                let a = t_answer(ask)?
+                assert a.known && a.achievements[0].unlocked && a.achievements[0].unlocked_at == .Some(1700000000) && a.places.contains(folder) && a.files == [file]
+                assert t_state(r.dir) == before && (a.uid == "") == (category != STEAM)
+            } }
+        }
+        assert n > 25u64
+    }
+}
+
+test "files beside the program name the ids of other stores" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-la-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let g = t_room(below(t.path(), "gog"))?
+        t_put(below(g.game, "goggame-990007.info"), "{\"gameId\":\"990007\",\"rootGameId\":\"990006\"}")?
+        t_put(below(g.data, "NemirtingasGalaxyEmu/me/990006/achievements.json"), S_TIMES)?
+        let ask = t_ask(g, "roaming")
+        let a = t_answer(ask)?
+        assert a.known && a.places.contains(below(g.data, "NemirtingasGalaxyEmu/*/990006")) && a.files.contains(below(g.game, "goggame-990007.info"))
+        // The next read finds the id again without a search.
+        ask.last = a.files.clone()
+        assert t_answer(ask)?.known
+
+        let e = t_room(below(t.path(), "epic"))?
+        t_put(below(e.game, ".egstore/a.mancpn"), "{\"CatalogNamespace\":\"0123456789ABCDEF0123456789abcdef\"}")?
+        t_put(below(e.game, "NemirtingasEpicEmu.json"), "{\"SavePath\":\"./own\"}")?
+        t_put(below(e.game, "own/NemirtingasEpicEmu/77/0123456789abcdef0123456789abcdef/achievements.json"), S_TIME_LIST)?
+        assert t_rows(t_answer(t_ask(e, "roaming"))?.achievements) == "T_ONE:true:1700000000 T_TWO:false:-"
+        t_put(below(e.game, "NemirtingasEpicEmu.json"), "{\"SavePath\":\"../../far\"}")?
+        t_put(below(e.dir, "far/NemirtingasEpicEmu/77/0123456789abcdef0123456789abcdef/achievements.json"), S_OBJECT)?
+        assert !t_answer(t_ask(e, "roaming"))?.places.any(|p| p.contains("far"))
+
+        let n = t_room(below(t.path(), "name"))?
+        t_put(below(n.game, "epic_emu.ini"), "[Settings]\nAppName = Oak\n")?
+        t_put(below(n.data, "Epic/RUNE/Oak/achievements.ini"), S_WORDS)?
+        t_put(below(n.data, "Epic/secret/achievements.ini"), S_SECTIONS)?
+        let b = t_answer(t_ask(n, "public_documents"))?
+        assert b.known && b.places.contains(below(n.data, "Epic/RUNE/Oak"))
+        t_put(below(n.game, "epic_emu.ini"), "AppName=../secret\n")?
+        assert !t_answer(t_ask(n, "public_documents"))?.known
+
+        let u = t_room(below(t.path(), "ubi"))?
+        t_put(below(u.game, "achievements_schema.json"), "{\"T_ONE\":{},\"T_TWO\":{},\"T_THREE\":{}}")?
+        t_put(below(u.data, "R1 UplayEmu Saves/5/achievements.json"), "{\"OTHER\":{\"earned\":true}}")?
+        assert !t_answer(t_ask(u, "roaming"))?.known
+        t_put(below(u.data, "Goldberg UplayEmu Saves/4/achievements.json"), S_OBJECT)?
+        assert t_answer(t_ask(u, "roaming"))?.achievements.len() == 3u64
+    }
+}
+
+test "the folders of users in the game folder are no ids" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-la-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = t_room(t.path())?
+        t_put(below(r.game, "3DMGAME/76561/stats/achievements.ini"), S_STATE)?
+        t_put(below(r.game, "Profile/12/Stats/Achievements.Bin"), "[T_BIN]\nHaveAchieved=1\nHaveAchievedTime=1700000000\n")?
+        t_put(below(r.game, "SteamData/user_stats.ini"), S_BRACES)?
+        let a = t_answer(t_ask(r, "roaming"))?
+        assert a.achievements.any(|x| x.id == "T_BIN" && x.unlocked) && a.achievements.any(|x| x.id == "T_THREE" && x.unlocked) && a.files.len() == 3u64
+        // The same places are there on a computer without the files, and a Linux game has none of them.
+        let clean = t_room(below(t.path(), "clean"))?
+        for name in IN_GAME { assert a.places.contains(below(r.game, name)) && t_answer(t_ask(clean, "roaming"))?.places.contains(below(clean.game, name)) }
+        assert t_answer(t_ask(clean, "linux_data"))?.places.is_empty()
+    }
+}

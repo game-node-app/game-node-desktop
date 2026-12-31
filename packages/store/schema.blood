@@ -1373,6 +1373,22 @@ const OVERLAY_KEYS: str = """
     ALTER TABLE new_hud_bindings RENAME TO hud_bindings;
     """
 
+/// The achievements of DRM-free games: a list can lack its total, and its names can come from a store.
+const LOCAL_ACHIEVEMENTS: str = """
+    ALTER TABLE achievement_games ADD COLUMN complete INTEGER NOT NULL DEFAULT 1 CHECK (complete IN (0, 1));
+    -- The store that gave the list, for the hosts of its icons, and when it did.
+    ALTER TABLE achievement_games ADD COLUMN list_store TEXT;
+    ALTER TABLE achievement_games ADD COLUMN list_read_at INTEGER;
+
+    -- Every folder or file where a DRM-free game may keep achievements and saves beside them, for the copies of its saves.
+    CREATE TABLE local_achievement_places (
+        game_id TEXT NOT NULL REFERENCES local_games (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL CHECK (position >= 0),
+        path TEXT NOT NULL CHECK (path <> ''),
+        PRIMARY KEY (game_id, position)
+    ) STRICT;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
@@ -1393,9 +1409,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 23, name: "big picture", up: BIG_PICTURE.clone() }
         sql.Migration { version: 24, name: "overlay", up: OVERLAY.clone() }
         sql.Migration { version: 25, name: "overlay keys", up: OVERLAY_KEYS.clone() }
+        sql.Migration { version: 26, name: "local achievements", up: LOCAL_ACHIEVEMENTS.clone() }
     ]
 }
-const NEWEST: i64 = 25
+const NEWEST: i64 = 26
 
 /// Consolidated schema at version `NEWEST` for brand-new empty databases.
 /// Avoids replaying all 16 historical migrations (including table drop/rebuild cycles) on fresh databases
@@ -1828,6 +1845,9 @@ const FRESH_SCHEMA: str = """
         failure TEXT,
         in_portuguese INTEGER NOT NULL CHECK (in_portuguese IN (0, 1)),
         icon_base TEXT,
+        complete INTEGER NOT NULL DEFAULT 1 CHECK (complete IN (0, 1)),
+        list_store TEXT,
+        list_read_at INTEGER,
         UNIQUE (store, store_account_id, store_game_id),
         CHECK (unlocked BETWEEN 0 AND total),
         CHECK ((latest_id IS NULL) = (latest_name IS NULL))
@@ -2339,6 +2359,13 @@ const FRESH_SCHEMA: str = """
         image_id TEXT,
         file TEXT NOT NULL CHECK (file <> ''),
         PRIMARY KEY (entry_key, kind)
+    ) STRICT;
+
+    CREATE TABLE local_achievement_places (
+        game_id TEXT NOT NULL REFERENCES local_games (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL CHECK (position >= 0),
+        path TEXT NOT NULL CHECK (path <> ''),
+        PRIMARY KEY (game_id, position)
     ) STRICT;
 
     CREATE TABLE hud_settings (

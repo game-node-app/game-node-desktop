@@ -346,7 +346,7 @@ fn bpHudActionInfo(a: App, row: BpHudRow, ed: Option<gn.contract.HudEditor>, not
         .CopyText => (.Copy, a.t("hud.copy")),
         .Check => {
             let label = match note {
-                .Some(n) => match n.go { .Some(g) => g.0, .None => a.t("Check again") }
+                .Some(n) => match n.go { .Some(g) if g.1 is .Check => g.0, _ => a.t("Check again") }
                 .None => a.t("Check again")
             }
             (.Refresh, label)

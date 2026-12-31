@@ -151,8 +151,8 @@ pub struct Owned { pub id: str, pub name: str, pub fields: Map<str, str> = Map.n
 @derive(std.Json)
 pub struct OwnedAnswer { pub games: Vec<Owned> = [] }
 
-@derive(std.Json)
-pub struct Count { pub id: str, pub seconds: i64, pub last_played: Option<i64> = .None }
+@derive(Eq, std.Json)
+pub struct Count { pub id: str, pub seconds: i64, pub last_played: Option<i64> = .None, pub first_played: Option<i64> = .None }
 @derive(std.Json)
 pub struct CountersAnswer { pub counters: Vec<Count> = [] }
 

@@ -274,7 +274,7 @@ game's total SHALL leave that game's total unchanged, not set it to zero.
 
 
 ### Requirement: Steam playtime counter
-The Steam integration SHALL read each Steam account's per-game total and last-played time from that account's `localconfig.vdf` under every discovered Steam root when its counter is requested. A game's total SHALL come from the Steam account that played it most recently. Fields SHALL follow `docs/steam-playtime-counter.md`: Playtime minutes converted to seconds and LastPlayed Unix seconds. Core SHALL retain attribution and submission policy.
+The Steam integration SHALL read each Steam account's per-game total and last-played time from that account's `localconfig.vdf` under every discovered Steam root when its counter is requested. While a Steam account is connected, it SHALL also read that account's totals with the first and the last played time from Steam. A game that the connected account played SHALL use the values of that account, the higher total and the later date of the two places. Any other game's total SHALL come from the Steam account that played it most recently. When Steam does not answer, the files on the PC SHALL still give the totals. Fields SHALL follow `docs/steam-playtime-counter.md`: Playtime minutes converted to seconds and LastPlayed Unix seconds. Core SHALL retain attribution and submission policy.
 
 #### Scenario: One Steam account
 - **WHEN** one Steam account on the PC has 754 minutes recorded for app `620`
@@ -283,6 +283,14 @@ The Steam integration SHALL read each Steam account's per-game total and last-pl
 #### Scenario: Two Steam accounts played the same game
 - **WHEN** two Steam accounts on the PC have totals for app `620`
 - **THEN** the total from the account with the later last-played time is used
+
+#### Scenario: Connected Steam account
+- **WHEN** a Steam account is connected and it played app `620`
+- **THEN** the total and the last-played time are the ones of that account, also when another account on the PC played later, and the first-played time is known
+
+#### Scenario: Steam does not answer
+- **WHEN** a Steam account is connected and Steam cannot be reached
+- **THEN** the totals come from the files on the PC, and a first-played time that was read before stays
 
 #### Scenario: Malformed config
 - **WHEN** one account's `localconfig.vdf` is malformed

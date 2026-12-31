@@ -18,8 +18,8 @@ const RETRY_MOST: i64 = 30
 /// The interface tells about listings that fail from this one in a row.
 const FAILS_SHOWN: u64 = 2
 
-pub struct Submission { pub provider: str, pub source: str, pub game_id: u64, pub seconds: i64, pub last_played: Option<i64> = .None }
-pub struct SubmitResult { pub provider: str, pub game_id: u64, pub seconds: i64, pub ok: bool }
+pub struct Submission { pub provider: str, pub source: str, pub game_id: u64, pub seconds: i64, pub last_played: Option<i64> = .None, pub first_played: Option<i64> = .None }
+pub struct SubmitResult { pub provider: str, pub game_id: u64, pub seconds: i64, pub first_played: Option<i64> = .None, pub ok: bool }
 @derive(Copy, Eq)
 pub enum SubmitStop { Finished, Unauthorized, Unavailable }
 
@@ -580,7 +580,7 @@ fn read_counters(mut c: Core) {
     let list: Vec<CounterAsk> = []
     for s in c.stores {
         if !s.info.has_counter || !s.enabled || (s.info.counter_account && s.session is .None) { continue }
-        if start_of(c, s.info.plugin_id) is .Some(start) { list.push(CounterAsk { store: s.info.id.clone(), account: counted_account(s), start, session: if s.info.counter_account { s.session.clone() } else { Option<StoreSession>.None } }) }
+        if start_of(c, s.info.plugin_id) is .Some(start) { list.push(CounterAsk { store: s.info.id.clone(), account: counted_account(s), start, session: s.session.clone(), needs_account: s.info.counter_account }) }
     }
     c.play.reading = true
     c.jobs.push(.Counters { gen: c.play.gen, stores: list })
@@ -598,14 +598,16 @@ fn counters_read(mut c: Core, gen: u64, list: Vec<(str, StoreCounters)>) {
     let next: Vec<gn.store.Total> = []
     for one in list {
         // A session that got old in memory is opened again; the answer reads the counters once more.
-        if one.1.error is .Some(why) && why is .Expired { if account_at(c, one.0) is .Some(n) { if c.stores[n].state is .Connected && c.now - c.stores[n].session_at > SESSION_FRESH { ask_check(mut c, n) } } }
+        if one.1.error is .Some(why) && why is .Expired { if account_at(c, one.0) is .Some(n) { if c.stores[n].state is .Connected && c.now - c.stores[n].session_at > SESSION_FRESH { ask_check(mut c, n); continue } } }
         for x in one.1.list {
             let key = gn.library.entry_key(one.0, x.0)
             let .Some(e) = c.m.entries.get_view(key) else { continue }
             let game_id = c.m.match_status(e).game_id()
-            let t = gn.store.Total { key: key.clone(), provider: one.0.clone(), seconds: x.1.seconds, last_played: x.1.last_played, game_id, account: one.1.account.clone(), read_at: c.now }
+            let t = gn.store.Total { key: key.clone(), provider: one.0.clone(), seconds: x.1.seconds, last_played: x.1.last_played, first_played: x.1.first_played, game_id, account: one.1.account.clone(), read_at: c.now }
             let known: Option<str> = match c.play.totals.get_view(key) { .Some(o) => o.account.clone(), .None => .None }
-            let same = match c.play.totals.get_view(key) { .Some(o) => (t.account is .None || t.account == known) && o.seconds == t.seconds && o.last_played == t.last_played && o.game_id == t.game_id, .None => false }
+            // A read without the web pages of the store does not tell the first date, which never changes.
+            if t.first_played is .None && (t.account is .None || t.account == known) && c.play.totals.get_view(key) is .Some(o) { t.first_played = o.first_played }
+            let same = match c.play.totals.get_view(key) { .Some(o) => (t.account is .None || t.account == known) && o.seconds == t.seconds && o.last_played == t.last_played && o.first_played == t.first_played && o.game_id == t.game_id, .None => false }
             if same { continue }
             next.push(t.clone())
             if t.account is .None { t.account = known }
@@ -637,6 +639,7 @@ fn candidates(c: Core) -> Vec<Submission> {
         let g = match groups.lookup(key) { .Some(x) => x.clone(), .None => Submission { provider: t.provider.clone(), source, game_id, seconds: 0 } }
         g.seconds += t.seconds
         if t.last_played is .Some(at) { g.last_played = .Some(std.num.max(g.last_played ?? at, at)) }
+        if t.first_played is .Some(at) { g.first_played = .Some(std.num.min(g.first_played ?? at, at)) }
         groups.insert(key, move g)
     }
     let out = groups.values()
@@ -647,7 +650,8 @@ fn candidates(c: Core) -> Vec<Submission> {
 fn wanted_now(c: Core, s: Submission, retry: bool) -> bool {
     if s.seconds == 0 { return false }
     let .Some(old) = c.play.sent.get_view(sent_key(s.provider, s.game_id)) else { return true }
-    if old.accepted == .Some(s.seconds) { return false }
+    // A first date that GameNode does not have yet goes there with the same total.
+    if old.accepted == .Some(s.seconds) && (s.first_played is .None || s.first_played == old.first_played) { return false }
     if old.rejected == .Some(s.seconds) { return retry }
     true
 }
@@ -701,7 +705,7 @@ fn submitted(mut c: Core, gen: u64, results: Vec<SubmitResult>, stopped: SubmitS
     for r in results {
         let id = sent_key(r.provider, r.game_id)
         let s = match c.play.sent.lookup(id) { .Some(x) => x.clone(), .None => gn.store.Sent { provider: r.provider.clone(), game_id: r.game_id } }
-        if r.ok { s.accepted = .Some(r.seconds); s.rejected = .None; c.play.accepted_now += 1u64 } else { s.rejected = .Some(r.seconds); c.play.retry_at = c.now + REJECTED_RETRY }
+        if r.ok { s.accepted = .Some(r.seconds); s.first_played = r.first_played; s.rejected = .None; c.play.accepted_now += 1u64 } else { s.rejected = .Some(r.seconds); c.play.retry_at = c.now + REJECTED_RETRY }
         sent.push(s.clone())
         c.play.sent.insert(id, move s)
     }

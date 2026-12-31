@@ -106,9 +106,9 @@ pub enum Msg {
     Quit
 }
 
-/// A counter to read, with the session of the account when the store wants one.
+/// A counter to read, with the session of the account when there is one. `needs_account` says that there is no answer without it.
 /// `account` is the store account that the counters belong to, when it is known.
-pub struct CounterAsk { pub store: str, pub account: Option<str> = .None, pub start: gn.plugin_host.Start, pub session: Option<StoreSession> = .None }
+pub struct CounterAsk { pub store: str, pub account: Option<str> = .None, pub start: gn.plugin_host.Start, pub session: Option<StoreSession> = .None, pub needs_account: bool = false }
 
 pub enum Job {
     Auth { api: gn.account.Api, effect: gn.account.AuthEffect }

@@ -142,7 +142,7 @@ fn store_event(mut c: Core, e: StoreEvent) {
             let .Some(n) = account_at(c, store) else { return }
             if c.stores[n].gen != gen || !(c.stores[n].state is .Checking) { return }
             match result {
-                .Ok(s) => { c.stores[n].catalog_error = .None; connected(mut c, n, s); if c.stores[n].info.counter_account { read_counters(mut c) } }
+                .Ok(s) => { c.stores[n].catalog_error = .None; connected(mut c, n, s); if c.stores[n].info.has_counter { read_counters(mut c) } }
                 .Err(why) => refused(mut c, n, why)
             }
             go_on(mut c, n)
@@ -174,7 +174,7 @@ fn store_event(mut c: Core, e: StoreEvent) {
             }
             c.m.event(.CatalogSynced { op, provider: store.clone(), owned: owned.clone(), shared: shared.clone() })
             ach_import(mut c, store)
-            if c.stores[n].info.counter_account && c.stores[n].session is .Some(_) { read_counters(mut c) }
+            if c.stores[n].info.has_counter && c.stores[n].session is .Some(_) { read_counters(mut c) }
             go_on(mut c, n)
         }
         .SignedIn { store, gen, end } => {

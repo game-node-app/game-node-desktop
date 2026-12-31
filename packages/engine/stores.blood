@@ -97,7 +97,7 @@ pub struct StoreScan { pub records: Vec<gn.library.Record> = [], pub root: Optio
 pub struct StoreSession { pub id: str, pub name: Option<str> = .None, pub token: str = "", pub credential: str }
 
 @derive(Copy, Eq, std.Json)
-pub struct Counter { pub seconds: i64, pub last_played: Option<i64> = .None }
+pub struct Counter { pub seconds: i64, pub last_played: Option<i64> = .None, pub first_played: Option<i64> = .None }
 
 /// `account` is the one that was connected when the question began.
 pub struct StoreCounters { pub account: Option<str> = .None, pub list: Vec<(str, Counter)> = [], pub error: Option<gn.contract.CatalogError> = .None }
@@ -289,7 +289,7 @@ pub layer Stores.Live(names: Map<str, str>): Stores needs { gn.plugin_host.Servi
         try {
             let given = gn.plugin.SessionGiven { session: match session { .Some(s) => .Some(wire_session(s)), .None => .None } }
             let a = gn.plugin.decode<gn.plugin.CountersAnswer>(ask_store(start, names, "counters", gn.plugin.encode(given))?)?
-            StoreCounters { list: [(x.id.clone(), Counter { seconds: x.seconds, last_played: x.last_played }) for x in a.counters if x.seconds >= 0 && good_id(x.id)] }
+            StoreCounters { list: [(x.id.clone(), Counter { seconds: x.seconds, last_played: x.last_played, first_played: x.first_played }) for x in a.counters if x.seconds >= 0 && good_id(x.id)] }
         } catch { gn.plugin.Fault { code, .. } => StoreCounters { error: .Some(catalog_error(code)) } }
     }
     fn compat_list(start: gn.plugin_host.Start, id: str) -> Result<gn.plugin.CompatListAnswer, gn.contract.CompatError> {

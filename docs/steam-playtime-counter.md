@@ -11,7 +11,14 @@ The KeyValues path is
 `Playtime` is a nonnegative integer in minutes, converted to seconds with checked
 multiplication by 60. `LastPlayed` is a nonnegative Unix timestamp in seconds.
 Per app, select the account with the latest valid `LastPlayed`; never sum local
-accounts. Account folders and roots are processed in sorted order so ties are stable.
+accounts.
+
+While a Steam account is connected, the plugin also asks Steam for that account
+([steam-web-session.md](steam-web-session.md), "Play times"). It is the only source of the first played
+date. The connected account wins over the other local accounts. For a game in both places, the higher total and
+the later date count, because Steam and the file get an update at different times. When Steam does not answer,
+the file is enough. With an expired token the plugin answers `expired`; the app opens the session again and, when
+it cannot, asks once more without a session. Account folders and roots are processed in sorted order so ties are stable.
 
 A missing file, malformed account, absent app, absent required field, negative
 value or overflow produces no new total for that app. Existing totals stay

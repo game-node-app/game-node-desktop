@@ -13,7 +13,7 @@ The app has no analytics and no telemetry. This is what leaves your computer:
 
   For the games that it found, the app asks for covers, genres and lengths with their GameNode numbers. When you are signed
   in, also the changes that you make to your library, collections and ratings. With sync on, also your favourites, the play
-  time of each game and when you last played it. For games whose store has no counter, this is the total that the app
+  time of each game and when you first and last played it. For games whose store has no counter, this is the total that the app
   measured, with a random number for this computer; single sessions stay here.
 - **Screenshots**: only when you send them.
 - **Pictures**: covers and artworks come from `images.igdb.com` and achievement icons from the servers of the store. When you open

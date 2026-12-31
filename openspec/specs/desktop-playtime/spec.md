@@ -173,6 +173,10 @@ SHALL never be sent.
 - **WHEN** a store's counter needs the account session, as Epic's and GOG's do
 - **THEN** it is read only while that account is connected
 
+#### Scenario: Counter with and without an account
+- **WHEN** a store's counter also works without an account, as Steam's does, and an account is connected
+- **THEN** it is read with the session of that account, and without the session when the session is refused
+
 ### Requirement: A total is sent once per change
 
 The application SHALL remember, per account, store and game, the total GameNode accepted, and SHALL
@@ -195,6 +199,15 @@ next opportunity. A library without an account SHALL send no total.
 #### Scenario: Refused total
 - **WHEN** GameNode refuses a total
 - **THEN** the application tries again after five minutes and keeps the local value
+
+### Requirement: Played dates go with the total
+
+A total SHALL be sent with the first and the last played dates that the store gave. A first played
+date that GameNode does not have yet SHALL be sent once, also when the total did not change.
+
+#### Scenario: First played date found later
+- **WHEN** GameNode accepted a total without a first played date and the store now gives one
+- **THEN** the same total is sent once more with that date
 
 ### Requirement: Play time on Windows and Linux
 

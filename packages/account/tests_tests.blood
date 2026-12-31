@@ -197,6 +197,19 @@ test "the moods and the length of games are read without an account" {
     })
 }
 
+test "a store total goes with the dates that the store told" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { Fake(std.sync.Shared.share(log), [(201u32, ""), (201u32, "")]) } {
+        Api {}.submit_playtime(7u64, "steam", 60, .Some(1_763_208_060), .Some(1_763_208_000))?
+        Api {}.submit_playtime(7u64, "steam", 60, .None, .None)?
+    }
+    std.sync.Shared.with_mutex(log, |mut l| {
+        assert l[0].body.contains("\"lastPlayedDate\":\"2025-11-15T12:01:00.000Z\",\"firstPlayedDate\":\"2025-11-15T12:00:00.000Z\"")
+        assert !l[1].body.contains("Date")
+    })
+}
+
 test "a rating keeps the text of the review" {
     let log = std.sync.Shared.new_mutex<Vec<Said>>([])
     defer std.sync.Shared.release_mutex(move log)

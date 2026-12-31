@@ -98,7 +98,7 @@ permission of their manifest.
 
 #### Scenario: Counters
 - **WHEN** the application asks `counters` with a session or with null
-- **THEN** the answer holds the seconds and the last played time of each game
+- **THEN** the answer holds the seconds of each game, and its first and last played times when the store tells them
 
 #### Scenario: Achievements of one game
 - **WHEN** the application asks `achievements` with the session, the game id and the language

@@ -184,7 +184,7 @@ The Steam session cookie SHALL use a credential slot and storage location separa
 - **THEN** the database contains no Steam cookie or short-lived API token
 
 ### Requirement: Persist playtime per account
-The local database SHALL store the play sessions, open ones with their last checkpoint, the counters read from the stores, and what GameNode last accepted: the store totals and the measured totals. Each SHALL belong to the library of one account or of the guest. Signing out SHALL keep them for a later sign-in by the same account. The database SHALL NOT store process lists or command lines.
+The local database SHALL store the play sessions, open ones with their last checkpoint, the counters read from the stores, and what GameNode last accepted: the store totals with their first played dates, and the measured totals. Each SHALL belong to the library of one account or of the guest. Signing out SHALL keep them for a later sign-in by the same account. The database SHALL NOT store process lists or command lines.
 
 #### Scenario: Restart with sessions
 - **WHEN** the application restarts after recorded play

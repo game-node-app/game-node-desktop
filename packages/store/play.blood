@@ -6,7 +6,7 @@ struct SessionRow { id: str, entry_key: str, game_id: Option<u64>, started_at: i
 @derive(sql.Row)
 struct NoteRow { id: str, entry_key: str, written_at: i64, text: str }
 @derive(sql.Row)
-struct TotalRow { entry_key: str, seconds: i64, last_played_at: Option<i64>, game_id: Option<u64> }
+struct TotalRow { entry_key: str, seconds: i64, last_played_at: Option<i64>, game_id: Option<u64>, first_played_at: Option<i64> }
 @derive(sql.Row)
 struct CounterAccountRow { entry_key: str, account: str, newest: i64 }
 @derive(sql.Row)
@@ -14,7 +14,7 @@ struct ReadingRow { seconds: i64 }
 @derive(sql.Row)
 struct TitleRow { entry_key: str, title: str }
 @derive(sql.Row)
-struct SentRow { store: str, game_id: u64, accepted_seconds: Option<i64>, rejected_seconds: Option<i64> }
+struct SentRow { store: str, game_id: u64, accepted_seconds: Option<i64>, rejected_seconds: Option<i64>, accepted_first_played_at: Option<i64> }
 @derive(sql.Row)
 struct SummaryRow { completed_at: i64, accepted_games: u64, stores: u64, held: u64 }
 @derive(sql.Row)
@@ -35,8 +35,8 @@ fn load_play(tx: sql.Tx, account: str) -> PlayDocs needs { sql.Db } fails { sql.
     // With one `max`, SQLite takes the other columns from the row that has it.
     for r in tx.query_as<CounterAccountRow>(sql"SELECT entry_key, store_account_id AS account, max(id) AS newest FROM play_counter_readings WHERE account_id = ${account} AND store_account_id IS NOT NULL GROUP BY entry_key")? { owners.insert(r.entry_key.clone(), r.account.clone()) }
     for r in tx.query_as<TitleRow>(sql"SELECT p.entry_key AS entry_key, p.title AS title FROM played_games p LEFT JOIN library_entries e ON e.account_id = p.account_id AND e.entry_key = p.entry_key WHERE p.account_id = ${account} AND e.entry_key IS NULL ORDER BY p.entry_key")? { out.titles.push((r.entry_key.clone(), r.title.clone())) }
-    for t in tx.query_as<TotalRow>(sql"SELECT * FROM play_totals WHERE account_id = ${account} ORDER BY entry_key")? { out.totals.push(Total { key: t.entry_key.clone(), provider: gn.contract.provider_of(t.entry_key), seconds: t.seconds, last_played: t.last_played_at, game_id: t.game_id, account: owners.lookup(t.entry_key) }) }
-    for s in tx.query_as<SentRow>(sql"SELECT * FROM play_submissions WHERE account_id = ${account} ORDER BY store, game_id")? { out.sent.push(Sent { provider: s.store.clone(), game_id: s.game_id, accepted: s.accepted_seconds, rejected: s.rejected_seconds }) }
+    for t in tx.query_as<TotalRow>(sql"SELECT * FROM play_totals WHERE account_id = ${account} ORDER BY entry_key")? { out.totals.push(Total { key: t.entry_key.clone(), provider: gn.contract.provider_of(t.entry_key), seconds: t.seconds, last_played: t.last_played_at, first_played: t.first_played_at, game_id: t.game_id, account: owners.lookup(t.entry_key) }) }
+    for s in tx.query_as<SentRow>(sql"SELECT * FROM play_submissions WHERE account_id = ${account} ORDER BY store, game_id")? { out.sent.push(Sent { provider: s.store.clone(), game_id: s.game_id, accepted: s.accepted_seconds, rejected: s.rejected_seconds, first_played: s.accepted_first_played_at }) }
     if tx.query_opt<SummaryRow>(sql"SELECT * FROM sync_summaries WHERE account_id = ${account}")? is .Some(s) { out.summary = .Some(gn.contract.SyncSummary { completed_at: s.completed_at, accepted_games: s.accepted_games, stores: s.stores, held: s.held }) }
     for m in tx.query_as<MeasuredRow>(sql"SELECT * FROM measured_submissions WHERE account_id = ${account} ORDER BY counter_key")? { out.measured.push(MeasuredSent { key: m.counter_key.clone(), game_id: m.game_id, seconds: m.seconds, first_played: m.first_played_at, last_played: m.last_played_at, confirmed: m.confirmed, refused_game: m.refused_game_id, refused_at: m.refused_at, platform: m.platform_id }) }
     for e in tx.query_as<ElsewhereRow>(sql"SELECT * FROM play_elsewhere WHERE account_id = ${account} ORDER BY device, counter_key")? { out.elsewhere.push(Elsewhere { device: e.device.clone(), key: e.counter_key.clone(), game_id: e.game_id, seconds: e.seconds, last_played: e.last_played_at }) }
@@ -74,7 +74,7 @@ fn save_title(tx: sql.Tx, account: str, key: str, title: str) needs { sql.Db } f
 fn save_totals(tx: sql.Tx, account: str, list: Vec<Total>) needs { sql.Db } fails { sql.Error } {
     need_account(tx, account)?
     for t in list {
-        run(tx, sql"INSERT OR REPLACE INTO play_totals (account_id, entry_key, seconds, last_played_at, game_id) VALUES (${account}, ${t.key}, ${t.seconds}, ${t.last_played}, ${t.game_id})")?
+        run(tx, sql"INSERT OR REPLACE INTO play_totals (account_id, entry_key, seconds, last_played_at, game_id, first_played_at) VALUES (${account}, ${t.key}, ${t.seconds}, ${t.last_played}, ${t.game_id}, ${t.first_played})")?
         save_reading(tx, account, t)?
     }
 }
@@ -93,7 +93,7 @@ fn save_reading(tx: sql.Tx, account: str, t: Total) needs { sql.Db } fails { sql
 
 fn save_sent(tx: sql.Tx, account: str, list: Vec<Sent>) needs { sql.Db } fails { sql.Error } {
     need_account(tx, account)?
-    for s in list { run(tx, sql"INSERT OR REPLACE INTO play_submissions (account_id, store, game_id, accepted_seconds, rejected_seconds) VALUES (${account}, ${s.provider}, ${s.game_id}, ${s.accepted}, ${s.rejected})")? }
+    for s in list { run(tx, sql"INSERT OR REPLACE INTO play_submissions (account_id, store, game_id, accepted_seconds, rejected_seconds, accepted_first_played_at) VALUES (${account}, ${s.provider}, ${s.game_id}, ${s.accepted}, ${s.rejected}, ${s.first_played})")? }
 }
 
 fn save_measured(tx: sql.Tx, account: str, list: Vec<MeasuredSent>, gone: Vec<str>) needs { sql.Db } fails { sql.Error } {

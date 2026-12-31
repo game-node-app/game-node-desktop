@@ -122,7 +122,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .StopGame(pids) => { for p in pids { let _ = try { gn.os.Desk.stop(p)?; true } catch { _ => false } } }
         .Mural(dir) => Inbox.put(.Mural(mural(dir)))
         .Processes(rules) => Inbox.put(.Processes(try { .Some(gn.os.Desk.processes(rules)?) } catch { _ => Option<Vec<gn.os.Process>>.None }))
-        .Counters { gen, stores } => Inbox.put(.Counters { gen, list: [(s.store.clone(), StoreCounters { account: s.account.clone(), ..Stores.counters(s.start, s.session) }) for s in stores] })
+        .Counters { gen, stores } => Inbox.put(.Counters { gen, list: [(s.store.clone(), StoreCounters { account: s.account.clone(), ..read_counter(s) }) for s in stores] })
         .Submit { gen, api, list } => submit_job(gen, api, list)
         .ReadMeasured { gen, api } => read_measured_job(gen, api)
         .SendMeasured { gen, api, device, list } => send_measured_job(gen, api, device, list)
@@ -298,12 +298,20 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
 
 // --- play time and pictures ----------------------------------------------------------------------
 
+/// The counters of one store. A plugin that can also read them on this computer still answers after its session got
+/// old; the error stays, so that the engine opens the session again.
+fn read_counter(s: CounterAsk) -> StoreCounters needs { Stores } {
+    let found = Stores.counters(s.start, s.session)
+    if s.needs_account || s.session is .None || !(found.error is .Some(.Expired)) { return found }
+    StoreCounters { error: found.error, ..Stores.counters(s.start, .None) }
+}
+
 fn submit_job(gen: u64, api: gn.account.Api, list: Vec<Submission>) needs { Inbox, gn.net.Http } {
     let results: Vec<SubmitResult> = []
     let stopped: SubmitStop = .Finished
     for s in list {
-        let r = SubmitResult { provider: s.provider.clone(), game_id: s.game_id, seconds: s.seconds, ok: true }
-        try { api.submit_playtime(s.game_id, s.source, s.seconds, s.last_played)?; results.push(move r) } catch {
+        let r = SubmitResult { provider: s.provider.clone(), game_id: s.game_id, seconds: s.seconds, first_played: s.first_played, ok: true }
+        try { api.submit_playtime(s.game_id, s.source, s.seconds, s.last_played, s.first_played)?; results.push(move r) } catch {
             gn.account.SubmitError.Rejected => { results.push(SubmitResult { ok: false, ..move r }) }
             gn.account.SubmitError.Unauthorized => { stopped = .Unauthorized; break }
             gn.account.SubmitError.Unavailable => { stopped = .Unavailable; break }

@@ -30,7 +30,10 @@ enum Tree { Text { text: str, plain: bool }, List(Vec<Tree>), Block(Vec<(str, Tr
 fn tree_of(doc: yaml.Doc, id: yaml.NodeId) -> Tree fails { gn.plugin.Fault } {
     if doc.anchor(id) is .Some(_) || doc.tag(id) is .Some(_) { fail odd() }
     match doc.kind(id) {
-        .Scalar => .Text { text: std.text.from_utf8_slice(doc.as_bytes(id)) ?? fail odd(), plain: doc.scalar_style(id) is .Plain }
+        .Scalar => {
+            let .Some(raw) = doc.as_bytes(id) else { fail odd() }
+            .Text { text: std.text.from_utf8_slice(raw) ?? fail odd(), plain: doc.scalar_style(id) is .Plain }
+        }
         .Seq => {
             let out: Vec<Tree> = []
             for n in 0..doc.child_count(id) { out.push(tree_of(doc, doc.at(id, n) ?? fail odd())?) }
@@ -292,7 +295,7 @@ struct StartRow { runner: Option<str>, configpath: Option<str> }
 /// Where the start of a game is, and the settings that count below its own.
 struct Start { path: str, text: str, below: Vec<Tree>, windows: bool }
 
-fn start_row(file: str, id: i64) -> Option<StartRow> needs { std.sys.Fs, std.sys.Clock } fails { gn.plugin.Fault } {
+fn start_row(file: str, id: i64) -> Option<StartRow> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { gn.plugin.Fault } {
     let rows = try { provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } { sql"SELECT runner, configpath FROM games WHERE installed = 1 AND id = ${id}".query_as<StartRow>()? } } catch { _ => fail gn.plugin.fault("changed", "the database is not the one that this plugin knows") }
     if rows.is_empty() { .None } else { .Some(rows[0].clone()) }
 }

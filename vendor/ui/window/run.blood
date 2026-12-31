@@ -2,6 +2,11 @@
 /// Existing `poll_window`, `poll_inputs`, `step_host`, `flush`, and `flush_offscreen` APIs stay intact.
 namespace ui
 
+priv fn present_needs_sync<Msg>(sh: ui.Window, w: ui.Scene<Msg>, kind: ui.engine.FrameKind) -> bool {
+    (!(kind is ui.engine.FrameKind.Idle) && w.surfaces_changed())
+        || (sh.core.pending_onscreen.pending && sh.core.pending_onscreen.sync_surfaces)
+}
+
 /// Submits `sh`'s encoded frame for `w`, forwarding `w.slab.v.decl.bytes` and automatically
 /// setting `ui.PRESENT_SYNC_TX` whenever any `View.surface` slot appeared, disappeared, or moved
 /// by more than `ui.engine.SURFACE_DELTA_EPS` (`0.001` pt). Stays async when surfaces are unchanged.
@@ -12,9 +17,8 @@ priv fn present_with_anim<Msg>(
     active: bool,
     animating: bool,
 ) -> u64 needs { ui.WindowHost } {
+    let sync = present_needs_sync(sh, w, kind)
     let bytes = w.slab.v.decl.bytes.view_of()
-    let sync = (!(kind is ui.engine.FrameKind.Idle) && w.surfaces_changed())
-        || (sh.core.pending_onscreen.pending && sh.core.pending_onscreen.sync_surfaces)
     sh.flush_with_anim(bytes, kind, active, animating, if sync { ui.PRESENT_SYNC_TX } else { 0u64 })
 }
 
@@ -24,7 +28,13 @@ pub fn Window.present<Msg>(
     kind: ui.engine.FrameKind,
     active: bool,
 ) -> u64 needs { ui.WindowHost } {
-    present_with_anim(mut sh, mut w, kind, active, active)
+    let sync = present_needs_sync(sh, w, kind)
+    let bytes = w.slab.v.decl.bytes.view_of()
+    if sync {
+        sh.flush_sync(bytes, kind, active)
+    } else {
+        sh.flush(bytes, kind, active)
+    }
 }
 
 /// Submits `sh`'s encoded frame for `w` offscreen (`ui.PRESENT_OFFSCREEN`) without acquiring a
@@ -75,6 +85,10 @@ priv fn run_present<Msg>(mut sh: ui.Window, mut w: ui.Scene<Msg>, kind: FrameKin
     }
 }
 
+priv fn run_sync_cursor<Msg>(mut sh: ui.Window, w: ui.Scene<Msg>) needs { ui.WindowHost } {
+    if sh.is_open() { let _ = sh.set_cursor(w.cursor()) }
+}
+
 priv fn run_advance<Msg: std.Clone>(
     move d: RunDriver,
     mut sh: ui.Window,
@@ -84,6 +98,7 @@ priv fn run_advance<Msg: std.Clone>(
 ) -> (RunDriver, Pump<Msg>) needs { ui.WindowHost, MeasureTextHost } {
     let text = ui.OutlineText {}
     let do_step = need_step
+    let sync_idle = need_step
     loop {
         if do_step {
             if d.host_hidden {
@@ -108,12 +123,14 @@ priv fn run_advance<Msg: std.Clone>(
             let kind = step_finish_host(mut w, mut sh, ht, ctx)
             w.slab.laid.end_host()
             run_present(mut sh, mut w, kind)
+            if !(kind is FrameKind.Idle) || sync_idle { run_sync_cursor(mut sh, w) }
             do_step = false
         }
         if w.quit {
             d.stage = .Done
             return (move d, .Done)
         }
+        let prev_frames = w.frames
         if d.poll_i >= d.poll_n {
             d.poll_i = 0u64
             d.poll_n = {
@@ -139,6 +156,7 @@ priv fn run_advance<Msg: std.Clone>(
                 return (move d, .Done)
             }
         }
+        sync_idle = d.poll_n > 0u64 || w.frames != prev_frames
         do_step = true
     }
 }
@@ -167,6 +185,7 @@ fn RunDriver.after_draw_measured<Msg: std.Clone>(move d: RunDriver, mut sh: ui.W
             let kind = step_finish_host(mut w, mut sh, d.step_text, d.step_ctx)
             w.slab.laid.end_host()
             run_present(mut sh, mut w, kind)
+            run_sync_cursor(mut sh, w)
             run_advance(move d, mut sh, mut w, wait_ms, false)
         }
         .RouteEvent => {

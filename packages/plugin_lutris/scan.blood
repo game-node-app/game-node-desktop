@@ -124,7 +124,7 @@ fn games(settings: Vec<str>, home: str) -> Vec<gn.plugin.Record> needs { sql.Db,
     out
 }
 
-fn read_copy(path: str, settings: Vec<str>, home: str) -> Vec<gn.plugin.Record> needs { std.sys.Fs, std.sys.Clock } fails { gn.plugin.Fault } {
+fn read_copy(path: str, settings: Vec<str>, home: str) -> Vec<gn.plugin.Record> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { gn.plugin.Fault } {
     try { provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } { games(settings, home)? } } catch { _ => fail gn.plugin.fault("changed", "the database is not the one that this plugin knows") }
 }
 

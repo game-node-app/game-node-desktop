@@ -7,7 +7,7 @@ Package {
         Dep { name: "gn.net", allow_ffi: true }
     ]
     batches: [
-        Batch { name: "drive", include: ["packages/drive/*.blood"], exclude: ["packages/drive/*_tests.blood", "packages/drive/fake.blood"] }
+        Batch { name: "drive", include: ["packages/drive/*.blood"], exclude: ["packages/drive/*_tests.blood"] }
         Batch { name: "tests", marks: [.Test, .Leaf], include: ["packages/drive/*.blood"] }
     ]
 }

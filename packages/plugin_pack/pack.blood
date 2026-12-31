@@ -88,7 +88,13 @@ fn is_zip(bytes: [u8]) -> bool { bytes.len() > 22u64 && bytes[0] == 'P' && bytes
 fn unzip(bytes: [u8], most: u64) -> Map<str, Vec<u8>> fails { gn.plugin.Bad } {
     if !is_zip(bytes) { fail no("archive", "") }
     let options = zip.Options { max_entries: MAX_FILES, max_archive_bytes: most, max_entry_bytes: MAX_PLAIN, max_inflated_bytes: MAX_PLAIN, max_inflate_bytes: MAX_PLAIN }
-    let a = try { zip.Archive.from_bytes_with(bytes, options)? } catch { e => fail no("archive", "$e") }
+    let a = try { zip.Archive.from_bytes_with(bytes, options)? } catch {
+        e => match e {
+            .InvalidName { .. } => fail no("path", "$e")
+            .Unsupported { feature: .Symlink } => fail no("link", "$e")
+            _ => fail no("archive", "$e")
+        }
+    }
     let out: Map<str, Vec<u8>> = Map.new()
     let names: Set<str> = Set.new()
     let entries = a.entries()

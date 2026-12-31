@@ -226,7 +226,7 @@ fn worker(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, idle: std.sy
 /// keyring can wait for a password. When the file cannot be read, the app works without it to the end, and the file
 /// stays as it is. `kept` closes when all changes are saved; a keyring that still waits only to be read can take
 /// longer than that.
-pub fn keep_task(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, kept: std.sync.Channel<bool>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+pub fn keep_task(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, kept: std.sync.Channel<bool>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let ready = std.sync.Channel.unbounded<StoreJob>()
     let here = std.sync.Shared.new_atomic<u64>(0u64)
     let known = std.sync.Shared.new_atomic<u64>(FRESH)
@@ -317,7 +317,7 @@ fn guard(jobs: std.sync.Channel<StoreJob>, back: std.sync.Channel<StoreJob>, rea
 /// `known` is what this run knows about the file: `FRESH` and the values after it. The jobs of `closed_job` run
 /// between two uses of the database, so that they have the file for themselves. `back` and `turn` are for the check of
 /// a copy, which runs beside this.
-fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, known: std.sync.Shared<std.sync.Atomic<u64>>, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>, rest: u64) needs { gn.os.Native, std.sys.Fs, std.sys.Clock } {
+fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, known: std.sync.Shared<std.sync.Atomic<u64>>, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>, rest: u64) needs { gn.os.Native, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     provide { Inbox.Live(msgs) } {
         let next: Option<StoreJob> = match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => .Some(move job), .Err(_) => return }
         if next is .Some(job) && job is .Log { .. } && std.sync.Channel.len(jobs) == 0u64 { log_job(job); return }
@@ -334,7 +334,7 @@ fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>
 }
 
 /// Opens the file and works in it. A job that needs it closed comes back in `next`.
-fn use_file(path: str, mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, mut state: u64, rest: u64) needs { Inbox, gn.os.Native, std.sys.Fs, std.sys.Clock } {
+fn use_file(path: str, mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, mut state: u64, rest: u64) needs { Inbox, gn.os.Native, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     if state == FRESH {
         state = GOOD
         if ready_file(path) is .Some(p) { state = LOST; Inbox.put(.Trouble(p)) }

@@ -481,8 +481,9 @@ fn cloud_job_sign_in(mut w: CloudWorker, gen: u64, serial: u64, stop_seq: u64, e
     if cloud_stopped(ex, stop_seq) { cloud_put(.SignInEnded { gen, serial, result: .Cancelled }); return }
     let started: Result<gn.drive.SignIn, gn.drive.Failed> = try { .Ok(gn.drive.begin_sign_in(w.client.clone(), "GameNode".clone(), w.sign_in_line.clone())?) } catch { e => .Err(e) }
     let .Ok(sign_in) = started else { cloud_put(.SignInEnded { gen, serial, result: .Failed(.Unreachable) }); return }
+    defer (move sign_in).close()
     let opened = try { gn.os.Desk.open(sign_in.url.clone())?; true } catch { _ => false }
-    if !opened { sign_in.close(); cloud_put(.SignInEnded { gen, serial, result: .Failed(.NoBrowser) }); return }
+    if !opened { cloud_put(.SignInEnded { gen, serial, result: .Failed(.NoBrowser) }); return }
     cloud_put(.SignInOpened { gen, serial })
     let start = std.sys.Clock.wall().ns / 1_000_000_000i64
     let last_reopen = cloud_reopen_now(ex)
@@ -496,13 +497,13 @@ fn cloud_job_sign_in(mut w: CloudWorker, gen: u64, serial: u64, stop_seq: u64, e
         if now - start >= w.sign_in_limit { break }
         answer = sign_in.poll(200u64)
     }
-    if cancelled { sign_in.close(); cloud_put(.SignInEnded { gen, serial, result: .Cancelled }); return }
-    let .Some(a) = answer else { sign_in.close(); cloud_put(.SignInEnded { gen, serial, result: .Failed(.TimedOut) }); return }
+    if cancelled { cloud_put(.SignInEnded { gen, serial, result: .Cancelled }); return }
+    let .Some(a) = answer else { cloud_put(.SignInEnded { gen, serial, result: .Failed(.TimedOut) }); return }
     match a {
-        .Refused => { sign_in.close(); cloud_put(.SignInEnded { gen, serial, result: .Failed(.Refused) }) }
-        .Failed => { sign_in.close(); cloud_put(.SignInEnded { gen, serial, result: .Failed(.Refused) }) }
+        .Refused => { cloud_put(.SignInEnded { gen, serial, result: .Failed(.Refused) }) }
+        .Failed => { cloud_put(.SignInEnded { gen, serial, result: .Failed(.Refused) }) }
         .Code(code) => {
-            if cloud_stopped(ex, stop_seq) { sign_in.close(); cloud_put(.SignInEnded { gen, serial, result: .Cancelled }); return }
+            if cloud_stopped(ex, stop_seq) { cloud_put(.SignInEnded { gen, serial, result: .Cancelled }); return }
             let got_tokens: Result<gn.drive.Tokens, gn.drive.Failed> = try { .Ok(gn.drive.finish(w.client.clone(), sign_in, code)?) } catch { e => .Err(e) }
             let .Ok(tokens) = got_tokens else { cloud_put(.SignInEnded { gen, serial, result: .Failed(.Unreachable) }); return }
             if cloud_stopped(ex, stop_seq) { w.pending_refresh = .None; cloud_put(.SignInEnded { gen, serial, result: .Cancelled }); return }

@@ -71,6 +71,10 @@ fn save_rtss_limit(tx: sql.Tx, l: RtssLimitRow) needs { sql.Db } fails { sql.Err
     run(tx, sql"INSERT INTO rtss_limits (program, fps, former, made) VALUES (${l.program}, ${l.fps}, ${l.former}, ${l.made}) ON CONFLICT (program) DO UPDATE SET fps = excluded.fps")?
 }
 
+fn forget_rtss_limit(tx: sql.Tx, program: str) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"DELETE FROM rtss_limits WHERE program = ${program}")?
+}
+
 fn save_rtss_program(tx: sql.Tx, key: str, program: str) needs { sql.Db } fails { sql.Error } {
     run(tx, sql"INSERT INTO rtss_programs (entry_key, program) VALUES (${key}, ${program}) ON CONFLICT (entry_key) DO UPDATE SET program = excluded.program")?
 }

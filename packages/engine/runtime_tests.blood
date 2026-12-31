@@ -36,7 +36,7 @@ test "the whole engine starts, works and ends" {
         let _ = std.sync.Channel.send(msgs, Msg.Outside("show"))
         let s = Setup { plugins: [], official_dir: "${dir.path()}/none", ..setup(dir.path()) }
         let names: Map<str, str> = Map.new()
-        provide { gn.os.Native, gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } {
+        provide { gn.os.Native, gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), gn.os.Registry.Live, gn.os.Rtss.Live } {
             scope {
                 let engine = fork { run_engine(s, names, board, msgs, ended) }
                 provide { gn.contract.Backend.Engine(board, msgs) } {

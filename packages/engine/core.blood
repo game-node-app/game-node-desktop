@@ -8,6 +8,8 @@ pub struct Setup {
     pub paths: gn.os.DataPaths
     pub info: gn.contract.AppInfo = gn.contract.AppInfo {}
     pub windows: bool = false
+    /// The logical processors, for the overlay on Windows.
+    pub cores: u64 = 0
     pub hidden: bool = false
     pub storage: gn.contract.StorageMethod = .SecretService
     /// The command that starts this program; the login startup uses it.
@@ -91,6 +93,7 @@ pub struct Core {
     pub proton: Proton = Proton {}
     pub getter: Getter = Getter {}
     pub hud: Hud = Hud {}
+    pub rtss: RtssCore = RtssCore {}
     pub tools: Tools = Tools {}
     copies: Copies = Copies {}
     pub updates: Updates = Updates {}
@@ -255,6 +258,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Proton(e) => { proton_event(mut c, e); c.dirty = true }
         .ProtonGet(e) => { get_event(mut c, e); c.dirty = true }
         .Hud(e) => { hud_event(mut c, e); c.dirty = true }
+        .Rtss(e) => { rtss_event(mut c, e); c.dirty = true }
         .Tool(e) => { tool_event(mut c, e); c.dirty = true }
         .Update(e) => { update_event(mut c, e); c.dirty = true }
         .Outside(line) => { outside(mut c, line); c.dirty = true }
@@ -304,6 +308,7 @@ pub fn Core.tick(mut c: Core) {
     emulation_tick(mut c)
     get_tick(mut c)
     hud_tick(mut c)
+    rtss_follow(mut c)
     tool_tick(mut c)
     c.m.learn_more()
     copies_tick(mut c)
@@ -352,6 +357,7 @@ fn boot(mut c: Core, b: Boot) {
     emulation_boot(mut c, b.data.emulation)
     tool_boot(mut c, b.data.tools)
     hud_boot(mut c, b.data.hud)
+    rtss_boot(mut c, b.data.rtss)
     update_boot(mut c, b.data.later, b.data.later_until)
     cloud_boot(mut c, b.data.cloud)
     c.auth.start()
@@ -674,6 +680,7 @@ fn outside(mut c: Core, line: str) {
         "quit" => { c.snap.quit = true }
         "background" => {}
         "folders changed" => { c.local.changed_at = c.now }
+        "hotkey" => rtss_pressed(mut c)
         _ => {
             if line.starts_with(gn.os.TRAY_PLAY) { tray_play(mut c, line); return }
             raise(mut c, "")
@@ -701,6 +708,7 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind, force: bool = fal
     if kind is .Play {
         if !force && cloud_holds_start(mut c, key) { return }
         c.cloud.launched.insert(key.clone(), c.now)
+        rtss_play(mut c, key)
     }
     c.launch_seq += 1u64
     let seq = c.launch_seq
@@ -865,7 +873,12 @@ fn launched(mut c: Core, seq: u64, error: Option<gn.contract.LaunchError>, pid: 
     c.play.next_list = 0
     match error {
         .None => { c.snap.launch = .None }
-        .Some(why) => { if c.snap.launch.clone() is .Some(l) { c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .Some(why), ..l.clone() }) } }
+        .Some(why) => {
+            if c.snap.launch.clone() is .Some(l) {
+                c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .Some(why), ..l.clone() })
+                rtss_play_failed(mut c, l.entry_key)
+            }
+        }
     }
     if error is .Some(_) { tray_failed(mut c, seq) }
 }

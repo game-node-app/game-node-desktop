@@ -482,6 +482,8 @@ pub enum Change {
     /// RTSS has nothing of GameNode any more.
     RtssForgotten
     RtssLimitSaved(RtssLimitRow)
+    /// A limit that was never written to RTSS.
+    RtssLimitForgotten(str)
     /// The file name of the program that a game ran.
     RtssProgramSaved { key: str, program: str }
 

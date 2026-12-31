@@ -1065,6 +1065,8 @@ fn rtss_round_trip() needs { sql.Db } fails { sql.Error } {
     write([.RtssSetupSaved(RtssSetup { slot: 4u32 }), .HudGameForgotten("shop:1")])?
     let c = load_start()?.rtss ?? assert false
     assert c.setup == .Some(RtssSetup { slot: 4u32 }) && c.programs.len() == 1u64 && c.limits.len() == 2u64
+    write([.RtssLimitForgotten("game.exe")])?
+    assert (load_start()?.rtss ?? assert false).limits == [global.clone()]
     write([.RtssForgotten])?
     let d = load_start()?.rtss ?? assert false
     assert d.setup is .None && d.limits.is_empty() && d.programs.len() == 1u64 && count(sql"SELECT count(*) FROM rtss_former")? == 0

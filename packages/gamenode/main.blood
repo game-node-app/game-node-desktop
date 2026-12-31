@@ -88,7 +88,7 @@ fn server(name: str, usual: str) -> Option<str> needs { std.sys.Env } {
     .Some(given)
 }
 
-fn run(start: Start, paths: gn.os.DataPaths, assets: str, plugins: str, home: str, exe: str, api: str, web: str, updates: str) -> u8 needs { ui.WindowHost, gn.os.Native, gn.app.Gamepad, gn.net.Http, std.sys.Net, gn.os.Desk, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+fn run(start: Start, paths: gn.os.DataPaths, assets: str, plugins: str, home: str, exe: str, api: str, web: str, updates: str) -> u8 needs { ui.WindowHost, gn.os.Native, gn.app.Gamepad, gn.net.Http, std.sys.Net, gn.os.Desk, gn.os.Registry, gn.os.Rtss, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let info = app_info(paths, assets)
     // In an AppImage, `exe` is the file of the user, and the other programs are beside this one.
     let own = gn.os.own_path()
@@ -103,6 +103,8 @@ fn run(start: Start, paths: gn.os.DataPaths, assets: str, plugins: str, home: st
     let cloud = match std.sys.Env.var_non_empty("GAMENODE_GOOGLE_CLIENT") { .Some(text) => gn.drive.Client.given(text) ?? gn.drive.Client {}, .None => gn.drive.Client.packaged(packaged) }
     let computer = computer_name()
     let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, hidden: start.background, info: info.clone(), displays: gn.engine.displays(), storage: if info.windows { .WindowsCredentialManager } else { .SecretService }, exe: exe.clone(), image: exe != own, extracted: exe != own && gn.os.extracted(own), home: home.clone(), apps: gn.os.applications_dir(std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "", home), autostart: gn.os.autostart_dir(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "", home), api: api.clone(), web: web.clone(), updates: updates.clone(), update_keys: [UPDATE_KEYS[0].clone(), UPDATE_KEYS[1].clone()], nightly_update_keys: [NIGHTLY_UPDATE_KEYS[0].clone(), NIGHTLY_UPDATE_KEYS[1].clone()], login_helper: helper, hash_program: hasher, official_dir: plugins.clone(), texts_en: host_texts(.En), texts_pt: host_texts(.PtBr), save_tool: gn.engine.SaveTool.beside(gn.contract.folder_of(own), paths.data_dir()), umu: gn.os.join(gn.contract.folder_of(own), "umu"), places: names.clone(), cloud, computer }
+    // Windows always sets this variable.
+    if std.sys.Env.var_non_empty("NUMBER_OF_PROCESSORS") is .Some(n) { setup.cores = std.num.parse_u64(n) ?? 0u64 }
     // Until the tray answers, a start without a window must not open one.
     if start.background { setup.info.background_supported = true }
     icon(assets, if info.system_pt_br { setup.texts_pt } else { setup.texts_en })
@@ -214,8 +216,8 @@ pub fn main() -> u8 {
         // Another data folder has its own secrets.
         let other = std.sys.Env.var_non_empty("GAMENODE_DATA_DIR")
         let service = if other is .Some(d) { "${gn.os.SECRET_SERVICE} $d" } else { gn.os.SECRET_SERVICE.clone() }
-        provide { gn.net.Http.Live, gn.os.Desk.Live(paths.private_dir(), service), gn.os.Gamepad.Live } {
-            provide { LiveGamepad } {
+        provide { gn.net.Http.Live, gn.os.Desk.Live(paths.private_dir(), service), gn.os.Gamepad.Live, gn.os.Registry.Live } {
+            provide { LiveGamepad, gn.os.Rtss.Live } {
                 run(start, paths, assets, plugins, home, if image.is_empty() { own } else { image }, api, web, updates)
             }
         }

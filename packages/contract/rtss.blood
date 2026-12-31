@@ -1,0 +1,81 @@
+namespace gn.contract
+
+// RivaTuner Statistics Server (RTSS), the overlay of games on Windows: its state, the FPS limit and what runs now.
+// The profiles and the modes are those of `hud.blood`.
+
+/// The overlay that this computer has.
+@derive(Copy, Eq, Show)
+pub enum HudOverlay { MangoHud, Rtss }
+
+/// What the last look at RTSS found. The first one that is true wins, in this order.
+@derive(Copy, Eq, Show)
+pub enum RtssState {
+    /// Nobody looked yet.
+    Checking
+    NotInstalled
+    TooOld
+    /// RTSS uses the shortcut of GameNode for another action, or all its places for shortcuts are taken.
+    KeyInUse
+    NotSetUp
+    NotRunning
+    Ready
+}
+
+/// The FPS limit of a game. `Default` is "Same as default": no limit of its own. 0 is no limit.
+@derive(Copy, Eq, Show)
+pub enum RtssLimit { Default, Fps(u32) }
+
+/// Something that takes a moment, or waits for the answer to a question of Windows.
+@derive(Copy, Eq, Show)
+pub enum RtssAction { Setup, Remove, Limit, Start }
+
+/// Why the last action did not do its work.
+@derive(Copy, Eq, Show)
+pub enum RtssTrouble {
+    /// The user said no to the question of Windows.
+    Refused
+    /// A game runs.
+    GameRunning
+    /// The former values could not be read or saved, so nothing was changed.
+    NotSaved
+    /// RTSS did not keep the limit.
+    NotKept
+    Failed
+}
+
+/// RTSS for the pages of the application.
+@derive(Eq)
+pub struct RtssView {
+    pub state: RtssState = .Checking
+    pub busy: Option<RtssAction> = .None
+    pub trouble: Option<RtssTrouble> = .None
+    /// A setup of GameNode is in RTSS, so it can be removed.
+    pub set_up: bool = false
+    pub game_running: bool = false
+    /// The global limit that RTSS has; 0 is no limit. `.None` while nobody can read it.
+    pub limit: Option<u32> = .None
+    /// The limit that waits for "Apply".
+    pub draft: Option<u32> = .None
+    /// A change waits, because a window of an administrator program is in front.
+    pub waits: bool = false
+    /// Another program has the keyboard shortcut of the profile.
+    pub key_busy: bool = false
+}
+
+/// The FPS limit in the open window of a game.
+@derive(Eq)
+pub struct RtssGame {
+    /// The file name of the program of the game, or "" while GameNode does not know it.
+    pub program: str = ""
+    /// The title of another game whose program has the same name, or "".
+    pub shares: str = ""
+    /// What RTSS has for the program now.
+    pub limit: RtssLimit = .Default
+    /// What waits for "Apply".
+    pub draft: Option<RtssLimit> = .None
+}
+
+/// Whether a combination is the one with which GameNode makes RTSS load a layout: Ctrl+Shift+F12.
+pub fn rtss_reserved(keys: Vec<str>) -> bool {
+    keys.len() == 3u64 && keys.contains("F12") && (keys.contains("Control_L") || keys.contains("Control_R")) && (keys.contains("Shift_L") || keys.contains("Shift_R"))
+}

@@ -30,7 +30,10 @@ enum Tree { Text { text: str, plain: bool }, List(Vec<Tree>), Block(Vec<(str, Tr
 fn tree_of(doc: yaml.Doc, id: yaml.NodeId) -> Tree fails { gn.plugin.Fault } {
     if doc.anchor(id) is .Some(_) || doc.tag(id) is .Some(_) { fail odd() }
     match doc.kind(id) {
-        .Scalar => .Text { text: std.text.from_utf8_slice(doc.as_bytes(id)) ?? fail odd(), plain: doc.scalar_style(id) is .Plain }
+        .Scalar => {
+            let .Some(raw) = doc.as_bytes(id) else { fail odd() }
+            .Text { text: std.text.from_utf8_slice(raw) ?? fail odd(), plain: doc.scalar_style(id) is .Plain }
+        }
         .Seq => {
             let out: Vec<Tree> = []
             for n in 0..doc.child_count(id) { out.push(tree_of(doc, doc.at(id, n) ?? fail odd())?) }

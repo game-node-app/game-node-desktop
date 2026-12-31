@@ -70,7 +70,7 @@ test "the sign-in takes one answer from the browser and checks PKCE" {
             let server = fork { Fake.serve(l, world) }
             defer { Fake.stop(l); server.join_ok() }
             let s = begin_sign_in(client, "GameNode <&>", "Line \"quoted\" <ok>")?
-            defer s.close()
+            defer (move s).close()
             let q = query_of(s.url)
             assert q.lookup("client_id") == .Some(client.id.clone())
             assert q.lookup("response_type") == .Some("code")
@@ -114,7 +114,7 @@ test "the sign-in takes one answer from the browser and checks PKCE" {
 test "a wrong state, a missing state and other paths are refused and the wait goes on" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let s = begin_sign_in(Client { id: "x.apps.googleusercontent.com" }, "T", "L")?
-        defer s.close()
+        defer (move s).close()
         let q = query_of(s.url)
         let state = q.lookup("state") ?? ""
         let redirect = q.lookup("redirect_uri") ?? ""
@@ -140,7 +140,7 @@ test "a wrong state, a missing state and other paths are refused and the wait go
 test "a refusal by the user ends the sign-in" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let s = begin_sign_in(Client { id: "x.apps.googleusercontent.com" }, "T", "L")?
-        defer s.close()
+        defer (move s).close()
         let q = query_of(s.url)
         let state = q.lookup("state") ?? ""
         let redirect = q.lookup("redirect_uri") ?? ""
@@ -154,7 +154,7 @@ test "a refusal by the user ends the sign-in" {
 test "after one answer the server is gone and a second answer finds nobody" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let s = begin_sign_in(Client { id: "x.apps.googleusercontent.com" }, "T", "L")?
-        defer s.close()
+        defer (move s).close()
         let q = query_of(s.url)
         let state = q.lookup("state") ?? ""
         let redirect = q.lookup("redirect_uri") ?? ""
@@ -174,7 +174,7 @@ test "after one answer the server is gone and a second answer finds nobody" {
 test "poll waits at most its time and returns nothing" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let s = begin_sign_in(Client { id: "x.apps.googleusercontent.com" }, "T", "L")?
-        defer s.close()
+        defer (move s).close()
         let from = std.sys.Clock.now()
         assert s.poll(200u64).is_none()
         let elapsed = std.sys.Clock.now() - from
@@ -185,7 +185,7 @@ test "poll waits at most its time and returns nothing" {
 test "a slow client does not hold the next" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let s = begin_sign_in(Client { id: "x.apps.googleusercontent.com" }, "T", "L")?
-        defer s.close()
+        defer (move s).close()
         let q = query_of(s.url)
         let state = q.lookup("state") ?? ""
         let redirect = q.lookup("redirect_uri") ?? ""
@@ -233,7 +233,7 @@ test "a refused refresh token is SignedOut, and no log has a token or a code" {
                 let bad = try { let _ = Cloud.access("bad-refresh", 100i64)?; Failed { why: .Refused } } catch { e => e }
                 assert bad.why == .SignedOut && bad.status == 400u32
                 let s = begin_sign_in(client, "T", "L")?
-                defer s.close()
+                defer (move s).close()
                 let q = query_of(s.url)
                 let state = q.lookup("state") ?? ""
                 let redirect = q.lookup("redirect_uri") ?? ""

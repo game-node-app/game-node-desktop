@@ -1,20 +1,20 @@
 /// The sign-in at Google: PKCE with S256, a random state and a small server on 127.0.0.1 that takes one answer.
 namespace gn.drive
 
-struct Pending {
-    fd: i32
+linear struct Pending {
+    fd: std.os.Fd
     started: u64
     buf: std.bytes.Bytes
 }
 
-pub struct SignIn {
+pub linear struct SignIn {
     pub url: str
     redirect: str
     verifier: str
     state: str
     title: str
     line: str
-    listener: i32
+    listener: Option<std.os.Fd>
     pending: Vec<Pending>
     done: bool
 }
@@ -32,12 +32,13 @@ const SCOPE: str = "https://www.googleapis.com/auth/drive.file"
 const CONNECTION_NS: u64 = 5_000_000_000u64
 const HEAD_MOST: u64 = 8192u64
 
-priv fn close_raw(raw: i32) needs { std.sys.Net } {
-    if raw >= 0i32 { std.sys.Net.close_quiet(std.os.from_raw(raw)) }
+priv fn close_one(move p: Pending) needs { std.sys.Net } {
+    let Pending { fd, .. } = move p
+    std.sys.Net.close_quiet(move fd)
 }
 
 priv fn close_pending(move items: Vec<Pending>) needs { std.sys.Net } {
-    for p in move items { close_raw(p.fd) }
+    Vec.drain_with(move items, |move p| close_one(move p))
 }
 
 /// Starts a sign-in: a server on a free port of 127.0.0.1 and the address of the Google page.
@@ -73,19 +74,30 @@ pub fn begin_sign_in(client: Client, title: str, line: str) -> SignIn needs { st
         state,
         title: title.clone(),
         line: line.clone(),
-        listener: std.os.into_raw(move l),
-        pending: [],
+        listener: .Some(move l),
+        pending: Vec.new_linear<Pending>(),
         done: false,
     }
 }
 
-/// Closes the server and every open browser connection. Safe to call more than once.
-pub fn SignIn.close(mut s: SignIn) needs { std.sys.Net } {
-    close_raw(s.listener)
-    s.listener = -1i32
-    let items = std.mem.take(mut s.pending)
+priv fn stop_sockets(mut s: SignIn) needs { std.sys.Net } {
+    match std.mem.replace(mut s.listener, .None) {
+        .Some(l) => std.sys.Net.close_quiet(move l)
+        .None => {}
+    }
+    let items = std.mem.replace(mut s.pending, Vec.new_linear<Pending>())
     close_pending(move items)
     s.done = true
+}
+
+/// Closes the server and every open browser connection.
+pub fn SignIn.close(move s: SignIn) needs { std.sys.Net } {
+    let SignIn { listener, pending, .. } = move s
+    match move listener {
+        .Some(l) => std.sys.Net.close_quiet(move l)
+        .None => {}
+    }
+    close_pending(move pending)
 }
 
 priv fn escape_html(s: str) -> str {
@@ -129,20 +141,14 @@ priv fn reply_plain(c: std.os.Fd, status: u32, body: str) needs { std.sys.Net } 
 }
 
 /// Takes one ready connection on the non-blocking listener, if any.
-priv fn accept_one(raw_l: i32) -> Option<i32> needs { std.sys.Net } {
-    let l = std.os.from_raw(raw_l)
-    let got: Option<std.os.Fd> = try { .Some(std.sys.Net.accept_nonblocking(l)?) } catch { std.sys.IoError { kind, .. } => { if kind == .WouldBlock { Option.None } else { Option.None } } }
-    let _ = std.os.into_raw(move l)
-    match got {
-        .Some(c) => .Some(std.os.into_raw(move c))
-        .None => .None
-    }
+priv fn accept_one(l: std.os.Fd) -> Option<std.os.Fd> needs { std.sys.Net } {
+    try { .Some(std.sys.Net.accept_nonblocking(l)?) } catch { std.sys.IoError { .. } => .None }
 }
 
 /// Waits at most `wait_ms` for one answer from the browser. A request with a wrong state, a missing state or another
 /// path gets its own plain answer and is ignored.
 pub fn SignIn.poll(mut s: SignIn, wait_ms: u64) -> Option<Answer> needs { std.sys.Net, std.sys.Clock } {
-    if s.done || s.listener < 0i32 { return .None }
+    if s.done || s.listener is .None { return .None }
     let start = std.sys.Clock.now()
     let deadline = start + wait_ms * 1_000_000u64
     let sep = std.bytes.of_str("\r\n\r\n")
@@ -150,47 +156,47 @@ pub fn SignIn.poll(mut s: SignIn, wait_ms: u64) -> Option<Answer> needs { std.sy
         let now = std.sys.Clock.now()
         // Take every connection that is waiting now.
         loop {
-            match accept_one(s.listener) {
-                .Some(raw) => {
-                    let c = std.os.from_raw(raw)
+            let accepted: Option<std.os.Fd> = match s.listener {
+                .Some(l) => accept_one(l)
+                .None => .None
+            }
+            match move accepted {
+                .Some(c) => {
                     let ready = try { std.sys.Net.set_nonblocking(c, true)?; true } catch { _ => false }
                     if !ready {
                         std.sys.Net.close_quiet(move c)
                         continue
                     }
-                    s.pending.push(Pending { fd: std.os.into_raw(move c), started: now, buf: std.bytes.Bytes.new() })
+                    Vec.push_linear(mut s.pending, Pending { fd: move c, started: now, buf: std.bytes.Bytes.new() })
                 }
                 .None => break
             }
         }
-        let work = std.mem.take(mut s.pending)
+        let work = std.mem.replace(mut s.pending, Vec.new_linear<Pending>())
         while work.len() > 0u64 {
-            let p = try { work.pop()? } catch { _ => break }
-            let c = std.os.from_raw(p.fd)
+            let p = try { Vec.pop_linear(mut work)? } catch { _ => break }
             if now >= p.started + CONNECTION_NS {
-                std.sys.Net.close_quiet(move c)
+                close_one(move p)
                 continue
             }
             let blocked = false
-            let got = try { std.sys.Net.recv_upto(c, mut p.buf, 4096u64)? } catch { std.sys.IoError { kind, .. } => { blocked = kind == .WouldBlock; 0u64 } }
+            let got = try { std.sys.Net.recv_upto(p.fd, mut p.buf, 4096u64)? } catch { std.sys.IoError { kind, .. } => { blocked = kind == .WouldBlock; 0u64 } }
             if blocked {
-                p.fd = std.os.into_raw(move c)
-                s.pending.push(p)
+                Vec.push_linear(mut s.pending, move p)
                 continue
             }
             if got == 0u64 {
-                std.sys.Net.close_quiet(move c)
+                close_one(move p)
                 continue
             }
             if p.buf.len() > HEAD_MOST {
-                reply_plain(c, 400u32, "Bad request")
-                std.sys.Net.close_quiet(move c)
+                reply_plain(p.fd, 400u32, "Bad request")
+                close_one(move p)
                 continue
             }
             let found = find_bytes(p.buf.view_of(), sep)
             let .Some(head_end) = found else {
-                p.fd = std.os.into_raw(move c)
-                s.pending.push(p)
+                Vec.push_linear(mut s.pending, move p)
                 continue
             }
             let head_text = std.text.from_utf8_lossy(p.buf.view_range(0u64, head_end))
@@ -199,28 +205,28 @@ pub fn SignIn.poll(mut s: SignIn, wait_ms: u64) -> Option<Answer> needs { std.sy
             let method = if words.len() > 0u64 { words[0].clone() } else { "" }
             let target = if words.len() > 1u64 { words[1].clone() } else { "" }
             if method != "GET" || !target.starts_with("/") {
-                reply_plain(c, 400u32, "Bad request")
-                std.sys.Net.close_quiet(move c)
+                reply_plain(p.fd, 400u32, "Bad request")
+                close_one(move p)
                 continue
             }
             let q_at = target.find("?") ?? target.len()
             let path = target[0u64..q_at].clone()
             let query = if q_at < target.len() { target[q_at + 1u64..target.len()].clone() } else { "" }
             if path != "/" {
-                reply_plain(c, 404u32, "Not found")
-                std.sys.Net.close_quiet(move c)
+                reply_plain(p.fd, 404u32, "Not found")
+                close_one(move p)
                 continue
             }
             let parsed = parse_form(query)
             let .Some(fields) = parsed else {
-                reply_plain(c, 400u32, "Bad request")
-                std.sys.Net.close_quiet(move c)
+                reply_plain(p.fd, 400u32, "Bad request")
+                close_one(move p)
                 continue
             }
             let given = fields.lookup("state") ?? ""
             if given.is_empty() || given != s.state {
-                reply_plain(c, 400u32, "Bad request")
-                std.sys.Net.close_quiet(move c)
+                reply_plain(p.fd, 400u32, "Bad request")
+                close_one(move p)
                 continue
             }
             let error = fields.lookup("error")
@@ -231,13 +237,14 @@ pub fn SignIn.poll(mut s: SignIn, wait_ms: u64) -> Option<Answer> needs { std.sy
                 (.None, .None) => Answer.Failed
             }
             let html = page_html(s.title, s.line)
-            browser_reply(c, 200u32, "text/html; charset=utf-8", html)
-            std.sys.Net.close_quiet(move c)
+            browser_reply(p.fd, 200u32, "text/html; charset=utf-8", html)
+            close_one(move p)
             // The one answer ends the server; everything else goes away.
             close_pending(move work)
-            s.close()
+            stop_sockets(mut s)
             return .Some(answer)
         }
+        close_pending(move work)
         let after = std.sys.Clock.now()
         if after >= deadline { break }
         let left = deadline - after

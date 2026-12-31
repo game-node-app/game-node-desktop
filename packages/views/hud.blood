@@ -776,7 +776,8 @@ fn hud_form(a: App, mut v: ui.View<Msg>, p: gn.contract.HudProfile, game: bool, 
         if !rtss { hud_bind_row(a, mut v, "limit-key", a.t("hud.toggleLimit"), game, .ToggleLimit, p, w) }
         let reset = a.t("hud.key.reset")
         let side = btn_w(mut v, reset, true)
-        line(a, mut v, "reset", w, SettingLine { label: a.t("hud.key.independent"), side }, |mut v| {
+        // A sentence, so it is the help of the row, which wraps; a title is one line.
+        line(a, mut v, "reset", w, SettingLine { label: "", help: a.t("hud.key.independent"), side }, |mut v| {
             act(mut v, "b", reset, gn.uikit.Btn { kind: .Ghost, icon: .Some(.Refresh), disabled: gn.contract.hud_keys_are_default(p) }, .HudBindReset(game))
         })
     })

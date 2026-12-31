@@ -7,9 +7,9 @@ const RA_HOTKEY: str = "[Settings]\r\nOSDToggleHotkey=0002004D\r\nOVM1Hotkey=000
 const RA_GLOBAL: str = "[OSD]\r\nEnableOSD=1\r\nEnableStat=1\r\n[Framerate]\r\nLimit=0\r\nLimitDenominator=1\r\n"
 
 /// What the fake RTSS did, and how it answers.
-struct RaLog { runs: bool = true, stuck: bool = false, keeps: bool = true, closed: u64 = 0, started: u64 = 0, limits: Vec<str> = [] }
+struct RaLog { runs: bool = true, stuck: bool = false, keeps: bool = true, closed: u64 = 0, started: u64 = 0, saves: u64 = 0, limits: Vec<str> = [] }
 
-layer RaRtss(log: std.sync.Shared<std.sync.Mutex<RaLog>>): gn.os.Rtss {
+layer RaRtss(log: std.sync.Shared<std.sync.Mutex<RaLog>>): gn.os.Rtss needs { std.sys.Fs } {
     fn ansi(text: str) -> Vec<u8> fails { gn.os.DeskError } { std.bytes.of_str(text) }
     fn close(milliseconds: u64) -> bool fails { gn.os.DeskError } {
         let (stuck, runs) = std.sync.Shared.with_mutex(log, |mut held| {
@@ -22,12 +22,24 @@ layer RaRtss(log: std.sync.Shared<std.sync.Mutex<RaLog>>): gn.os.Rtss {
     fn start(folder: str, program: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(log, |mut held| held.started += 1) }
     fn limit(dll: str, profile: str, fps: Option<u32>) -> u32 fails { gn.os.DeskError } {
         let said = "$profile ${match fps { .Some(n) => "$n", .None => "update".clone() }}"
-        let keeps = std.sync.Shared.with_mutex(log, |mut held| {
+        let (keeps, save) = std.sync.Shared.with_mutex(log, |mut held| {
             held.limits.push(said.clone())
-            held.keeps
+            held.saves += 1
+            (held.keeps, held.saves)
         })
-        match fps { .Some(n) => if keeps { n } else { n + 1u32 }, .None => 0u32 }
+        let n = fps ?? return 0u32
+        if !keeps { return n + 1u32 }
+        ra_save(dll[0u64..dll.len() - "/RTSSHooks64.dll".len()].clone(), profile, n, save)
+        n
     }
+}
+
+/// Writes a profile as RTSS saves it, with the time of the save.
+fn ra_save(dir: str, profile: str, fps: u32, save: u64) needs { std.sys.Fs } {
+    let file = if profile.is_empty() { rtss_file_path(dir, .Global) } else { "$dir/Profiles/$profile.cfg" }
+    let bytes = try { std.sys.Fs.read(file)? } catch { _ => std.bytes.of_str("[OSD]\r\nZoomRatio=2\r\n") }
+    let next = rtss_ini_set(rtss_ini_set(bytes, "Framerate", "Limit", std.bytes.of_str("$fps")), "Framerate", "LimitDenominator", std.bytes.of_str("1"))
+    let _ = try { std.sys.Fs.write(file, rtss_ini_set(next, "Info", "Timestamp", std.bytes.of_str("time $save")))?; true } catch { _ => false }
 }
 
 /// The closes and the starts so far.
@@ -195,7 +207,7 @@ test "rtss admin: the FPS limit, and its removal" {
         // The removal: a former value, none, a profile of ours, and a value that somebody changed.
         let setup = ra_setup(dir)?
         ra_put(rtss_file_path(dir, .Global), "[Framerate]\r\nLimit=60\r\nLimitDenominator=1\r\n")?
-        ra_put("$dir/Profiles/made.exe.cfg", "[Framerate]\r\nLimit=30\r\n")?
+        ra_put("$dir/Profiles/made.exe.cfg", "[Framerate]\r\nLimit=30\r\n[Info]\r\nTimestamp=a\r\n[GameNode]\r\nTimestamp=a\r\n")?
         ra_put("$dir/Profiles/had.exe.cfg", "[Framerate]\r\nLimit=45\r\n")?
         ra_put("$dir/Profiles/changed.exe.cfg", "[Framerate]\r\nLimit=90\r\n")?
         ra_put("$dir/Profiles/odd.exe.cfg", "[Framerate]\r\nLimit=60\r\nLimitDenominator=100\r\n")?
@@ -214,5 +226,31 @@ test "rtss admin: the FPS limit, and its removal" {
         assert ra_get("$dir/Profiles/made.exe.cfg") == "missing" && ra_get("$dir/Profiles/had.exe.cfg") == "[Framerate]\r\n"
         assert ra_get("$dir/Profiles/changed.exe.cfg") == "[Framerate]\r\nLimit=90\r\n"
         assert ra_get("$dir/Profiles/odd.exe.cfg") == "[Framerate]\r\nLimit=60\r\nLimitDenominator=100\r\n"
+    }
+}
+
+test "rtss admin: a removal deletes a profile that it made only while nobody saved it since" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-rtss")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        ra_folder(dir)?
+        let log = std.sync.Shared.new_mutex(RaLog {})
+        defer log.release_mutex()
+        let setup = ra_setup(dir)?
+        let (made, saved) = ("$dir/Profiles/made.exe.cfg", "$dir/Profiles/saved.exe.cfg")
+        assert ra_run(dir, log, rtss_limit_args("made.exe", .Some(60u32))) == RTSS_DONE
+        assert ra_run(dir, log, rtss_limit_args("saved.exe", .Some(60u32))) == RTSS_DONE
+        // The user saves one profile in RTSS. A later limit of GameNode does not make it its own again.
+        ra_put(saved, std.text.from_utf8(rtss_ini_set(std.sys.Fs.read(saved)?, "Info", "Timestamp", std.bytes.of_str("by the user")))?)?
+        for program in ["made.exe", "saved.exe"] { assert ra_run(dir, log, rtss_limit_args(program, .Some(30u32))) == RTSS_DONE }
+        let limits: Vec<gn.store.RtssLimitRow> = [
+            gn.store.RtssLimitRow { program: "made.exe", fps: .Some(30u32), made: true }
+            gn.store.RtssLimitRow { program: "saved.exe", fps: .Some(30u32), made: true }
+        ]
+        assert ra_run(dir, log, rtss_remove_args(RA_LAYOUT, setup, limits)) == RTSS_DONE
+        assert ra_get(made) == "missing"
+        let left = ra_get(saved)
+        assert left.contains("ZoomRatio=2\r\n") && !left.contains("Limit=")
     }
 }

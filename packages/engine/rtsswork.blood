@@ -1,0 +1,237 @@
+/// The work of `rtss.blood` on the files of RTSS and on its process. One task does these jobs, one at a time: a question
+/// of Windows never holds another worker back, and two jobs never write at once.
+namespace gn.engine
+
+/// How often a load is looked for in RTSS, every `RTSS_STEP` milliseconds, before it counts as lost.
+const RTSS_LOOKS: u64 = 10
+/// How often a start of RTSS is looked for.
+const RTSS_STARTS: u64 = 100
+const RTSS_STEP: i64 = 50
+/// How often the last load of the program is tried, and the time between two tries. The end of the program waits
+/// only a short time for it.
+const RTSS_LAST_TRIES: u64 = 3
+const RTSS_LAST_STEP: i64 = 200
+/// F12; with Ctrl and Shift, it makes RTSS load the layout.
+const RTSS_LOAD_KEY: u32 = 0x7Bu32
+
+/// The layout of GameNode: the file that it writes, and the same path as RTSS reads it.
+pub struct RtssPlaces { pub file: str = "", pub path: str = "" }
+
+/// One game with an overlay that runs or starts.
+pub struct RtssTarget { pub key: str, pub pids: Vec<u32> = [], pub layout: RtssLayout, pub lows: bool = false }
+
+/// What RTSS must show. The layout of the game in front wins, else the last target, else `idle`.
+pub struct RtssLoad {
+    pub places: RtssPlaces
+    pub targets: Vec<RtssTarget> = []
+    pub idle: RtssLayout
+    /// The text that RTSS loaded last, or "".
+    pub loaded: str = ""
+    /// Waits a moment first, for changes that come together.
+    pub rest: bool = false
+    /// How often a load that did not arrive is tried here; the last one of the program has no later one.
+    pub tries: u64 = 1
+}
+
+pub enum RtssJob {
+    /// The state of RTSS, the global limit and that of `program`.
+    Look { places: RtssPlaces, program: str }
+    Load(RtssLoad)
+    /// Registers the shortcut that shows and hides the overlay; a `key` of 0 releases it.
+    Hotkey { modifiers: u32, key: u32 }
+    /// Reads what a setup replaces. RTSS starts with `layout` after it.
+    BeforeSetup { places: RtssPlaces, layout: str, saved: Option<gn.store.RtssSetup> }
+    /// Reads what a limit replaces.
+    BeforeLimit { program: str, fps: Option<u32>, saved: Option<gn.store.RtssLimitRow> }
+    /// Runs this program a second time with administrator rights; `args` begin with the program.
+    Elevate { action: gn.contract.RtssAction, args: Vec<str> }
+    Start
+}
+
+/// What became of a load.
+@derive(Copy, Eq)
+pub enum RtssResult {
+    Done
+    /// Keys are down, or an administrator program is in front.
+    Waits
+    /// The keys were sent, and RTSS did not load the file.
+    Missed
+    NotRunning
+    Failed
+}
+
+/// What a look found.
+pub struct RtssSeen {
+    pub state: gn.contract.RtssState = .Checking
+    /// The global limit; `.None` when it cannot be read.
+    pub limit: Option<u32> = .None
+    pub program: str = ""
+    /// The limit of `program`.
+    pub own: gn.contract.RtssLimit = .Default
+}
+
+pub enum RtssEvent {
+    Looked(RtssSeen)
+    /// `text` is the layout of the pick; `programs` are the programs of the games that RTSS draws on, by entry.
+    Loaded { text: str, result: RtssResult, programs: Vec<(str, str)> }
+    Hotkey { busy: bool }
+    SetupRead(Result<gn.store.RtssSetup, gn.contract.RtssTrouble>)
+    LimitRead(Result<gn.store.RtssLimitRow, gn.contract.RtssTrouble>)
+    /// Whether the database has what must be saved before a question of Windows.
+    Saved(bool)
+    /// The exit code of the action; `.None` when the user said no.
+    Ran { action: gn.contract.RtssAction, code: Option<i64> }
+}
+
+/// Does the jobs of RTSS until the channel closes, and then closes `done`.
+pub fn rtss_task(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, done: std.sync.Channel<bool>) needs { gn.os.Registry, gn.os.Rtss, std.sys.Fs, std.tasks.Tasks } {
+    provide { Inbox.Live(msgs) } {
+        loop {
+            let next: Option<Job> = try { .Some(std.sync.Channel.recv(jobs)?) } catch { _ => .None }
+            match next {
+                .Some(j) => { if j is .Rtss(x) { rtss_job(x) } }
+                .None => break
+            }
+        }
+    }
+    std.sync.Channel.close(done)
+}
+
+fn tell_rtss(move e: RtssEvent) needs { Inbox } { Inbox.put(.Rtss(move e)) }
+
+fn rtss_job(j: RtssJob) needs { Inbox, gn.os.Registry, gn.os.Rtss, std.sys.Fs, std.tasks.Tasks } {
+    match j {
+        .Look { places, program } => tell_rtss(.Looked(rtss_look_at(places, program)))
+        .Load(l) => rtss_load_job(l)
+        .Hotkey { modifiers, key } => {
+            let taken = try { gn.os.Rtss.hotkey(modifiers, key)? } catch { _ => false }
+            tell_rtss(.Hotkey { busy: key != 0u32 && !taken })
+        }
+        .BeforeSetup { places, layout, saved } => tell_rtss(.SetupRead(rtss_before_setup(places, layout, saved)))
+        .BeforeLimit { program, fps, saved } => tell_rtss(.LimitRead(rtss_before_limit(program, fps, saved)))
+        .Elevate { action, args } => {
+            let code: Option<i64> = try { .Some(gn.os.Rtss.elevate(args)?) } catch { gn.os.DeskError.Denied => Option<i64>.None, _ => Option.Some(RTSS_FAILED.to_i64()) }
+            // The setup and the removal start RTSS again. The state that follows must not see it before it is there.
+            if code == .Some(RTSS_DONE.to_i64()) && (action is .Setup | .Remove) { rtss_wait_shared() }
+            tell_rtss(.Ran { action, code })
+        }
+        .Start => tell_rtss(.Ran { action: .Start, code: rtss_start_job() })
+    }
+}
+
+fn rtss_pause() needs { std.tasks.Tasks } { let _ = try { std.tasks.sleep(std.time.millis(RTSS_STEP))?; true } catch { _ => false } }
+
+fn rtss_now_shared() -> Option<gn.os.RtssShared> needs { gn.os.Rtss } { try { gn.os.Rtss.shared()? } catch { _ => Option<gn.os.RtssShared>.None } }
+
+/// RTSS takes a moment after its start until others can see it.
+fn rtss_wait_shared() needs { gn.os.Rtss, std.tasks.Tasks } { for _ in 0u64..RTSS_STARTS { if rtss_now_shared() is .Some(_) { break }; rtss_pause() } }
+
+fn rtss_look_at(places: RtssPlaces, program: str) -> RtssSeen needs { gn.os.Registry, gn.os.Rtss, std.sys.Fs } {
+    let seen = RtssSeen { program: program.clone(), state: .NotInstalled }
+    let .Some(dir) = rtss_folder() else { return seen }
+    if !rtss_new_enough(rtss_version()) { seen.state = .TooOld; return seen }
+    seen.limit = try { .Some(rtss_rounded(rtss_profile_limit(dir, "")?.0 ?? 0u32, rtss_profile_denominator(dir, "")?)) } catch { _ => Option<u32>.None }
+    if !program.is_empty() && rtss_program_ok(program) {
+        if try { rtss_profile_limit(dir, program)?.0 } catch { _ => Option<u32>.None } is .Some(n) {
+            seen.own = .Fps(rtss_rounded(n, try { rtss_profile_denominator(dir, program)? } catch { _ => Option<u32>.None }))
+        }
+    }
+    seen.state = try {
+        let path = gn.os.Rtss.ansi(places.path)?
+        if rtss_set_up(dir, path)? { if rtss_now_shared() is .None { gn.contract.RtssState.NotRunning } else { .Ready } }
+        else if rtss_taken(dir, path)? { .KeyInUse }
+        else { .NotSetUp }
+    } catch { _ => gn.contract.RtssState.NotSetUp }
+    seen
+}
+
+/// The whole FPS of a limit with a denominator, such as 60 for 5994 and 100.
+fn rtss_rounded(limit: u32, by: Option<u32>) -> u32 {
+    let d = (by ?? 1u32).to_u64()
+    if d < 2u64 { limit } else { ((limit.to_u64() + d / 2u64) / d).to_u32() }
+}
+
+/// Writes the layout when the file has another one.
+fn rtss_put(places: RtssPlaces, layout: str) -> bool needs { std.sys.Fs } {
+    try {
+        if std.sys.Fs.exists(places.file)? && std.sys.Fs.read_text(places.file)? == layout { return true }
+        std.sys.Fs.make_dir_all(gn.contract.folder_of(places.file))?
+        std.sys.Fs.write_atomic(places.file, std.bytes.of_str(layout))?
+        true
+    } catch { _ => false }
+}
+
+fn rtss_load_job(l: RtssLoad) needs { Inbox, gn.os.Rtss, std.sys.Fs, std.tasks.Tasks } {
+    if l.rest { let _ = try { std.tasks.sleep(std.time.millis(HUD_REST))?; true } catch { _ => false } }
+    let shared = rtss_now_shared()
+    let front = gn.os.Rtss.front_pid()
+    let pick = l.idle.clone()
+    if !l.targets.is_empty() {
+        pick = l.targets[l.targets.len() - 1u64].layout.clone()
+        for t in l.targets { if t.pids.contains(front) { pick = t.layout.clone() } }
+    }
+    // RTSS knows which process of a game draws. Its statistics give the average and the 1% low.
+    let programs: Vec<(str, str)> = []
+    if shared is .Some(s) {
+        for t in l.targets {
+            for app in s.apps {
+                if !t.pids.contains(app.0) { continue }
+                programs.push((t.key.clone(), rtss_file_name(app.1)))
+                if t.lows { let _ = try { gn.os.Rtss.statistics(app.0)?; true } catch { _ => false } }
+            }
+        }
+    }
+    let result = if !rtss_put(l.places, pick.text) { RtssResult.Failed } else { rtss_show(shared, pick, l.loaded) }
+    for _ in 1u64..l.tries {
+        if !(result is .Waits | .Missed) { break }
+        let _ = try { std.tasks.sleep(std.time.millis(RTSS_LAST_STEP))?; true } catch { _ => false }
+        result = rtss_show(rtss_now_shared(), pick, l.loaded)
+    }
+    tell_rtss(.Loaded { text: pick.text.clone(), result, programs: move programs })
+}
+
+/// Makes a running RTSS load the file, when it does not show this layout yet.
+fn rtss_show(shared: Option<gn.os.RtssShared>, pick: RtssLayout, loaded: str) -> RtssResult needs { gn.os.Rtss, std.tasks.Tasks } {
+    let .Some(now) = shared else { return .NotRunning }
+    // The mark changes with every byte of the file, so it says which one RTSS has.
+    if now.overlay.contains(pick.mark) || pick.text == loaded { return .Done }
+    if gn.os.Rtss.modifiers() != 0u32 || gn.os.Rtss.front_elevated() { return .Waits }
+    if !(try { gn.os.Rtss.send_key(gn.os.KEY_CONTROL | gn.os.KEY_SHIFT, RTSS_LOAD_KEY)?; true } catch { _ => false }) { return .Waits }
+    for _ in 0u64..RTSS_LOOKS {
+        rtss_pause()
+        if rtss_now_shared() is .Some(s) && s.overlay.contains(pick.mark) { return .Done }
+    }
+    .Missed
+}
+
+fn rtss_start_job() -> Option<i64> needs { gn.os.Registry, gn.os.Rtss, std.sys.Fs, std.tasks.Tasks } {
+    let .Some(dir) = rtss_folder() else { return .Some(RTSS_MISSING.to_i64()) }
+    try {
+        gn.os.Rtss.start(dir, rtss_in(dir, "RTSS.exe"))?
+        rtss_wait_shared()
+        Option.Some(RTSS_DONE.to_i64())
+    } catch { gn.os.DeskError.Denied => Option<i64>.None, _ => Option.Some(RTSS_FAILED.to_i64()) }
+}
+
+fn rtss_before_setup(places: RtssPlaces, layout: str, saved: Option<gn.store.RtssSetup>) -> Result<gn.store.RtssSetup, gn.contract.RtssTrouble> needs { gn.os.Registry, gn.os.Rtss, std.sys.Fs } {
+    let .Some(dir) = rtss_folder() else { return .Err(.Failed) }
+    // A path with a character that has no place in the code page of Windows cannot go into the files of RTSS.
+    let path = try { gn.os.Rtss.ansi(places.path)? } catch { _ => return .Err(.Failed) }
+    if !rtss_put(places, layout) { return .Err(.Failed) }
+    try {
+        let hotkeys = rtss_read(rtss_file_path(dir, .Hotkey))? ?? []
+        let .Some(slot) = rtss_slot(hotkeys, path) else { return .Err(.Failed) }
+        let kept = rtss_keep_former(saved, rtss_former(dir, slot, path)?, slot, path)
+        .Ok(gn.store.RtssSetup { slot, kept })
+    } catch { _ => .Err(.NotSaved) }
+}
+
+fn rtss_before_limit(program: str, fps: Option<u32>, saved: Option<gn.store.RtssLimitRow>) -> Result<gn.store.RtssLimitRow, gn.contract.RtssTrouble> needs { gn.os.Registry, std.sys.Fs } {
+    if saved is .Some(old) { return .Ok(gn.store.RtssLimitRow { fps, ..old.clone() }) }
+    let .Some(dir) = rtss_folder() else { return .Err(.Failed) }
+    if !program.is_empty() && !rtss_program_ok(program) { return .Err(.Failed) }
+    try {
+        let (now, there) = rtss_profile_limit(dir, program)?
+        .Ok(gn.store.RtssLimitRow { program: program.clone(), fps, former: now, former_denominator: rtss_profile_denominator(dir, program)?, made: !there && !program.is_empty() })
+    } catch { _ => .Err(.NotSaved) }
+}

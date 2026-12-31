@@ -85,6 +85,11 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
         .HudGameSaved { key, game } => save_hud_game(tx, key, game)?
         .HudGameForgotten(key) => forget_hud_game(tx, key)?
         .HudSourceSaved(on) => { run(tx, sql"INSERT INTO hud_settings (id, user_file) VALUES (1, ${on}) ON CONFLICT (id) DO UPDATE SET user_file = excluded.user_file")? }
+        .RtssSetupSaved(s) => save_rtss_setup(tx, s)?
+        .RtssForgotten => forget_rtss(tx)?
+        .RtssLimitSaved(l) => save_rtss_limit(tx, l)?
+        .RtssLimitForgotten(program) => forget_rtss_limit(tx, program)?
+        .RtssProgramSaved { key, program } => save_rtss_program(tx, key, program)?
 
         .LocalGame(g) => save_local_game(tx, g)?
         .ProtonDefault(path) => { run(tx, sql"INSERT INTO proton_settings (id, default_path) VALUES (1, ${path}) ON CONFLICT (id) DO UPDATE SET default_path = excluded.default_path")? }

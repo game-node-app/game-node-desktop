@@ -1,0 +1,89 @@
+/// What the engine asks of Windows for RivaTuner Statistics Server (RTSS). On Linux each call answers `Unsupported`.
+namespace gn.os
+
+/// The modifier keys of a combination, as Windows numbers them.
+pub const KEY_ALT: u32 = 1u32
+pub const KEY_CONTROL: u32 = 2u32
+pub const KEY_SHIFT: u32 = 4u32
+pub const KEY_WIN: u32 = 8u32
+
+/// The shared memory of RTSS.
+@derive(Eq)
+pub struct RtssShared {
+    /// The major version in the high half, such as 0x20015.
+    pub version: u32 = 0
+    /// The text that the plugin OverlayEditor shows, or "".
+    pub overlay: str = ""
+    /// The programs with a 3D window: the process and the path of the program.
+    pub apps: Vec<(u32, str)> = []
+}
+
+pub shareable service Rtss {
+    /// The modifier keys that are down now.
+    fn modifiers() -> u32 { 0u32 }
+    /// Whether the window in front belongs to a program with more rights, so Windows would drop a sent key.
+    fn front_elevated() -> bool { false }
+    /// The process of the window in front, or 0.
+    fn front_pid() -> u32 { 0u32 }
+    fn send_key(modifiers: u32, key: u32) -> () fails { DeskError } { fail DeskError.Unsupported }
+    /// Takes a global combination, which then gives the event `hotkey`; `false` when another program has it. A `key` of
+    /// 0 releases it.
+    fn hotkey(modifiers: u32, key: u32) -> bool fails { DeskError } { fail DeskError.Unsupported }
+    /// `.None`: RTSS does not run.
+    fn shared() -> Option<RtssShared> fails { DeskError } { fail DeskError.Unsupported }
+    /// Turns on the statistics of a program, which the average and the 1% low need.
+    fn statistics(pid: u32) -> () fails { DeskError } { fail DeskError.Unsupported }
+    /// The bytes of a text in the code page of Windows. `Failed` when a character has no place in it.
+    fn ansi(text: str) -> Vec<u8> fails { DeskError } { fail DeskError.Unsupported }
+    /// Runs `args[0]` with administrator rights and waits for it: its exit code. `Denied`: the user said no.
+    fn elevate(args: Vec<str>) -> i64 fails { DeskError } { fail DeskError.Unsupported }
+    /// Starts a program of the folder `dir`; Windows asks first when it needs administrator rights.
+    fn start(dir: str, program: str) -> () fails { DeskError } { fail DeskError.Unsupported }
+    /// Ends RTSS and waits for it; whether it ran. `TimedOut`: it did not end.
+    fn close(milliseconds: u64) -> bool fails { DeskError } { fail DeskError.Unsupported }
+    /// Writes the FPS limit of a profile with the library `dll` of RTSS; `.None` only makes RTSS read its profiles
+    /// again. The empty profile is the global one. The answer is the limit that the profile has then.
+    fn limit(dll: str, profile: str, fps: Option<u32>) -> u32 fails { DeskError } { fail DeskError.Unsupported }
+}
+
+/// Reads the records that the C part gives.
+pub fn read_rtss_shared(text: str) -> RtssShared {
+    let out = RtssShared {}
+    for record in text.split("\x1e") {
+        if record.is_empty() { continue }
+        let rest = record[1u64..record.len()].clone()
+        if record.starts_with("v") { out.version = (std.num.parse_u64(rest) catch { _ => 0u64 }).to_u32() }
+        else if record.starts_with("s") { out.overlay = rest }
+        else if record.starts_with("a") {
+            let p = rest.split("\x1f")
+            if p.len() != 2u64 { continue }
+            let pid = std.num.parse_u64(p[0]) catch { _ => 0u64 }
+            if pid > 0u64 && pid <= 0xFFFFFFFFu64 { out.apps.push((pid.to_u32(), p[1].clone())) }
+        }
+    }
+    out
+}
+
+pub layer Rtss.Live: Rtss needs { Native, std.tasks.Tasks } {
+    fn modifiers() -> u32 { Native.modifiers() }
+    fn front_elevated() -> bool { Native.front_elevated() != 0i32 }
+    fn front_pid() -> u32 { Native.front_pid() }
+    fn send_key(modifiers: u32, key: u32) -> () fails { DeskError } { let s = Native.send_key(modifiers, key); if s != 0i32 { fail desk_error(s) } }
+    fn hotkey(modifiers: u32, key: u32) -> bool fails { DeskError } { work_text(22i32, ["$modifiers", "$key"])? == "ok" }
+    fn shared() -> Option<RtssShared> fails { DeskError } {
+        try { .Some(read_rtss_shared(work_text(24i32, [])?)) } catch { DeskError.NotFound => Option<RtssShared>.None, e => fail e }
+    }
+    fn statistics(pid: u32) -> () fails { DeskError } { let _ = work(25i32, ["$pid"])? }
+    fn ansi(text: str) -> Vec<u8> fails { DeskError } { work(26i32, [text.clone()])? }
+    fn elevate(args: Vec<str>) -> i64 fails { DeskError } {
+        let text = work_text(20i32, args.clone())?
+        std.num.parse_i64(text) catch { _ => fail DeskError.Failed }
+    }
+    fn start(dir: str, program: str) -> () fails { DeskError } { let _ = work(8i32, [dir.clone(), program.clone()])? }
+    fn close(milliseconds: u64) -> bool fails { DeskError } { work_text(21i32, ["$milliseconds"])? == "1" }
+    fn limit(dll: str, profile: str, fps: Option<u32>) -> u32 fails { DeskError } {
+        let value = match fps { .Some(n) => "$n", .None => "".clone() }
+        let text = work_text(23i32, [dll.clone(), profile.clone(), value])?
+        (std.num.parse_u64(text) catch { _ => fail DeskError.Failed }).to_u32()
+    }
+}

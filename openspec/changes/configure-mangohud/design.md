@@ -28,7 +28,7 @@ control wins. Fictional backgrounds come from `gn.demo`.
 
 | Picture | Shows |
 |---|---|
-| `01-settings.png` | Settings > MangoHud, top |
+| `01-settings.png` | Settings > Overlay, top |
 | `02-settings-scrolled.png` | The same page: performance, during the game, advanced |
 | `03-game-activate.png` | The window of a game: Custom, activation missing |
 | `04-game-live.png` | Activated, game running, model "Detailed" |
@@ -62,12 +62,12 @@ If the modal is narrower than 760, the preview goes above the controls with a he
 Left column by mode:
 
 - **Off** (06): `EyeOff`, a title and one line. Below it the card "Launch options in <store>" with "Remove from <store>", only while `in_store` is true.
-- **Default profile** (05): one card with "Edit profile…". It opens Settings > MangoHud and closes this window.
+- **Default profile** (05): one card with "Edit profile…". It opens Settings > Overlay and closes this window.
 - **Custom** (03, 04): the profile form.
 
 ### The profile form
 
-One function draws it for the window and for Settings. Groups in this order, each a card with a caption as in Settings > Proton:
+One function draws it for the window and for Settings. Groups in this order, each a card with a caption as in Settings > Compatibility:
 
 1. **What to show**: three `choice_chip`: FPS only, Basic, Detailed. None is selected when the metrics match no model. Below, `checkbox` items in two columns, 28 high, a child 24 to the right:
 
@@ -89,7 +89,7 @@ One function draws it for the window and for Settings. Groups in this order, eac
 
 First default profile: Basic, top left, vertical, medium, 50%, no limit, `F10` (show/hide), `Control_L+F10` (FPS limit), no controller shortcuts, not hidden.
 
-### Settings > MangoHud
+### Settings > Overlay
 
 New topic in Library after Proton, icon `Cpu`, Linux only, found by the search of Settings. Title 22, description, then:
 
@@ -101,7 +101,7 @@ New topic in Library after Proton, icon `Cpu`, Linux only, found by the search o
 
 ### Big Picture
 
-In Big Picture, MangoHud is reached from **Settings > MangoHud** for the default profile and from **Game Options > MangoHud** for one installed game; the Game Settings row of Proton opens the same game screen.
+In Big Picture, MangoHud is reached from **Settings > Overlay** for the default profile and from **Game Options > MangoHud** for one installed game; the Game Settings row of Proton opens the same game screen.
 
 - The screen has no tabs. At the left is a 16:9 stage with the artwork of the game or the ambient gradient, the same example overlay as the preview, and a caption with the mode or "Live". Below it is the status card of the current store state, or three facts: position, layout and show or hide.
 - At the right, a game shows a deck of three cards for Off, Default profile and Custom; Settings shows the source row of the default profile. Under it, focus-scrolled controls follow the order of the sections: preset, metric toggles with their colour dot and switch, position, layout, size, background, FPS limit, start hidden, keyboard and controller shortcut capture rows for show/hide and FPS limit, reset shortcuts, restore defaults (with confirmation), and the action rows of the current state (copy text, check again, activate or remove).

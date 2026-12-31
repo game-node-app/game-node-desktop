@@ -19,6 +19,10 @@ Windows programs, on Linux too ([proton.md](proton.md#game-tools)). A tool is on
 names, channels and limits are data, and no other code has the name of a tool.
 DRM-free Windows games with Proton work only on Linux ([proton.md](proton.md)).
 
+The overlay over a game is MangoHud on Linux ([proton.md](proton.md#mangohud)) and RTSS on Windows ([rtss.md](rtss.md)). Both use the same profiles, modes and
+screens; `HudView.overlay` tells the screens which one the computer has. On Windows the engine writes one layout for the computer (`packages/engine/rtss.blood`,
+`rtsswork.blood`), and only an elevated second start of GameNode writes in the folder of RTSS.
+
 ## Build and run
 
 ```sh
@@ -333,5 +337,6 @@ Adding games to GameNode and sync with a real account, measured play time with t
 a real Heroic or Lutris, any part of the Xbox plugin with a real game, a real Secret
 Service, restoring saves between two computers through the real Google Drive, saves in the cloud on Windows and on a Steam Deck,
 a Google sign-in older than a week, tray clicks on a real Linux panel, the pointer on native Wayland, installing
-MFG Unlocker on Windows, and frame generation with it on an NVIDIA card.
+MFG Unlocker on Windows, and frame generation with it on an NVIDIA card. Of the RTSS overlay: sensor values on a real graphics card, exclusive full screen
+and a Vulkan game.
 `docs/windows-verification.md` and `docs/linux-verification.md` list what was run on each system.

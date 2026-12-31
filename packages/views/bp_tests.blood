@@ -632,6 +632,15 @@ test "bp MangoHud store states choose the action rows" {
     assert a.out.any(|c| c is .Hud(.Activate))
 }
 
+test "bp Settings offers the removal for an RTSS that is too old" {
+    let a = bp_hud_app()
+    a.snap.hud = .Some(gn.contract.HudView { overlay: .Rtss, installed: .Some(true), rtss: gn.contract.RtssView { state: .TooOld, set_up: true } })
+    bp_send(mut a, .Bp(.Enter))
+    bp_send(mut a, .Bp(.Push(.Settings(.Hud))))
+    let rows = bpHudRows(a, false)
+    assert rows.contains(.RtssDownload) && rows.contains(.Check) && rows.contains(.RtssRemove)
+}
+
 test "bp MangoHud is in Settings and Game Options only when offered" {
     let a = bp_test_app()
     bp_send(mut a, .Bp(.Enter))

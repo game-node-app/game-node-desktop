@@ -217,7 +217,7 @@ fn check(desk: std.sync.Shared<std.sync.Mutex<Desk>>, msgs: std.sync.Channel<gn.
 enum Part { Plugins, Lose, Recover }
 
 /// One run of the app, from its start to its end.
-fn visit(part: Part, folder: str, args: Vec<str>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, mut n: Count) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+fn visit(part: Part, folder: str, args: Vec<str>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, mut n: Count) needs { gn.net.Http, gn.os.Desk, gn.os.Native, gn.os.Registry, gn.os.Rtss, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
     let dir = args[0].clone()
     let paths = gn.os.DataPaths.at("$dir${gn.os.separator()}$folder")
     let _ = try { paths.ensure_data_dir()?; true } catch { _ => false }
@@ -249,11 +249,13 @@ pub fn main() -> u8 {
         let desk: std.sync.Shared<std.sync.Mutex<Desk>> = std.sync.Shared.new_mutex(Desk {})
         let n = Count {}
         provide { gn.os.Desk.Live("${args[0]}${gn.os.separator()}private", "GameNode Desktop plugin check") } {
-            provide { gn.net.Http.Room(desk), gn.os.Desk.Room(desk) } {
-                visit(.Plugins, "data", args, desk, mut n)
-                std.sync.Shared.with_mutex(desk, |mut d| { d.secrets = Map.new() })
-                visit(.Lose, "offline", args, desk, mut n)
-                visit(.Recover, "offline", args, desk, mut n)
+            provide { gn.net.Http.Room(desk), gn.os.Desk.Room(desk), gn.os.Registry.Live } {
+                provide { gn.os.Rtss.Live } {
+                    visit(.Plugins, "data", args, desk, mut n)
+                    std.sync.Shared.with_mutex(desk, |mut d| { d.secrets = Map.new() })
+                    visit(.Lose, "offline", args, desk, mut n)
+                    visit(.Recover, "offline", args, desk, mut n)
+                }
             }
         }
         std.sync.Shared.release_mutex(move desk)

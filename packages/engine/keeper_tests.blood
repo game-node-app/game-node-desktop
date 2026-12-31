@@ -51,6 +51,9 @@ fn one_is_bad(lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, sql.Db, 
     saving = .Replaced
     run_store(.Each([favorite(5u64, true), favorite(6u64, true)]), mut saving)
     assert not_saved(lab) == 0u64 && saved_favorites("u1")? == 2
+    // RTSS must not be changed then: its former values are not saved.
+    run_store(.Rtss([favorite(5u64, true)]), mut saving)
+    assert std.sync.Shared.with_mutex(lab, |mut l| l.inbox.any(|m| m is .Rtss(.Saved(false))))
 }
 
 test "the first sync of many favorites makes few jobs" {

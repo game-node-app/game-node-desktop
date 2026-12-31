@@ -1,8 +1,8 @@
-/// MangoHud in the mock. The scenario names one state of the window or of the settings page.
+/// MangoHud, and RTSS on Windows, in the mock. The scenario names one state of the window or of the settings page.
 namespace gn.mock
 
 /// One game that is not off, or that its store still starts with MangoHud.
-pub struct HudGame { mode: gn.contract.HudMode = .Off, in_store: bool = false, profile: Option<gn.contract.HudProfile> = .None }
+pub struct HudGame { mode: gn.contract.HudMode = .Off, in_store: bool = false, profile: Option<gn.contract.HudProfile> = .None, limit: gn.contract.RtssLimit = .Default, draft: Option<gn.contract.RtssLimit> = .None }
 
 const HUD_FILE: str = "/home/ana/.config/MangoHud/MangoHud.conf"
 
@@ -12,7 +12,7 @@ fn hud_first() -> gn.contract.HudProfile {
 
 /// The games with a setting, and what the settings page shows.
 fn hud_fixture(mut w: World) {
-    if !w.s.linux { return }
+    if !w.s.linux { rtss_fixture(mut w); return }
     let state = w.s.hud.clone()
     let v = gn.contract.HudView { installed: .Some(state != "no-program"), default_profile: hud_first(), user_file: state == "file" || state == "file-gone", user_file_path: HUD_FILE.clone(), user_file_exists: state != "file-gone" && state != "no-file" }
     if state == "no-program" { v.may_fail = 2u64 }
@@ -28,6 +28,38 @@ fn hud_picture(w: World, row: gn.contract.Row) -> str {
     if row.cover_file is .Some(f) { f.clone() } else { "" }
 }
 
+/// The scenarios of RTSS: "not-installed", "too-old", "key-in-use", "not-set-up", "not-running", "asking", "waits",
+/// "refused", "game-running", "not-saved", "not-kept", "failed", "key-busy", "own-limit", "shares" and "unknown-program".
+/// Empty: RTSS is set up and ready.
+fn rtss_fixture(mut w: World) {
+    let state = w.s.hud.clone()
+    let found: gn.contract.RtssState = match state {
+        "not-installed" => .NotInstalled
+        "too-old" => .TooOld
+        "key-in-use" => .KeyInUse
+        "not-set-up" | "asking" | "refused" | "not-saved" => .NotSetUp
+        "not-running" => .NotRunning
+        _ => .Ready
+    }
+    let trouble: Option<gn.contract.RtssTrouble> = match state {
+        "refused" => .Some(.Refused)
+        "game-running" => .Some(.GameRunning)
+        "not-saved" => .Some(.NotSaved)
+        "not-kept" => .Some(.NotKept)
+        "failed" => .Some(.Failed)
+        _ => .None
+    }
+    let set_up = found is .Ready | .NotRunning
+    let busy: Option<gn.contract.RtssAction> = if state == "asking" { .Some(.Setup) } else { .None }
+    let r = gn.contract.RtssView { state: found, busy, trouble, set_up, limit: if found is .NotInstalled | .TooOld { .None } else { .Some(if state == "own-limit" { 60u32 } else { 0u32 }) }, waits: state == "waits", key_busy: state == "key-busy" }
+    let v = gn.contract.HudView { overlay: .Rtss, installed: .Some(!(found is .NotInstalled)), default_profile: gn.contract.HudProfile { metrics: [.Fps, .Frametime, .Graph, .GpuUse, .GpuTemp, .Vram, .CpuUse, .CpuTemp] }, rtss: r }
+    w.hud.insert("steam:1", HudGame { mode: .Custom, profile: .Some(gn.contract.HudProfile { metrics: gn.contract.hud_model(.Detailed), position: .TopRight }) })
+    w.hud.insert("steam:3", if state == "own-limit" { HudGame { mode: .Default, limit: .Fps(30u32) } } else { HudGame { mode: .Custom, profile: .Some(gn.contract.HudProfile {}) } })
+    w.hud.insert("manual:celeste", HudGame { mode: .Default })
+    w.snap.hud = .Some(v)
+    hud_show(mut w, "")
+}
+
 /// Fills the counts, and the window of `key` or of the game that has it now.
 fn hud_show(mut w: World, key: str) {
     let .Some(v) = w.snap.hud.clone() else { return }
@@ -41,7 +73,13 @@ fn hud_show(mut w: World, key: str) {
     let shown = if !key.is_empty() { key.clone() } else if v.editor is .Some(e) { e.key.clone() } else { "" }
     if !shown.is_empty() && w.m.row(shown) is .Some(row) {
         let g = w.hud.lookup(shown) ?? HudGame {}
-        let direct = gn.contract.is_manual_key(shown)
+        let rtss = v.overlay is .Rtss
+        let direct = rtss || gn.contract.is_manual_key(shown)
+        let game = gn.contract.RtssGame {
+            program: if !rtss || w.s.hud == "unknown-program" { "" } else { "game.exe" }
+            shares: if w.s.hud == "shares" { "Celeste" } else { "" }
+            limit: g.limit, draft: g.draft
+        }
         let reach: gn.contract.HudReach = match w.s.hud {
             "asking" => .Asking
             "running" => .Running
@@ -57,8 +95,8 @@ fn hud_show(mut w: World, key: str) {
         v.editor = .Some(gn.contract.HudEditor {
             key: shown.clone(), title: row.title.clone(), store: if direct { "" } else { row.provider_name.clone() }, mode: g.mode
             profile: if g.mode is .Custom && g.profile is .Some(p) { p.clone() } else { v.default_profile.clone() }
-            reach, in_store: g.in_store, busy: w.s.hud == "busy", live: row.running && !(g.mode is .Off) && (direct || g.in_store)
-            can_copy: row.provider == "steam", bad_line: bad, artwork_file: hud_picture(w, row)
+            reach, in_store: g.in_store, busy: w.s.hud == "busy", live: row.running && !(g.mode is .Off) && (direct || g.in_store) && !(rtss && !(v.rtss.state is .Ready))
+            can_copy: !rtss && row.provider == "steam", bad_line: bad, artwork_file: hud_picture(w, row), rtss: game
         })
     }
     w.snap.hud = .Some(v)
@@ -67,7 +105,8 @@ fn hud_show(mut w: World, key: str) {
 fn hud_summary(w: World, r: gn.contract.Row) -> Option<gn.contract.HudSummary> {
     if w.snap.hud is .None || !r.installed { return .None }
     let g = w.hud.lookup(r.key) ?? HudGame {}
-    .Some(gn.contract.HudSummary { mode: g.mode, missing: !(g.mode is .Off) && !g.in_store && !gn.contract.is_manual_key(r.key) })
+    let store = w.snap.hud is .Some(h) && h.overlay is .MangoHud && !gn.contract.is_manual_key(r.key)
+    .Some(gn.contract.HudSummary { mode: g.mode, missing: !(g.mode is .Off) && !g.in_store && store })
 }
 
 fn hud(mut w: World, i: gn.contract.HudInput) {
@@ -93,9 +132,21 @@ fn hud(mut w: World, i: gn.contract.HudInput) {
                 v.done = gn.contract.HudDone { run: v.done.run + 1u64, store: name, removed }
             }
         }
-        .Check => { if w.s.hud == "asking" || w.s.hud == "conflict" { w.s.hud = "" }; if w.s.hud == "no-program" && !key.is_empty() { v.installed = .Some(true); w.s.hud = "" } }
+        .Check => {
+            if w.s.hud == "asking" || w.s.hud == "conflict" { w.s.hud = "" }
+            if w.s.hud == "no-program" && !key.is_empty() { v.installed = .Some(true); w.s.hud = "" }
+        }
         .CopyText => {}
         .PadState(_) => {}
+        .RtssSetup => { v.rtss = gn.contract.RtssView { state: .Ready, set_up: true, limit: .Some(0u32), trouble: .None, busy: .None, ..v.rtss.clone() } }
+        .RtssRemove => { v.rtss = gn.contract.RtssView { state: .NotSetUp, set_up: false, limit: .Some(0u32), draft: .None, ..v.rtss.clone() }; g.limit = .Default }
+        .RtssStart => { v.rtss = gn.contract.RtssView { state: .Ready, ..v.rtss.clone() } }
+        .RtssDownload => {}
+        .DraftLimit(n) => { v.rtss = gn.contract.RtssView { draft: if v.rtss.limit == .Some(n) { .None } else { .Some(n) }, trouble: .None, ..v.rtss.clone() } }
+        .ApplyLimit => { if v.rtss.draft is .Some(n) { v.rtss = if w.s.hud == "not-kept" { gn.contract.RtssView { trouble: .Some(.NotKept), ..v.rtss.clone() } } else { gn.contract.RtssView { limit: .Some(n), draft: .None, ..v.rtss.clone() } } } }
+        .DraftGameLimit(l) => { g.draft = if g.limit == l { .None } else { .Some(l) } }
+        .ApplyGameLimit => { if g.draft is .Some(l) { if w.s.hud == "not-kept" { v.rtss = gn.contract.RtssView { trouble: .Some(.NotKept), ..v.rtss.clone() } } else { g.limit = l; g.draft = .None } } }
+        .UseDefaultLimit => { g.limit = .Default; g.draft = .None }
     }
     if v.editor is .Some(e) { v.editor = .Some(gn.contract.HudEditor { bad_line: bad, ..e.clone() }) }
     if !key.is_empty() { w.hud.insert(key, g) }

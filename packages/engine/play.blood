@@ -564,6 +564,8 @@ fn processes_answer(mut c: Core, list: Option<Vec<gn.os.Process>>) {
             local_learn(mut c, all.clone())
             let was = [k.clone() for k in c.play.runs.keys()]
             processes_seen(mut c, all.clone())
+            rtss_processes(mut c, all.clone())
+            rtss_follow(mut c)
             proton_processes(mut c, all)
             let changed = was.len() != c.play.runs.len() || was.any(|k| !c.play.runs.contains(k))
             if changed { c.dirty = true }

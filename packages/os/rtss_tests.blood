@@ -1,0 +1,24 @@
+namespace gn.os
+
+test "rtss: the records of the shared memory" {
+    let got = read_rtss_shared("v131093\x1es<C=1a2b3c><C>\x1ea42\x1fC:\\Games\\a b.exe\x1eax\x1fbad\x1ea0\x1fzero\x1e")
+    assert got == RtssShared { version: 0x20015u32, overlay: "<C=1a2b3c><C>", apps: [(42u32, "C:\\Games\\a b.exe")] }
+    assert read_rtss_shared("") == RtssShared {}
+}
+
+test "rtss: Linux has no RTSS" {
+    provide { Native, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        provide { Rtss.Live } {
+            assert Rtss.modifiers() == 0u32 && !Rtss.front_elevated()
+            assert try { Rtss.send_key(KEY_CONTROL, 0x7Bu32)? } is .Err(.Unsupported)
+            assert try { Rtss.hotkey(0u32, 0x79u32)? } is .Err(.Unsupported)
+            assert try { Rtss.shared()? } is .Err(.Unsupported)
+            assert try { Rtss.statistics(1u32)? } is .Err(.Unsupported)
+            assert try { Rtss.ansi("é")? } is .Err(.Unsupported)
+            assert try { Rtss.elevate(["x"])? } is .Err(.Unsupported)
+            assert try { Rtss.close(1u64)? } is .Err(.Unsupported)
+            assert try { Rtss.limit("x", "", .None)? } is .Err(.Unsupported)
+        }
+    }
+}

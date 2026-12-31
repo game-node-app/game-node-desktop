@@ -43,6 +43,8 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
             .CloudDisconnect => cloud_disconnect_dialog(a, mut v)
             .CloudDelete(owner) => cloud_delete_dialog(a, mut v, owner)
             .Pictures(key) => pictures_dialog(a, mut v, key)
+            // Drawn below, over the window of a game.
+            .RtssSetup => {}
         }
     }
     if !recap && pictures { game_dialogs(a, mut v) }
@@ -55,6 +57,7 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
     }
     // Over Game settings, which stays open behind it.
     if a.snap.hud is .Some(h) && h.editor is .Some(e) { hud_dialog(a, mut v, h, e) }
+    if a.showing(.RtssSetup) { rtss_confirm(a, mut v) }
     plugin_dialogs(a, mut v)
     if a.menu is .Select(name) && (!a.showing(.Settings) || name.starts_with("plugin-choice:") || name.starts_with("offer-console:") || name.ends_with(":game")) { pick_menu(a, mut v, name) }
     if a.signed_in() && !a.snap.sync.explained && !a.showing(.SyncInfo) { sync_info(a, mut v) }
@@ -109,6 +112,7 @@ fn pick_menu(a: App, mut v: ui.View<Msg>, name: str) {
         "plugin-choice" => { if a.snap.plugin_view.form is .Some(f) { for x in f.fields { if x.key == rest { for o in x.options { items.push(choice_item(o.1, o.0 == a.value(form_name(rest)), .Set { name: form_name(rest), value: o.0.clone() })) } } } } }
         "offer-console" => { for c in a.snap.emulation.names { items.push(choice_item(c.name, c.id == offer_console(a, rest), .Set { name: name.clone(), value: c.id.clone() })) } }
         "hud-limit" => items = hud_menu(a, kind, rest)
+        "rtss-limit" => items = rtss_menu(a, rest)
         "game-emulator" => items = game_emulator_menu(a, rest)
         "tool-version" => { if a.snap.tools.modal is .Some(t) { for n in 0..t.available_versions.len() { let r = t.available_versions[n].version.clone(); items.push(choice_item(tool_release_label(a, t, n), t.selected_version is .Some(x) && x == r, .Do(.Tool(.SelectVersion(r))))) } } }
         "tool-target" => { if a.snap.tools.modal is .Some(t) { items = target_menu(a, t) } }

@@ -129,6 +129,19 @@ pub shareable extern service Native {
     @target(os = "linux", os = "windows")
     fn portuguese() -> i32 = "gnos_portuguese"
 
+    /// The modifier keys that are down now, as the `KEY_*` bits of `rtss.blood`; 0 on Linux.
+    @target(os = "linux", os = "windows")
+    fn modifiers() -> u32 = "gnos_modifiers"
+    /// Whether the window in front belongs to a program with more rights than this one; 0 on Linux.
+    @target(os = "linux", os = "windows")
+    fn front_elevated() -> i32 = "gnos_front_elevated"
+    /// The process of the window in front, or 0.
+    @target(os = "linux", os = "windows")
+    fn front_pid() -> u32 = "gnos_front_pid"
+    /// Presses and releases a combination, with scan codes.
+    @target(os = "linux", os = "windows")
+    fn send_key(modifiers: u32, key: u32) -> i32 = "gnos_send_key"
+
     /// Polls the active controller without blocking. Returns `-1` when disconnected, else bytes written to `name`.
     @target(os = "linux", os = "windows")
     fn gamepad_poll(mut buttons: u32, mut kind: i32, mut battery: i32, mut wired: i32, mut name: [u8]) -> i32 = "gnos_gamepad_poll"

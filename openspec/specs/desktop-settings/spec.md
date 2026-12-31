@@ -42,7 +42,7 @@ O modal SHALL fechar pelo botão de fechar na barra de título, pela tecla `Esc`
 - **THEN** só os avisos fecham e o modal continua aberto no painel Sobre
 
 ### Requirement: Navegação por tópicos
-A navegação lateral SHALL listar os tópicos em três grupos rotulados, nesta ordem: Conta (Conta e sincronização); Biblioteca (Lojas, Jogos DRM-free, Backups); Aplicativo (Geral, Ferramentas, Plugins, Sobre). Cada tópico SHALL ter ícone e rótulo, e exatamente um SHALL aparecer selecionado. O rodapé da navegação SHALL mostrar "GameNode Desktop" e a versão instalada.
+A navegação lateral SHALL listar os tópicos em três grupos rotulados, nesta ordem: Conta (Conta e sincronização); Biblioteca (Lojas, Jogos DRM-free, Compatibilidade, Overlay, Emuladores, Backups); Aplicativo (Geral, Big Picture, Ferramentas, Plugins, Sobre). Compatibilidade, o painel do Proton, SHALL aparecer só no Linux. Overlay SHALL configurar o MangoHud no Linux e o RTSS no Windows. Cada tópico SHALL ter ícone e rótulo, e exatamente um SHALL aparecer selecionado. O rodapé SHALL mostrar "GameNode Desktop" e a versão instalada.
 
 #### Scenario: Grupos da navegação
 - **WHEN** o usuário abre as configurações
@@ -59,6 +59,10 @@ A navegação lateral SHALL listar os tópicos em três grupos rotulados, nesta 
 #### Scenario: Tópico que dura só nesta execução
 - **WHEN** o usuário fecha o modal em Sobre e o reabre sem reiniciar o aplicativo
 - **THEN** o modal abre em Conta e sincronização
+
+#### Scenario: Tópicos de cada sistema
+- **WHEN** o usuário abre as configurações no Windows
+- **THEN** a navegação mostra Overlay, e não mostra Compatibilidade
 
 ### Requirement: Tópicos sem suporte nesta plataforma
 Os tópicos Jogos DRM-free e Backups SHALL continuar listados em qualquer sistema. Em sistema sem suporte a jogos DRM-free ou a backups de saves, o painel SHALL explicar que o recurso existe na versão para Windows, sem controles de pasta, de destino ou de espaço. As cópias dos dados do GameNode SHALL aparecer em Backups em qualquer sistema.
@@ -662,3 +666,22 @@ When saving a preference fails, or the system refuses to apply it, the applicati
 #### Scenario: Only the saved data fails
 - **WHEN** the start entry was written but the preference could not be saved
 - **THEN** the preference goes back and the application writes the start entry again with the old value
+
+### Requirement: Painel RTSS
+No Windows, o painel Overlay SHALL mostrar o estado do RTSS com a ação que falta, o perfil padrão com uma prévia, e quantos jogos o usam.
+
+#### Scenario: Editar o perfil padrão
+- **WHEN** o usuário muda uma opção do perfil padrão
+- **THEN** a mudança vale na hora, sem um botão Salvar, para todos os jogos que usam o perfil padrão; só o limite de FPS espera por "Aplicar"
+
+#### Scenario: Configuração pendente
+- **WHEN** o RTSS está instalado e ainda não foi configurado
+- **THEN** o painel oferece configurar o RTSS e avisa que o Windows vai pedir permissão de administrador
+
+#### Scenario: RTSS pronto
+- **WHEN** o RTSS está configurado e aberto
+- **THEN** o painel diz que ele está pronto e oferece "Remover do RTSS"
+
+#### Scenario: Limite de FPS
+- **WHEN** o usuário vê o perfil padrão no Windows
+- **THEN** o painel oferece o limite de FPS com "Aplicar" e avisa que ele vale também para jogos desativados e outros programas 3D

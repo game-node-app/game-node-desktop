@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Navegação por tópicos
-A navegação lateral SHALL listar os tópicos em três grupos rotulados, nesta ordem: Conta (Conta e sincronização); Biblioteca (Lojas, Jogos DRM-free, Proton, MangoHud, Emuladores, Backups); Aplicativo (Geral, Ferramentas, Plugins, Sobre). Proton e MangoHud SHALL aparecer só no Linux. Cada tópico SHALL ter ícone e rótulo, e exatamente um SHALL aparecer selecionado. O rodapé da navegação SHALL mostrar "GameNode Desktop" e a versão instalada.
+A navegação lateral SHALL listar os tópicos em três grupos rotulados, nesta ordem: Conta (Conta e sincronização); Biblioteca (Lojas, Jogos DRM-free, Compatibilidade, Overlay, Emuladores, Backups); Aplicativo (Geral, Big Picture, Ferramentas, Plugins, Sobre). Compatibilidade, o painel do Proton, SHALL aparecer só no Linux. Overlay SHALL configurar o MangoHud no Linux e o RTSS no Windows. Cada tópico SHALL ter ícone e rótulo, e exatamente um SHALL aparecer selecionado. O rodapé SHALL mostrar "GameNode Desktop" e a versão instalada.
 
 #### Scenario: Grupos da navegação
 - **WHEN** o usuário abre as configurações
@@ -21,14 +21,14 @@ A navegação lateral SHALL listar os tópicos em três grupos rotulados, nesta 
 - **WHEN** o usuário fecha o modal em Sobre e o reabre sem reiniciar o aplicativo
 - **THEN** o modal abre em Conta e sincronização
 
-#### Scenario: Tópicos só do Linux
+#### Scenario: Tópicos de cada sistema
 - **WHEN** o usuário abre as configurações no Windows
-- **THEN** a navegação não mostra Proton nem MangoHud
+- **THEN** a navegação mostra Overlay, e não mostra Compatibilidade
 
 ## ADDED Requirements
 
 ### Requirement: Painel MangoHud
-No Linux, o painel MangoHud SHALL mostrar o perfil padrão com uma prévia e quantos jogos o usam, e SHALL permitir escolher entre o perfil do GameNode e o `MangoHud.conf` do usuário.
+No Linux, o painel Overlay SHALL mostrar o perfil padrão com uma prévia e quantos jogos o usam, e SHALL permitir escolher entre o perfil do GameNode e o `MangoHud.conf` do usuário.
 
 #### Scenario: Editar o perfil padrão
 - **WHEN** o usuário muda uma opção do perfil do GameNode

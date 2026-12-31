@@ -1040,6 +1040,41 @@ fn hud_round_trip() needs { sql.Db } fails { sql.Error } {
 }
 test "the profiles of the overlay survive the database" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { hud_round_trip()? } }
 
+fn rtss_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    assert load_start()?.rtss == .Some(RtssDocs {})
+    let path: Vec<u8> = [0x43u8, 0xE9u8, 0u8, 0xFFu8]
+    let setup = RtssSetup { slot: 2u32, kept: [
+        RtssKept { file: .Config, section: "Plugins", key: "OverlayEditor.dll", former: .Value([0x30u8]) }
+        RtssKept { file: .Gamenode, section: "Hooking", key: "EnableHooking", former: .NoFile }
+        RtssKept { file: .Hotkey, section: "Settings", key: "OVM2Params", former: .NoKey }
+        RtssKept { file: .Overlay, section: "Settings", key: "Layout", former: .Value(path) }
+        RtssKept { file: .Overlay, section: "Settings", key: "Other", former: .NoSection }
+    ] }
+    let global = RtssLimitRow { fps: .Some(60u32), former: .Some(5994u32), former_denominator: .Some(100u32) }
+    let game = RtssLimitRow { program: "game.exe", fps: .Some(0u32), made: true }
+    write([.RtssSetupSaved(setup.clone()), .RtssLimitSaved(global.clone()), .RtssLimitSaved(game.clone()), .RtssProgramSaved { key: "shop:1", program: "old.exe" }, .RtssProgramSaved { key: "shop:1", program: "game.exe" }, .RtssProgramSaved { key: "manual:g", program: "g.exe" }])?
+    let a = load_start()?.rtss ?? assert false
+    assert a.setup == .Some(setup.clone()) && a.limits == [global.clone(), game.clone()]
+    assert a.programs.len() == 2u64 && a.programs.lookup("shop:1") == .Some("game.exe") && a.programs.lookup("manual:g") == .Some("g.exe")
+    // A later limit keeps what was there before the first one.
+    write([.RtssLimitSaved(RtssLimitRow { program: "game.exe", fps: .None, former: .Some(30u32) })])?
+    let b = load_start()?.rtss ?? assert false
+    assert b.limits[1] == RtssLimitRow { program: "game.exe", made: true }
+    // A second setup takes the place of the first.
+    write([.RtssSetupSaved(RtssSetup { slot: 4u32 }), .HudGameForgotten("shop:1")])?
+    let c = load_start()?.rtss ?? assert false
+    assert c.setup == .Some(RtssSetup { slot: 4u32 }) && c.programs.len() == 1u64 && c.limits.len() == 2u64
+    write([.RtssLimitForgotten("game.exe")])?
+    assert (load_start()?.rtss ?? assert false).limits == [global.clone()]
+    write([.RtssForgotten])?
+    let d = load_start()?.rtss ?? assert false
+    assert d.setup is .None && d.limits.is_empty() && d.programs.len() == 1u64 && count(sql"SELECT count(*) FROM rtss_former")? == 0
+    assert fails([.RtssSetupSaved(RtssSetup { slot: 5u32 })]) && fails([.RtssLimitSaved(RtssLimitRow { fps: .Some(61u32) })])
+    assert load_start()?.rtss == .Some(d)
+}
+test "what GameNode did in RTSS survives the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { rtss_round_trip()? } }
+
 /// Version 24 had a single `toggle_key` column on `hud_profiles` and no `hud_bindings` table.
 fn older_overlay_keys() needs { sql.Db } fails { sql.Error } {
     let _ = sql.migrate([m.clone() for m in migrations() if m.version <= 24])?

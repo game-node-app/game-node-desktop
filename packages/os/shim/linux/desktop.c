@@ -1036,6 +1036,8 @@ static int32_t with_bus(int32_t op, char **arg, int count, GnosBuffer *out) {
 }
 
 int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
+    /* RTSS is a program of Windows. */
+    if (op >= GNOS_OP_ELEVATE) return GNOS_ERR_UNSUPPORTED;
     if (op == GNOS_OP_PROCESSES) return processes(arg, count, out);
     if (count < 1) return GNOS_ERR_FAILED;
     if (op == GNOS_OP_ARGUMENTS && count == 1) return arguments(arg[0], out);

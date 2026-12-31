@@ -106,6 +106,8 @@ pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, std.s
             Inbox.put(.Library { op, cache, layout, play })
         }
         .Write(changes) => { let _ = saved(changes, saving) }
+        // RTSS is changed only after its former values are in the database. Replaced data keeps nothing.
+        .Rtss(changes) => Inbox.put(.Rtss(.Saved(!(saving is .Replaced) && saved(changes, saving))))
         .Each(changes) => saved_each(changes, saving)
         .View { op, id, change } => event(.ViewSaved { op, id: if saved([change.clone()], saving) { .Some(id) } else { .None } })
         .Settings { settings, tried, undo } => { if !saved([.Settings(settings.clone())], saving) { Inbox.put(.SettingFailed(SettingChange { tried: tried.clone(), undo: undo.clone() })) } }

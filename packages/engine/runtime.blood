@@ -10,6 +10,8 @@ const SLOW: u64 = 4
 const STAYS: u64 = 16
 /// How long the end waits for jobs that still run, in steps of 50 ms.
 const PATIENCE: u64 = 40
+/// How long the end waits for the overlay to leave the screen, in nanoseconds.
+const RTSS_PATIENCE: u64 = 2_000_000_000
 
 /// Workers with everything a job can need: the stores, and what the plugins may ask for.
 fn crew(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, most: u64, busy: std.sync.Shared<std.sync.Atomic<u64>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, root: str, names: Map<str, str>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
@@ -36,7 +38,7 @@ pub fn ending() -> std.sync.Channel<bool> { std.sync.Channel.new<bool>(1u64) }
 ///         std.tasks.Task.join_ok(move engine)
 ///     }
 ///     gn.engine.release_engine(move board, move msgs, move ended)
-pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, ended: std.sync.Channel<bool>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, ended: std.sync.Channel<bool>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, gn.os.Registry, gn.os.Rtss } {
     let prompt = std.sync.Channel.new<Job>(1000u64)
     let quick = std.sync.Channel.new<Job>(4000u64)
     let pictures = std.sync.Channel.new<Job>(1000u64)
@@ -44,6 +46,9 @@ pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std
     let stays = std.sync.Channel.new<Job>(1000u64)
     let keep = std.sync.Channel.new<StoreJob>(4000u64)
     let cloud = std.sync.Channel.new<Job>(1000u64)
+    let rtss = std.sync.Channel.new<Job>(1000u64)
+    // Closed when the jobs of RTSS are done.
+    let rested = std.sync.Channel.new<bool>(1u64)
     // Closed when all changes are saved.
     let kept = std.sync.Channel.new<bool>(1u64)
     let ex = exchange()
@@ -52,7 +57,8 @@ pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std
     let root = gn.os.join(setup.paths.data_dir(), "plugins")
     scope {
         // This task reads the plugins of the app before the core starts; the interface does not wait for it.
-        let core = fork { core_task(with_official(setup), board, msgs, prompt, quick, pictures, slow, stays, keep, cloud, ex) }
+        let core = fork { core_task(with_official(setup), board, msgs, prompt, quick, pictures, slow, stays, keep, cloud, rtss, ex) }
+        let overlay = fork { rtss_task(rtss, msgs, rested) }
         let store = fork { keep_task(setup.paths.database_file(), keep, msgs, kept) }
         let first = fork { crew(prompt, msgs, PROMPT, busy, ex, root, names) }
         let short = fork { crew(quick, msgs, QUICK, busy, ex, root, names) }
@@ -66,7 +72,9 @@ pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std
             if std.sync.Shared.with(busy, |a| a.load(.SeqCst)) == 0u64 { break }
             try { std.tasks.sleep(std.time.millis(50))? } catch { _ => break }
         }
+        let _ = std.sync.Channel.recv_timeout(rested, RTSS_PATIENCE)
         std.sync.Channel.close(ended)
+        std.tasks.Task.join_ok(move overlay)
         std.tasks.Task.join_ok(move first)
         std.tasks.Task.join_ok(move store)
         std.tasks.Task.join_ok(move short)
@@ -81,13 +89,15 @@ pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std
     std.sync.Channel.release(move stays)
     std.sync.Channel.release(move keep)
     std.sync.Channel.release(move cloud)
+    std.sync.Channel.release(move rtss)
+    std.sync.Channel.release(move rested)
     std.sync.Channel.release(move kept)
     std.sync.Shared.release_atomic(move busy)
     release_exchange(move ex)
 }
 
 /// The whole engine with the lane of cloud saves, which needs the network service for the sign-in.
-pub fn run_engine_cloud(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, ended: std.sync.Channel<bool>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+pub fn run_engine_cloud(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, ended: std.sync.Channel<bool>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.tasks.Tasks, gn.os.Registry, gn.os.Rtss } {
     let prompt = std.sync.Channel.new<Job>(1000u64)
     let quick = std.sync.Channel.new<Job>(4000u64)
     let pictures = std.sync.Channel.new<Job>(1000u64)
@@ -95,6 +105,9 @@ pub fn run_engine_cloud(setup: Setup, names: Map<str, str>, board: std.sync.Shar
     let stays = std.sync.Channel.new<Job>(1000u64)
     let keep = std.sync.Channel.new<StoreJob>(4000u64)
     let cloud = std.sync.Channel.new<Job>(1000u64)
+    let rtss = std.sync.Channel.new<Job>(1000u64)
+    // Closed when the jobs of RTSS are done.
+    let rested = std.sync.Channel.new<bool>(1u64)
     let kept = std.sync.Channel.new<bool>(1u64)
     let ex = exchange()
     let busy = std.sync.Shared.new_atomic<u64>(0u64)
@@ -102,7 +115,8 @@ pub fn run_engine_cloud(setup: Setup, names: Map<str, str>, board: std.sync.Shar
     let cloud_setup = setup.clone()
     let sign_in_line = if cloud_setup.info.system_pt_br { cloud_setup.texts_pt.cloud_sign_in.clone() } else { cloud_setup.texts_en.cloud_sign_in.clone() }
     scope {
-        let core = fork { core_task(with_official(setup), board, msgs, prompt, quick, pictures, slow, stays, keep, cloud, ex) }
+        let core = fork { core_task(with_official(setup), board, msgs, prompt, quick, pictures, slow, stays, keep, cloud, rtss, ex) }
+        let overlay = fork { rtss_task(rtss, msgs, rested) }
         let cloud_jobs = fork { cloud_task(cloud_setup.cloud.clone(), cloud_setup.paths.clone(), cloud_setup.home.clone(), cloud_setup.windows, cloud_setup.computer.clone(), sign_in_line.clone(), cloud, msgs, ex) }
         let store = fork { keep_task(setup.paths.database_file(), keep, msgs, kept) }
         let first = fork { crew(prompt, msgs, PROMPT, busy, ex, root, names) }
@@ -116,7 +130,9 @@ pub fn run_engine_cloud(setup: Setup, names: Map<str, str>, board: std.sync.Shar
             if std.sync.Shared.with(busy, |a| a.load(.SeqCst)) == 0u64 { break }
             try { std.tasks.sleep(std.time.millis(50))? } catch { _ => break }
         }
+        let _ = std.sync.Channel.recv_timeout(rested, RTSS_PATIENCE)
         std.sync.Channel.close(ended)
+        std.tasks.Task.join_ok(move overlay)
         std.tasks.Task.join_ok(move cloud_jobs)
         std.tasks.Task.join_ok(move first)
         std.tasks.Task.join_ok(move store)
@@ -132,6 +148,8 @@ pub fn run_engine_cloud(setup: Setup, names: Map<str, str>, board: std.sync.Shar
     std.sync.Channel.release(move stays)
     std.sync.Channel.release(move keep)
     std.sync.Channel.release(move cloud)
+    std.sync.Channel.release(move rtss)
+    std.sync.Channel.release(move rested)
     std.sync.Channel.release(move kept)
     std.sync.Shared.release_atomic(move busy)
     release_exchange(move ex)

@@ -29,15 +29,15 @@ fn with_editor(s: gn.contract.Snapshot, e: Option<gn.contract.HudEditor>) -> gn.
 
 fn says_hud(r: Rig, want: |gn.contract.HudInput| -> bool) -> bool { r.a.out.any(|c| c is .Hud(i) && want(i)) }
 
-/// The rows of a menu that name MangoHud.
-fn hud_items(r: Rig, menu: str) -> u64 {
+/// The rows of a menu that have `word`.
+fn hud_items(r: Rig, menu: str, word: str) -> u64 {
     let found: u64 = 0
-    for n in 0..menu_rows(r, menu) { if r.w.a11y.speak(place("$menu/at/m").index(n)).contains("MangoHud") { found += 1u64 } }
+    for n in 0..menu_rows(r, menu) { if r.w.a11y.speak(place("$menu/at/m").index(n)).contains(word) { found += 1u64 } }
     found
 }
 
-/// How often both menus and the details offer MangoHud.
-fn hud_places(s: gn.contract.Snapshot) -> (u64, u64, bool) {
+/// How often both menus name `word`, and whether the details have the line of the overlay.
+fn hud_places(s: gn.contract.Snapshot, word: str = "MangoHud") -> (u64, u64, bool) {
     let a = system_app(s.clone())
     a.page = .Library
     let r = rig(move a)
@@ -45,10 +45,10 @@ fn hud_places(s: gn.contract.Snapshot) -> (u64, u64, bool) {
     r.draws()
     let pane = r.has("shell/body/detail/in/one/body/pc/rows/hud")
     r.send_msg(.Open { menu: .Game, at: ui.Rect { x: 300.0, y: 200.0, w: 30.0, h: 30.0 } })
-    let game = hud_items(r, "game-menu")
+    let game = hud_items(r, "game-menu", word.clone())
     r.send_msg(.CloseMenu)
     r.send_msg(.Open { menu: .More, at: ui.Rect { x: 900.0, y: 200.0, w: 30.0, h: 30.0 } })
-    (game, hud_items(r, "more-menu"), pane)
+    (game, hud_items(r, "more-menu", word), pane)
 }
 
 test "MangoHud is offered for one installed game on Linux only" {
@@ -265,4 +265,78 @@ test "shortcuts capture keyboard and controller combinations independently and r
     r.send_msg(.HudResetProfile(true))
     assert says_hud(r, |i| i is .SetProfile(p) && gn.contract.hud_profile_is_default(p))
     assert r.a.lines_of("hud-game").is_empty()
+}
+
+/// A Windows computer on which RTSS is set up and ready.
+fn rtss_view(state: gn.contract.RtssState = .Ready) -> gn.contract.HudView {
+    gn.contract.HudView { overlay: .Rtss, installed: .Some(true), rtss: gn.contract.RtssView { state, set_up: state is .Ready, limit: .Some(0u32) } }
+}
+
+fn rtss_snapshot(rows: Vec<gn.contract.Row>, state: gn.contract.RtssState = .Ready) -> gn.contract.Snapshot {
+    let s = hud_snapshot(true, rows)
+    s.info.windows = true
+    s.hud = .Some(rtss_view(state))
+    s
+}
+
+test "RTSS is offered for one installed game on Windows, under its own name" {
+    assert hud_places(rtss_snapshot([hud_row("shop:1")]), "RTSS") == (1u64, 1u64, true)
+    assert hud_places(rtss_snapshot([hud_row("shop:1")])) == (0u64, 0u64, true)
+    assert hud_places(rtss_snapshot([hud_row("shop:1", false)]), "RTSS") == (0u64, 0u64, false)
+    let (many, _, _) = hud_places(rtss_snapshot([hud_row("shop:1"), hud_row("shop:2")]), "RTSS")
+    assert many == 0u64
+    // A computer for which the engine has no overlay offers nothing.
+    assert hud_places(hud_snapshot(false, [hud_row("shop:1")]), "RTSS") == (0u64, 0u64, false)
+}
+
+test "the settings of Windows have an RTSS page" {
+    let r = rig(system_app(rtss_snapshot([hud_row("shop:1")])))
+    r.send_msg(.Settings(.Stores))
+    assert found_topics(mut r.a, "rtss").contains(.Hud)
+    assert !found_topics(mut r.a, "mangohud").contains(.Hud)
+}
+
+test "Game settings on Windows has the RTSS line of a DRM-free game" {
+    let base = editor_snapshot(win_reg())
+    base.info.windows = true
+    base.hud = .Some(rtss_view())
+    let r = rig(system_app(base))
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 2000.0)
+    r.draws()
+    r.send_msg(.Show(.LocalEditor("manual:g1")))
+    r.again()
+    let open = "$EDITOR_GENERAL/play/hud/s/r/c/b"
+    assert !r.has("$EDITOR/nav/proton")
+    assert r.has(open)
+    r.a.out = []
+    r.click_in(EDITOR_GENERAL.clone(), open)
+    assert says_hud(r, |i| i is .Open(k) && k == "manual:g1")
+}
+
+test "the setup of RTSS is confirmed before Windows is asked" {
+    let r = rig(system_app(rtss_snapshot([hud_row("shop:1")], .NotSetUp)))
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.send_msg(.Settings(.Hud))
+    r.a.out = []
+    r.send_msg(rtss_msg(.RtssSetup))
+    assert r.has("rtss-setup/at/d/a/r") && !says_hud(r, |i| i is .RtssSetup)
+    r.click("rtss-setup/at/d/a/c")
+    assert !r.has("rtss-setup/at/d/a/r") && !says_hud(r, |i| i is .RtssSetup)
+    r.send_msg(rtss_msg(.RtssSetup))
+    r.click("rtss-setup/at/d/a/r")
+    assert says_hud(r, |i| i is .RtssSetup) && !r.has("rtss-setup/at/d/a/r")
+}
+
+test "an FPS limit of RTSS waits for Apply" {
+    let s = rtss_snapshot([hud_row("shop:1")])
+    let r = rig(system_app(s.clone()))
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 2400.0)
+    r.send_msg(.Settings(.Hud))
+    r.a.out = []
+    r.send_msg(.Do(.Hud(.DraftLimit(60u32))))
+    assert says_hud(r, |i| i is .DraftLimit(n) && n == 60u32) && !says_hud(r, |i| i is .ApplyLimit)
+    let v = rtss_view()
+    let h = gn.contract.HudView { rtss: gn.contract.RtssView { draft: .Some(60u32), ..v.rtss.clone() }, ..v }
+    assert rtss_limit_line(r.a, h.clone(), false).draft && rtss_limit_line(r.a, h, false).value == "60"
+    assert !rtss_limit_line(r.a, rtss_view(), false).draft
 }

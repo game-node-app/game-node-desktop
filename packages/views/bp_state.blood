@@ -73,6 +73,13 @@ pub enum BpHudRow {
     Remove
     Check
     CopyText
+    /// The actions of RTSS, on Windows.
+    RtssSetup
+    RtssRemove
+    RtssStart
+    RtssDownload
+    ApplyLimit
+    UseDefaultLimit
 }
 
 /// Interactive rows in Big Picture Game Tools (`D6`/`D7`), shared between view and controller input.
@@ -154,6 +161,11 @@ pub enum BpConfirmKind {
     CloudDisconnect
     AntiCheat
     ResetHud(bool)
+    /// What Windows is asked for RTSS; each one says first that it asks.
+    RtssSetup
+    RtssRemove
+    RtssLimit(bool)
+    RtssUseDefault
 }
 
 /// Modal dialogs over Big Picture content.
@@ -549,7 +561,7 @@ pub fn bp_settings_topics(a: App) -> Vec<(Topic, gn.uikit.IconName, str)> {
         (.DrmFree, .Folder, a.t("settings.nav.drmFree"))
     ]
     if a.snap.proton.offered { out.push((.Proton, .Cpu, a.t("settings.nav.proton"))) }
-    if a.snap.hud is .Some(_) { out.push((.Hud, .Cpu, a.t("hud.title"))) }
+    if a.snap.hud is .Some(_) { out.push((.Hud, .Cpu, hud_name(a))) }
     out.push((.Emulators, .DeviceGamepad, a.t("settings.nav.emulators")))
     out.push((.Backups, .Archive, a.t("settings.nav.backups")))
     out.push((.Tools, .Tool, a.t("settings.nav.tools")))
@@ -1244,6 +1256,10 @@ fn bp_confirm_yes(mut a: App) {
         .CloudDisconnect => { send(mut a, .Cloud(.Disconnect)) }
         .AntiCheat => { send(mut a, .Tool(.ConfirmAntiCheat(true))); send(mut a, .Tool(.Install)) }
         .ResetHud(game) => hud_reset_profile(mut a, game)
+        .RtssSetup => send(mut a, .Hud(.RtssSetup))
+        .RtssRemove => send(mut a, .Hud(.RtssRemove))
+        .RtssLimit(game) => send(mut a, .Hud(if game { .ApplyGameLimit } else { .ApplyLimit }))
+        .RtssUseDefault => send(mut a, .Hud(.UseDefaultLimit))
     }
 }
 
@@ -1440,6 +1456,7 @@ fn bp_pick_option(mut a: App, val: str) {
             send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { background: n.to_u32(), ..p }))
         }
         .HudLimit(game) => {
+            if on_rtss(a) { bp_rtss_pick(mut a, game, val); return }
             let .Some(p) = bpHudProfile(a, game) else { return }
             let n = std.num.parse_u64(val) ?? 0u64
             send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { fps_limit: n.to_u32(), ..p }))
@@ -2478,6 +2495,7 @@ pub fn bp_picker_options(a: App, kind: BpPickerKind) -> Vec<(str, str, str, bool
             out
         }
         .HudLimit(game) => {
+            if on_rtss(a) { return bp_rtss_limits(a, game) }
             let p = bpHudProfile(a, game) ?? gn.contract.HudProfile {}
             let out: Vec<(str, str, str, bool)> = []
             for n in gn.contract.HUD_LIMITS { out.push(("$n", hud_limit_text(a, n), "", p.fps_limit == n)) }
@@ -2660,6 +2678,7 @@ pub fn bpHudProfile(a: App, game: bool) -> Option<gn.contract.HudProfile> { hud_
 pub fn bpHudRows(a: App, game: bool) -> Vec<BpHudRow> {
     let out: Vec<BpHudRow> = []
     let .Some(h) = a.snap.hud.clone() else { return out }
+    if h.overlay is .Rtss { return bp_rtss_rows(a, h.clone(), game) }
     if !game {
         if h.installed is .Some(false) { out.push(.Check) }
         if !h.user_file {
@@ -2745,6 +2764,8 @@ fn bp_hud_is_game(a: App) -> bool {
 
 fn bp_hud_toggle_source(mut a: App) {
     let .Some(h) = a.snap.hud.clone() else { return }
+    // RTSS has no file of the user in its place.
+    if h.overlay is .Rtss { return }
     if h.user_file { send(mut a, .Hud(.UseUserFile(false))) }
     else if h.user_file_exists { send(mut a, .Hud(.UseUserFile(true))) }
     else { send(mut a, .Hud(.Check)) }
@@ -2797,6 +2818,7 @@ fn bp_hud_cycle(mut a: App, game: bool, row: BpHudRow, delta: i64) {
             send(mut a, bpHudSetProfile(game, gn.contract.HudProfile { background: gn.contract.HUD_BACKGROUNDS[next], ..p }))
         }
         .Limit => {
+            if on_rtss(a) { bp_rtss_step(mut a, game, delta); return }
             let idx = 0u64
             for n in 0..gn.contract.HUD_LIMITS.len() { if gn.contract.HUD_LIMITS[n] == p.fps_limit { idx = n } }
             let next = bp_hud_wrap(idx, gn.contract.HUD_LIMITS.len(), delta)
@@ -2814,7 +2836,11 @@ fn bp_hud_activate_row(mut a: App, game: bool, row: BpHudRow) {
         .Layout => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudLayout(game))) }
         .Size => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudSize(game))) }
         .Background => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudBackground(game))) }
-        .Limit => { a.bp.sheet_idx = 0u64; a.bp.sheets.push(.OptionPicker(.HudLimit(game))) }
+        .Limit => {
+            if a.snap.hud is .Some(h) && h.overlay is .Rtss && !rtss_limit_line(a, h.clone(), game).enabled { return }
+            a.bp.sheet_idx = 0u64
+            a.bp.sheets.push(.OptionPicker(.HudLimit(game)))
+        }
         .ToggleKey => hud_bind_start(mut a, game, .ToggleHud, .Keyboard)
         .TogglePad => hud_bind_start(mut a, game, .ToggleHud, .Controller)
         .LimitKey => hud_bind_start(mut a, game, .ToggleLimit, .Keyboard)
@@ -2839,6 +2865,12 @@ fn bp_hud_activate_row(mut a: App, game: bool, row: BpHudRow) {
         .Remove => send(mut a, .Hud(.Remove)),
         .Check => send(mut a, .Hud(.Check)),
         .CopyText => { send(mut a, .Hud(.CopyText)); a.toast(Toast { id: "say-copied", title: COPIED.clone(), until: a.snap.now + 3 }) },
+        .RtssSetup => bp_open_modal(mut a, .Confirm(.RtssSetup)),
+        .RtssRemove => bp_open_modal(mut a, .Confirm(.RtssRemove)),
+        .ApplyLimit => bp_open_modal(mut a, .Confirm(.RtssLimit(game))),
+        .UseDefaultLimit => bp_open_modal(mut a, .Confirm(.RtssUseDefault)),
+        .RtssStart => send(mut a, .Hud(.RtssStart)),
+        .RtssDownload => send(mut a, .Hud(.RtssDownload)),
     }
 }
 

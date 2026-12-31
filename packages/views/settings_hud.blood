@@ -1,8 +1,9 @@
-/// The settings page of MangoHud: the default profile, or the file of the user in its place.
+/// The settings page of the overlay: the default profile, or for MangoHud the file of the user in its place.
 namespace gn.views
 
 fn hud_page(a: App, mut v: ui.View<Msg>, w: f32) {
     let .Some(h) = a.snap.hud else { return }
+    if h.overlay is .Rtss { rtss_page(a, mut v, h.clone(), w); return }
     if h.installed is .Some(false) {
         let label = a.t("Check again")
         let body = if h.may_fail > 0u64 { "${a.t("hud.notInstalledText")} ${a.t1("hud.mayFail", "${h.may_fail}")}" } else { a.t("hud.notInstalledText") }

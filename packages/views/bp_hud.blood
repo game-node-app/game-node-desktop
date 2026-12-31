@@ -99,9 +99,19 @@ fn bpHudHeaderHeight(m: gn.uikit.BpMetrics, kind: u64) -> f32 {
     if kind == 1u64 { m.px(54.0) } else if kind == 2u64 { m.px(38.0) } else { 0.0 }
 }
 
-fn bpHudRowHeight(m: gn.uikit.BpMetrics, row: BpHudRow) -> f32 {
+/// The words under the FPS limit of RTSS are longer than one line of a row. A warning that names a game can take three.
+fn bpHudLimitNoteHeight(m: gn.uikit.BpMetrics, hv: gn.contract.HudView) -> f32 {
+    m.pt(if hv.editor is .Some(e) && !e.rtss.shares.is_empty() { 84.0 } else { 56.0 })
+}
+
+fn bpHudRowHeight(m: gn.uikit.BpMetrics, row: BpHudRow, hv: gn.contract.HudView) -> f32 {
     let ring = bp_ring_pad(m)
-    match row { .Metric(_) | .StartHidden => m.px(64.0) + ring, _ => m.px(76.0) + ring }
+    match row {
+        .Metric(_) | .StartHidden => m.px(64.0) + ring
+        .UseDefaultLimit => m.px(92.0) + ring
+        .Limit => m.px(76.0) + ring + (if hv.overlay is .Rtss { m.px(8.0) + bpHudLimitNoteHeight(m, hv.clone()) } else { 0.0 })
+        _ => m.px(76.0) + ring
+    }
 }
 
 fn bpHudHeaderView(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, n: u64, kind: u64, label: str, w: f32) {
@@ -125,7 +135,7 @@ pub fn bp_hud_view(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.ui
     let sub = if prov.is_empty() { title } else { "${title} · ${prov}" }
     let body_h = std.num.max<f32>(240.0, m.h - m.my - m.px(36.0) - m.pt(40.0) - m.pt(28.0) - m.px(28.0) - m.px(16.0) - m.px(44.0))
     v.col("bp-hud", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.mx, right: m.mx, top: m.my, bottom: m.px(36.0), specified: true } }, |mut v| {
-        bp_sub_header(a, mut v, m, a.t("hud.title"), sub)
+        bp_sub_header(a, mut v, m, hud_name(a), sub)
         gn.uikit.gap_v(mut v, "g0", m.px(28.0))
         v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h } }, |mut v| {
             bpHudPanel(a, mut v, m, true, key.clone(), m.inner_w, body_h)
@@ -167,6 +177,8 @@ pub fn bpHudPanel(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool
             }
         }
         note
+    } else if hv.overlay is .Rtss {
+        .Some(rtss_note(a, hv.rtss, true) ?? HudNote { icon: .DeviceDesktop, title: a.t("hud.default"), body: a.t1("hud.defaultText", "${hv.default_count}") })
     } else if hv.installed is .Some(false) {
         let body = if hv.may_fail > 0u64 { "${a.t("hud.notInstalledText")} ${a.t1("hud.mayFail", "${hv.may_fail}")}" } else { a.t("hud.notInstalledText") }
         .Some(HudNote { tone: .Warning, icon: .AlertTriangle, title: a.t("hud.notInstalled"), body, go: .Some((a.t("Check again"), .Check)) })
@@ -224,7 +236,7 @@ fn bpHudStage(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, wh
     let round = m.px(16.0)
     let st = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: round, clip_children: true })
     v.stack("stage", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st }, |mut v| {
-        v.describe_image(a.t("hud.previewName"))
+        v.describe_image(a.t(if on_rtss(a) { "rtss.previewName" } else { "hud.previewName" }))
         bp_hero_backdrop(a, mut v, "hbg", who, art, .None, w, h, true)
         let off = game && mode is .Off
         let note = if off { "" }
@@ -240,14 +252,14 @@ fn bpHudStage(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, wh
             v.col("veil", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: m.px(14.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SHADE, 0.58)), radius: round }) }, |mut v| {
                 if off {
                     gn.uikit.icon(mut v, "i", .EyeOff, m.px(52.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
-                    gn.uikit.para(mut v, "t", a.t("hud.offTitle"), std.num.min<f32>(m.px(520.0), w - m.px(80.0)), gn.uikit.Ink { size: m.pt(28.0), weight: .SemiBold, color: gn.uikit.COLOR_TEXT_DEFAULT, align: .Center }, 2u64)
+                    gn.uikit.para(mut v, "t", a.t(if on_rtss(a) { "rtss.offTitle" } else { "hud.offTitle" }), std.num.min<f32>(m.px(520.0), w - m.px(80.0)), gn.uikit.Ink { size: m.pt(28.0), weight: .SemiBold, color: gn.uikit.COLOR_TEXT_DEFAULT, align: .Center }, 2u64)
                 } else {
                     gn.uikit.icon(mut v, "i", .FileText, m.px(48.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
                     gn.uikit.txt(mut v, "t", note, m.body_ink(gn.uikit.COLOR_TEXT_DEFAULT))
                 }
             })
         } else {
-            hud_overlay(mut v, p, w, h, w / 300.0)
+            hud_overlay(mut v, hud_shown(a, p), w, h, w / 300.0)
         }
         v.rect("edge", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: round, border_w: std.num.max<f32>(1.0, m.px(1.0)), border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)) }) })
     })
@@ -392,8 +404,29 @@ fn bpHudRowView(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, 
             let bg = if p.background == 0u32 { a.t("hud.background.none") } else { "${p.background}%" }
             gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.background"), "", bg, .Picker, focused, .Bp(.HudActivate(idx)))
         }
-        .Limit => gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.limit"), "", hud_limit_text(a, p.fps_limit), .Picker, focused, .Bp(.HudActivate(idx))),
-        .ToggleKey => gn.uikit.bp_setting_row(mut v, "r$idx", m, "${a.t("hud.toggle")} · ${a.t("hud.device.keyboard")}", "", hud_keys_summary(a, p.toggle_keys), .Open, focused, .Bp(.HudActivate(idx))),
+        .Limit => {
+            if hv.overlay is .Rtss {
+                let l = rtss_limit_line(a, hv.clone(), game)
+                v.col("limit", ui.Box { w: .Fill, h: .Hug, gap: m.px(8.0) }, |mut v| {
+                    gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.limit"), "", l.value, .Picker, focused, .Bp(.HudActivate(idx)))
+                    v.col("help", ui.Box { w: .Fill, h: .Fixed { pt: bpHudLimitNoteHeight(m, hv.clone()) }, pad: ui.Insets.xy(m.px(28.0), 0.0) }, |mut v| {
+                        gn.uikit.para(mut v, "t", l.help, w - m.px(56.0), m.support_ink(if l.warn { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_SECONDARY }), 3u64)
+                    })
+                })
+            } else {
+                gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.limit"), "", hud_limit_text(a, p.fps_limit), .Picker, focused, .Bp(.HudActivate(idx)))
+            }
+        }
+        .RtssSetup => gn.uikit.bp_menu_item(mut v, "r$idx", m, .PlugConnected, a.t("rtss.setup"), "", focused, false, .Bp(.HudActivate(idx))),
+        .RtssRemove => gn.uikit.bp_menu_item(mut v, "r$idx", m, .ArrowBackUp, a.t("rtss.remove"), "", focused, false, .Bp(.HudActivate(idx))),
+        .RtssStart => gn.uikit.bp_menu_item(mut v, "r$idx", m, .CirclePlay, a.t("rtss.start"), "", focused, false, .Bp(.HudActivate(idx))),
+        .RtssDownload => gn.uikit.bp_menu_item(mut v, "r$idx", m, .Download, a.t("rtss.download"), "", focused, false, .Bp(.HudActivate(idx))),
+        .ApplyLimit => gn.uikit.bp_menu_item(mut v, "r$idx", m, .ShieldCheck, a.t("rtss.apply"), "", focused, false, .Bp(.HudActivate(idx))),
+        .UseDefaultLimit => {
+            let own = if ed is .Some(e) && e.rtss.limit is .Fps(n) { a.t1("rtss.limit.own", rtss_fps_text(a, n)) } else { "".clone() }
+            gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("rtss.limit.useDefault"), own, "", .Open, focused, .Bp(.HudActivate(idx)))
+        }
+        .ToggleKey => gn.uikit.bp_setting_row(mut v, "r$idx", m, "${a.t("hud.toggle")} · ${a.t("hud.device.keyboard")}", if hv.rtss.key_busy { a.t("rtss.keyBusy") } else { "" }, hud_keys_summary(a, p.toggle_keys), .Open, focused, .Bp(.HudActivate(idx))),
         .TogglePad => gn.uikit.bp_setting_row(mut v, "r$idx", m, "${a.t("hud.toggle")} · ${a.t("hud.device.controller")}", "", hud_buttons_summary(a, p.toggle_buttons), .Open, focused, .Bp(.HudActivate(idx))),
         .LimitKey => gn.uikit.bp_setting_row(mut v, "r$idx", m, "${a.t("hud.toggleLimit")} · ${a.t("hud.device.keyboard")}", "", hud_keys_summary(a, p.limit_keys), .Open, focused, .Bp(.HudActivate(idx))),
         .LimitPad => gn.uikit.bp_setting_row(mut v, "r$idx", m, "${a.t("hud.toggleLimit")} · ${a.t("hud.device.controller")}", "", hud_buttons_summary(a, p.limit_buttons), .Open, focused, .Bp(.HudActivate(idx))),
@@ -418,7 +451,8 @@ fn bpHudControls(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool,
     } else {
         let gone = hv.user_file && !hv.user_file_exists
         let help = if gone { "${a.t("hud.fileMissing")}: ${hv.user_file_path}" } else if hv.user_file { hv.user_file_path.clone() } else { "" }
-        gn.uikit.bp_setting_row(mut v, "src", m, a.t("hud.default"), help, a.t(if hv.user_file { "hud.sourceFile" } else { "hud.sourceOwn" }), .Picker, focus == 0u64, .Bp(.HudActivate(0u64)))
+        if hv.overlay is .Rtss { gn.uikit.bp_setting_row(mut v, "src", m, a.t("hud.default"), a.t1("hud.defaultText", "${hv.default_count}"), "", .Plain, focus == 0u64, .Bp(.HudActivate(0u64))) }
+        else { gn.uikit.bp_setting_row(mut v, "src", m, a.t("hud.default"), help, a.t(if hv.user_file { "hud.sourceFile" } else { "hud.sourceOwn" }), .Picker, focus == 0u64, .Bp(.HudActivate(0u64))) }
     }
     gn.uikit.gap_v(mut v, "g0", m.px(16.0))
     let content_h = std.num.max<f32>(m.px(120.0), h - top_h - m.px(16.0))
@@ -437,17 +471,18 @@ fn bpHudControls(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool,
             items += 1u64
         }
         if items > 0u64 { total += gap }
-        if focus == n + 1u64 { focus_top = total; focus_h = bpHudRowHeight(m, row) }
-        total += bpHudRowHeight(m, row)
+        if focus == n + 1u64 { focus_top = total; focus_h = bpHudRowHeight(m, row, hv.clone()) }
+        total += bpHudRowHeight(m, row, hv.clone())
         items += 1u64
         prev = .Some(row)
     }
     let scroll_y = if focus == 0u64 { 0.0 } else { bp_scroll_offset(focus_top, focus_h, total, content_h) }
     if rows.is_empty() {
         let mode: gn.contract.HudMode = match ed { .Some(e) => e.mode, .None => .Off }
-        let (ic, title, body): (gn.uikit.IconName, str, str) = if game && mode is .Off { (.EyeOff, a.t("hud.offTitle"), a.t("hud.offText")) }
+        let rtss = hv.overlay is .Rtss
+        let (ic, title, body): (gn.uikit.IconName, str, str) = if game && mode is .Off { (.EyeOff, a.t(if rtss { "rtss.offTitle" } else { "hud.offTitle" }), if rtss { "${a.t("hud.offText")} ${a.t("rtss.online")}" } else { a.t("hud.offText") }) }
             else if !game && hv.user_file { (.InfoCircle, a.t("hud.sourceFile"), a.t1("hud.fileText", hv.user_file_path)) }
-            else { (.InfoCircle, a.t("hud.title"), a.t("hud.about")) }
+            else { (.InfoCircle, hud_name(a), a.t(if rtss { "rtss.about" } else { "hud.about" })) }
         v.col("empty", ui.Box { w: .Fill, h: .Fixed { pt: content_h }, gap: m.px(12.0), align: .Center, justify: .Center, pad: ui.Insets.all(m.px(24.0)) }, |mut v| {
             gn.uikit.icon(mut v, "i", ic, m.px(40.0), gn.uikit.rgb(gn.uikit.COLOR_TEXT_MUTED), 2.0)
             gn.uikit.txt(mut v, "t", title, m.label_ink(gn.uikit.COLOR_TEXT_SECONDARY))
@@ -484,7 +519,7 @@ fn bpHudLedger(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, m
             gn.uikit.para(mut v, "file", a.t1("hud.fileText", hv.user_file_path), inner, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 4u64)
             return
         }
-        let rows = hud_rows(p)
+        let rows = hud_rows(hud_shown(a, p.clone()))
         if rows.is_empty() {
             gn.uikit.para(mut v, "none", a.t("hud.offText"), inner, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 3u64)
         } else {
@@ -504,10 +539,12 @@ fn bpHudLedger(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, m
         bp_kv(mut v, "k0", m, a.t("hud.position"), bpHudPosText(a, p.position))
         bp_kv(mut v, "k1", m, a.t("hud.layout"), bpHudLayoutText(a, p.layout))
         bp_kv(mut v, "k2", m, a.t("hud.size"), bpHudSizeText(a, p.size))
-        bp_kv(mut v, "k3", m, a.t("hud.limit"), hud_limit_text(a, p.fps_limit))
+        let rtss = hv.overlay is .Rtss
+        bp_kv(mut v, "k3", m, a.t("hud.limit"), if rtss { rtss_limit_line(a, hv.clone(), game).value } else { hud_limit_text(a, p.fps_limit) })
         bp_kv(mut v, "k4", m, a.t("hud.toggle"), hud_action_summary(a, p.toggle_keys, p.toggle_buttons))
-        bp_kv(mut v, "k5", m, a.t("hud.toggleLimit"), hud_action_summary(a, p.limit_keys, p.limit_buttons))
+        if !rtss { bp_kv(mut v, "k5", m, a.t("hud.toggleLimit"), hud_action_summary(a, p.limit_keys, p.limit_buttons)) }
         bp_kv(mut v, "k6", m, a.t("hud.startHidden"), a.t(if p.start_hidden { "bp.yes" } else { "bp.no" }))
+        if rtss { gn.uikit.para(mut v, "online", a.t("rtss.online"), inner, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 3u64) }
     })
 }
 

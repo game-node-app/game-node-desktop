@@ -563,7 +563,7 @@ fn on_this_pc(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32)
 fn hud_fact(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     let .Some(h) = d.hud else { return }
     let value = if h.missing { a.t("hud.missing") } else if h.mode is .Off { "" } else { hud_mode_text(a, h.mode) }
-    fact(mut v, "hud", a.t("hud.title"), value, a.t("hud.off"), false, .None, .Some(.Do(.Hud(.Open(d.row.key.clone())))), room * 0.6, if h.missing { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_DEFAULT })
+    fact(mut v, "hud", hud_name(a), value, a.t("hud.off"), false, .None, .Some(.Do(.Hud(.Open(d.row.key.clone())))), room * 0.6, if h.missing { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_DEFAULT })
 }
 
 fn execution(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, e: gn.contract.ExecutionView, room: f32) {

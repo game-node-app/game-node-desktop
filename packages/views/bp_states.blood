@@ -470,7 +470,7 @@ fn bp_confirm_modal(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: gn.u
         .CloudDisconnect => (a.t("bp.cloud.disconnect"), a.t("bp.confirm.cloudDisconnect"), a.t("bp.cloud.disconnect"), true)
         .AntiCheat => (a.t("bp.tools.anticheatTitle"), a.t("bp.tools.anticheatBody"), a.t("Library::Install"), true)
         .ResetHud(_) => (a.t("hud.resetProfile"), a.t(if on_rtss(a) { "rtss.resetText" } else { "hud.resetProfileText" }), a.t("hud.resetProfile"), false)
-        .RtssSetup => (a.t("rtss.confirm.title"), "${a.t("rtss.confirm.body")} ${a.t("rtss.needMouse")}", a.t("rtss.confirm.accept"), false)
+        .RtssSetup => (a.t("rtss.confirm.title"), "${a.t("rtss.confirm.body")} ${a.t("rtss.permission")}", a.t("rtss.confirm.accept"), false)
         .RtssRemove => (a.t("rtss.remove"), a.t("rtss.permission"), a.t("rtss.remove"), false)
         .RtssLimit(_) => (a.t("hud.limit"), a.t("rtss.permission"), a.t("rtss.apply"), false)
         .RtssUseDefault => (a.t("rtss.limit.useDefault"), a.t("rtss.permission"), a.t("rtss.limit.useDefault"), false)

@@ -100,16 +100,19 @@ fn bpHudHeaderHeight(m: gn.uikit.BpMetrics, kind: u64) -> f32 {
 }
 
 /// The words under the FPS limit of RTSS are longer than one line of a row. A warning that names a game can take three.
-fn bpHudLimitNoteHeight(m: gn.uikit.BpMetrics, hv: gn.contract.HudView) -> f32 {
-    m.pt(if hv.editor is .Some(e) && !e.rtss.shares.is_empty() { 84.0 } else { 56.0 })
+fn bpHudLimitNoteHeight(m: gn.uikit.BpMetrics, help: str) -> f32 {
+    if help.is_empty() { 0.0 } else { m.pt(56.0) }
 }
 
-fn bpHudRowHeight(m: gn.uikit.BpMetrics, row: BpHudRow, hv: gn.contract.HudView) -> f32 {
+fn bpHudRowHeight(a: App, m: gn.uikit.BpMetrics, game: bool, row: BpHudRow, hv: gn.contract.HudView) -> f32 {
     let ring = bp_ring_pad(m)
     match row {
         .Metric(_) | .StartHidden => m.px(64.0) + ring
         .UseDefaultLimit => m.px(92.0) + ring
-        .Limit => m.px(76.0) + ring + (if hv.overlay is .Rtss { m.px(8.0) + bpHudLimitNoteHeight(m, hv.clone()) } else { 0.0 })
+        .Limit => {
+            let note = if hv.overlay is .Rtss { bpHudLimitNoteHeight(m, rtss_limit_line(a, hv.clone(), game).help) } else { 0.0 }
+            m.px(76.0) + ring + (if note > 0.0 { m.px(8.0) + note } else { 0.0 })
+        }
         _ => m.px(76.0) + ring
     }
 }
@@ -173,7 +176,7 @@ pub fn bpHudPanel(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool
                 note = .Some(HudNote { icon: .InfoCircle, title: a.t1("hud.inStore", e.store.clone()), body: a.t1("hud.inStoreText", e.store.clone()) })
             }
             if note is .None && e.mode is .Default {
-                note = .Some(HudNote { icon: .DeviceDesktop, title: a.t("hud.usesDefault"), body: a.t("hud.usesDefaultText") })
+                note = .Some(HudNote { icon: .DeviceDesktop, title: a.t("hud.usesDefault") })
             }
         }
         note
@@ -409,9 +412,11 @@ fn bpHudRowView(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, 
                 let l = rtss_limit_line(a, hv.clone(), game)
                 v.col("limit", ui.Box { w: .Fill, h: .Hug, gap: m.px(8.0) }, |mut v| {
                     gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.limit"), "", l.value, .Picker, focused, .Bp(.HudActivate(idx)))
-                    v.col("help", ui.Box { w: .Fill, h: .Fixed { pt: bpHudLimitNoteHeight(m, hv.clone()) }, pad: ui.Insets.xy(m.px(28.0), 0.0) }, |mut v| {
-                        gn.uikit.para(mut v, "t", l.help, w - m.px(56.0), m.support_ink(if l.warn { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_SECONDARY }), 3u64)
-                    })
+                    if !l.help.is_empty() {
+                        v.col("help", ui.Box { w: .Fill, h: .Fixed { pt: bpHudLimitNoteHeight(m, l.help.clone()) }, pad: ui.Insets.xy(m.px(28.0), 0.0) }, |mut v| {
+                            gn.uikit.para(mut v, "t", l.help, w - m.px(56.0), m.support_ink(if l.warn { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_SECONDARY }), 3u64)
+                        })
+                    }
                 })
             } else {
                 gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.limit"), "", hud_limit_text(a, p.fps_limit), .Picker, focused, .Bp(.HudActivate(idx)))
@@ -471,8 +476,8 @@ fn bpHudControls(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool,
             items += 1u64
         }
         if items > 0u64 { total += gap }
-        if focus == n + 1u64 { focus_top = total; focus_h = bpHudRowHeight(m, row, hv.clone()) }
-        total += bpHudRowHeight(m, row, hv.clone())
+        if focus == n + 1u64 { focus_top = total; focus_h = bpHudRowHeight(a, m, game, row, hv.clone()) }
+        total += bpHudRowHeight(a, m, game, row, hv.clone())
         items += 1u64
         prev = .Some(row)
     }
@@ -480,7 +485,7 @@ fn bpHudControls(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool,
     if rows.is_empty() {
         let mode: gn.contract.HudMode = match ed { .Some(e) => e.mode, .None => .Off }
         let rtss = hv.overlay is .Rtss
-        let (ic, title, body): (gn.uikit.IconName, str, str) = if game && mode is .Off { (.EyeOff, a.t(if rtss { "rtss.offTitle" } else { "hud.offTitle" }), if rtss { "${a.t("hud.offText")} ${a.t("rtss.online")}" } else { a.t("hud.offText") }) }
+        let (ic, title, body): (gn.uikit.IconName, str, str) = if game && mode is .Off { (.EyeOff, a.t(if rtss { "rtss.offTitle" } else { "hud.offTitle" }), if rtss { a.t("rtss.online") } else { "".clone() }) }
             else if !game && hv.user_file { (.InfoCircle, a.t("hud.sourceFile"), a.t1("hud.fileText", hv.user_file_path)) }
             else { (.InfoCircle, hud_name(a), a.t(if rtss { "rtss.about" } else { "hud.about" })) }
         v.col("empty", ui.Box { w: .Fill, h: .Fixed { pt: content_h }, gap: m.px(12.0), align: .Center, justify: .Center, pad: ui.Insets.all(m.px(24.0)) }, |mut v| {
@@ -512,7 +517,7 @@ fn bpHudLedger(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, m
     v.col("ledger-card", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: m.px(18.0), style: card }, |mut v| {
         gn.uikit.label_caps(mut v, "hdr", a.t("bp.hud.ledger"), gn.uikit.Ink { size: m.pt(18.0), weight: .SemiBold, color: gn.uikit.COLOR_TEXT_SECONDARY }, gn.uikit.LETTER_SPACING_LABEL, inner)
         if game && mode is .Off {
-            gn.uikit.para(mut v, "off", a.t("hud.offText"), inner, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 3u64)
+            gn.uikit.para(mut v, "off", a.t(if hv.overlay is .Rtss { "rtss.offTitle" } else { "hud.offTitle" }), inner, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 3u64)
             return
         }
         if !game && hv.user_file {
@@ -521,7 +526,7 @@ fn bpHudLedger(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, m
         }
         let rows = hud_rows(hud_shown(a, p.clone()))
         if rows.is_empty() {
-            gn.uikit.para(mut v, "none", a.t("hud.offText"), inner, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 3u64)
+            gn.uikit.para(mut v, "none", a.t("hud.noMetrics"), inner, m.support_ink(gn.uikit.COLOR_TEXT_SECONDARY), 3u64)
         } else {
             v.col("list", ui.Box { w: .Fill, h: .Hug, gap: m.px(10.0) }, |mut v| {
                 for n in 0..rows.len() {

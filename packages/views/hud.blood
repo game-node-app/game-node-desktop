@@ -289,7 +289,8 @@ fn hud_preview(a: App, mut v: ui.View<Msg>, p: gn.contract.HudProfile, note: str
                 v.rect("edge", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: round, border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)) }) })
             })
         })
-        gn.uikit.para(mut v, "t", a.t("hud.preview"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        // Nothing to call an example when the preview shows no value.
+        if note.is_empty() { gn.uikit.para(mut v, "t", a.t("hud.preview"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
     })
 }
 
@@ -766,18 +767,17 @@ fn hud_form(a: App, mut v: ui.View<Msg>, p: gn.contract.HudProfile, game: bool, 
     let rtss = on_rtss(a)
     group(mut v, "speed", a.t("hud.performance"), w, edge, .None, |mut v, w| {
         if rtss { rtss_limit(a, mut v, game, w) }
-        else { line(a, mut v, "limit", w, SettingLine { label: a.t("hud.limit"), help: a.t("hud.limitText"), side: 150.0 }, |mut v| { picker(a, mut v, "c", "hud-limit:$scope", hud_limit_text(a, p.fps_limit), false, true, 150.0) }) }
+        else { line(a, mut v, "limit", w, SettingLine { label: a.t("hud.limit"), side: 150.0 }, |mut v| { picker(a, mut v, "c", "hud-limit:$scope", hud_limit_text(a, p.fps_limit), false, true, 150.0) }) }
     })
     group(mut v, "play", a.t("hud.during"), w, edge, .None, |mut v, w| {
-        switch_line(a, mut v, "hidden", w, "hud.startHidden", a.t(if rtss { "rtss.startHiddenText" } else { "hud.startHiddenText" }), p.start_hidden, hud_put(game, gn.contract.HudProfile { start_hidden: !p.start_hidden, ..p.clone() }))
+        switch_line(a, mut v, "hidden", w, "hud.startHidden", "", p.start_hidden, hud_put(game, gn.contract.HudProfile { start_hidden: !p.start_hidden, ..p.clone() }))
         hud_bind_row(a, mut v, "toggle", a.t("hud.toggle"), game, .ToggleHud, p, w)
         if a.snap.hud is .Some(h) && h.rtss.key_busy { amber_line(mut v, "key-busy", a.t("rtss.keyBusy"), w) }
         // RTSS has no shortcut for the limit.
         if !rtss { hud_bind_row(a, mut v, "limit-key", a.t("hud.toggleLimit"), game, .ToggleLimit, p, w) }
         let reset = a.t("hud.key.reset")
         let side = btn_w(mut v, reset, true)
-        // A sentence, so it is the help of the row, which wraps; a title is one line.
-        line(a, mut v, "reset", w, SettingLine { label: "", help: a.t("hud.key.independent"), side }, |mut v| {
+        line(a, mut v, "reset", w, SettingLine { label: "", side }, |mut v| {
             act(mut v, "b", reset, gn.uikit.Btn { kind: .Ghost, icon: .Some(.Refresh), disabled: gn.contract.hud_keys_are_default(p) }, .HudBindReset(game))
         })
     })
@@ -853,8 +853,8 @@ fn hud_note(a: App, installed: Option<bool>, e: gn.contract.HudEditor) -> Option
     if a.snap.hud is .Some(h) && h.overlay is .Rtss { return rtss_note(a, h.rtss, false) }
     let s = e.store.clone()
     if e.reach is .Asking && a.hud_asking { return .Some(HudNote { icon: .Loader2, body: a.t1("hud.asking", s) }) }
-    if e.reach is .Sandboxed { return .Some(HudNote { title: a.t1("hud.flatpakTitle", s), body: a.t("hud.flatpakText") }) }
-    if e.reach is .Unsupported { return .Some(HudNote { title: a.t1("hud.unsupportedTitle", s), body: a.t("hud.unsupportedText") }) }
+    if e.reach is .Sandboxed { return .Some(HudNote { title: a.t1("hud.flatpakTitle", s), }) }
+    if e.reach is .Unsupported { return .Some(HudNote { title: a.t1("hud.unsupportedTitle", s), }) }
     if e.reach is .Replaced { return .Some(HudNote { title: a.t("hud.pluginTitle"), body: a.t("hud.pluginText") }) }
     if installed is .Some(false) { return .Some(HudNote { tone: .Warning, icon: .AlertTriangle, title: a.t("hud.notInstalled"), body: a.t("hud.notInstalledText"), go: .Some((a.t("Check again"), .Check)) }) }
     if e.reach is .Conflict { return .Some(HudNote { tone: .Warning, icon: .AlertTriangle, title: a.t1("hud.conflictTitle", s), body: a.t1("hud.conflictText", s), go: .Some((a.t("Check again"), .Check)) }) }
@@ -890,7 +890,7 @@ fn hud_controls(a: App, mut v: ui.View<Msg>, e: gn.contract.HudEditor, w: f32) {
             v.col("off", ui.Box { h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets { left: 0.0, top: 58.0, right: 0.0, bottom: 58.0, specified: true } }, |mut v| {
                 gn.uikit.icon(mut v, "i", .EyeOff, 28.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_MUTED), 2.0)
                 gn.uikit.txt(mut v, "t", a.t(if on_rtss(a) { "rtss.offTitle" } else { "hud.offTitle" }), gn.uikit.Ink { size: 16.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
-                gn.uikit.para(mut v, "b", a.t("hud.offText"), std.num.min<f32>(320.0, w), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, align: .Center, lh: 18.0 })
+                if on_rtss(a) { gn.uikit.para(mut v, "online", a.t("rtss.online"), std.num.min<f32>(320.0, w), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, align: .Center, lh: 17.0 }) }
             })
             if e.in_store {
                 let label = a.t1("hud.remove", e.store)
@@ -904,14 +904,14 @@ fn hud_controls(a: App, mut v: ui.View<Msg>, e: gn.contract.HudEditor, w: f32) {
             let label = a.t("hud.editDefault")
             let card = open_card(mut v, "default", w, gn.uikit.COLOR_BORDER_SUBTLE)
             let side = btn_w(mut v, label, true)
-            line(a, mut v, "l", w - 2.0, SettingLine { first: true, label: a.t("hud.usesDefault"), help: a.t("hud.usesDefaultText"), side }, |mut v| { act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.Settings) }, .All([.Do(.Hud(.Close)), .Settings(.Hud)])) })
+            line(a, mut v, "l", w - 2.0, SettingLine { first: true, label: a.t("hud.usesDefault"), side }, |mut v| { act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.Settings) }, .All([.Do(.Hud(.Close)), .Settings(.Hud)])) })
             v.end(move card)
         }
         .Custom => hud_form(a, mut v, e.profile, true, e.bad_line is .Some(_), w)
     }
     if on_rtss(a) {
         if !(e.mode is .Custom) { rtss_own_limit(a, mut v, e.clone(), w) }
-        rtss_online(a, mut v, w)
+        if !(e.mode is .Off) { rtss_online(a, mut v, w) }
     }
 }
 

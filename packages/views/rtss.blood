@@ -21,10 +21,10 @@ fn hud_shown(a: App, p: gn.contract.HudProfile) -> gn.contract.HudProfile {
 fn rtss_trouble_text(a: App, t: gn.contract.RtssTrouble) -> (str, str) {
     match t {
         .Refused => (a.t("rtss.refused"), a.t("hud.failText"))
-        .GameRunning => (a.t("rtss.gameRunning"), a.t("rtss.gameRunningText"))
+        .GameRunning => (a.t("rtss.gameRunning"), "")
         .NotSaved => (a.t("rtss.notSaved"), a.t("hud.failText"))
         .NotKept => (a.t("rtss.notKept"), a.t("rtss.notKeptText"))
-        .Failed => (a.t("rtss.failed"), a.t("rtss.failedText"))
+        .Failed => (a.t("rtss.failed"), "")
     }
 }
 
@@ -40,7 +40,7 @@ fn rtss_note(a: App, r: gn.contract.RtssView, page: bool) -> Option<HudNote> {
     let remove: Option<(str, gn.contract.HudInput)> = .Some((a.t("rtss.remove"), .RtssRemove))
     let note: Option<HudNote> = match r.state {
         .Checking => .None
-        .NotInstalled => .Some(HudNote { go: download, also: check, main: true, ..rtss_warning(a.t("rtss.notInstalled"), a.t("rtss.notInstalledText")) })
+        .NotInstalled => .Some(HudNote { go: download, also: check, main: true, ..rtss_warning(a.t("rtss.notInstalled"), "") })
         .TooOld => .Some(HudNote { go: download, also: check, main: true, ..rtss_warning(a.t("rtss.tooOld"), a.t("rtss.tooOldText")) })
         .KeyInUse => .Some(HudNote { go: check, ..rtss_warning(a.t("rtss.keyInUse"), a.t("rtss.keyInUseText")) })
         .NotSetUp => .Some(HudNote { tone: .Brand, icon: .PlugConnected, title: a.t("rtss.notSetUp"), body: a.t("rtss.notSetUpText"), go: setup, main: true })
@@ -48,7 +48,7 @@ fn rtss_note(a: App, r: gn.contract.RtssView, page: bool) -> Option<HudNote> {
             let go: Option<(str, gn.contract.HudInput)> = if r.game_running { .None } else { .Some((a.t("rtss.start"), .RtssStart)) }
             .Some(HudNote { go, main: true, ..rtss_warning(a.t("rtss.notRunning"), a.t("rtss.notRunningText")) })
         }
-        .Ready => if page { .Some(HudNote { tone: .Success, icon: .CircleCheck, title: a.t("rtss.ready"), body: a.t("rtss.readyText") }) } else { .None }
+        .Ready => if page { .Some(HudNote { tone: .Success, icon: .CircleCheck, title: a.t("rtss.ready") }) } else { .None }
     }
     // What GameNode wrote can be taken back in every state in which RTSS is there.
     if page && r.set_up && note is .Some(n) && n.also is .None && !(r.state is .NotInstalled | .TooOld) {
@@ -125,7 +125,7 @@ fn rtss_limit_line(a: App, h: gn.contract.HudView, game: bool) -> RtssLimitLine 
     let help = if !h.rtss.set_up { a.t("rtss.limit.setupFirst") }
         else if g.program.is_empty() { a.t("rtss.limit.openOnce") }
         else if !g.shares.is_empty() { a.t1("rtss.limit.shares", g.shares) }
-        else { a.t("rtss.limit.gameHelp") }
+        else { "".clone() }
     let shown: gn.contract.RtssLimit = g.draft ?? g.limit
     RtssLimitLine { value: rtss_own_text(a, shown), help, warn: !g.shares.is_empty(), enabled: free && !g.program.is_empty(), draft: g.draft is .Some(_) }
 }

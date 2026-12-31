@@ -1,0 +1,26 @@
+/// The ids that a GameNode game has in the stores.
+namespace gn.account
+
+const MOST_STORE_IDS: u64 = 64
+
+fn store_id_rows(body: [u8]) -> Vec<(u64, str)> fails { std.json.Bad, std.Malformed } {
+    let out: Vec<(u64, str)> = []
+    let at = std.json.Cursor.new(body)
+    while at.next_elem()? is .Some(x) {
+        // A store without a number or an id is of no use here.
+        let .Some(category) = x.opt_u64("category")? else { continue }
+        let .Some(raw) = x.opt_str("uid")? else { continue }
+        let uid = raw.trim()
+        if uid.is_empty() || uid.len() > 256u64 || out.len() >= MOST_STORE_IDS || out.any(|x| x.0 == category && x.1 == uid) { continue }
+        out.push((category, uid))
+    }
+    out
+}
+
+/// The store number and the id of each store that has the game. A game without any gives an empty list. The answer is
+/// public, so the question goes out without the account.
+pub fn Api.store_ids(api: Api, game_id: u64) -> Vec<(u64, str)> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    let body = ask(Api { token: "", user: "", ..api.clone() }, "GET", "game/repository/$game_id/external-stores", "", true)?
+    if body.is_empty() { return [] }
+    try { store_id_rows(body)? } catch { _ => fail gn.contract.ApiError.Failed }
+}

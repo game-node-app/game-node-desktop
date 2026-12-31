@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "id": "org.gamenode.plugin.local-achievements",
+  "kind": "extension",
+  "name": "Local achievements",
+  "version": "1.0.0",
+  "description": "Reads the achievements that DRM-free games keep in files on this computer.",
+  "api": {
+    "min": "2.0.0",
+    "max": "2.0.0"
+  },
+  "targets": [
+    {
+      "os": "windows",
+      "arch": "x86_64",
+      "abi": "msvc",
+      "entrypoint": "gamenode-plugin-local-achievements.exe"
+    },
+    {
+      "os": "linux",
+      "arch": "x86_64",
+      "abi": "gnu",
+      "entrypoint": "gamenode-plugin-local-achievements"
+    }
+  ],
+  "publisher": {
+    "name": "GameNode"
+  },
+  "license": {
+    "expression": "GPL-3.0-only"
+  },
+  "permissions": [
+    {
+      "id": "achievements.local",
+      "required": true,
+      "reason": "Reads the achievement files of your DRM-free games. It does not change them."
+    }
+  ],
+  "native_access": [
+    "files"
+  ]
+}

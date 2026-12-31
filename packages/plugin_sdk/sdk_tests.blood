@@ -27,6 +27,7 @@ layer Store.Full: Store needs { Link } {
     fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [gn.plugin.Owned { id: session.id.clone(), name: "Yours" }] }
     fn counters(session: Option<gn.plugin.Session>) -> Vec<gn.plugin.Count> fails { gn.plugin.Fault } { [gn.plugin.Count { id: if session is .Some(_) { "in" } else { "out" }, seconds: 60 }] }
     fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } { gn.plugin.AchievementsAnswer { achievements: [gn.plugin.Achievement { id: ask.id.clone(), name: ask.locale.clone() }] } }
+    fn achievement_list(ask: gn.plugin.AchievementListAsk) -> gn.plugin.AchievementListAnswer fails { gn.plugin.Fault } { if ask.id == "0" { return gn.plugin.AchievementListAnswer { known: false } }; gn.plugin.AchievementListAnswer { achievements: [gn.plugin.Achievement { id: ask.id.clone(), name: ask.locale.clone() }] } }
     fn launch_get(id: str) -> gn.plugin.LaunchAnswer fails { gn.plugin.Fault } { gn.plugin.LaunchAnswer { variables: [["ID", id.clone()]], wrapper: "run", windows: .Some(false) } }
     fn launch_set(ask: gn.plugin.LaunchSetAsk) -> () fails { gn.plugin.Fault } { if ask.wrapper == "taken" { fail gn.plugin.fault("conflict", "") } }
 }
@@ -123,6 +124,10 @@ test "each question of a provider goes to its operation" {
         assert gn.plugin.decode<gn.plugin.CountersAnswer>(Plugin.ask("counters", "{\"session\":null}")?)?.counters[0].id == "out"
         let a = gn.plugin.decode<gn.plugin.AchievementsAnswer>(Plugin.ask("achievements", "{\"session\":{\"id\":\"7\",\"credential\":\"c\"},\"id\":\"10\",\"locale\":\"pt-BR\"}")?)?
         assert a.known && a.achievements[0].id == "10" && a.achievements[0].name == "pt-BR"
+        let l = gn.plugin.decode<gn.plugin.AchievementListAnswer>(Plugin.ask("achievements.list", "{\"id\":\"10\",\"locale\":\"pt-BR\"}")?)?
+        assert l.known && l.achievements[0].id == "10" && l.achievements[0].name == "pt-BR" && !l.achievements[0].unlocked
+        assert !gn.plugin.decode<gn.plugin.AchievementListAnswer>(Plugin.ask("achievements.list", "{\"id\":\"0\",\"locale\":\"en\"}")?)?.known
+        assert code_of("achievements.list", "{}") == "bad_message"
         assert gn.plugin.decode<gn.plugin.LaunchAnswer>(Plugin.ask("launch.get", "{\"id\":\"10\"}")?)? == gn.plugin.LaunchAnswer { variables: [["ID", "10"]], wrapper: "run", windows: .Some(false) }
         assert Plugin.ask("launch.set", "{\"id\":\"10\",\"variables\":[[\"A\",\"1\"]],\"wrapper\":\"run\"}")? == "{}" && Plugin.ask("launch.set", "{\"id\":\"10\"}")? == "{}"
         assert code_of("launch.set", "{\"id\":\"10\",\"wrapper\":\"taken\"}") == "conflict"
@@ -141,6 +146,7 @@ test "a store without accounts keeps the usual answers" {
         assert code_of("shared", SESSION) == "shared_unavailable"
         assert gn.plugin.decode<gn.plugin.CountersAnswer>(Plugin.ask("counters", "{}")?)?.counters.is_empty()
         assert !gn.plugin.decode<gn.plugin.AchievementsAnswer>(Plugin.ask("achievements", "{\"session\":{\"id\":\"7\",\"credential\":\"c\"},\"id\":\"10\",\"locale\":\"en\"}")?)?.known
+        assert code_of("achievements.list", "{\"id\":\"10\",\"locale\":\"en\"}") == "unsupported"
         assert code_of("launch.get", "{\"id\":\"10\"}") == "unsupported" && code_of("launch.set", "{\"id\":\"10\"}") == "unsupported"
         assert Plugin.ask("sign_out", SESSION)? == "{}"
     } }

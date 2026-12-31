@@ -1,0 +1,10 @@
+/// The achievements that DRM-free games keep in files on this computer. It only reads: no network, no account.
+Package {
+    name: "gn.local_achievements"
+    entry: "gn.local_achievements.main"
+    deps: [
+        Dep { name: "gn.plugin" }
+        Dep { name: "gn.plugin_sdk", caps: [.Scheduler] }
+    ]
+    test_caps: [.Fs, .Random, .Clock, .Process, .Env, .Scheduler]
+}

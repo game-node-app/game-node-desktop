@@ -1,0 +1,30 @@
+/// The samples of the tests: one for each layout, written by hand with codes that no game has. They follow public
+/// descriptions, and docs/local-achievements.md has the links. No text of those projects is copied.
+namespace gn.local_achievements
+
+/// JSON object by code. The same form as the file that our own test program made through the open-source layer
+/// (task 1.2 of `add-drm-free-achievements`).
+const S_OBJECT: str = "{\"T_ONE\":{\"earned\":true,\"earned_time\":1700000000},\"T_TWO\":{\"earned\":true,\"earned_time\":0},\"T_THREE\":{\"earned\":false,\"earned_time\":0}}"
+
+/// The list of all the achievements beside a program. The guide of the same layer describes it.
+const S_LIST: str = "[{\"name\":\"T_ONE\",\"displayName\":\"One\",\"description\":\"First\",\"hidden\":\"0\",\"icon\":\"images/one.png\",\"icongray\":\"../../outside.png\"},{\"name\":\"T_TWO\",\"displayName\":{\"english\":\"Two\",\"brazilian\":\"Dois\"},\"hidden\":\"1\"},{\"name\":\"T_THREE\",\"displayName\":\"Three\",\"hidden\":0}]"
+
+/// A JSON list with the progress in it. Described by Achievement Watcher.
+const S_PROGRESS_LIST: str = "[{\"name\":\"T_ONE\",\"achieved\":true,\"UnlockTime\":1700000000},{\"name\":\"T_TWO\",\"achieved\":false,\"UnlockTime\":0}]"
+
+/// INI with one section for each achievement. Described by Achievement Watcher and Accolade.
+const S_SECTIONS: str = "; a comment\r\n[SteamAchievements]\r\n00000=T_ONE\r\nCount=1\r\n\r\n[T_ONE]\r\nAchieved=1\r\nCurProgress=0\r\nUnlockTime=1700000000\r\n[T_TWO]\r\nHaveAchieved=0\r\nHaveAchievedTime=0\r\n"
+
+/// INI with one list of codes. Described by Accolade.
+const S_LINES: str = "[Achievements]\nCount=3\nT_ONE=1@1700000000\nT_TWO=1\n\"T_THREE\"=0\n"
+
+/// The other forms, each written by hand from the description in docs/local-achievements.md.
+const S_BRACES: str = "[ACHIEVEMENTS]\n\"T_ONE\" = {unlocked = true, time = 1700000000}\n\"T_TWO\" = {unlocked = false, time = 0}\n\"T_THREE\" = {unlocked = true, time = 0}\n[STATS]\n\"runs\" = 5\n"
+const S_FIELDS: str = "[Achievements]\nT_ONE=1@0@0@1700000000\nT_TWO=0@0@0@0\n"
+const S_WORDS: str = "[Achievements]\nT_ONE=unlocked\nT_TWO=locked\n"
+/// 1700000000 is 0x6553f100, and the lowest byte comes first.
+const S_HEX: str = "[Steam]\nid=1\n[T_ONE]\nState=01000000\nTime=00F15365\n[T_TWO]\nState=00000000\nTime=00000000\n"
+const S_STATE: str = "[State]\nT_ONE=0101\nT_TWO=0000\n[Time]\nT_ONE=00f15365\nT_TWO=00000000\n"
+const S_LINES_PLAIN: str = "T_ONE 1 1700000000\nT_TWO 0 0\n"
+const S_TIMES: str = "{\"T_ONE\":{\"unlock_time\":1700000000},\"T_TWO\":{\"unlock_time\":0}}"
+const S_TIME_LIST: str = "[{\"AchievementId\":\"T_ONE\",\"UnlockTime\":1700000000},{\"AchievementId\":\"T_TWO\",\"UnlockTime\":0}]"

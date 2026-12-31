@@ -6,12 +6,12 @@ overlay is [MangoHud](proton.md#mangohud).
 
 ## What you need
 
-- RTSS 7.3.7 or newer. *Settings > RTSS* says what is missing and opens the download page.
+- RTSS 7.3.7 or newer. *Settings > Overlay* says what is missing and opens the download page.
 - One setup, which you confirm, and which asks for administrator permission.
 
 ## How to use it
 
-1. *Settings > RTSS*: choose *Set up RTSS…* and confirm. Close all games first.
+1. *Settings > Overlay*: choose *Set up RTSS…* and confirm. Close all games first.
 2. Choose what the default profile shows, its position and its look. The preview uses example values.
 3. In the menu of an installed game, choose *RTSS…*, and then *Off*, *Default profile* or *Custom*. A game is *Off* until you change it.
 
@@ -62,7 +62,7 @@ Read the rules of the game before you turn it on.
 
 ## Removal
 
-In the app: *Settings > RTSS*, *Remove from RTSS*. The layout, the settings and the FPS limits from before come back. A setting that you changed after the setup
+In the app: *Settings > Overlay*, *Remove from RTSS*. The layout, the settings and the FPS limits from before come back. A setting that you changed after the setup
 stays as you made it.
 
 **Before you uninstall GameNode, use *Remove from RTSS*.** The uninstaller does not change RTSS.

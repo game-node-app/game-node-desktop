@@ -10,7 +10,7 @@ store start with the program of that store, as before.
 |---|---|---|
 | `python3` 3.10 or newer | Every start: the start program [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) is written in Python | Play says which package to install |
 | User namespaces | The container of the Steam Runtime. Most distributions have them on | The start fails, and *Open log* shows why |
-| `tar`, and `xz` for Proton-CachyOS | To install a version from *Settings > Proton* | The page names the missing program |
+| `tar`, and `xz` for Proton-CachyOS | To install a version from *Settings > Compatibility* | The page names the missing program |
 | `mangohud` | The [overlay](#mangohud) with FPS and hardware use | GameNode says that it is not installed. A game that GameNode starts opens without it |
 | `gamemoderun` | Only for the option with this name | The option is off and says so |
 
@@ -19,7 +19,7 @@ umu-launcher 1.4.4 comes with the app (GPL-3.0; `licenses/umu-GPL-3.0.txt`). It 
 ## How to use it
 
 1. *Add DRM-free game*, and choose the `.exe`. It needs no permission to execute, but it must be a real Windows program.
-2. *Settings > Proton*: choose the default version, or install one. *Automatic* lets umu download a version of its own.
+2. *Settings > Compatibility*: choose the default version, or install one. *Automatic* lets umu download a version of its own.
 3. Play. The first start of a game makes its prefix, and the first start of all downloads the Steam Runtime.
 
 *Game settings* has the version of one game, and in its parts *Proton* and *Advanced* the prefix folder, variables, the way to [MangoHud](#mangohud), GameMode, the detailed
@@ -35,7 +35,7 @@ prefix. The game keeps its prefix.
 [MangoHud](https://github.com/flightlessmango/MangoHud) shows FPS, temperatures and hardware use over a game. GameNode does not install it: take the package `mangohud` of
 your distribution. Tested with version 0.8.4.
 
-- *Settings > MangoHud* has the default profile. It can also use your own `~/.config/MangoHud/MangoHud.conf`, which GameNode never changes.
+- *Settings > Overlay* has the default profile. It can also use your own `~/.config/MangoHud/MangoHud.conf`, which GameNode never changes.
 - *MangoHud…* in the menu of a game, or its line in the details, has the setting of that game: off, the default profile, or its own profile.
 - A change of a profile reaches a running game in about half a second.
 
@@ -67,7 +67,7 @@ rules of the game before you turn it on.
 | `~/.local/share/gamenode/logs/proton/<id>.log` | The output of the last start of a game |
 | `~/.local/share/gamenode/mangohud/` | One MangoHud file for each game that has it on. GameNode replaces changes that you make there |
 | `~/.local/share/gamenode/umu/` | The copy of umu-launcher that starts the games |
-| `~/.local/share/gamenode/proton/` | Versions from *Settings > Proton*, when no store shares a folder for them |
+| `~/.local/share/gamenode/proton/` | Versions from *Settings > Compatibility*, when no store shares a folder for them |
 | `~/.local/share/Steam/compatibilitytools.d` | The same when Steam is there. Steam also uses these versions after it starts again |
 | `~/.local/share/umu` | Files of umu-launcher: the Steam Runtime, 0.7 to 1.5 GB |
 
@@ -91,7 +91,7 @@ Removing a version deletes only its folder. Prefixes and saves stay.
 
 ## What is downloaded
 
-- `api.github.com` and the download servers of GitHub: the list of releases when *Settings > Proton* opens, at most once in ten minutes, and
+- `api.github.com` and the download servers of GitHub: the list of releases when *Settings > Compatibility* opens, at most once in ten minutes, and
   the version that you install.
 - By umu-launcher at a start: the Steam Runtime from `repo.steampowered.com`, which it also checks for a newer one, and with *Automatic* a
   Proton from GitHub. Without a network it uses what is there.

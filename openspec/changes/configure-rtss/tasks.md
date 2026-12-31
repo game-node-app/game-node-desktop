@@ -22,8 +22,8 @@ Set `GNB_VIEWS` as in `AGENTS.md`, and use `-k` while you work. Read `research.m
 
 ## 4. Elevated actions
 
-- [ ] 4.1 Add `--rtss-setup` and `--rtss-remove` with the checks of the arguments (D4). Tests on temporary folders: setup and removal give back the same bytes, key in use, no free slot, a bad argument changes nothing.
-- [ ] 4.2 Add `--rtss-limit` for the global limit and for one program, with the comparison after the save (D5). Tests: "Same as default" takes the keys out, bad program names, values that are not in `HUD_LIMITS`, a save that did not happen.
+- [x] 4.1 Add `--rtss-setup` and `--rtss-remove` with the checks of the arguments (D4). Tests on temporary folders: setup and removal give back the same bytes, key in use, no free slot, a bad argument changes nothing.
+- [x] 4.2 Add `--rtss-limit` for the global limit and for one program, with the comparison after the save (D5). Tests: "Same as default" takes the keys out, bad program names, values that are not in `HUD_LIMITS`, a save that did not happen.
 
 ## 5. Engine
 

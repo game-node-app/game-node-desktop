@@ -60,9 +60,13 @@ RTSS shows the same layout in every 3D program. So GameNode chooses one state:
 The files of RTSS are in `Program Files (x86)`, and `RTSS.exe` itself asks for elevation. GameNode stays `asInvoker` and starts itself once with the verb `runas`:
 
 ```text
-gamenode --rtss-setup LAYOUT          gamenode --rtss-remove LAYOUT VALUES...
+gamenode --rtss-setup LAYOUT SLOT
+gamenode --rtss-remove LAYOUT SLOT FORMER... [PROGRAM|global FPS|default FORMER|none 1|0]...
 gamenode --rtss-limit global FPS      gamenode --rtss-limit PROGRAM FPS|default
 ```
+
+`SLOT` is the shortcut `OVM1` to `OVM4` that the main process chose from the same file. The elevated process chooses again, and stops when it gets another answer. A removal has one `FORMER` for each key below, in a fixed order
+(`nofile`, `nosection`, `nokey`, or `v` and the bytes in hex), and then four values for each limit that GameNode set.
 
 The second process opens no window and no database, does only this action, and answers with an exit code. The main one waits on a worker. A refused request is a normal answer, not a failure.
 

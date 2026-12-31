@@ -51,6 +51,15 @@ fn save_local_game(tx: sql.Tx, g: LocalGame) needs { sql.Db } fails { sql.Error 
     save_game_values(tx, r.id, "gameplay", r.gameplay)?
     save_game_values(tx, r.id, "launcher", r.launchers)?
     save_game_proton(tx, r.id.clone(), r.proton.clone())?
+    if r.removed {
+        run(tx, sql"DELETE FROM achievement_games WHERE store = ${gn.contract.MANUAL_PROVIDER} AND store_game_id = ${r.id}")?
+        run(tx, sql"DELETE FROM local_achievement_places WHERE game_id = ${r.id}")?
+    }
+}
+
+fn save_achievement_places(tx: sql.Tx, id: str, places: Vec<str>) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"DELETE FROM local_achievement_places WHERE game_id = ${id}")?
+    for n in 0..places.len() { run(tx, sql"INSERT INTO local_achievement_places (game_id, position, path) VALUES (${id}, ${n}, ${places[n]})")? }
 }
 
 fn save_local_match(tx: sql.Tx, account: str, id: str, i: Inferred) needs { sql.Db } fails { sql.Error } {
@@ -127,6 +136,7 @@ fn load_local(tx: sql.Tx) -> LocalDocs needs { sql.Db } fails { sql.Error } {
     }
     for v in tx.query_as<BackupVersionRow>(sql"SELECT * FROM backup_versions ORDER BY owner, profile, backup_id")? { out.metas.push(Meta { installation: v.owner.clone(), profile: v.profile.clone(), backup: v.backup_id.clone(), reason: unword<gn.contract.BackupReason>(v.reason)?, seconds: v.play_seconds, created: v.created_at }) }
     if tx.query_opt<ProtonSettingRow>(sql"SELECT default_path FROM proton_settings WHERE id = 1")? is .Some(s) { out.proton_default = s.default_path }
+    out.achievement_places = lines_of(tx.query_as<Line>(sql"SELECT game_id AS owner, path AS value FROM local_achievement_places ORDER BY game_id, position")?)
     out.proton_folders = texts_of(tx, sql"SELECT path AS value FROM proton_folders ORDER BY path")?
     out
 }

@@ -169,6 +169,8 @@ pub struct AchievementSummary {
     pub latest_unlock: Option<AchievementUnlock> = .None
     pub last_success_at: Option<i64> = .None
     pub failure: Option<CatalogError> = .None
+    /// The list has every achievement of the game. Without it only the unlocked ones are known, and `total` is their count.
+    pub complete: bool = true
 }
 
 @derive(Eq, std.Json)
@@ -204,6 +206,10 @@ pub struct AchievementListView {
     pub all: u64 = 0
     pub unlocked: u64 = 0
     pub locked: u64 = 0
+    /// Without the full list there is no total, no share and nothing locked.
+    pub complete: bool = true
+    /// The list comes from the files of a DRM-free game, not from an account.
+    pub from_files: bool = false
     pub has_rarity: bool = false
     /// The saved list could not be read, and the counts are those of the summary.
     pub unreadable: bool = false

@@ -446,7 +446,7 @@ Not verified:
 ## Achievements of DRM-free games — 2026-12-30
 
 Change `add-drm-free-achievements`, on CachyOS. The whole engine without a window, the real extension `gn.local_achievements` and Ludusavi 0.32.1 ran in temporary folders
-without a network. The "game" was our own program from [local-achievements.md](local-achievements.md), which unlocks two made-up achievements and ends. No real game was tested.
+without a network. The "game" was our own program from [local-achievements.md](local-achievements.md), which unlocks two made-up achievements and ends.
 
 Verified:
 
@@ -455,4 +455,7 @@ Verified:
 - The copy of the saves had the save, `GSE Saves/990001/achievements.json`, and a file that we put in `GSE Saves/990001/remote`.
 - `gn.demo` drew the details, the window and Big Picture with and without a total, in English and Portuguese.
 
-Not verified: a real game, every other place of [local-achievements.md](local-achievements.md) (only samples written by hand), the same run through the window of the app, a DRM-free Windows game started with Proton, the public list of a store over the network, and Google Drive.
+Later, in the window of the app: Baba Is You, a Windows program with Proton, with a compatibility layer and one unlock that was forced. The app read it from `GSE Saves/736260` in the
+prefix, with its date, and showed 1 of 18 with the names of the list beside the program. That list had no icons, so the app now takes the list of the store first. The icons after this correction were not seen in the window.
+
+Not verified: every other place of [local-achievements.md](local-achievements.md) (only samples written by hand), an unlock during normal play of a real game, and Google Drive.

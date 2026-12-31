@@ -561,7 +561,7 @@ pub fn bp_settings_topics(a: App) -> Vec<(Topic, gn.uikit.IconName, str)> {
         (.DrmFree, .Folder, a.t("settings.nav.drmFree"))
     ]
     if a.snap.proton.offered { out.push((.Proton, .Cpu, a.t("settings.nav.proton"))) }
-    if a.snap.hud is .Some(_) { out.push((.Hud, .Cpu, hud_name(a))) }
+    if a.snap.hud is .Some(_) { out.push((.Hud, .Cpu, a.t("settings.nav.overlay"))) }
     out.push((.Emulators, .DeviceGamepad, a.t("settings.nav.emulators")))
     out.push((.Backups, .Archive, a.t("settings.nav.backups")))
     out.push((.Tools, .Tool, a.t("settings.nav.tools")))

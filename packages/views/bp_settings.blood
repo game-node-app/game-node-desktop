@@ -217,7 +217,7 @@ pub fn bp_game_settings(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
         v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(48.0) }, |mut v| {
             v.col("nav", ui.Box { w: .Fixed { pt: m.px(360.0) }, h: .Fill, gap: m.px(6.0) }, |mut v| {
                 gn.uikit.bp_nav_item(mut v, "n0", m, .AdjustmentsHorizontal, a.t("drmFree.partGeneral"), tab is .General, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .General })))
-                gn.uikit.bp_nav_item(mut v, "n1", m, .Cpu, "Proton", tab is .Proton, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .Proton })))
+                gn.uikit.bp_nav_item(mut v, "n1", m, .Cpu, a.t("settings.nav.proton"), tab is .Proton, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .Proton })))
                 gn.uikit.bp_nav_item(mut v, "n2", m, .Terminal2, a.t("bp.gameSettings.advanced"), tab is .Advanced, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .Advanced })))
             })
             v.col("rows", ui.Box { w: .Fill, h: .Fill, gap: m.px(8.0) }, |mut v| {

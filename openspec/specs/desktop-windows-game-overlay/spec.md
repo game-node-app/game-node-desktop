@@ -63,7 +63,7 @@ Each game SHALL be Off, use the Default profile, or have a Custom profile. A gam
 
 #### Scenario: First custom profile
 - **WHEN** the user chooses Custom for a game that never had a custom profile
-- **THEN** the custom profile starts as a copy of the default profile, with the FPS limit "Same as default"
+- **THEN** the custom profile starts as a copy of the default profile, and the FPS limit is "Same as default" when the program has no limit in RTSS
 
 #### Scenario: Return to custom
 - **WHEN** the user changes a game from Custom to another mode and later back
@@ -138,7 +138,11 @@ The default profile SHALL have an FPS limit, which is the global limit of RTSS. 
 - **THEN** every game without a limit of its own keeps to 60 FPS, with one administrator request for all of them
 
 ### Requirement: FPS limit of one game on Windows
-A Custom profile SHALL offer "Same as default", "No limit" and the limit values, and SHALL start with "Same as default".
+A Custom profile SHALL offer "Same as default", "No limit" and the limit values. It SHALL start with the limit that RTSS already has for the program, or with "Same as default".
+
+#### Scenario: Limit set in RTSS before
+- **WHEN** the program of the game already has a limit of its own in RTSS
+- **THEN** the window shows that limit and offers to use the default limit
 
 #### Scenario: Own limit
 - **WHEN** the default limit is 60 and the user applies 30 to a game

@@ -110,7 +110,7 @@ compares**, because these calls report success also when nothing was saved. "Sam
 - The choice is a draft until *Apply*, with the shield of an administrator action. One request for each *Apply*.
 - **The global limit is for every program that RTSS draws on**, also games that are *Off* and games outside GameNode. GameNode does not hide this: the control says it. It does not write a profile for each game that is *Off*,
   because that needs a request for each one. A game that must not have the limit uses *Custom* with *No limit*.
-- A new custom profile starts with "Same as default", so a change of the mode needs no request.
+- A new custom profile changes no limit in RTSS, so a change of the mode needs no request. It shows "Same as default", or the limit that the program already has in RTSS.
 - A custom limit needs the program, which is the one that GameNode saw as the process of this game. The name is that of a process of the game that RTSS draws on; without one, that of the process that started last,
   because a launcher starts first. Before the first run, a DRM-free game has its executable; a store game shows "Open the game once first".
 - A limit needs the setup. When nothing was written in RTSS (a refused request, or a limit that RTSS did not keep), the database gets back what it had.

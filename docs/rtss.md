@@ -63,7 +63,7 @@ Read the rules of the game before you turn it on.
 ## Removal
 
 In the app: *Settings > Overlay*, *Remove from RTSS*. The layout, the settings and the FPS limits from before come back. A setting that you changed after the setup
-stays as you made it.
+stays as you made it. A profile that GameNode made for a game is deleted only while you have not saved it in RTSS; else only the limit goes.
 
 **Before you uninstall GameNode, use *Remove from RTSS*.** The uninstaller does not change RTSS.
 
@@ -72,4 +72,5 @@ If GameNode is already gone, do it by hand in RTSS:
 1. Open RTSS, choose *Setup*, then *Plugins*. In the settings of `HotkeyHandler`, clear the key that loads `gamenode.ovl`.
 2. In `OverlayEditor`, load your own layout. If you did not use these two plugins before, turn them off.
 3. In the global profile, turn *Show own statistics* on again if you want it, and set *Framerate limit* back to your value.
-4. In the list of programs, delete the profile of `gamenode.exe`, and set the *Framerate limit* of each game that you limited.
+4. In the list of programs, delete the profile of `gamenode.exe` if you did not have it before; else set its *Application detection level* back.
+   Then set the *Framerate limit* of each game that you limited.

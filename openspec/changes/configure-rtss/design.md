@@ -36,7 +36,7 @@ RTSS reads the file only on a load. The setup binds `Load <path>` to **Ctrl+Shif
 
 - HotkeyHandler counts the modifiers that are down, and a sent release would also reach the game. So the worker does not send while Ctrl, Shift or Alt is down.
 - Windows blocks a sent key while the window in front belongs to a process with higher rights, and `SendInput` still reports success. The worker does not send while such a window is in front.
-- After a send, the worker reads the text of the slot `RTSSOverlayEditor` and looks for the marker. Without it, the load did not arrive.
+- After a send, the worker reads the text of the slot `RTSSOverlayEditor` and looks for the marker. Without it, the load did not arrive. When the slot already has the marker, the worker sends no key.
 - While a load waits or did not arrive, the worker tries again. It does this once each second, and only while a game with an overlay runs. A newer state replaces the old one.
 - When the user chooses *Play*, GameNode loads the layout of that game before the game takes the front. So a game that asks for administrator rights gets it too. When the launch fails, the state of D3 returns.
 - One job at a time, with the rest of 150 ms that `HUD_REST` already has. The last state wins.
@@ -111,7 +111,9 @@ compares**, because these calls report success also when nothing was saved. "Sam
 - **The global limit is for every program that RTSS draws on**, also games that are *Off* and games outside GameNode. GameNode does not hide this: the control says it. It does not write a profile for each game that is *Off*,
   because that needs a request for each one. A game that must not have the limit uses *Custom* with *No limit*.
 - A new custom profile starts with "Same as default", so a change of the mode needs no request.
-- A custom limit needs the program, which is the one that GameNode saw as the process of this game. Before the first run, a DRM-free game has its executable; a store game shows "Open the game once first".
+- A custom limit needs the program, which is the one that GameNode saw as the process of this game. The name is that of a process of the game that RTSS draws on; without one, that of the process that started last,
+  because a launcher starts first. Before the first run, a DRM-free game has its executable; a store game shows "Open the game once first".
+- A limit needs the setup. When nothing was written in RTSS (a refused request, or a limit that RTSS did not keep), the database gets back what it had.
 - RTSS knows only the file name. If another game of the library has the same name, the window says that both share the limit.
 - A game that changes from *Custom* to another mode keeps its limit in RTSS. The window shows it and offers *Use the default limit*, with a request.
 - Other values of a former profile of the user stay. The former limits, the global one too, are saved and come back on removal.
@@ -124,8 +126,8 @@ A worker looks when a page or window opens, on *Check again*, and when a game wi
 |---|---|---|
 | Not installed | No `InstallDir` with `RTSS.exe` | Open the page of Guru3D, Check again |
 | Too old | `ProductVersion` of the RTSS registry key below 7.3.7 (the file version of `RTSS.exe` says 7.3.5) | The same |
-| Not set up | A value of D4 is missing or different | **Set up RTSS** |
 | Key or slots in use | HotkeyHandler has another use | Check again |
+| Not set up | A value of D4 is missing or different | **Set up RTSS** |
 | Not running | No valid `RTSSSharedMemoryV2` (Windows drops it when RTSS ends) | "Start RTSS", which Windows confirms; not while a game runs |
 | Ready | All of the above are good | Remove from RTSS |
 
@@ -141,7 +143,8 @@ With the statistics on, RTSS also draws its benchmark line, and an empty layout 
 
 ### D8. Shortcuts
 
-Show and hide: a keyboard and a controller combination, as on Linux. On Windows GameNode takes the keyboard combination itself with `RegisterHotKey`, only while a game with an overlay runs. It then loads the empty layout or the one of the game. The
+Show and hide: a keyboard and a controller combination, as on Linux. On Windows GameNode takes the keyboard combination itself with `RegisterHotKey`, only while a game with an overlay runs. It then loads the empty layout or the one of the game. It holds the
+combination of the game that started last, and a press hides or shows every running game that has the same combination. The
 controller uses the present `PadState`. A combination that another program has shows "In use by another program".
 
 The shortcut for the FPS limit is not shown on Windows.

@@ -27,11 +27,11 @@ Set `GNB_VIEWS` as in `AGENTS.md`, and use `-k` while you work. Read `research.m
 
 ## 5. Engine
 
-- [ ] 5.1 Add the states of D6 and the look on a worker, without a timer.
-- [ ] 5.2 Choose the layout (D3) and load it (D2). Tests: start, end, two games, Off during a game, changes in a burst, modifiers held, an administrator window in front, a load without its marker, load at *Play* and a failed launch, RTSS not running, the end of GameNode.
-- [ ] 5.3 Setup and removal: save the former values first, refuse while a game runs, a refused request, a failed save. Tests for each.
-- [ ] 5.4 The FPS limit: draft, apply, default and custom, "Same as default", unknown program, shared name, limit left after Off (D5). Tests for each.
-- [ ] 5.5 Shortcuts (D8) and statistics (D7).
+- [x] 5.1 Add the states of D6 and the look on a worker, without a timer.
+- [x] 5.2 Choose the layout (D3) and load it (D2). Tests: start, end, two games, Off during a game, changes in a burst, modifiers held, an administrator window in front, a load without its marker, load at *Play* and a failed launch, RTSS not running, the end of GameNode.
+- [x] 5.3 Setup and removal: save the former values first, refuse while a game runs, a refused request, a failed save. Tests for each.
+- [x] 5.4 The FPS limit: draft, apply, default and custom, "Same as default", unknown program, shared name, limit left after Off (D5). Tests for each.
+- [x] 5.5 Shortcuts (D8) and statistics (D7).
 
 ## 6. Screens
 

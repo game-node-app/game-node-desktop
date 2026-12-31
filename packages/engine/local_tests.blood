@@ -1461,3 +1461,85 @@ test "the first copy with files tells where the saves are" {
     c.handle(.Local(.BackupDone { work: w, meta: .None, files: ["/home/ana/b.sav"] }))
     assert c.local.saves[0].p.files == ["/home/ana/a.sav"]
 }
+
+/// The files that the last copy has.
+fn copied_paths(x: Exec) -> str needs { gn.os.Desk, std.sys.Fs } fails { LocalError } { read("${copies_at(x.dest, x.game.r.id, x.save.p.id)?}/Portal/mapping.yaml") }
+
+test "a copy has the achievement file, and an older copy leaves the present one alone" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-real-ach")?
+        defer temp.close()?
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let (a, linked) = ("$dir/user/Layer [1]/77/achievements.json", "$dir/link/77/achievements.json")
+            let old = real_x(dir.clone(), program.clone())
+            put("$dir/Portal/saves/a.sav", "one", false)
+            put("$dir/secret/key", "x", false)
+            assert execute(old, .Copy, "")?.state is .Successful
+            let first = history([old.clone()], [])?[0].id.clone()
+
+            // Unsafe places are left out, one that is a save already is not there two times, and most have no file.
+            let x = Exec { own: OwnPlaces { places: ["/etc/passwd", "$dir/data/gamenode.db", "$dir/Portal/saves", "$dir/user/none/55", gn.contract.folder_of(a), linked], files: [a.clone()] }, ..old.clone() }
+            assert execute(x, .Copy, "")?.state is .Unchanged
+            put(a, "A", false)
+            assert execute(x, .Copy, "")?.state is .Successful
+            let text = copied_paths(x)?
+            assert text.contains("achievements.json") && !text.contains("/etc/passwd") && !text.contains("gamenode.db")
+            // Only the achievements changed: a new version. The saves of the profile do not get that file.
+            put(a, "A and B", false)
+            let w = gn.store.Work { j: gn.contract.BackupJob { id: "w", installation: "g1", profile: "p1", destination: x.dest.clone(), state: .Running }, revision: 0 }
+            let (done, meta, files) = back_up_found(w, x)
+            assert done.j.state is .Successful && meta is .Some(_) && files == ["$dir/Portal/saves/a.sav"]
+            let list = history([x.clone()], [])?
+            assert list.len() == 3u64
+            let with = list.find(|v| v.id != first && v.id != (done.j.backup_id ?? "")) ?? list[0].clone()
+
+            // The preview names the file, and the restore brings it back with the saves.
+            put("$dir/Portal/saves/a.sav", "two", false)
+            assert plan_restore(x, with) is .Ok(t) && t.len() == 2u64 && t.contains(a)
+            assert restore_checked(x, with.id)?.state is .Successful
+            assert read(a) == "A" && read("$dir/Portal/saves/a.sav") == "one"
+            // A version from before has no such file.
+            put("$dir/Portal/saves/a.sav", "three", false)
+            assert restore_checked(x, first)?.state is .Successful
+            assert read(a) == "A" && read("$dir/Portal/saves/a.sav") == "one"
+        } }
+    }
+}
+
+test "saves in the folder of a program between the game and its store are copied, also for a game with only a store rule" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let helper_path = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if helper_path.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-real-own")?
+        defer temp.close()?
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/tool/manifest.yaml", "Portal:\n  files:\n    \"<root>/userdata/<storeUserId>/77/remote\":\n      tags:\n        - save\n", false)
+            put("$dir/Portal/portal.exe", "a", true)
+            let (slot, other, list) = ("$dir/user/Layer/me/77/remote/slot 1.sav", "$dir/user/Layer/me/78/remote/x.sav", "$dir/user/Layer/me/77/achievements.json")
+            put(slot, "one", false)
+            put(other, "x", false)
+            put(list, "A", false)
+            let tool = SaveTool { helper: helper_path.clone(), manifest: "$dir/tool/manifest.yaml", data: "$dir/data" }
+            let game = p_game("g1", "$dir/Portal", "$dir/Portal/portal.exe")
+            // Without the place nobody knows where the saves are.
+            let refused = try { let _ = make_one(game, .Title("Portal"), "$dir/copies", tool, false, "")?; "" } catch { LocalError { text, .. } => text }
+            assert gn.contract.LocalProblem.of(refused) == .Some(.NeedsPlace)
+            let own = OwnPlaces { places: ["$dir/user/Layer/*/77"], files: [list.clone()] }
+            let save = make_one(game, .Title("Portal"), "$dir/copies", tool, false, "", own)?
+            assert save.p.support is .Supported && save.p.files == [slot.clone()]
+            let x = Exec { save, own, ..real_x(dir.clone(), helper_path.clone()) }
+            assert execute(x, .Copy, "")?.state is .Successful
+            let text = copied_paths(x)?
+            assert text.contains("slot 1.sav") && text.contains("achievements.json") && !text.contains("x.sav")
+            put(slot, "two", false)
+            let list_of = history([x.clone()], [])?
+            assert plan_restore(x, list_of[0]) is .Ok(t) && t.len() == 2u64
+            assert restore_checked(x, list_of[0].id)?.state is .Successful
+            assert read(slot) == "one" && read(other) == "x"
+        } }
+    }
+}

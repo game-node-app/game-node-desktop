@@ -105,6 +105,8 @@ pub struct Local {
     pub prefix_waits: Vec<str> = []
     /// Owners whose record of copies cannot be read.
     unreadable: Vec<str> = []
+    /// Where games may keep achievements, and the saves beside them, by game.
+    achievement_places: Map<str, Vec<str>> = Map.new()
 }
 
 fn put_game(mut c: Core, change: gn.store.LocalGame) {
@@ -162,6 +164,7 @@ fn local_boot(mut c: Core, d: gn.store.LocalDocs) {
     c.local.found = d.found.clone()
     c.local.saves = d.saves.clone()
     c.local.metas = d.metas.clone()
+    c.local.achievement_places = d.achievement_places.clone()
     if d.settings is .Some(s) { c.local.settings = s.clone() }
     if c.local.settings.destination.is_empty() { c.local.settings.destination = gn.os.join(c.setup.paths.data_dir(), "backups") }
     c.snap.local.discovery_last_checked_at = d.checked
@@ -188,7 +191,7 @@ fn local_shown(mut c: Core) {
 }
 
 fn local_scan(mut c: Core, op: u64) { c.jobs.push(.Local(.Records { op, games: c.local.games.filter(|g| !g.r.removed), windows: c.setup.windows, chosen: c.proton.chosen.clone() })) }
-fn local_scanned(mut c: Core) { show_sizes(mut c); relink(mut c) }
+fn local_scanned(mut c: Core) { show_sizes(mut c); relink(mut c); local_ach_pass(mut c) }
 
 /// An older version lost the link of a game that took over a store game, and the time of one play then went to
 /// GameNode twice. A game whose program lies in the folder of an installed store game gets the link back, and
@@ -365,6 +368,7 @@ fn remove_game(mut c: Core, id: str, allow: bool) {
     if !start(mut c) { return }
     let gone = gn.store.LocalGame { r: gn.contract.Registration { removed: true, revision: g.r.revision + 1u64, ..g.r.clone() }, rediscovery: allow, ..g }
     put_game(mut c, gone)
+    local_ach_removed(mut c, id)
     hud_forget(mut c, gone.key())
     for other in c.local.games.clone() {
         if other.r.id != id && other.r.removed && other.rediscovery != allow && (other.identity == gone.identity || same_text(other.r.root, gone.r.root)) { put_game(mut c, gn.store.LocalGame { rediscovery: allow, ..other.clone() }) }
@@ -557,7 +561,9 @@ fn enrich(mut c: Core) {
     }
     if list.is_empty() { return }
     for g in list { c.local.tried.insert(g.r.id.clone(), g.r.revision) }
-    lane(mut c, .Enrich { games: list, blank, dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), windows: c.setup.windows })
+    let own: Map<str, OwnPlaces> = Map.new()
+    for id in blank { if c.local.achievement_places.contains(id) { own.insert(id.clone(), own_places(c, id)) } }
+    lane(mut c, .Enrich { games: list, blank, dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), windows: c.setup.windows, own })
 }
 
 /// What the files say about one game.
@@ -567,6 +573,7 @@ fn enriched(mut c: Core, list: Vec<Enriched>) {
     for x in list {
         let .Some(g) = active_game(c, x.id) else { continue }
         if g.r.revision != x.revision { continue }
+        if !x.ids.is_empty() { c.ach.local.saved_ids.insert(x.id.clone(), catalog_ids([s.info.clone() for s in c.stores], x.ids)) }
         if x.save is .Some(s) { if !c.local.saves.any(|y| y.p.installation == x.id) { put_save(mut c, s) } }
         if x.prefix_missing { if !c.local.prefix_waits.contains(x.id.clone()) { c.local.prefix_waits.push(x.id.clone()) } }
         else { c.local.prefix_waits.retain(|y| y != x.id) }

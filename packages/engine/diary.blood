@@ -56,7 +56,7 @@ fn diary_listed(mut c: Core, store: str, id: str, found: Option<Vec<gn.contract.
     if !shows_place(c, c.diary.key, store, id) { return }
     let .Some(list) = found else { return }
     c.diary.list = [a.clone() for a in list if a.unlocked && a.unlocked_at is .Some(_)]
-    if !c.diary.list.is_empty() { ach_ask_icons(mut c, store, c.diary.list.clone()) }
+    if !c.diary.list.is_empty() { ach_ask_icons(mut c, store, c.diary.list.clone(), id) }
     c.dirty = true
 }
 
@@ -176,7 +176,7 @@ fn diary_publish(mut c: Core) {
     v.notes = c.play.notes.filter(|n| n.entry_key == key)
     if ach_summary(c, key) is .Some(s) {
         v.unlocked = s.unlocked
-        v.all = s.total
+        v.all = if s.complete { s.total } else { 0u64 }
         v.earned = c.diary.list.clone()
         for a in mut v.earned { a.icon_file = icon_file(c, a.icon_file); a.icon_gray_file = .None }
     }

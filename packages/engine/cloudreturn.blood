@@ -115,6 +115,8 @@ fn cld_plan_step(mut c: Core, serial: u64) {
     }
     if cld_compat_problem(c, x.owner, x.version, cld_system(c, x.owner)) is .Some(p) { cld_item_stop(mut c, serial, p, ""); return }
     if owner_runs(c, x.owner) { cld_item_stop(mut c, serial, .GameRunning, ""); return }
+    // The version can have achievement files, and their places here come with the first read of the game.
+    if local_ach_first(mut c, x.owner) { return }
     let .Some(ask) = cld_restore_ask(c, x, record) else { cld_item_stop(mut c, serial, .Local, gn.contract.LocalProblem.NeedsPlace.text("no save profile")); return }
     cld_put_item(mut c, CloudItem { step: .Planning, ..x.clone() })
     lane(mut c, .CloudPlan(ask))

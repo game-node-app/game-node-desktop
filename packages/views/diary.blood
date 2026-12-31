@@ -127,6 +127,7 @@ fn diary_head(a: App, mut v: ui.View<Msg>, x: gn.contract.DiaryView, w: f32) {
             if x.total_seconds is .Some(s) && s >= 60 { facts.push(a.t1("Recap::{} in total", long_time(a, x.total_seconds))) }
             if !x.sessions.is_empty() { facts.push(a.tn("Diary::1 session", "Diary::{} sessions", x.sessions.len())) }
             if x.all > 0u64 { facts.push(a.t2("Diary::{} of {} achievements", "${x.unlocked}", "${x.all}")) }
+            else if x.unlocked > 0u64 { facts.push(a.tn("Recap::1 achievement", "Recap::{} achievements", x.unlocked)) }
             if !x.captures.is_empty() { facts.push(a.tn("Recap::1 capture", "Recap::{} captures", x.captures.len())) }
             v.row("f", ui.Box { h: .Fixed { pt: 18.0 }, gap: 8.0, align: .Center }, |mut v| {
                 gn.uikit.txt(mut v, "t", std.text.join(facts, " · "), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })

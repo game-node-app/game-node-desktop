@@ -97,6 +97,8 @@ pub struct CloudUploadAsk {
     pub ancestors: Vec<str> = []
     pub keys: Vec<str> = []
     pub places: gn.cloud.Places
+    /// The places of the extension for local achievements. A version with a file there gets a record of another form.
+    pub own: Vec<str> = []
     pub content: str = ""
     pub seconds: Option<i64> = .None
     pub time: i64 = 0i64
@@ -597,6 +599,12 @@ fn cloud_job_records(mut w: CloudWorker, gen: u64, serial: u64, asks: Vec<CloudR
     cloud_put(.Records { gen, serial, results, problem })
 }
 
+/// Whether the version has a file at a place that only the extension names. An app without the extension has no rule for it.
+fn has_own_file(content: gn.cloud.Content, ask: CloudUploadAsk) -> bool needs { gn.os.Desk } {
+    let rules = [place_rule(gn.cloud.compared(gn.cloud.portable(p, ask.places))).split("/") for p in real_ends(ask.own)]
+    content.files.any(|f| { let path = gn.cloud.compared(f.path).split("/"); rules.any(|r| rule_covers(r, path, 0u64, 0u64)) })
+}
+
 fn cloud_clean_zip(ask: CloudUploadAsk) needs { std.sys.Fs } {
     if !ask.zip_folder.is_empty() { let _ = try { std.sys.Fs.remove_tree(ask.zip_folder.clone())?; true } catch { _ => false } }
 }
@@ -622,7 +630,7 @@ fn cloud_job_upload(mut w: CloudWorker, gen: u64, ask: CloudUploadAsk, now: i64,
     let size_opt = file_size_sha(ask.zip_path.clone())
     let .Some((size, sha256)) = size_opt else { cloud_upload_fail(gen, ask.clone(), .Local, gn.contract.LocalProblem.DamagedCopy.text("the zip of the copy is not there"), false); return }
     let record = gn.cloud.Record {
-        form: gn.cloud.FORM,
+        form: if has_own_file(content, ask) { gn.cloud.FORM_ACHIEVEMENTS } else { gn.cloud.FORM },
         version: ask.version.clone(),
         parents: ask.parents.clone(),
         ancestors: ask.ancestors.clone(),

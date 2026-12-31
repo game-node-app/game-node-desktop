@@ -3262,3 +3262,25 @@ test "the cloud page tells about a failed deletion, games that are off and versi
     h.created_at = 0
     assert cloud_parts([cloud_computer(a, h), ""]) == "Work PC"
 }
+
+test "achievements without a total show their count, and no bar, share, filters or store" {
+    for complete in [true, false] {
+        let a = App {}
+        let s = signed_snapshot()
+        s.now = 10_000
+        let rows: Vec<gn.contract.AchievementRecord> = [gn.contract.AchievementRecord { id: "A", name: "A", unlocked: true }, gn.contract.AchievementRecord { id: "B", name: "B", unlocked: complete == false }]
+        let v = gn.contract.AchievementListView { entry_key: "manual:oak", title: "Oak", provider_name: "manual", state: .Some(.Ready), all: 2u64, unlocked: if complete { 1u64 } else { 2u64 }, locked: if complete { 1u64 } else { 0u64 }, complete, from_files: true, last_success_at: .Some(9_000), achievements: rows }
+        s.achievements = .Some(v.clone())
+        a.show(s)
+        // A filter that another game left behind does not hide them.
+        a.values.insert("ach-filter", "off")
+        assert ach_shown(a, v).len() == (if complete { 1u64 } else { 2u64 })
+        assert unlocked_text(a, v.unlocked, v.all, complete) == (if complete { "1 of 2 unlocked" } else { "2 achievements unlocked" })
+        assert bp_ach_list(a).len() == 2u64
+        a.bp.ach_tab = 2u64
+        assert bp_ach_list(a).len() == (if complete { 1u64 } else { 2u64 })
+        let r = rig(move a)
+        assert r.has("achievements/at/win/c/body/b/f/s") == complete && r.has("achievements/at/win/c/body/b/sum/t/b") == complete && r.has("achievements/at/win/c/body/b/sum/e") == complete
+        assert r.has("achievements/at/win/c/body/b/sum")
+    }
+}

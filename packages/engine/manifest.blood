@@ -269,6 +269,9 @@ pub fn literal_path(path: str) -> str {
     out
 }
 
+/// A place of the extension as a rule: the parts `*` stay, and nothing else is a wildcard.
+fn place_rule(path: str) -> str { std.text.join([if p == "*" { p.clone() } else { literal_path(p) } for p in gn.contract.slashes(path).split("/")], "/") }
+
 fn unescape_glob(path: str) -> str {
     let out = ""
     let from: u64 = 0
@@ -505,8 +508,12 @@ pub fn safe_registry_rule(raw: str) -> bool {
 
 /// The rules of one game for the backup program: its own folder in place of the marks, and nothing
 /// that would let it search other folders or touch dangerous paths or registry keys. `.None` when
-/// a rule needs a store folder or when no safe save rules remain.
-pub fn execution_rules(title: str, definition: str, root: str, data_dir: str = "", prefix: str = "") -> Option<str> {
+/// a rule needs a store folder or when no safe save rules remain. `more` are the places that the extension for local
+/// achievements names: a file, or a folder with all of it, where a part `*` is any one folder. One that is not safe is left
+/// out. With such a place, a rule for the folder of a store is only skipped: the game has its saves in the other one.
+pub fn execution_rules(title: str, definition: str, root: str, data_dir: str = "", prefix: str = "", more: Vec<str> = []) -> Option<str> {
+    let extra: Vec<str> = []
+    for f in more { let p = place_rule(f); if safe_file_rule(p, data_dir, prefix) { extra.push(p) } }
     let base = literal_path(root)
     let game = literal_path(gn.contract.leaf_of(root))
     if game.is_empty() { return .None }
@@ -518,6 +525,7 @@ pub fn execution_rules(title: str, definition: str, root: str, data_dir: str = "
     let skip = false
     let had_rules = false
     let kept_rules: u64 = 0
+    let paths: Set<str> = Set.new()
     for line in definition.split("\n") {
         let room = blanks(line, 0u64, line.len())
         if room >= line.len() { continue }
@@ -535,11 +543,12 @@ pub fn execution_rules(title: str, definition: str, root: str, data_dir: str = "
                 had_rules = true
                 let (path, after) = scalar(line, 2u64, line.len())
                 path = path.replace("<root>/<game>", base)
-                if path.contains("<root>") { return .None }
+                if path.contains("<root>") { if extra.is_empty() { return .None }; skip = true; continue }
                 path = path.replace("<base>", base).replace("<game>", game)
                 if !safe_file_rule(path, data_dir, prefix) { skip = true; continue }
                 skip = false
                 kept_rules += 1u64
+                paths.insert(whole_folder(path))
                 files_buf.push("    ${quoted(whole_folder(path))}${line[after..line.len()]}\n")
             } else if !skip {
                 files_buf.push("  $line\n")
@@ -559,7 +568,11 @@ pub fn execution_rules(title: str, definition: str, root: str, data_dir: str = "
             rest_buf.push("  $line\n")
         }
     }
-    if had_rules && kept_rules == 0u64 { return .None }
+    if had_rules && kept_rules == 0u64 && extra.is_empty() { return .None }
+    for path in extra {
+        // The same key two times would make the rules unreadable.
+        if paths.insert(path.clone()) { files_buf.push("    ${quoted(path)}: {}\n") }
+    }
     if !files_buf.is_empty() { out.push("  files:\n"); out.push(files_buf) }
     if !reg_buf.is_empty() { out.push("  registry:\n"); out.push(reg_buf) }
     out.push(rest_buf)

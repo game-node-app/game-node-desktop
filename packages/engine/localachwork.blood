@@ -1,0 +1,159 @@
+/// Reads the achievements of DRM-free games in a worker: the extension finds the files, GameNode tells ids, and the
+/// plugin of a store tells the public list. Only the id of a game and the language leave this computer.
+namespace gn.engine
+
+const LIST_DAYS: i64 = 604800
+const LIST_AGAIN: i64 = 86400
+
+/// Finds rows by their code: the same text, or else the only one that differs just in its case.
+/// Some files have only `crc32:` and the CRC-32 of the code in eight digits.
+struct Codes { exact: Map<str, u64>, low: Map<str, u64>, twice: Set<str>, sums: Map<str, u64> }
+const CRC: str = "crc32:"
+fn crc_code(code: str) -> str { let n = std.hash.crc32(std.bytes.of_str(code)); let b: Vec<u8> = [(n >> 24u32).to_u8(), ((n >> 16u32) & 255u32).to_u8(), ((n >> 8u32) & 255u32).to_u8(), (n & 255u32).to_u8()]; "$CRC${std.enc.hex_str(b)}" }
+fn codes_of(rows: Vec<gn.contract.AchievementRecord>) -> Codes {
+    let c = Codes { exact: Map.new(), low: Map.new(), twice: Set.new(), sums: Map.new() }
+    for n in 0u64..rows.len() {
+        let low = gn.text.lower(rows[n].id)
+        c.exact.insert(rows[n].id.clone(), n)
+        if !rows[n].id.starts_with(CRC) { c.sums.insert(crc_code(rows[n].id), n) }
+        if c.low.contains(low) { let _ = c.twice.insert(low) } else { c.low.insert(low, n) }
+    }
+    c
+}
+fn Codes.find(c: Codes, code: str) -> Option<u64> {
+    if c.exact.lookup(code) is .Some(n) { return .Some(n) }
+    if code.starts_with(CRC) { return c.sums.lookup(code) }
+    let low = gn.text.lower(code)
+    if c.twice.contains(low) { .None } else { c.low.lookup(low) }
+}
+
+/// Puts the unlocks of `from` into the rows with the same code, at the earliest time that is known.
+fn unlock_rows(mut rows: Vec<gn.contract.AchievementRecord>, from: Vec<gn.contract.AchievementRecord>) {
+    let codes = codes_of(rows)
+    for r in from {
+        if !r.unlocked { continue }
+        let .Some(n) = codes.find(r.id) else { continue }
+        rows[n].unlocked = true
+        if r.unlocked_at is .Some(at) { rows[n].unlocked_at = .Some(match rows[n].unlocked_at { .Some(old) => std.num.min(old, at), .None => at }) }
+    }
+}
+
+fn positions(mut rows: Vec<gn.contract.AchievementRecord>) { for n in 0u64..rows.len() { rows[n].position = n } }
+
+/// Whether a list can be the one of these rows.
+fn list_fits(list: Vec<gn.contract.AchievementRecord>, rows: Vec<gn.contract.AchievementRecord>) -> bool {
+    let codes = codes_of(list)
+    !list.is_empty() && (rows.is_empty() || rows.any(|r| codes.find(r.id) is .Some(_)))
+}
+
+/// The folders of user data for one game, by the names of `LocalAchievementsAsk.places`.
+fn local_ach_places(x: LocalReading, a: LocalAsk) -> Map<str, str> needs { gn.os.Desk, std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    if a.native {
+        out.insert("linux_data", x.names.lookup("XDG_DATA_HOME") ?? gn.os.join(x.home, ".local/share"))
+        return out
+    }
+    if x.windows {
+        out.insert("roaming", x.names.lookup("APPDATA") ?? "")
+        out.insert("local", x.names.lookup("LOCALAPPDATA") ?? "")
+        out.insert("documents", cloud_documents(.Windows, x.home))
+        out.insert("public_documents", if x.names.lookup("PUBLIC") is .Some(p) { gn.os.join(p, "Documents") } else { "" })
+        out.insert("program_data", x.names.lookup("ProgramData") ?? "")
+        return out
+    }
+    let user = cloud_prefix_user(a.prefix)
+    out.insert("roaming", gn.os.join(user, "AppData/Roaming"))
+    out.insert("local", gn.os.join(user, "AppData/Local"))
+    out.insert("documents", cloud_documents(.Prefix, user))
+    out.insert("public_documents", gn.os.join(a.prefix, "drive_c/users/Public/Documents"))
+    out.insert("program_data", gn.os.join(a.prefix, "drive_c/ProgramData"))
+    out
+}
+
+fn wire_ask(x: LocalReading, a: LocalAsk, ids: Vec<(u64, str)>) -> gn.plugin.LocalAchievementsAsk needs { gn.os.Desk, std.sys.Fs } {
+    gn.plugin.LocalAchievementsAsk { id: a.id.clone(), root: a.root.clone(), executable: a.executable.clone(), places: local_ach_places(x, a), ids: [gn.plugin.StoreId { category: i.0, uid: i.1.clone() } for i in ids], locale: if x.pt_br { "pt-BR" } else { "en" }, last: a.last.clone() }
+}
+
+/// The rows of one game: the files, with the list of a store or the stored one, and the unlocks of before.
+fn local_rows(x: LocalReading, a: LocalAsk, found: gn.plugin.LocalAchievementsAnswer) -> AchResult needs { Stores } {
+    let rows = [achievement(r) for r in found.achievements]
+    let list = AchListInfo { store: .None, read_at: a.list_read_at, complete: true, pt_br: x.pt_br }
+    let fits = list_fits(a.stored, rows)
+    // After another match, rows that share no code with the files are the ones of another game.
+    let kept: Vec<gn.contract.AchievementRecord> = if a.fresh && !fits { [] } else { a.stored.clone() }
+    let full: Vec<gn.contract.AchievementRecord> = []
+    if found.complete { full = rows.clone(); list.read_at = .None } else {
+        let usable = a.complete && !a.fresh && fits
+        let age = match a.list_read_at { .Some(at) => x.now - at, .None => std.i64.MAX }
+        let known = codes_of(a.stored)
+        let missing = rows.any(|r| r.unlocked && known.find(r.id) is .None)
+        let due = if usable { a.list_pt_br != x.pt_br || age >= LIST_DAYS || (missing && age >= LIST_AGAIN) } else { a.fresh || age >= LIST_AGAIN }
+        if due && !found.uid.is_empty() && !rows.is_empty() {
+            for s in x.lists {
+                if s.category != found.category { continue }
+                if Stores.achievement_list(s.start, found.uid, x.pt_br) is .Ok(got) {
+                    // A list with none of the codes is the one of another game.
+                    list.read_at = .Some(x.now)
+                    if list_fits(got, rows) { full = got.clone(); list.store = .Some(s.store.clone()) }
+                }
+                break
+            }
+        }
+        if full.is_empty() && usable { full = a.stored.clone(); list.store = a.list_store.clone(); list.pt_br = a.list_pt_br }
+    }
+    if full.is_empty() {
+        list.complete = false
+        for r in rows { if r.unlocked { full.push(r.clone()) } }
+        let codes = codes_of(full)
+        for r in kept {
+            if !r.unlocked { continue }
+            // Names that were known before are better than codes.
+            if codes.find(r.id) is .Some(n) { if full[n].name == full[n].id && !r.id.starts_with(CRC) { let now = full[n].clone(); full[n] = gn.contract.AchievementRecord { unlocked_at: now.unlocked_at, ..r.clone() } } } else { full.push(r.clone()) }
+        }
+        if a.list_store is .Some(s) && !kept.is_empty() { list.store = .Some(s.clone()) }
+    }
+    unlock_rows(mut full, rows)
+    unlock_rows(mut full, kept)
+    positions(mut full)
+    AchResult { id: a.id.clone(), answer: .Ready(full), list }
+}
+
+fn read_local_achievements(x: LocalReading) needs { Inbox, Stores, gn.net.Http, gn.os.Desk, std.sys.Fs } {
+    let answers = Stores.local_achievements(x.start, [wire_ask(x, a, []) for a in x.asks])
+    // GameNode is asked only for a game whose folder names no id.
+    let learned: Vec<(u64, Vec<(u64, str)>)> = []
+    let second: Vec<u64> = []
+    let asks: Vec<gn.plugin.LocalAchievementsAsk> = []
+    for n in 0u64..x.asks.len() {
+        if n >= answers.len() { break }
+        let .Ok(first) = answers[n] else { continue }
+        if !first.uid.is_empty() { continue }
+        let a = x.asks[n].clone()
+        let ids: Vec<(u64, str)> = a.store_ids ?? []
+        if a.store_ids is .None && a.game_id is .Some(game) && x.api is .Some(api) {
+            if learned.find_index(|l| l.0 == game) is .Some(i) { ids = learned[i].1.clone() }
+            else { try { ids = api.store_ids(game)?; learned.push((game, ids.clone())) } catch { _ => {} } }
+        }
+        for i in a.saved_ids { if !ids.contains(i) { ids.push(i.clone()) } }
+        if ids.is_empty() { continue }
+        second.push(n)
+        asks.push(wire_ask(x, a, ids))
+    }
+    if !asks.is_empty() {
+        let more = Stores.local_achievements(x.start, asks)
+        for n in 0u64..second.len() { if n < more.len() { answers[second[n]] = more[n].clone() } }
+    }
+    let results: Vec<LocalResult> = []
+    for n in 0u64..x.asks.len() {
+        let a = x.asks[n].clone()
+        let answer: Result<gn.plugin.LocalAchievementsAnswer, str> = if n < answers.len() { answers[n].clone() } else { .Err("closed") }
+        match answer {
+            .Ok(found) => {
+                let result = if found.known { local_rows(x, a, found) } else { AchResult { id: a.id.clone(), answer: .None } }
+                results.push(LocalResult { result, files: found.files.clone(), places: .Some([p.clone() for p in found.places if is_full_path(p)]) })
+            }
+            .Err(code) => results.push(LocalResult { result: AchResult { id: a.id.clone(), answer: .Failed(catalog_error(code)) }, again: code == "try_again" })
+        }
+    }
+    Inbox.put(.LocalAchievements { account: x.account.clone(), results, ids: learned })
+}

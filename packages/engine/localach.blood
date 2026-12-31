@@ -1,0 +1,223 @@
+/// The achievements of DRM-free games: which game is read, when, and what the core keeps of the answer. They are a
+/// source of the cache in `achievements.blood`. An extension finds and reads the files; `localachwork.blood` asks it.
+namespace gn.engine
+
+/// The permission of the extension that reads the files.
+const LOCAL_READER: str = "achievements.local"
+/// A game writes its files before it ends, so a short time is enough.
+const LOCAL_LATE: i64 = 2
+/// Another selection of a game asks again only after this time.
+const LOCAL_FRESH: i64 = 60
+const LOCAL_MATCH_EVERY: i64 = 5
+const LOCAL_PLACES: u64 = 128
+
+/// What this run of the app knows, by the id of the game. Nothing of it is saved.
+struct LocalAch {
+    /// The files of the last answer.
+    last: Map<str, Vec<str>> = Map.new()
+    /// The ids of the list of save folders.
+    saved_ids: Map<str, Vec<(u64, str)>> = Map.new()
+    /// The ids that GameNode told, by its game.
+    store_ids: Map<u64, Vec<(u64, str)>> = Map.new()
+    /// The GameNode game at the last read.
+    matched: Map<str, Option<u64>> = Map.new()
+    /// Games with another match since their last read. A list that is stored belongs to the match before.
+    fresh: Set<str> = Set.new()
+    /// Games that the pass after the start asked for.
+    passed: Set<str> = Set.new()
+    /// Games that were read in this run, also without an answer.
+    tried: Set<str> = Set.new()
+    /// The games of the read that runs now.
+    reading: Vec<str> = []
+    ready: bool = false
+    works: bool = false
+    next_match: i64 = 0
+}
+
+/// One game for the worker. `stored` has the saved rows, which the keeper of the database adds.
+pub struct LocalAsk {
+    pub id: str
+    pub root: str
+    pub executable: str
+    /// The prefix of a Windows game on Linux.
+    pub prefix: str = ""
+    pub native: bool = false
+    pub game_id: Option<u64> = .None
+    /// What GameNode told before; `.None` when it was not asked.
+    pub store_ids: Option<Vec<(u64, str)>> = .None
+    pub saved_ids: Vec<(u64, str)> = []
+    pub last: Vec<str> = []
+    pub fresh: bool = false
+    pub complete: bool = false
+    pub list_store: Option<str> = .None
+    pub list_read_at: Option<i64> = .None
+    pub list_pt_br: bool = false
+    pub stored: Vec<gn.contract.AchievementRecord> = []
+}
+
+/// A store that can tell the public list of a game.
+pub struct ListSource { pub store: str, pub category: u64, pub start: gn.plugin_host.Start }
+
+pub struct LocalReading {
+    pub account: str
+    pub start: gn.plugin_host.Start
+    /// `.None` while the app is offline.
+    pub api: Option<gn.account.Api> = .None
+    pub lists: Vec<ListSource> = []
+    pub names: Map<str, str> = Map.new()
+    pub home: str = ""
+    pub windows: bool = false
+    pub pt_br: bool = false
+    pub now: i64 = 0
+    pub asks: Vec<LocalAsk> = []
+}
+
+/// `places` is `.None` when the extension did not answer. `again`: a file was not complete.
+pub struct LocalResult { pub result: AchResult, pub files: Vec<str> = [], pub places: Option<Vec<str>> = .None, pub again: bool = false }
+
+/// The extension that reads the files, when the user did not stop it.
+fn local_reader(c: Core) -> Option<gn.plugin_host.Start> {
+    for p in c.plugins { if p.official && p.manifest.has(LOCAL_READER) { return start_of(c, p.manifest.id) } }
+    .None
+}
+
+/// Another library opened, also the one of a guest.
+fn local_ach_account(mut c: Core) {
+    ach_forget(mut c, MANUAL)
+    let (last, saved_ids, store_ids) = (c.ach.local.last.clone(), c.ach.local.saved_ids.clone(), c.ach.local.store_ids.clone())
+    c.ach.local = LocalAch { last, saved_ids, store_ids }
+    c.ach.last_selected = ""
+    if c.m.account.is_empty() { return }
+    c.ach.stores.push(AchStore { store: MANUAL.clone(), source: .Local, owner: c.m.account.clone() })
+    c.writes.push(.LoadAchievements { store: MANUAL.clone(), account: c.m.account.clone() })
+}
+
+/// Asks one time in each run for every game that is on this computer, after the ones that the user selected.
+fn local_ach_pass(mut c: Core) {
+    if !c.ach.local.ready || !c.ach.local.works { return }
+    let ids: Vec<str> = []
+    for g in c.local.games {
+        if g.r.removed || c.ach.local.passed.contains(g.r.id) { continue }
+        if c.m.entries.get_view(g.key()) is .Some(e) { if e.installed && !c.m.excluded.contains(e.key) { ids.push(g.r.id.clone()) } }
+    }
+    for id in ids { let _ = c.ach.local.passed.insert(id.clone()) }
+    if !ids.is_empty() { ach_want(mut c, MANUAL, ids, .Import) }
+}
+
+/// Whether the places of the achievement files are still not known, and a read that is on its way can tell them.
+fn local_ach_first(mut c: Core, id: str) -> bool {
+    if c.local.achievement_places.contains(id) || c.ach.local.tried.contains(id) || active_game(c, id) is .None || local_reader(c) is .None { return false }
+    let .Some(k) = ach_at(c, MANUAL) else { return false }
+    let soon = c.ach.stores[k].queue.any(|w| w.id == id && w.level == 1u64)
+    if !soon && !c.ach.local.reading.contains(id) { ach_put(mut c, k, id, 1u64, 0) }
+    true
+}
+
+/// Follows the switch of the extension, and the matches of the games that were read.
+fn local_ach_tick(mut c: Core) {
+    let works = local_reader(c) is .Some(_)
+    if works != c.ach.local.works {
+        c.ach.local.works = works
+        c.ach.local.passed = Set.new()
+        if works { local_ach_pass(mut c) } else if ach_at(c, MANUAL) is .Some(k) { ach_requeue(mut c.ach.stores[k], []) }
+        cld_items_read(mut c)
+    }
+    if !works || c.now < c.ach.local.next_match { return }
+    c.ach.local.next_match = c.now + LOCAL_MATCH_EVERY
+    let changed: Vec<str> = []
+    for r in c.m.rows {
+        if r.provider != MANUAL { continue }
+        let id = gn.contract.store_id_of(r.key)
+        if c.ach.local.matched.lookup(id) is .Some(was) { if was != r.status.game_id() { changed.push(id) } }
+    }
+    for id in changed {
+        let _ = c.ach.local.matched.remove(id)
+        let _ = c.ach.local.fresh.insert(id.clone())
+    }
+    if !changed.is_empty() { ach_want(mut c, MANUAL, changed, .Import) }
+}
+
+fn local_ach_next(mut c: Core, k: u64) {
+    let .Some(start) = local_reader(c) else { return }
+    if c.ach.stores[k].busy { return }
+    let ids = ach_pick(mut c, k)
+    let asks: Vec<LocalAsk> = []
+    for id in ids {
+        let .Some(g) = active_game(c, id) else { continue }
+        let a = LocalAsk { id: id.clone(), root: g.r.root.clone(), executable: g.r.executable.clone(), last: c.ach.local.last.lookup(id) ?? [], saved_ids: c.ach.local.saved_ids.lookup(id) ?? [] }
+        if gn.contract.runs_with_proton(g.r.executable, c.setup.windows) { a.prefix = prefix_of(c.setup.paths.data_dir(), g.r) } else { a.native = !c.setup.windows }
+        if c.m.row(g.key()) is .Some(r) { a.game_id = r.status.game_id() }
+        if a.game_id is .Some(n) { a.store_ids = c.ach.local.store_ids.lookup(n) }
+        a.fresh = c.ach.local.fresh.remove(id)
+        c.ach.local.matched.insert(id.clone(), a.game_id)
+        if c.ach.stores[k].games.lookup(id) is .Some(old) { a.complete = old.summary.complete; a.list_store = old.list_store.clone(); a.list_read_at = old.list_read_at; a.list_pt_br = old.pt_br }
+        asks.push(a)
+    }
+    if asks.is_empty() { return }
+    c.ach.stores[k].busy = true
+    c.ach.local.reading = [a.id.clone() for a in asks]
+    let lists: Vec<ListSource> = []
+    for s in c.stores { if s.info.has_achievements && s.info.category is .Some(n) { if start_of(c, s.info.plugin_id) is .Some(from) { lists.push(ListSource { store: s.info.id.clone(), category: n, start: from }) } } }
+    c.writes.push(.ReadLocalAchievements(LocalReading { account: c.m.account.clone(), start, api: if c.link.offline { .None } else { .Some(api_of(c)) }, lists: if c.link.offline { [] } else { lists }, names: c.setup.places.clone(), home: c.setup.home.clone(), windows: c.setup.windows, pt_br: pt_br(c), now: c.now, asks }))
+}
+
+/// The database has the saved rows. A read that failed ends the question, because its answer could delete them.
+fn local_ach_stored(mut c: Core, reading: LocalReading, ok: bool) {
+    let .Some(k) = ach_at(c, MANUAL) else { return }
+    if c.ach.stores[k].owner != reading.account { return }
+    if ok && local_reader(c) is .Some(_) { c.long.push(.LocalAchievements(reading.clone())); return }
+    c.ach.stores[k].busy = false
+    local_ach_read_end(mut c)
+}
+
+/// A restore that waited for the places goes on, with or without them.
+fn local_ach_read_end(mut c: Core) {
+    for id in std.mem.take(mut c.ach.local.reading) { c.ach.local.tried.insert(id.clone()) }
+    cld_items_read(mut c)
+}
+
+fn local_ach_answer(mut c: Core, account: str, results: Vec<LocalResult>, ids: Vec<(u64, Vec<(u64, str)>)>) {
+    for x in ids { c.ach.local.store_ids.insert(x.0, x.1.clone()) }
+    let .Some(k) = ach_at(c, MANUAL) else { return }
+    if c.ach.stores[k].owner != account { return }
+    c.ach.stores[k].busy = false
+    let list: Vec<AchResult> = []
+    let searched = true
+    for r in results {
+        let id = r.result.id.clone()
+        // The game can be gone since the question.
+        if active_game(c, id) is .None { continue }
+        if r.places is .Some(places) {
+            c.ach.local.last.insert(id.clone(), r.files.clone())
+            let next = places.slice(0u64, std.num.min(places.len(), LOCAL_PLACES))
+            if (c.local.achievement_places.lookup(id) ?? []) != next {
+                c.local.achievement_places.insert(id.clone(), next.clone())
+                c.writes.push(.Write([.LocalAchievementPlaces { game: id.clone(), places: next }]))
+                // The first look for the saves did not know these places.
+                if !c.local.saves.any(|s| s.p.installation == id) { let _ = c.local.tried.remove(id); searched = false }
+            }
+        }
+        list.push(r.result.clone())
+        if r.again && !c.ach.stores[k].queued.contains(id) { ach_put(mut c, k, id, 3u64, LOCAL_FRESH) }
+    }
+    ach_take(mut c, k, list)
+    local_ach_read_end(mut c)
+    if !searched { enrich(mut c) }
+}
+
+/// The game left the library, and its achievements go with it. The write of the game deletes the saved ones.
+fn local_ach_removed(mut c: Core, id: str) {
+    let _ = c.ach.local.last.remove(id)
+    let _ = c.ach.local.matched.remove(id)
+    let _ = c.ach.local.passed.remove(id)
+    let _ = c.local.achievement_places.remove(id)
+    c.m.set_achieved(gn.contract.entry_key(MANUAL, id), .None)
+    let .Some(k) = ach_at(c, MANUAL) else { return }
+    let _ = c.ach.stores[k].games.remove(id)
+    ach_requeue(mut c.ach.stores[k], [w.clone() for w in c.ach.stores[k].queue if w.id != id])
+    summary_ask(mut c)
+    insights_unlocked(mut c)
+}
+
+/// The stored achievements after a read that found none.
+fn kept_game(old: Option<gn.store.AchGame>, now: i64) -> gn.store.AchGame { match old { .Some(o) => gn.store.AchGame { attempt_at: now, ..o.clone() }, .None => gn.store.AchGame { summary: gn.contract.AchievementSummary { state: .None }, attempt_at: now } } }

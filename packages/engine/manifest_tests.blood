@@ -15,6 +15,11 @@ test "the manifest answers by title, alias, folder and program" {
     assert rules.contains("  steam:\n    id: 12\n")
     assert !rules.contains("installDir") && !rules.contains("launch")
     assert execution_rules("Store Only", m.exact("Store Only")[0].definition, "/g/x") is .None
+    // A place of the extension takes the place of the rule for the store, when it is a safe one.
+    if !std.os.windows() {
+        assert execution_rules("Store Only", m.exact("Store Only")[0].definition, "/g/x", "", "", ["/srv/a [1]/*/77"]) is .Some(r) && r.contains("\"/srv/a [[]1[]]/*/77\": {}") && !r.contains("userdata")
+        assert execution_rules("Store Only", m.exact("Store Only")[0].definition, "/g/x", "", "", ["/etc/x", "/*/77"]) is .None
+    }
 }
 
 test "a game of a store has its rules by its id there" {

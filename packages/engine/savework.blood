@@ -4,7 +4,13 @@ namespace gn.engine
 const HELPER_VERSION: str = "ludusavi 0.32.1"
 
 /// `keep` is the number of copies that the user wants. `open` names the copies that were made while the game was open.
-pub struct Exec { pub tool: SaveTool, pub game: gn.store.LocalGame, pub save: gn.store.Save, pub dest: str, pub keep: u64 = 10, pub prefix: str = "", pub wine: str = "", pub open: Vec<str> = [], pub restore: Option<RestoreFrom> = .None }
+/// `own` has what the extension for local achievements told about the game.
+pub struct Exec { pub tool: SaveTool, pub game: gn.store.LocalGame, pub save: gn.store.Save, pub dest: str, pub keep: u64 = 10, pub prefix: str = "", pub wine: str = "", pub open: Vec<str> = [], pub own: OwnPlaces = OwnPlaces {}, pub restore: Option<RestoreFrom> = .None }
+
+/// `places` has every folder and file where a DRM-free game can keep achievements, and saves that go through the same
+/// program; most of them do not exist. `files` are the achievement files that the last read used.
+@derive(Eq)
+pub struct OwnPlaces { pub places: Vec<str> = [], pub files: Vec<str> = [] }
 
 /// The copy to restore from. `folder` holds one folder with `mapping.yaml` and the copy, and is what the backup program reads with
 /// `--path`; `copy` is the name of the copy in that record. `redirects` pairs stored paths with present ones, `skip` names
@@ -61,6 +67,20 @@ fn store_prefix(raw: str) -> str needs { gn.os.Desk, std.sys.Fs } {
 /// The Exec with the prefix of a store game resolved. The check looks at the disk, so workers call this.
 fn ready_exec(x: Exec) -> Exec needs { gn.os.Desk, std.sys.Fs } {
     if x.prefix.is_empty() && !x.wine.is_empty() { Exec { prefix: store_prefix(x.wine.clone()), ..x.clone() } } else { x }
+}
+
+/// The places with the real path of their folder, as the backup program reports them.
+fn real_ends(places: Vec<str>) -> Vec<str> needs { gn.os.Desk } {
+    let out: Vec<str> = []
+    for p in places {
+        if real_path(gn.contract.folder_of(p)) is .Some(folder) { out.push(gn.contract.plain_path(gn.os.join(folder, gn.contract.leaf_of(p)))) }
+    }
+    out
+}
+
+/// The rules of one run: the save profile, and the places of the extension.
+fn rules_of(x: Exec, data: str, prefix: str) -> Option<str> needs { gn.os.Desk } {
+    execution_rules(x.save.p.title, x.save.definition, x.game.r.root, data, prefix, real_ends(x.own.places))
 }
 
 /// Says why a folder must not hold copies; empty when it may.
@@ -203,7 +223,7 @@ fn write_rules(x: Exec) -> str needs { gn.os.Desk, std.sys.Fs } fails { LocalErr
     let dir = gn.os.join(copies_home(gn.os.join(gn.os.join(x.tool.data, "private"), "backups"), x.game.r.id), x.save.p.id)
     make_folder(dir)?
     let (data, prefix) = real_places(x)
-    let .Some(rules) = execution_rules(x.save.p.title, x.save.definition, x.game.r.root, data, prefix) else { fail bad(.NeedsPlace, "save rule requires a safe explicit installation context") }
+    let .Some(rules) = rules_of(x, data, prefix) else { fail bad(.NeedsPlace, "save rule requires a safe explicit installation context") }
     write_file(gn.os.join(dir, "manifest.yaml"), rules)?
     write_file(gn.os.join(dir, "config.yaml"), config_text(x))?
     dir
@@ -451,7 +471,7 @@ fn keep_present(x: Exec, from: RestoreFrom) -> () needs { gn.os.Desk, std.sys.Fs
     if !keys.is_empty() { rules.push("registry:\n"); for k in keys { rules.push("  ${quoted(k)}: {}\n") } }
     if !files.is_empty() || !keys.is_empty() {
         let id = recovery_id(x.save.p.id)
-        let kept = execute(Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: id.clone(), ..x.save.p.clone() }, definition: rules }, restore: .None, ..x.clone() }, .Copy, "")?
+        let kept = execute(Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: id.clone(), ..x.save.p.clone() }, definition: rules }, own: OwnPlaces {}, restore: .None, ..x.clone() }, .Copy, "")?
         if !(kept.state is .Successful | .Unchanged) { fail bad(.RecoveryFailed, "recovery backup failed; restore aborted") }
         make_folder(active)?
         write_file(gn.os.join(active, ".gamenode-restore-recovery.json"), "{\"backup\":${quoted(from.copy)},\"recovery\":${quoted(copies_at(x.dest, x.game.r.id, id)?)},\"state\":\"${if kept.state is .Unchanged { "unchanged" } else { "successful" }}\"}")?
@@ -470,12 +490,13 @@ fn prefix_for(tool: SaveTool, g: gn.store.LocalGame, windows: bool) -> str {
 }
 
 /// Finds the files that a rule covers now.
-fn preview(tool: SaveTool, g: gn.store.LocalGame, move s: gn.store.Save, dest: str, prefix: str) -> gn.store.Save needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
-    let r = execute(Exec { tool: tool.clone(), game: g.clone(), save: s.clone(), dest: dest.clone(), prefix: prefix.clone() }, .Preview, "")?
+fn preview(tool: SaveTool, g: gn.store.LocalGame, move s: gn.store.Save, dest: str, prefix: str, own: OwnPlaces = OwnPlaces {}) -> gn.store.Save needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+    let r = execute(Exec { tool: tool.clone(), game: g.clone(), save: s.clone(), dest: dest.clone(), prefix: prefix.clone(), own: own.clone() }, .Preview, "")?
     if r.state is .Partial { fail bad(.PreviewFailed, "save preview failed") }
     let game = part(part(r.value, "games"), s.p.title)
     let p = s.p.clone()
-    p.files = names_of(part(game, "files"))
+    let other = real_ends(own.files)
+    p.files = names_of(part(game, "files")).filter(|f| !other.contains(gn.contract.plain_path(f)))
     p.registry = names_of(part(game, "registry"))
     p.support = if p.files.is_empty() && p.registry.is_empty() { .NoSaves } else { .Supported }
     gn.store.Save { p: move p, ..move s }
@@ -485,13 +506,13 @@ fn save_for(g: gn.store.LocalGame, x: ManifestGame, hash: str) -> gn.store.Save 
     gn.store.Save { p: gn.contract.SaveProfile { id: random_text(16u64), installation: g.r.id.clone(), title: x.title.clone(), support: .Supported }, hash: hash.clone(), definition: x.definition.clone() }
 }
 
-fn make_one(g: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool, windows: bool, prefix: str) -> gn.store.Save needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+fn make_one(g: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool, windows: bool, prefix: str, own: OwnPlaces = OwnPlaces {}) -> gn.store.Save needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
     match wish {
         .Title(title) => {
             let .Some(m) = load_manifest(tool.clone()) else { fail bad(.GameListMissing, "the list of games is missing") }
             let list = m.exact(title)
             if list.len() != 1u64 { fail bad(.ChooseProfile, "choose one exact save profile title") }
-            preview(tool, g, save_for(g, list[0], m.hash), dest, prefix)?
+            preview(tool, g, save_for(g, list[0], m.hash), dest, prefix, own)?
         }
         .Path(path) => {
             let folder = real_folder(path)
@@ -500,7 +521,7 @@ fn make_one(g: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool, wi
             if !why.is_empty() { fail LocalError { text: why } }
             if takes_prefix(place, real_path(prefix) ?? prefix) { fail bad(.WholePrefix, "the folder has the whole prefix") }
             let s = gn.store.Save { p: gn.contract.SaveProfile { id: random_text(16u64), installation: g.r.id.clone(), title: g.r.title.clone() }, hash: "custom", definition: own_rules(place) }
-            preview(tool, g, s, dest, prefix)?
+            preview(tool, g, s, dest, prefix, own)?
         }
     }
 }
@@ -543,7 +564,7 @@ fn newest(v: std.json.Value, title: str) -> str {
 
 fn back_up_now(w: gn.store.Work, x: Exec) -> (gn.store.Work, Option<gn.store.Meta>) needs { gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } { let (done, meta, _) = back_up_found(w, x); (done, meta) }
 
-/// Makes a copy. Last come the files that the copy has.
+/// Makes a copy. Last come the saves that the copy has.
 fn back_up_found(w: gn.store.Work, x: Exec) -> (gn.store.Work, Option<gn.store.Meta>, Vec<str>) needs { gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } {
     let j = w.j.clone()
     let files: Vec<str> = []
@@ -564,7 +585,8 @@ fn back_up_found(w: gn.store.Work, x: Exec) -> (gn.store.Work, Option<gn.store.M
             j.state = r.state
             j.error = .None
             if r.state is .Successful | .Unchanged {
-                files = active_files(part(part(r.value, "games"), x.save.p.title))
+                let other = real_ends(x.own.files)
+                files = active_files(part(part(r.value, "games"), x.save.p.title)).filter(|f| !other.contains(gn.contract.plain_path(f)))
                 let id = newest(execute(x, .History, "")?.value, x.save.p.title)
                 if !id.is_empty() { j.backup_id = .Some(id.clone()) }
                 if r.state is .Successful && !id.is_empty() { meta = .Some(gn.store.Meta { installation: j.installation.clone(), profile: j.profile.clone(), backup: id, reason: if w.period.is_empty() { .Manual } else { .AfterSession }, seconds: if w.period.is_empty() { .None } else { .Some(w.seconds) }, created: seconds() }) }
@@ -831,7 +853,7 @@ fn plan_restore(exec: Exec, version: gn.contract.BackupVersion) -> Result<Vec<st
 
 fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } {
     match j {
-        .Enrich { games, blank, dest, tool, windows } => {
+        .Enrich { games, blank, dest, tool, windows, own } => {
             let manifest = load_manifest(tool.clone())
             let out: Vec<Enriched> = []
             for g in games {
@@ -847,7 +869,7 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
                         let list = m.exact(who.title)
                         if list.len() == 1u64 {
                             row.ids = list[0].ids.clone()
-                            if blank.contains(g.r.id) { try { row.save = .Some(preview(tool.clone(), g, save_for(g, list[0], m.hash), dest, prefix.clone())?) } catch { _ => {} } }
+                            if blank.contains(g.r.id) { try { row.save = .Some(preview(tool.clone(), g, save_for(g, list[0], m.hash), dest, prefix.clone(), own.lookup(g.r.id) ?? OwnPlaces {})?) } catch { _ => {} } }
                         }
                     }
                 } else { row.who = infer(known) }
@@ -855,9 +877,9 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
             }
             tell(.Enriched(out))
         }
-        .MakeSave { game, wish, dest, tool, windows, wine } => {
+        .MakeSave { game, wish, dest, tool, windows, wine, own } => {
             let prefix = if wine.is_empty() { prefix_for(tool.clone(), game.clone(), windows) } else if windows { "" } else { store_prefix(wine.clone()) }
-            try { tell(.SaveMade { save: .Some(make_one(game, wish, dest, tool, windows, prefix)?), error: "" }) } catch { LocalError { text, .. } => tell(.SaveMade { save: .None, error: text }) }
+            try { tell(.SaveMade { save: .Some(make_one(game, wish, dest, tool, windows, prefix, own)?), error: "" }) } catch { LocalError { text, .. } => tell(.SaveMade { save: .None, error: text }) }
         }
         .FindSaves { game, place, emulator, dest, tool, period, seconds, windows, wine } => {
             let prefix = if wine.is_empty() { prefix_for(tool.clone(), game.clone(), windows) } else if windows { "" } else { store_prefix(wine.clone()) }
@@ -865,12 +887,12 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
             let save: Option<gn.store.Save> = try { match emulator { .Some(x) => .Some(emulator_save(game.clone(), x, dest, tool.clone(), windows)?), .None => store_save(game.clone(), place, dest, tool.clone(), windows, prefix.clone())? } } catch { LocalError { text, .. } => { Inbox.put(.Note("saves not found: $text")); .None } }
             tell(.SavesFound { id: game.r.id.clone(), save, period: period.clone(), seconds, prefix_missing })
         }
-        .RefreshSaves { game, save, prefix, dest, tool, period, seconds } => {
+        .RefreshSaves { game, save, prefix, dest, tool, period, seconds, own } => {
             if !dir_exists(prefix.clone()) {
                 tell(.SavesRefreshed { id: game.r.id.clone(), save: .None, period: period.clone(), seconds, ready: false })
                 return
             }
-            let updated: Option<gn.store.Save> = try { .Some(preview(tool.clone(), game.clone(), save.clone(), dest.clone(), prefix.clone())?) } catch { _ => .None }
+            let updated: Option<gn.store.Save> = try { .Some(preview(tool.clone(), game.clone(), save.clone(), dest.clone(), prefix.clone(), own)?) } catch { _ => .None }
             tell(.SavesRefreshed { id: game.r.id.clone(), save: updated, period: period.clone(), seconds, ready: true })
         }
         .Backup { work, exec } => { let (w, meta, files) = back_up_found(work, exec); tell(.BackupDone { work: w, meta, files }) }

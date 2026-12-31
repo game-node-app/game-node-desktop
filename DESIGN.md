@@ -141,6 +141,8 @@ All dimensions are logical pixels scaled by the system DPI.
   Ghost for low-emphasis actions, Danger for destructive confirmations.
 - **Availability:** If an action is temporarily unavailable for a reason the user can fix, keep it
   disabled with a nearby explanation; if it never applies to the item, omit it.
+- **Administrator actions:** A button that makes Windows ask for permission has the shield icon. A choice that needs such
+  permission stays a draft until its **Apply** button, so one request covers one decision.
 - **Instant settings:** Toggle/choice settings apply immediately; free-form text edits offer explicit
   Save / Discard when dirty.
 
@@ -199,6 +201,8 @@ Big Picture is a fullscreen, 10-foot controller presentation of the app (`packag
 - **Distinct input glyphs:** Controller buttons appear as light circles/pills adapted to Xbox,
   PlayStation or Nintendo layouts; keyboard hints appear as dark square keycaps so letter keys are
   never confused with face buttons.
+- **Long help:** A setting row holds one line of help. Longer words, and a warning that the user must read, go under the row.
+- **Administrator actions:** Before Windows asks for permission, the app confirms and says that a mouse or a keyboard may be necessary.
 - **Focus-driven navigation:** Scrollable lists, grids and drawers follow the focused item
   automatically, and desktop-only file/window actions are omitted from controller flows.
 

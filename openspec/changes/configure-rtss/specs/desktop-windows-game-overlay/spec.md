@@ -167,6 +167,11 @@ The keyboard and the controller shortcut of the profile SHALL show or hide the o
 - **WHEN** the user presses the shortcut during a game with an overlay, also while the application is in the tray
 - **THEN** the overlay hides, and the same shortcut shows it again
 
-#### Scenario: Reserved or used combination
-- **WHEN** the user chooses Ctrl+Shift+F12, or a combination that another program uses
+#### Scenario: Combination in use
+- **WHEN** the user chooses a combination that another program uses
 - **THEN** the application says why the combination does not work
+
+#### Scenario: Reserved combination
+- **WHEN** the user presses Ctrl+Shift+F12 in a shortcut field
+- **THEN** the shortcut does not change to this combination
+- **AND** the application says that it is reserved, unless RTSS takes the keys first

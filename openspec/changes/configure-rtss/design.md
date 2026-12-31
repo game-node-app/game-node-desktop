@@ -41,7 +41,7 @@ RTSS reads the file only on a load. The setup binds `Load <path>` to **Ctrl+Shif
 - When the user chooses *Play*, GameNode loads the layout of that game before the game takes the front. So a game that asks for administrator rights gets it too. When the launch fails, the state of D3 returns.
 - One job at a time, with the rest of 150 ms that `HUD_REST` already has. The last state wins.
 - A key is sent only when RTSS runs, the setup is present, and the text is different from the last one that was loaded.
-- The game also gets this key. The shortcut screen refuses Ctrl+Shift+F12 for the shortcuts of the user.
+- The game also gets this key. The shortcut screen refuses Ctrl+Shift+F12 for the shortcuts of the user. While RTSS runs, Windows gives these keys to RTSS, so the screen does not see them and shows no message.
 
 **Limit:** a game that runs as administrator, and that started outside GameNode, gets its layout only after another window was in front. The game window says it.
 A scheduled task with administrator rights could send the key at any time. It was not chosen: it leaves a permanent elevated entry point for a rare case.

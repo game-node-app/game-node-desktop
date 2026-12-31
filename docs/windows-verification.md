@@ -503,6 +503,18 @@ older `main`: it is 24 commits before the point where the branch started, so the
 With RTSS set up, one run: 9.3 MB in the tray, 8.3 MB while a game with a custom profile ran, 8.3 MB after it. No tray value is above the table of
 [development.md](development.md). The open window is above it here, before and after the change alike; this machine has no GPU.
 
-Not verified: a real GPU and its sensors (here the lines for temperature, clock and power of the graphics card had no number, and video memory said 4096.0GB),
-exclusive full screen, Vulkan, OpenGL, a real game, a game of a store, anti-cheat, *Play* of a game that asks for administrator rights, *Start hidden*, a controller
-shortcut, Big Picture on Windows, a request answered with another administrator account, and a data folder whose path is not in the code page of Windows.
+A second run on the same day used the staged build of the branch after its last fixes, with UAC off.
+
+- Settings went from "RTSS is not set up" through the confirmation to "RTSS is ready".
+- The note about keyboard and controller shortcuts showed in full in the window of a game.
+- A program that already had a limit of 30 in RTSS showed that limit, and the game ran at 30 FPS with the overlay.
+- "Close the game first" after *Remove from RTSS* went away when the game closed.
+- Big Picture showed the RTSS page of Settings and the RTSS screen of a game, opened from Game Options, with a keyboard and a mouse.
+
+Seen once, cause not found: RTSS was set up while the app ran, and Big Picture later took the full screen but kept the picture of the desktop window. The app
+answered and its log had no error. A new start of the app cleared it. Seven more attempts, three of them with a new setup in the running app, did not show it.
+
+Not verified: a real GPU and its sensors (in the first run the lines for temperature, clock and power of the graphics card had no number, and video memory said
+4096.0GB), exclusive full screen, Vulkan, OpenGL, a real game, a game of a store, anti-cheat, *Play* of a game that asks for administrator rights,
+*Start hidden*, a controller shortcut, Big Picture with a controller, a request answered with another administrator account, and a data folder whose path is
+not in the code page of Windows.

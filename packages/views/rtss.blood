@@ -51,8 +51,9 @@ fn rtss_note(a: App, r: gn.contract.RtssView, page: bool) -> Option<HudNote> {
         .Ready => if page { .Some(HudNote { tone: .Success, icon: .CircleCheck, title: a.t("rtss.ready") }) } else { .None }
     }
     // What GameNode wrote can be taken back in every state in which RTSS is there.
-    if page && r.set_up && note is .Some(n) && n.also is .None && !(r.state is .NotInstalled | .TooOld) {
-        note = .Some(HudNote { also: remove, ..n.clone() })
+    if page && r.set_up && note is .Some(n) && !(r.state is .NotInstalled) {
+        // An RTSS that is too old keeps *Check again*, so the removal is one more button.
+        note = .Some(if n.also is .None { HudNote { also: remove, ..n.clone() } } else { HudNote { extra: remove, ..n.clone() } })
     }
     if r.trouble is .Some(t) {
         let (title, body) = rtss_trouble_text(a, t)
@@ -195,7 +196,7 @@ fn bp_rtss_rows(a: App, h: gn.contract.HudView, game: bool) -> Vec<BpHudRow> {
     let e: Option<gn.contract.HudEditor> = if game { h.editor.clone() } else { .None }
     if game && e is .None { return out }
     if rtss_note(a, h.rtss, !game) is .Some(n) {
-        for x in [n.go.clone(), n.also.clone()] {
+        for x in [n.go.clone(), n.also.clone(), n.extra.clone()] {
             let .Some(g) = x else { continue }
             match g.1 {
                 .RtssSetup => out.push(.RtssSetup)

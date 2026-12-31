@@ -842,6 +842,8 @@ struct HudNote {
     go: Option<(str, gn.contract.HudInput)> = .None
     /// A second button, before it.
     also: Option<(str, gn.contract.HudInput)> = .None
+    /// A third button, before that.
+    extra: Option<(str, gn.contract.HudInput)> = .None
     main: bool = false
 }
 
@@ -872,10 +874,12 @@ fn hud_callout(a: App, mut v: ui.View<Msg>, n: HudNote, busy: bool, w: f32) {
     let side: f32 = 0.0
     if n.copy { side += btn_w(mut v, copy, true) + 8.0 }
     if n.also is .Some(g) { side += btn_w(mut v, g.0, true) + 8.0 }
+    if n.extra is .Some(g) { side += btn_w(mut v, g.0, true) + 8.0 }
     if n.go is .Some(g) { side += btn_w(mut v, g.0, true) + 8.0 }
     side = std.num.max<f32>(0.0, side - 8.0)
     gn.uikit.banner(mut v, "note", n.tone, n.icon, n.title, n.body, w, .None, side, |mut v| {
         if n.copy { act(mut v, "copy", copy, gn.uikit.Btn { kind: .Ghost, icon: .Some(.Copy) }, .All([.Do(.Hud(.CopyText)), .Say(COPIED.clone())])) }
+        if n.extra is .Some(g) { act(mut v, "extra", g.0, gn.uikit.Btn { kind: .Ghost, icon: .Some(rtss_icon(g.1.clone())), disabled: busy }, rtss_msg(g.1.clone())) }
         if n.also is .Some(g) { act(mut v, "also", g.0, gn.uikit.Btn { kind: .Ghost, icon: .Some(rtss_icon(g.1.clone())), disabled: busy }, rtss_msg(g.1.clone())) }
         if n.go is .Some(g) {
             let icon: gn.uikit.IconName = if on_rtss(a) { rtss_icon(g.1.clone()) } else if n.main { .PlugConnected } else { .Refresh }

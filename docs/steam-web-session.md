@@ -164,6 +164,20 @@ GET https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/
   library. `game_count == 0` with an empty `games` array is a successful empty catalog.
 - 401/403 is `expired`; 404 is `changed`.
 
+### Play times
+
+```http
+GET https://api.steampowered.com/IPlayerService/ClientGetLastPlayedTimes/v1/
+    ?access_token=<webapi_token>
+    &min_last_played=0
+```
+
+- `response.games` has `appid`, `playtime_forever` (minutes), `first_playtime` and `last_playtime` (Unix seconds).
+  0 or no value means that Steam does not know the date.
+- The method is not in Steam's public documentation. A read with a real account on 2026-12-30 gave 134 games; 133
+  had both dates, and no first date was later than the last one.
+- `counters` uses it. See [steam-playtime-counter.md](steam-playtime-counter.md).
+
 ### 5. Steam Family group
 
 ```http

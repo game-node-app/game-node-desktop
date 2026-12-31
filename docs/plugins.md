@@ -86,7 +86,7 @@ The first message is the event `start`. Its `params`:
 | `scan` | `last`: the `fields` of the games found before, by id | `records`, `root`, `folders`, `keep` |
 | `session` | `credential`: from the sign-in window or the last session | `id`, `name`, `token`, `credential` |
 | `owned`, `shared` | `session` | `games`: `id`, `name`, `fields` |
-| `counters` | `session` or null | `counters`: `id`, `seconds`, `last_played` |
+| `counters` | `session`, or null while no account is connected | `counters`: `id`, `seconds`, and `last_played` and `first_played` (Unix seconds) when the store tells them |
 | `achievements` | `session`, `id`, `locale` | `known`, `achievements` |
 | `achievements.list` | `id`, `locale` | `known`, `achievements`; see [Public achievements](#public-achievements) |
 | `launch.get` | `id` | `variables`, `wrapper`, `windows`; see [Launch changes](#launch-changes) |

@@ -565,7 +565,7 @@ fn rtss_publish(mut c: Core) {
             let mode = hud_game(c, key).mode
             v.editor = .Some(gn.contract.HudEditor {
                 key: key.clone(), title: row.title.clone(), mode, profile: if mode is .Custom { hud_own(c, key) } else { hud_default(c) }
-                live: c.rtss.games.contains(key), artwork_file: c.m.artwork_of(key, game_of_entry(c, key)) ?? "", rtss: rtss_game(c, key)
+                live: c.rtss.seen.state is .Ready && c.rtss.games.contains(key), artwork_file: c.m.artwork_of(key, game_of_entry(c, key)) ?? "", rtss: rtss_game(c, key)
             })
         } else { c.hud.key = "" }
     }

@@ -95,7 +95,7 @@ fn hud_show(mut w: World, key: str) {
         v.editor = .Some(gn.contract.HudEditor {
             key: shown.clone(), title: row.title.clone(), store: if direct { "" } else { row.provider_name.clone() }, mode: g.mode
             profile: if g.mode is .Custom && g.profile is .Some(p) { p.clone() } else { v.default_profile.clone() }
-            reach, in_store: g.in_store, busy: w.s.hud == "busy", live: row.running && !(g.mode is .Off) && (direct || g.in_store)
+            reach, in_store: g.in_store, busy: w.s.hud == "busy", live: row.running && !(g.mode is .Off) && (direct || g.in_store) && !(rtss && !(v.rtss.state is .Ready))
             can_copy: !rtss && row.provider == "steam", bad_line: bad, artwork_file: hud_picture(w, row), rtss: game
         })
     }

@@ -309,6 +309,9 @@ test "rtss: the layout follows the games" {
             let before = std.sync.Shared.with_mutex(rt, |mut m| m.sent)
             rtss_tick(mut c, lab, 20, [rt_runs(30u32, 1200, rt_exe(dir, "one"))])
             assert rtss_on_disk(dir) == rt_text(top) && std.sync.Shared.with_mutex(rt, |mut m| m.sent) == before && rtss_shown(c).rtss.state is .NotRunning
+            // The window does not say that changes show at once when RTSS cannot show them.
+            rtss_send(mut c, lab, .Open(RT_ONE))
+            assert rtss_editor(c).key == RT_ONE && !rtss_editor(c).live
         }
     }
 }

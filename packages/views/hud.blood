@@ -49,11 +49,22 @@ fn hud_bad_line(a: App, name: str) -> Option<u64> {
 
 fn hud_notices(mut a: App, s: gn.contract.Snapshot) {
     let .Some(h) = s.hud else { return }
+    rtss_notice(mut a, h.rtss.trouble)
     if h.done.run == a.seen.hud { return }
     a.seen.hud = h.done.run
     if h.done.run == 0u64 { return }
     let title = a.t1(if h.done.removed { "hud.removed" } else { "hud.active" }, h.done.store)
     a.toast(Toast { id: "hud", tone: .Success, title })
+}
+
+/// A change that did not happen in RTSS. The top of the page says it too, but "Apply" can be far below it.
+fn rtss_notice(mut a: App, trouble: Option<gn.contract.RtssTrouble>) {
+    let old: Option<gn.contract.RtssTrouble> = match a.snap.hud { .Some(h) => h.rtss.trouble, .None => .None }
+    if old == trouble { return }
+    if trouble is .Some(t) {
+        let (title, body) = rtss_trouble_text(a, t)
+        a.toast(Toast { id: "rtss", tone: .Danger, title, body })
+    } else { a.toasts.retain(|t| t.id != "rtss") }
 }
 
 // ---- The preview -------------------------------------------------------------------------------
@@ -267,18 +278,19 @@ fn hud_preview(a: App, mut v: ui.View<Msg>, p: gn.contract.HudProfile, note: str
         let round = gn.uikit.RADIUS_MD
         v.stack("p", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: round, clip_children: true }) }, |mut v| {
             // One picture for a screen reader, without the example values.
-            v.describe_image(a.t("hud.previewName"))
+            v.describe_image(a.t(if on_rtss(a) { "rtss.previewName" } else { "hud.previewName" }))
             v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }, |mut v| {
                 v.decorative()
                 if !artwork.is_empty() { let _ = cover_fit(a, mut v, "art", wide(artwork), 1.7777778, w, h) }
-                if note.is_empty() { hud_overlay(mut v, p, w, h) }
+                if note.is_empty() { hud_overlay(mut v, hud_shown(a, p), w, h) }
                 else {
                     v.row("veil", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SHADE, 0.5)), radius: round }) }, |mut v| { gn.uikit.txt(mut v, "t", note, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT }) })
                 }
                 v.rect("edge", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: round, border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)) }) })
             })
         })
-        gn.uikit.para(mut v, "t", a.t("hud.preview"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        // Nothing to call an example when the preview shows no value.
+        if note.is_empty() { gn.uikit.para(mut v, "t", a.t("hud.preview"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
     })
 }
 
@@ -300,6 +312,7 @@ fn hud_metrics(a: App, mut v: ui.View<Msg>, g: HudGroup, p: gn.contract.HudProfi
         v.row("t", ui.Box { h: .Fixed { pt: 22.0 } }, |mut v| { gn.uikit.txt_fill(mut v, "t", a.t(g.title), gn.uikit.Ink { size: 12.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_SECONDARY }) })
         for n in 0..g.items.len() {
             let (m, name) = g.items[n]
+            if !hud_has(a, m) { continue }
             let on = p.metrics.contains(m)
             let child = gn.contract.metric_parent(m) is .Some(_)
             v.row_ix(n, ui.Box { h: .Fixed { pt: 28.0 }, align: .Center, pad: offset(if child { 24.0 } else { 0.0 }, 0.0) }, |mut v| {
@@ -577,6 +590,8 @@ fn hud_bind_keys(mut a: App, keys: Vec<str>) {
     if !(b.device is .Keyboard) { return }
     a.hud_bind = .None
     let .Some(p) = hud_profile_for(a, b.game) else { return }
+    // RTSS loads a layout with this one.
+    if on_rtss(a) && gn.contract.rtss_reserved(keys) { a.toast(Toast { id: "hud", tone: .Warning, title: a.t("rtss.reserved"), until: a.snap.now + 6 }); return }
     hud_save_profile(mut a, b.game, gn.contract.hud_set_keys(p, b.action, keys))
 }
 
@@ -749,28 +764,35 @@ fn hud_form(a: App, mut v: ui.View<Msg>, p: gn.contract.HudProfile, game: bool, 
         let names: Vec<str> = [if n == 0u32 { a.t("hud.background.none") } else { "$n%" } for n in gn.contract.HUD_BACKGROUNDS]
         hud_segments(a, mut v, "ground", "hud.background", names, hud_index(gn.contract.HUD_BACKGROUNDS, p.background), w, |n| hud_put(game, gn.contract.HudProfile { background: gn.contract.HUD_BACKGROUNDS[n], ..p.clone() }))
     })
+    let rtss = on_rtss(a)
     group(mut v, "speed", a.t("hud.performance"), w, edge, .None, |mut v, w| {
-        line(a, mut v, "limit", w, SettingLine { label: a.t("hud.limit"), help: a.t("hud.limitText"), side: 150.0 }, |mut v| { picker(a, mut v, "c", "hud-limit:$scope", hud_limit_text(a, p.fps_limit), false, true, 150.0) })
+        if rtss { rtss_limit(a, mut v, game, w) }
+        else { line(a, mut v, "limit", w, SettingLine { label: a.t("hud.limit"), side: 150.0 }, |mut v| { picker(a, mut v, "c", "hud-limit:$scope", hud_limit_text(a, p.fps_limit), false, true, 150.0) }) }
     })
     group(mut v, "play", a.t("hud.during"), w, edge, .None, |mut v, w| {
-        switch_line(a, mut v, "hidden", w, "hud.startHidden", a.t("hud.startHiddenText"), p.start_hidden, hud_put(game, gn.contract.HudProfile { start_hidden: !p.start_hidden, ..p.clone() }))
+        switch_line(a, mut v, "hidden", w, "hud.startHidden", "", p.start_hidden, hud_put(game, gn.contract.HudProfile { start_hidden: !p.start_hidden, ..p.clone() }))
         hud_bind_row(a, mut v, "toggle", a.t("hud.toggle"), game, .ToggleHud, p, w)
-        hud_bind_row(a, mut v, "limit-key", a.t("hud.toggleLimit"), game, .ToggleLimit, p, w)
+        if a.snap.hud is .Some(h) && h.rtss.key_busy { amber_line(mut v, "key-busy", a.t("rtss.keyBusy"), w) }
+        // RTSS has no shortcut for the limit.
+        if !rtss { hud_bind_row(a, mut v, "limit-key", a.t("hud.toggleLimit"), game, .ToggleLimit, p, w) }
         let reset = a.t("hud.key.reset")
         let side = btn_w(mut v, reset, true)
-        line(a, mut v, "reset", w, SettingLine { label: a.t("hud.key.independent"), side }, |mut v| {
+        line(a, mut v, "reset", w, SettingLine { label: "", side }, |mut v| {
             act(mut v, "b", reset, gn.uikit.Btn { kind: .Ghost, icon: .Some(.Refresh), disabled: gn.contract.hud_keys_are_default(p) }, .HudBindReset(game))
         })
     })
     let said = a.value("hud-more:$scope")
     let open = if said.is_empty() { !p.lines.is_empty() } else { said == "1" }
-    unfold(mut v, "more", a.t("hud.advanced"), open, false, .Set { name: "hud-more:$scope", value: if open { "0" } else { "1" } })
-    if open { hud_more(a, mut v, p, game, refused, w) }
+    // The other options are lines of MangoHud.
+    if !rtss {
+        unfold(mut v, "more", a.t("hud.advanced"), open, false, .Set { name: "hud-more:$scope", value: if open { "0" } else { "1" } })
+        if open { hud_more(a, mut v, p, game, refused, w) }
+    }
     let at_default = gn.contract.hud_profile_is_default(p) && a.lines_of("hud-$scope").is_empty()
     let reset_all = a.t("hud.resetProfile")
     let reset_side = btn_w(mut v, reset_all, true)
     let reset_card = open_card(mut v, "reset-profile", w, edge)
-    line(a, mut v, "l", w - 2.0, SettingLine { first: true, label: reset_all.clone(), help: a.t("hud.resetProfileText"), side: reset_side }, |mut v| {
+    line(a, mut v, "l", w - 2.0, SettingLine { first: true, label: reset_all.clone(), help: a.t(if rtss { "rtss.resetText" } else { "hud.resetProfileText" }), side: reset_side }, |mut v| {
         act(mut v, "b", reset_all, gn.uikit.Btn { icon: .Some(.ArrowBackUp), disabled: at_default }, .HudResetProfile(game))
     })
     v.end(move reset_card)
@@ -818,6 +840,10 @@ struct HudNote {
     copy: bool = false
     /// The label and the action of the button at the end.
     go: Option<(str, gn.contract.HudInput)> = .None
+    /// A second button, before it.
+    also: Option<(str, gn.contract.HudInput)> = .None
+    /// A third button, before that.
+    extra: Option<(str, gn.contract.HudInput)> = .None
     main: bool = false
 }
 
@@ -826,10 +852,11 @@ fn hud_closed(r: gn.contract.HudReach) -> bool { r is .Sandboxed | .Unsupported 
 
 /// The first state that needs words.
 fn hud_note(a: App, installed: Option<bool>, e: gn.contract.HudEditor) -> Option<HudNote> {
+    if a.snap.hud is .Some(h) && h.overlay is .Rtss { return rtss_note(a, h.rtss, false) }
     let s = e.store.clone()
     if e.reach is .Asking && a.hud_asking { return .Some(HudNote { icon: .Loader2, body: a.t1("hud.asking", s) }) }
-    if e.reach is .Sandboxed { return .Some(HudNote { title: a.t1("hud.flatpakTitle", s), body: a.t("hud.flatpakText") }) }
-    if e.reach is .Unsupported { return .Some(HudNote { title: a.t1("hud.unsupportedTitle", s), body: a.t("hud.unsupportedText") }) }
+    if e.reach is .Sandboxed { return .Some(HudNote { title: a.t1("hud.flatpakTitle", s), }) }
+    if e.reach is .Unsupported { return .Some(HudNote { title: a.t1("hud.unsupportedTitle", s), }) }
     if e.reach is .Replaced { return .Some(HudNote { title: a.t("hud.pluginTitle"), body: a.t("hud.pluginText") }) }
     if installed is .Some(false) { return .Some(HudNote { tone: .Warning, icon: .AlertTriangle, title: a.t("hud.notInstalled"), body: a.t("hud.notInstalledText"), go: .Some((a.t("Check again"), .Check)) }) }
     if e.reach is .Conflict { return .Some(HudNote { tone: .Warning, icon: .AlertTriangle, title: a.t1("hud.conflictTitle", s), body: a.t1("hud.conflictText", s), go: .Some((a.t("Check again"), .Check)) }) }
@@ -845,11 +872,19 @@ fn hud_note(a: App, installed: Option<bool>, e: gn.contract.HudEditor) -> Option
 fn hud_callout(a: App, mut v: ui.View<Msg>, n: HudNote, busy: bool, w: f32) {
     let copy = a.t("hud.copy")
     let side: f32 = 0.0
-    if n.copy { side += btn_w(mut v, copy, true) }
-    if n.go is .Some(g) { side += btn_w(mut v, g.0, true) + (if n.copy { 8.0 } else { 0.0 }) }
+    if n.copy { side += btn_w(mut v, copy, true) + 8.0 }
+    if n.also is .Some(g) { side += btn_w(mut v, g.0, true) + 8.0 }
+    if n.extra is .Some(g) { side += btn_w(mut v, g.0, true) + 8.0 }
+    if n.go is .Some(g) { side += btn_w(mut v, g.0, true) + 8.0 }
+    side = std.num.max<f32>(0.0, side - 8.0)
     gn.uikit.banner(mut v, "note", n.tone, n.icon, n.title, n.body, w, .None, side, |mut v| {
         if n.copy { act(mut v, "copy", copy, gn.uikit.Btn { kind: .Ghost, icon: .Some(.Copy) }, .All([.Do(.Hud(.CopyText)), .Say(COPIED.clone())])) }
-        if n.go is .Some(g) { act(mut v, "go", g.0, gn.uikit.Btn { kind: if n.main { .Primary } else { .Secondary }, icon: .Some(if n.main { .PlugConnected } else { .Refresh }), loading: busy }, .Do(.Hud(g.1.clone()))) }
+        if n.extra is .Some(g) { act(mut v, "extra", g.0, gn.uikit.Btn { kind: .Ghost, icon: .Some(rtss_icon(g.1.clone())), disabled: busy }, rtss_msg(g.1.clone())) }
+        if n.also is .Some(g) { act(mut v, "also", g.0, gn.uikit.Btn { kind: .Ghost, icon: .Some(rtss_icon(g.1.clone())), disabled: busy }, rtss_msg(g.1.clone())) }
+        if n.go is .Some(g) {
+            let icon: gn.uikit.IconName = if on_rtss(a) { rtss_icon(g.1.clone()) } else if n.main { .PlugConnected } else { .Refresh }
+            act(mut v, "go", g.0, gn.uikit.Btn { kind: if n.main { .Primary } else { .Secondary }, icon: .Some(icon), loading: busy }, rtss_msg(g.1.clone()))
+        }
     })
 }
 
@@ -858,8 +893,8 @@ fn hud_controls(a: App, mut v: ui.View<Msg>, e: gn.contract.HudEditor, w: f32) {
         .Off => {
             v.col("off", ui.Box { h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets { left: 0.0, top: 58.0, right: 0.0, bottom: 58.0, specified: true } }, |mut v| {
                 gn.uikit.icon(mut v, "i", .EyeOff, 28.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_MUTED), 2.0)
-                gn.uikit.txt(mut v, "t", a.t("hud.offTitle"), gn.uikit.Ink { size: 16.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
-                gn.uikit.para(mut v, "b", a.t("hud.offText"), std.num.min<f32>(320.0, w), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, align: .Center, lh: 18.0 })
+                gn.uikit.txt(mut v, "t", a.t(if on_rtss(a) { "rtss.offTitle" } else { "hud.offTitle" }), gn.uikit.Ink { size: 16.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                if on_rtss(a) { gn.uikit.para(mut v, "online", a.t("rtss.online"), std.num.min<f32>(320.0, w), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, align: .Center, lh: 17.0 }) }
             })
             if e.in_store {
                 let label = a.t1("hud.remove", e.store)
@@ -873,10 +908,14 @@ fn hud_controls(a: App, mut v: ui.View<Msg>, e: gn.contract.HudEditor, w: f32) {
             let label = a.t("hud.editDefault")
             let card = open_card(mut v, "default", w, gn.uikit.COLOR_BORDER_SUBTLE)
             let side = btn_w(mut v, label, true)
-            line(a, mut v, "l", w - 2.0, SettingLine { first: true, label: a.t("hud.usesDefault"), help: a.t("hud.usesDefaultText"), side }, |mut v| { act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.Settings) }, .All([.Do(.Hud(.Close)), .Settings(.Hud)])) })
+            line(a, mut v, "l", w - 2.0, SettingLine { first: true, label: a.t("hud.usesDefault"), side }, |mut v| { act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.Settings) }, .All([.Do(.Hud(.Close)), .Settings(.Hud)])) })
             v.end(move card)
         }
         .Custom => hud_form(a, mut v, e.profile, true, e.bad_line is .Some(_), w)
+    }
+    if on_rtss(a) {
+        if !(e.mode is .Custom) { rtss_own_limit(a, mut v, e.clone(), w) }
+        if !(e.mode is .Off) { rtss_online(a, mut v, w) }
     }
 }
 
@@ -884,7 +923,7 @@ const HUD_MODES: [gn.contract.HudMode; 3] = [.Off, .Default, .Custom]
 
 fn hud_dialog(a: App, mut v: ui.View<Msg>, h: gn.contract.HudView, e: gn.contract.HudEditor) {
     let close: Msg = .Do(.Hud(.Close))
-    let spec = gn.uikit.ModalSpec { title: a.t("hud.title"), subtitle: "${e.title} · ${provider_name(a, gn.contract.provider_of(e.key))}", w: 880.0, h: 640.0, at: a.float("hud"), ground: gn.uikit.COLOR_CHROME, close_label: a.t("Library::Close") }
+    let spec = gn.uikit.ModalSpec { title: hud_name(a), subtitle: "${e.title} · ${provider_name(a, gn.contract.provider_of(e.key))}", w: 880.0, h: 640.0, at: a.float("hud"), ground: gn.uikit.COLOR_CHROME, close_label: a.t("Library::Close") }
     let m = gn.uikit.modal(mut v, "hud", spec, close, |d| drag("hud", d))
     let closed = hud_closed(e.reach)
     v.row("bar", ui.Box { h: .Fixed { pt: 56.0 }, gap: 16.0, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }, |mut v| {

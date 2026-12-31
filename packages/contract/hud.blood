@@ -246,6 +246,8 @@ pub struct HudEditor {
     pub can_copy: bool = false
     pub bad_line: Option<u64> = .None
     pub artwork_file: str = ""
+    /// The FPS limit of the game, on Windows.
+    pub rtss: RtssGame = RtssGame {}
 }
 
 /// How the last change in a store ended well. `run` grows with each one.
@@ -270,8 +272,11 @@ pub struct HudView {
     pub local: Vec<(str, HudMode)> = []
     pub editor: Option<HudEditor> = .None
     pub done: HudDone = HudDone {}
-    /// A running game uses a controller combination of MangoHud.
+    /// A running game uses a controller combination of the overlay.
     pub controller_active: bool = false
+    pub overlay: HudOverlay = .MangoHud
+    /// RTSS, on Windows.
+    pub rtss: RtssView = RtssView {}
 }
 
 pub enum HudInput {
@@ -292,4 +297,20 @@ pub enum HudInput {
     Check
     /// The controller buttons that are down now, while a game runs.
     PadState(u32)
+    // The rest is for RTSS, on Windows.
+    /// The user confirmed the setup.
+    RtssSetup
+    RtssRemove
+    /// Starts RTSS.
+    RtssStart
+    /// Opens the page where RTSS can be got.
+    RtssDownload
+    /// The limit of the default profile, which "Apply" writes.
+    DraftLimit(u32)
+    ApplyLimit
+    /// The limit of the game in the window.
+    DraftGameLimit(RtssLimit)
+    ApplyGameLimit
+    /// Takes the own limit of the game in the window out of RTSS.
+    UseDefaultLimit
 }

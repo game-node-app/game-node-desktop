@@ -40,7 +40,7 @@ The app has no analytics and no telemetry. This is what leaves your computer:
   looks. Also the lists of versions of the game tools (`optiscaler/OptiScaler`, `optiscaler/OptiScaler-nightly` and
   `dashdogy/MFG-Unlocker`), once a day unless you switch it off in *Settings > Tools*, their downloads, and the list of save folders
   ([Ludusavi](https://github.com/mtkennerly/ludusavi-manifest)). On Linux, also the list of Proton releases when you open
-  *Settings > Proton*, and the version that you install.
+  *Settings > Compatibility*, and the version that you install.
 - **Your Google Drive**: only when you connect it in *Settings > Backups*. Copies of your saves go there with a record: title and store
   ids of the game, name and system of the computer, times, and the names and folders of the files, which can have the name of your user
   on the computer. The app sees only the files that it made. It talks to `accounts.google.com` (in your browser),

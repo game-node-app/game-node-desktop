@@ -1,0 +1,223 @@
+/// Reads and changes one key of an INI file of RTSS and keeps all other bytes (design D4 of configure-rtss).
+///
+/// The files are in the code page of Windows, so this works on bytes. As Windows does, names of sections and keys
+/// ignore case, and a space around `=` is no part of a name or a value.
+namespace gn.engine
+
+/// One line: its content is `start..stop`, and `stop..next` is its line break.
+@derive(Copy)
+struct IniLine { start: u64, stop: u64, next: u64 }
+
+/// Where a key is, or would be.
+struct IniAt {
+    lines: Vec<IniLine>
+    /// The line with the name of the section.
+    section: Option<u64> = .None
+    /// The last line of the section that is not blank.
+    last: u64 = 0
+    /// The line of the key, and where its value starts.
+    key: Option<(u64, u64)> = .None
+    /// The section has a line, other than the key and its name, that is not blank.
+    others: bool = false
+}
+
+fn ini_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+/// The part of `from..to` without spaces at the ends.
+fn ini_trim(b: [u8], from: u64, to: u64) -> (u64, u64) {
+    let a = from
+    let z = to
+    while a < z && ini_blank(b[a]) { a += 1 }
+    while z > a && ini_blank(b[z - 1u64]) { z -= 1 }
+    (a, z)
+}
+
+fn ini_lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32u8 } else { c } }
+
+/// Whether `from..to` is this name, without regard to case.
+fn ini_is(b: [u8], from: u64, to: u64, name: str) -> bool {
+    if to - from != name.len() { return false }
+    for i in 0u64..name.len() { if ini_lower(b[from + i]) != ini_lower(name.byte(i)) { return false } }
+    true
+}
+
+fn ini_lines(b: [u8]) -> Vec<IniLine> {
+    let out: Vec<IniLine> = []
+    // The mark of UTF-8 is no part of the first line.
+    let start: u64 = if b.len() >= 3u64 && b[0u64] == 0xEFu8 && b[1u64] == 0xBBu8 && b[2u64] == 0xBFu8 { 3 } else { 0 }
+    let i = start
+    while i < b.len() {
+        if b[i] == '\n' {
+            out.push(IniLine { start, stop: if i > start && b[i - 1u64] == '\r' { i - 1u64 } else { i }, next: i + 1u64 })
+            start = i + 1u64
+        }
+        i += 1
+    }
+    if start < b.len() { out.push(IniLine { start, stop: b.len(), next: b.len() }) }
+    out
+}
+
+fn ini_find(b: [u8], section: str, key: str) -> IniAt {
+    let at = IniAt { lines: ini_lines(b) }
+    let inside = false
+    for n in 0u64..at.lines.len() {
+        let line = at.lines[n]
+        let (a, z) = ini_trim(b, line.start, line.stop)
+        if a == z { continue }
+        if b[a] == '[' && b[z - 1u64] == ']' {
+            // Windows reads the first section of a name only.
+            if at.section is .Some(_) { break }
+            inside = ini_is(b, a + 1u64, z - 1u64, section)
+            if inside { at.section = .Some(n); at.last = n }
+            continue
+        }
+        if !inside { continue }
+        at.last = n
+        if at.key is .None && b[a] != ';' {
+            let eq = a
+            while eq < z && b[eq] != '=' { eq += 1 }
+            let (name, end) = ini_trim(b, a, eq)
+            if eq < z && ini_is(b, name, end, key) { at.key = .Some((n, eq + 1u64)); continue }
+        }
+        at.others = true
+    }
+    at
+}
+
+fn ini_add(mut out: Vec<u8>, b: [u8], from: u64, to: u64) { for i in from..to { out.push(b[i]) } }
+fn ini_add_str(mut out: Vec<u8>, s: str) { for i in 0u64..s.len() { out.push(s.byte(i)) } }
+
+/// The bytes after `=` of a key, or `.None`.
+fn ini_raw(b: [u8], section: str, key: str) -> Option<Vec<u8>> {
+    let at = ini_find(b, section, key)
+    let .Some(found) = at.key else { return .None }
+    let out: Vec<u8> = []
+    ini_add(mut out, b, found.1, at.lines[found.0].stop)
+    .Some(out)
+}
+
+/// The value of a key, without spaces at its ends.
+pub fn rtss_ini_get(b: [u8], section: str, key: str) -> Option<Vec<u8>> {
+    let .Some(raw) = ini_raw(b, section, key) else { return .None }
+    let (from, to) = ini_trim(raw, 0u64, raw.len())
+    let out: Vec<u8> = []
+    ini_add(mut out, raw, from, to)
+    .Some(out)
+}
+
+/// What the key has now.
+pub fn rtss_ini_former(b: [u8], section: str, key: str) -> gn.store.RtssFormer {
+    if ini_raw(b, section, key) is .Some(raw) { return .Value(raw.clone()) }
+    if ini_find(b, section, key).section is .Some(_) { .NoKey } else { .NoSection }
+}
+
+/// The file with this value. A missing key goes to the end of its section, and a missing section to the end of the file.
+pub fn rtss_ini_set(b: [u8], section: str, key: str, value: [u8]) -> Vec<u8> {
+    let at = ini_find(b, section, key)
+    let eol = "\r\n"
+    for line in at.lines { if line.next > line.stop { eol = if line.next - line.stop == 2u64 { "\r\n" } else { "\n" }; break } }
+    let out: Vec<u8> = []
+    if at.key is .Some(found) {
+        ini_add(mut out, b, 0u64, found.1)
+        ini_add(mut out, value, 0u64, value.len())
+        ini_add(mut out, b, at.lines[found.0].stop, b.len())
+        return out
+    }
+    if at.section is .Some(_) {
+        let last = at.lines[at.last]
+        let stop = last.stop
+        // The line before the new one keeps its own line break, also in a file that mixes them.
+        if last.next > stop { eol = if last.next - stop == 2u64 { "\r\n" } else { "\n" } }
+        ini_add(mut out, b, 0u64, stop)
+        ini_add_str(mut out, eol)
+        ini_add_str(mut out, key)
+        out.push('=')
+        ini_add(mut out, value, 0u64, value.len())
+        ini_add(mut out, b, stop, b.len())
+        return out
+    }
+    ini_add(mut out, b, 0u64, b.len())
+    // A file that ends without a line break keeps doing so.
+    let open = !b.is_empty() && b[b.len() - 1u64] != '\n'
+    if open { ini_add_str(mut out, eol) }
+    ini_add_str(mut out, "[$section]$eol$key=")
+    ini_add(mut out, value, 0u64, value.len())
+    if !open { ini_add_str(mut out, eol) }
+    out
+}
+
+/// The file without the line `n`, with its own line break, or the one before it at the end of a file.
+fn ini_cut(b: [u8], lines: Vec<IniLine>, n: u64) -> Vec<u8> {
+    let line = lines[n]
+    let from = if line.next == line.stop && n > 0u64 { lines[n - 1u64].stop } else { line.start }
+    let out: Vec<u8> = []
+    ini_add(mut out, b, 0u64, from)
+    ini_add(mut out, b, line.next, b.len())
+    out
+}
+
+/// The file without this key. With `section`, a section that has nothing else goes too.
+pub fn rtss_ini_remove(b: [u8], section: str, key: str, with_section: bool) -> Vec<u8> {
+    let at = ini_find(b, section, key)
+    let out: Vec<u8> = []
+    ini_add(mut out, b, 0u64, b.len())
+    let .Some(found) = at.key else { return out }
+    out = ini_cut(b, at.lines, found.0)
+    if with_section && !at.others {
+        let left = ini_find(out, section, key)
+        if left.section is .Some(n) && left.key is .None { out = ini_cut(out, left.lines, n) }
+    }
+    out
+}
+
+/// Gives a key back what it had, only while it still has `ours`. A value that somebody changed stays.
+pub fn rtss_ini_restore(b: [u8], section: str, key: str, ours: [u8], former: gn.store.RtssFormer) -> Vec<u8> {
+    let now = rtss_ini_get(b, section, key)
+    let same = if now is .Some(v) { v.len() == ours.len() && ini_same(v, ours) } else { false }
+    if !same {
+        let out: Vec<u8> = []
+        ini_add(mut out, b, 0u64, b.len())
+        return out
+    }
+    match former {
+        .Value(v) => rtss_ini_set(b, section, key, v)
+        .NoKey => rtss_ini_remove(b, section, key, false)
+        // A file that was not there is the whole file, which the caller deletes.
+        .NoSection | .NoFile => rtss_ini_remove(b, section, key, true)
+    }
+}
+
+fn ini_same(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+/// The names of the keys of a section, in the order of the file.
+pub fn rtss_ini_keys(b: [u8], section: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let lines = ini_lines(b)
+    let inside = false
+    let seen = false
+    for line in lines {
+        let (a, z) = ini_trim(b, line.start, line.stop)
+        if a == z { continue }
+        if b[a] == '[' && b[z - 1u64] == ']' {
+            if seen { break }
+            inside = ini_is(b, a + 1u64, z - 1u64, section)
+            seen = inside
+            continue
+        }
+        if !inside || b[a] == ';' { continue }
+        let eq = a
+        while eq < z && b[eq] != '=' { eq += 1 }
+        if eq == z { continue }
+        let (from, to) = ini_trim(b, a, eq)
+        let name: Vec<u8> = []
+        ini_add(mut name, b, from, to)
+        // A name that is not ASCII is none of those that GameNode looks for.
+        let text = try { std.text.from_utf8(name)? } catch { _ => continue }
+        out.push(move text)
+    }
+    out
+}

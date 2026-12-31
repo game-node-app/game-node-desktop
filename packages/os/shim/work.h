@@ -23,6 +23,14 @@
 #define GNOS_OP_ARGUMENTS 17
 #define GNOS_OP_SPAWN_WITH 18
 #define GNOS_OP_STOP_MARKED 19
+/* RTSS, the overlay of games on Windows. */
+#define GNOS_OP_ELEVATE 20
+#define GNOS_OP_RTSS_CLOSE 21
+#define GNOS_OP_RTSS_HOTKEY 22
+#define GNOS_OP_RTSS_LIMIT 23
+#define GNOS_OP_RTSS_STATE 24
+#define GNOS_OP_RTSS_STATS 25
+#define GNOS_OP_ANSI 26
 
 typedef struct {
     uint8_t *data;

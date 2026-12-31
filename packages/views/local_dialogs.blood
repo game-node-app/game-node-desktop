@@ -420,7 +420,7 @@ fn hud_line(a: App, mut v: ui.View<Msg>, key: str, w: f32) {
     for x in h.local { if x.0 == key { mode = x.1 } }
     let label = a.t("hud.configure")
     let side = btn_w(mut v, label, false)
-    line(a, mut v, "hud", w, SettingLine { low: true, label: a.t("hud.title"), help: hud_mode_text(a, mode), side }, |mut v| { act(mut v, "b", label, gn.uikit.Btn {}, .Do(.Hud(.Open(key.clone())))) })
+    line(a, mut v, "hud", w, SettingLine { low: true, label: hud_name(a), help: hud_mode_text(a, mode), side }, |mut v| { act(mut v, "b", label, gn.uikit.Btn {}, .Do(.Hud(.Open(key.clone())))) })
 }
 
 /// A part of a group with fields in place of lines.

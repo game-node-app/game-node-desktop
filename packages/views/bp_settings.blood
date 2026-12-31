@@ -217,7 +217,7 @@ pub fn bp_game_settings(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
         v.row("split", ui.Box { w: .Fill, h: .Fill, gap: m.px(48.0) }, |mut v| {
             v.col("nav", ui.Box { w: .Fixed { pt: m.px(360.0) }, h: .Fill, gap: m.px(6.0) }, |mut v| {
                 gn.uikit.bp_nav_item(mut v, "n0", m, .AdjustmentsHorizontal, a.t("drmFree.partGeneral"), tab is .General, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .General })))
-                gn.uikit.bp_nav_item(mut v, "n1", m, .Cpu, "Proton", tab is .Proton, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .Proton })))
+                gn.uikit.bp_nav_item(mut v, "n1", m, .Cpu, a.t("settings.nav.proton"), tab is .Proton, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .Proton })))
                 gn.uikit.bp_nav_item(mut v, "n2", m, .Terminal2, a.t("bp.gameSettings.advanced"), tab is .Advanced, false, .Bp(.Push(.GameSettings { key: key.clone(), tab: .Advanced })))
             })
             v.col("rows", ui.Box { w: .Fill, h: .Fill, gap: m.px(8.0) }, |mut v| {
@@ -233,7 +233,7 @@ pub fn bp_game_settings(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, gs: 
                         .Proton => {
                             let pv = r.proton.version ?? a.t("bp.settings.automatic")
                             gn.uikit.bp_setting_row(mut v, "p0", m, a.t("bp.proton.version"), a.t("bp.proton.versionHelp"), pv, .Picker, a.bp.sub_idx == 0u64, .Bp(.OpenSheet(.OptionPicker(.GameProton(key.clone())))))
-                            gn.uikit.bp_setting_row(mut v, "p1", m, a.t("hud.title"), a.t("bp.proton.mangohudHelp"), a.t("hud.configure"), .Open, a.bp.sub_idx == 1u64, .Bp(.Push(.GameHud(key.clone()))))
+                            gn.uikit.bp_setting_row(mut v, "p1", m, hud_name(a), a.t(if on_rtss(a) { "rtss.about" } else { "hud.about" }), a.t("hud.configure"), .Open, a.bp.sub_idx == 1u64, .Bp(.Push(.GameHud(key.clone()))))
                             gn.uikit.bp_setting_row(mut v, "p2", m, "GameMode", a.t("bp.proton.gamemodeHelp"), "", .Toggle(r.proton.gamemode), a.bp.sub_idx == 2u64, .Do(.Local(.Save(gn.contract.Registration { proton: gn.contract.ProtonOptions { gamemode: !r.proton.gamemode, ..r.proton.clone() }, ..r.clone() }))))
                             gn.uikit.bp_setting_row(mut v, "p3", m, a.t("settings.proton.get"), "", "", .Open, a.bp.sub_idx == 3u64, .Bp(.Push(.ProtonInstall)))
                         }

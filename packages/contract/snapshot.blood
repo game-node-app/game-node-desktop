@@ -133,7 +133,7 @@ pub struct Snapshot {
     pub cloud: CloudView = CloudView {}
     pub emulation: EmulationView = EmulationView {}
     pub proton: ProtonView = ProtonView {}
-    /// MangoHud; `.None` on Windows.
+    /// The overlay of games: MangoHud on Linux, RTSS on Windows.
     pub hud: Option<HudView> = .None
     pub tools: ToolsView = ToolsView {}
     pub updates: UpdateView = UpdateView {}

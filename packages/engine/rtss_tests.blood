@@ -1,0 +1,531 @@
+namespace gn.engine
+
+/// A fake computer with RTSS.
+struct Rt {
+    installed: bool = true
+    version: str = "7.3.7"
+    running: bool = true
+    /// The text that OverlayEditor shows.
+    overlay: str = ""
+    front: u32 = 0
+    elevated: bool = false
+    modifiers: u32 = 0
+    /// Asks of the keys after which the user lets them go; 0 keeps them as they are.
+    release: u64 = 0
+    /// The keys arrive, and nothing is loaded.
+    deaf: bool = false
+    sent: u64 = 0
+    stats: Vec<u32> = []
+    hotkeys: Vec<(u32, u32)> = []
+    taken: bool = false
+    apps: Vec<(u32, str)> = []
+    /// What was asked with administrator rights, without the program.
+    asked: Vec<Vec<str>> = []
+    /// The exit code of the next such start; `.None` when the user says no.
+    answer: Option<i64> = .Some(0)
+    started: u64 = 0
+    /// How often RTSS is not to be seen after an elevated start closed it and started it again.
+    slow: u64 = 0
+    warming: u64 = 0
+}
+
+struct RtWorld { dir: str, rt: std.sync.Shared<std.sync.Mutex<Rt>> }
+
+/// Writes what the setup writes, as the elevated start does.
+fn rt_install(dir: str, layout: str, slot: u32) needs { std.sys.Fs } {
+    for k in rtss_keys(slot, std.bytes.of_str(layout)) {
+        let path = rtss_file_path(dir, k.file)
+        let was = try { std.sys.Fs.read(path)? } catch { _ => Vec<u8>.new() }
+        let _ = try { std.sys.Fs.write(path, rtss_ini_set(was, k.section, k.key, k.value))?; true } catch { _ => false }
+    }
+}
+
+layer RtFake(rt: std.sync.Shared<std.sync.Mutex<Rt>>, dir: str, data: str): gn.os.Rtss needs { std.sys.Fs } {
+    fn modifiers() -> u32 {
+        std.sync.Shared.with_mutex(rt, |mut m| {
+            let now = m.modifiers
+            if m.release > 0u64 { m.release -= 1u64; if m.release == 0u64 { m.modifiers = 0u32 } }
+            now
+        })
+    }
+    fn front_elevated() -> bool { std.sync.Shared.with_mutex(rt, |mut m| m.elevated) }
+    fn front_pid() -> u32 { std.sync.Shared.with_mutex(rt, |mut m| m.front) }
+    fn send_key(modifiers: u32, key: u32) -> () fails { gn.os.DeskError } {
+        let text = try { std.sys.Fs.read_text("$data/rtss/gamenode.ovl")? } catch { _ => "".clone() }
+        std.sync.Shared.with_mutex(rt, |mut m| { m.sent += 1; if !m.deaf { m.overlay = text.clone() } })
+    }
+    fn hotkey(modifiers: u32, key: u32) -> bool fails { gn.os.DeskError } { std.sync.Shared.with_mutex(rt, |mut m| { m.hotkeys.push((modifiers, key)); !m.taken }) }
+    fn shared() -> Option<gn.os.RtssShared> fails { gn.os.DeskError } {
+        std.sync.Shared.with_mutex(rt, |mut m| {
+            if m.warming > 0u64 { m.warming -= 1u64; Option<gn.os.RtssShared>.None }
+            else if m.running { Option.Some(gn.os.RtssShared { version: 0x20015u32, overlay: m.overlay.clone(), apps: m.apps.clone() }) }
+            else { Option<gn.os.RtssShared>.None }
+        })
+    }
+    fn statistics(pid: u32) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(rt, |mut m| m.stats.push(pid)) }
+    fn ansi(text: str) -> Vec<u8> fails { gn.os.DeskError } { std.bytes.of_str(text) }
+    fn elevate(args: Vec<str>) -> i64 fails { gn.os.DeskError } {
+        let asked: Vec<str> = [a.clone() for a in args[1u64..args.len()]]
+        let answer = std.sync.Shared.with_mutex(rt, |mut m| { m.asked.push(asked.clone()); m.answer })
+        let code = answer ?? fail gn.os.DeskError.Denied
+        if code == 0i64 { std.sync.Shared.with_mutex(rt, |mut m| { m.warming = m.slow }) }
+        if code == 0i64 && asked[0] == "--rtss-setup" { rt_install(dir, asked[1], (std.num.parse_u64(asked[2]) ?? 1u64).to_u32()) }
+        code
+    }
+    fn start(folder: str, program: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(rt, |mut m| { m.started += 1; m.running = true }) }
+}
+
+layer RtRegistry(rt: std.sync.Shared<std.sync.Mutex<Rt>>, dir: str): gn.os.Registry {
+    fn keys(key: str) -> Vec<str> fails { gn.os.DeskError } { [] }
+    fn text(key: str, name: str) -> Option<str> {
+        std.sync.Shared.with_mutex(rt, |mut m| {
+            if !m.installed { Option<str>.None }
+            else if name == "InstallDir" { Option.Some(dir.clone()) }
+            else { Option.Some(m.version.clone()) }
+        })
+    }
+}
+
+/// `settle_all`, with the jobs of RTSS done here instead of in their task.
+fn rtss_settle(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, gn.os.Rtss, gn.os.Registry } {
+    let saving = std.sync.Shared.with_mutex(lab, |mut l| l.saving)
+    for _ in 0..200u64 {
+        for w in std.mem.take(mut c.writes) { if !is_secret(w) { run_store(w, mut saving) } else if run_secret(w) is .Some(next) { run_store(next, mut saving) } }
+        for j in std.mem.take(mut c.jobs) { if j is .Rtss(x) { rtss_job(x) } else { run_job(j.clone()) } }
+        for j in std.mem.take(mut c.long) { run_job(j.clone()) }
+        let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+        if got.is_empty() && c.jobs.is_empty() && c.writes.is_empty() && c.long.is_empty() { break }
+        for m in got { c.nonce = "abc"; c.handle(m.clone()) }
+    }
+    c.publish()
+}
+
+fn rtss_send(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, i: gn.contract.HudInput) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, gn.os.Rtss, gn.os.Registry } {
+    c.handle(.Command(.Hud(i.clone())))
+    rtss_settle(mut c, lab)
+}
+
+/// A second later, with these programs running.
+fn rtss_tick(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, seconds: i64, procs: Vec<gn.os.Process>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, gn.os.Rtss, gn.os.Registry } {
+    std.sync.Shared.with_mutex(lab, |mut l| { l.procs = procs.clone() })
+    c.now += seconds
+    c.tick()
+    rtss_settle(mut c, lab)
+}
+
+fn rt_exe(dir: str, n: str) -> str { "$dir/$n/$n.exe" }
+fn rt_runs(pid: u32, at: i64, exe: str) -> gn.os.Process { gn.os.Process { pid, parent: 1u32, started: at * 1000, exe: exe.clone() } }
+
+/// A Windows computer with the games `one` and `two`, and a folder of RTSS.
+fn rtss_core(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Core needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, gn.os.Rtss, gn.os.Registry } {
+    for n in ["one", "two"] { p_run_file(lab, rt_exe(dir, n), "", false) }
+    let c = Core.new(Setup { windows: true, cores: 4u64, exe: "C:\\GameNode\\gamenode.exe", ..p_setup(dir.clone()) }, 1000)
+    rtss_settle(mut c, lab)
+    for n in ["one", "two"] {
+        c.handle(.Local(.Picked { replace: "", game: .Some(p_game(n, "$dir/$n", rt_exe(dir, n))), error: "" }))
+        rtss_settle(mut c, lab)
+    }
+    c
+}
+
+fn rt_folder(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/rtss-install/Profiles")?
+    std.sys.Fs.make_dir_all("$dir/rtss-install/Plugins/Client")?
+}
+
+fn rtss_shown(c: Core) -> gn.contract.HudView { c.snap.hud.clone() ?? assert false }
+fn rtss_editor(c: Core) -> gn.contract.HudEditor { rtss_shown(c).editor ?? gn.contract.HudEditor { key: "closed" } }
+fn rtss_on_disk(dir: str) -> str needs { std.sys.Fs } { try { std.sys.Fs.read_text("$dir/data/rtss/gamenode.ovl")? } catch { _ => "missing".clone() } }
+
+const RT_ONE: str = "manual:one"
+const RT_TWO: str = "manual:two"
+
+fn rt_profile(position: gn.contract.HudPosition) -> gn.contract.HudProfile { gn.contract.HudProfile { position, metrics: [.Fps] } }
+fn rt_text(p: gn.contract.HudProfile) -> str { rtss_layout(p, 4u64, false).text }
+
+fn rt_custom(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, key: str, p: gn.contract.HudProfile) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, gn.os.Rtss, gn.os.Registry } {
+    rtss_send(mut c, lab, .Open(key.clone()))
+    rtss_send(mut c, lab, .SetMode(.Custom))
+    rtss_send(mut c, lab, .SetProfile(p.clone()))
+}
+
+test "rtss: the state of RTSS, and the setup" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-rtss-state")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        rt_folder(dir)?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let rt = std.sync.Shared.new_mutex(Rt { installed: false })
+        defer std.sync.Shared.release_mutex(move rt)
+        let data = "$dir/data"
+        let folder = "$dir/rtss-install"
+        rtss_program_file(folder)?
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing, RtFake(rt, folder.clone(), data.clone()), RtRegistry(rt, folder.clone()) } {
+            let c = rtss_core(dir, lab)
+            assert rtss_shown(c).overlay is .Rtss && rtss_shown(c).rtss.state is .NotInstalled && rtss_shown(c).installed == .Some(false)
+            std.sync.Shared.with_mutex(rt, |mut m| { m.installed = true; m.version = "7.3.6" })
+            rtss_send(mut c, lab, .Check)
+            assert rtss_shown(c).rtss.state is .TooOld
+            std.sync.Shared.with_mutex(rt, |mut m| { m.version = "7.3.7" })
+            std.sys.write_text(rtss_file_path(folder, .Hotkey), "[Settings]\r\nScreenCaptureHotkey=0003007B\r\n")?
+            rtss_send(mut c, lab, .Check)
+            assert rtss_shown(c).rtss.state is .KeyInUse
+            std.sys.write_text(rtss_file_path(folder, .Hotkey), "[Settings]\r\n")?
+            rtss_send(mut c, lab, .Check)
+            assert rtss_shown(c).rtss.state is .NotSetUp && !rtss_shown(c).rtss.set_up
+            // A game runs: nothing is asked.
+            rtss_tick(mut c, lab, 5, [rt_runs(10u32, 1004, rt_exe(dir, "one"))])
+            rtss_send(mut c, lab, .RtssSetup)
+            assert rtss_shown(c).rtss.trouble == .Some(.GameRunning) && rtss_shown(c).rtss.game_running && std.sync.Shared.with_mutex(rt, |mut m| m.asked.is_empty())
+            rtss_tick(mut c, lab, 20, [])
+            rtss_tick(mut c, lab, 20, [])
+            // The game ended, so "close the game first" is no longer true.
+            assert rtss_shown(c).rtss.trouble is .None
+            // The former values cannot be saved: nothing is asked.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.saving = .NotNow })
+            rtss_send(mut c, lab, .RtssSetup)
+            assert rtss_shown(c).rtss.trouble == .Some(.NotSaved) && !rtss_shown(c).rtss.set_up && std.sync.Shared.with_mutex(rt, |mut m| m.asked.is_empty())
+            std.sync.Shared.with_mutex(lab, |mut l| { l.saving = .Works })
+            // The user says no.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.answer = .None })
+            rtss_send(mut c, lab, .RtssSetup)
+            assert rtss_shown(c).rtss.trouble == .Some(.Refused) && !rtss_shown(c).rtss.set_up && rtss_shown(c).rtss.busy is .None && rtss_shown(c).rtss.state is .NotSetUp
+            assert sql"SELECT count(*) FROM rtss_setup".scalar<i64>()? == 0
+            // The user says yes. The layout is there before RTSS starts again. RTSS takes a moment until others see it.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.answer = .Some(0); m.slow = 3u64 })
+            rtss_send(mut c, lab, .RtssSetup)
+            assert rtss_shown(c).rtss.trouble is .None && rtss_shown(c).rtss.set_up && rtss_shown(c).rtss.state is .Ready
+            assert rtss_on_disk(dir) == rtss_empty_layout().text && sql"SELECT count(*) FROM rtss_setup".scalar<i64>()? == 1 && sql"SELECT count(*) FROM rtss_former".scalar<i64>()? == 9
+            let setup = std.sync.Shared.with_mutex(rt, |mut m| m.asked[m.asked.len() - 1u64].clone())
+            assert setup[0] == "--rtss-setup" && setup[1].ends_with("\\rtss\\gamenode.ovl") && setup[2] == "1"
+            // RTSS ends and is started again.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.running = false })
+            rtss_send(mut c, lab, .Check)
+            assert rtss_shown(c).rtss.state is .NotRunning
+            rtss_send(mut c, lab, .RtssStart)
+            assert rtss_shown(c).rtss.state is .Ready && std.sync.Shared.with_mutex(rt, |mut m| m.started) == 1u64 && rtss_shown(c).rtss.busy is .None
+            // The removal: refused first, then done.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.answer = .None })
+            rtss_send(mut c, lab, .RtssRemove)
+            assert rtss_shown(c).rtss.trouble == .Some(.Refused) && rtss_shown(c).rtss.set_up
+            std.sync.Shared.with_mutex(rt, |mut m| { m.answer = .Some(0) })
+            rtss_send(mut c, lab, .RtssRemove)
+            assert !rtss_shown(c).rtss.set_up && sql"SELECT count(*) FROM rtss_setup".scalar<i64>()? == 0
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.asked[m.asked.len() - 1u64][0].clone()) == "--rtss-remove"
+        }
+    }
+}
+
+/// `RTSS.exe` must be there.
+fn rtss_program_file(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.make_dir_all(folder)?; std.sys.write_text("$folder/RTSS.exe", "x")? }
+
+/// Installed, running and set up through the engine.
+fn rtss_ready(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Core needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, gn.os.Rtss, gn.os.Registry } {
+    let c = rtss_core(dir, lab)
+    rtss_send(mut c, lab, .RtssSetup)
+    assert rtss_shown(c).rtss.set_up
+    c
+}
+
+test "rtss: the layout follows the games" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-rtss-games")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        rt_folder(dir)?
+        rtss_program_file("$dir/rtss-install")?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let rt = std.sync.Shared.new_mutex(Rt {})
+        defer std.sync.Shared.release_mutex(move rt)
+        let data = "$dir/data"
+        let folder = "$dir/rtss-install"
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing, RtFake(rt, folder.clone(), data.clone()), RtRegistry(rt, folder.clone()) } {
+            let c = rtss_ready(dir, lab)
+            let empty = rtss_empty_layout().text
+            let (top, bottom) = (rt_profile(.TopLeft), rt_profile(.BottomRight))
+            rt_custom(mut c, lab, RT_ONE, top)
+            rt_custom(mut c, lab, RT_TWO, bottom)
+            // No game runs.
+            assert rtss_on_disk(dir) == empty
+            let (one, two) = (rt_runs(10u32, 1010, rt_exe(dir, "one")), rt_runs(20u32, 1020, rt_exe(dir, "two")))
+            std.sync.Shared.with_mutex(rt, |mut m| { m.front = 10u32 })
+            rtss_tick(mut c, lab, 20, [one.clone()])
+            assert rtss_on_disk(dir) == rt_text(top) && std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rt_text(top)
+            // A load that is there already sends no key.
+            let sent = std.sync.Shared.with_mutex(rt, |mut m| m.sent)
+            rtss_tick(mut c, lab, 1, [one.clone()])
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.sent) == sent
+            // Two games: the one in front counts, and without one the one that started last.
+            rtss_tick(mut c, lab, 20, [one.clone(), two.clone()])
+            assert rtss_on_disk(dir) == rt_text(top)
+            std.sync.Shared.with_mutex(rt, |mut m| { m.front = 20u32 })
+            rtss_tick(mut c, lab, 1, [one.clone(), two.clone()])
+            assert rtss_on_disk(dir) == rt_text(bottom)
+            std.sync.Shared.with_mutex(rt, |mut m| { m.front = 99u32 })
+            rtss_tick(mut c, lab, 1, [one.clone(), two.clone()])
+            assert rtss_on_disk(dir) == rt_text(bottom)
+            // Keys that are down, and an administrator window in front: the file waits, and then the load follows.
+            for blocked in [true, false] {
+                std.sync.Shared.with_mutex(rt, |mut m| { m.front = 10u32; if blocked { m.modifiers = gn.os.KEY_CONTROL } else { m.modifiers = 0u32; m.elevated = true } })
+                let before = std.sync.Shared.with_mutex(rt, |mut m| m.sent)
+                rtss_tick(mut c, lab, 1, [one.clone(), two.clone()])
+                assert std.sync.Shared.with_mutex(rt, |mut m| m.sent) == before && rtss_shown(c).rtss.waits
+            }
+            std.sync.Shared.with_mutex(rt, |mut m| { m.elevated = false })
+            rtss_tick(mut c, lab, 1, [one.clone(), two.clone()])
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rt_text(top) && !rtss_shown(c).rtss.waits
+            // A load that did not arrive is tried again each second.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.deaf = true; m.front = 20u32 })
+            let before = std.sync.Shared.with_mutex(rt, |mut m| m.sent)
+            rtss_tick(mut c, lab, 1, [one.clone(), two.clone()])
+            rtss_tick(mut c, lab, 1, [one.clone(), two.clone()])
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.sent) == before + 2u64
+            std.sync.Shared.with_mutex(rt, |mut m| { m.deaf = false })
+            rtss_tick(mut c, lab, 1, [one.clone(), two.clone()])
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rt_text(bottom)
+            // RTSS draws on a launcher and on the game: one program stays.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.apps = [(10u32, "C:\\g\\launcher.exe".clone()), (10u32, "C:\\g\\game.exe".clone())] })
+            rtss_tick(mut c, lab, 1, [one.clone(), two.clone()])
+            let program = c.rtss.docs.programs.lookup(RT_ONE)
+            c.handle(.Rtss(.Loaded { text: rt_text(top), result: .Done, programs: [(RT_ONE, "launcher.exe".clone()), (RT_ONE, "game.exe".clone())] }))
+            assert program is .Some(_) && c.rtss.docs.programs.lookup(RT_ONE) == program && c.writes.is_empty()
+            rtss_settle(mut c, lab)
+            std.sync.Shared.with_mutex(rt, |mut m| { m.apps = [] })
+            // Changes during the game, and Off.
+            rtss_send(mut c, lab, .Open(RT_TWO))
+            rtss_send(mut c, lab, .SetProfile(rt_profile(.TopCenter)))
+            rtss_send(mut c, lab, .SetProfile(rt_profile(.BottomCenter)))
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rt_text(rt_profile(.BottomCenter)) && rtss_editor(c).live
+            rtss_send(mut c, lab, .SetMode(.Off))
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rt_text(top) && !rtss_editor(c).live
+            // A burst of changes makes one load at a time, and the last one wins.
+            rtss_send(mut c, lab, .SetMode(.Custom))
+            for position in [gn.contract.HudPosition.TopLeft, .BottomLeft, .BottomRight] { c.handle(.Command(.Hud(.SetProfile(rt_profile(position))))) }
+            assert c.jobs.filter { j => j is .Rtss(.Load(_)) }.len() == 1u64
+            rtss_settle(mut c, lab)
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rt_text(bottom)
+            // RTSS is not changed back while a game runs.
+            let asked = std.sync.Shared.with_mutex(rt, |mut m| m.asked.len())
+            rtss_send(mut c, lab, .RtssRemove)
+            assert rtss_shown(c).rtss.trouble == .Some(.GameRunning) && rtss_shown(c).rtss.set_up && std.sync.Shared.with_mutex(rt, |mut m| m.asked.len()) == asked
+            // The end of the program takes the overlay away.
+            let last = rtss_last(c)
+            assert last.len() == 1u64
+            for j in last { if j is .Rtss(x) { rtss_job(x) } }
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == empty && rtss_on_disk(dir) == empty
+            // The last load has no later one, so it tries again while keys are down.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.overlay = rt_text(top); m.modifiers = gn.os.KEY_CONTROL; m.release = 2u64 })
+            for j in rtss_last(c) { if j is .Rtss(x) { rtss_job(x) } }
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == empty
+            // The games end.
+            rtss_tick(mut c, lab, 20, [])
+            rtss_tick(mut c, lab, 20, [])
+            assert rtss_on_disk(dir) == empty && std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == empty && rtss_last(c).is_empty()
+            // RTSS does not run: the file is still right for its next start, and no key is sent.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.running = false; m.front = 10u32 })
+            let before = std.sync.Shared.with_mutex(rt, |mut m| m.sent)
+            rtss_tick(mut c, lab, 20, [rt_runs(30u32, 1200, rt_exe(dir, "one"))])
+            assert rtss_on_disk(dir) == rt_text(top) && std.sync.Shared.with_mutex(rt, |mut m| m.sent) == before && rtss_shown(c).rtss.state is .NotRunning
+            // The window does not say that changes show at once when RTSS cannot show them.
+            rtss_send(mut c, lab, .Open(RT_ONE))
+            assert rtss_editor(c).key == RT_ONE && !rtss_editor(c).live
+        }
+    }
+}
+
+test "rtss: Play loads the layout before the game takes the front" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-rtss-play")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        rt_folder(dir)?
+        rtss_program_file("$dir/rtss-install")?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let rt = std.sync.Shared.new_mutex(Rt {})
+        defer std.sync.Shared.release_mutex(move rt)
+        let data = "$dir/data"
+        let folder = "$dir/rtss-install"
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing, RtFake(rt, folder.clone(), data.clone()), RtRegistry(rt, folder.clone()) } {
+            let c = rtss_ready(dir, lab)
+            let top = rt_profile(.TopLeft)
+            rt_custom(mut c, lab, RT_ONE, top)
+            c.handle(.Command(.Launch { key: RT_ONE, kind: .Play }))
+            rtss_settle(mut c, lab)
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rt_text(top)
+            // It never shows: its layout leaves again.
+            rtss_tick(mut c, lab, HUD_START + 1, [])
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rtss_empty_layout().text
+            // A start that fails takes it back at once, also while the load of Play is on its way.
+            c.handle(.Command(.Launch { key: RT_ONE, kind: .Play }))
+            c.jobs.retain(|j| j is .Rtss(_))
+            c.handle(.Launched { seq: c.launch_seq, error: .Some(.Unsupported), pid: 0u32 })
+            rtss_settle(mut c, lab)
+            assert c.snap.launch is .Some(l) && l.failed is .Some(_)
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rtss_empty_layout().text && c.rtss.starting.is_empty()
+            // It also leaves when another action followed that start. A later start of the game stays.
+            c.handle(.Command(.Launch { key: RT_ONE, kind: .Play }))
+            let first = c.launch_seq
+            c.jobs.retain(|j| j is .Rtss(_))
+            c.launch_seq += 1u64
+            c.handle(.Launched { seq: first, error: .Some(.Unsupported), pid: 0u32 })
+            assert c.rtss.starting.is_empty()
+            rtss_settle(mut c, lab)
+            c.snap.launch = .None
+            c.handle(.Command(.Launch { key: RT_ONE, kind: .Play }))
+            c.jobs.retain(|j| j is .Rtss(_))
+            c.handle(.Launched { seq: first, error: .Some(.Unsupported), pid: 0u32 })
+            assert c.rtss.starting.contains(RT_ONE)
+            c.handle(.Launched { seq: c.launch_seq, error: .Some(.Unsupported), pid: 0u32 })
+            rtss_settle(mut c, lab)
+            // A game that is off loads nothing.
+            let sent = std.sync.Shared.with_mutex(rt, |mut m| m.sent)
+            c.handle(.Command(.Launch { key: RT_TWO, kind: .Play }))
+            rtss_settle(mut c, lab)
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.sent) == sent && c.rtss.starting.is_empty()
+            // The program ends while the load of Play is on its way: the overlay still leaves the screen.
+            c.handle(.Command(.Launch { key: RT_ONE, kind: .Play }))
+            c.jobs.retain(|j| j is .Rtss(_))
+            c.handle(.Launched { seq: c.launch_seq, error: .Some(.Unsupported), pid: 0u32 })
+            for j in rtss_last(c) { c.jobs.push(j.clone()) }
+            assert c.jobs.filter { j => j is .Rtss(.Load(_)) }.len() == 2u64
+            rtss_settle(mut c, lab)
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rtss_empty_layout().text
+        }
+    }
+}
+
+test "rtss: the FPS limit" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-rtss-limit")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        rt_folder(dir)?
+        rtss_program_file("$dir/rtss-install")?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let rt = std.sync.Shared.new_mutex(Rt {})
+        defer std.sync.Shared.release_mutex(move rt)
+        let data = "$dir/data"
+        let folder = "$dir/rtss-install"
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing, RtFake(rt, folder.clone(), data.clone()), RtRegistry(rt, folder.clone()) } {
+            let c = rtss_ready(dir, lab)
+            std.sys.write_text(rtss_file_path(folder, .Global), "[OSD]\r\nEnableStat=0\r\n[Framerate]\r\nLimit=14400\r\nLimitDenominator=100\r\n")?
+            rtss_send(mut c, lab, .Check)
+            assert rtss_shown(c).rtss.limit == .Some(144u32)
+            // A draft asks nothing.
+            let asked = std.sync.Shared.with_mutex(rt, |mut m| m.asked.len())
+            rtss_send(mut c, lab, .DraftLimit(60u32))
+            rtss_send(mut c, lab, .DraftLimit(61u32))
+            assert rtss_shown(c).rtss.draft == .Some(60u32) && std.sync.Shared.with_mutex(rt, |mut m| m.asked.len()) == asked
+            // Not kept by RTSS, then refused: the former limit stays, and no row stays.
+            for (answer, why) in [(Option.Some(RTSS_NOT_KEPT.to_i64()), gn.contract.RtssTrouble.NotKept), (Option<i64>.None, gn.contract.RtssTrouble.Refused)] {
+                std.sync.Shared.with_mutex(rt, |mut m| { m.answer = answer })
+                rtss_send(mut c, lab, .ApplyLimit)
+                assert rtss_shown(c).rtss.trouble == .Some(why) && rtss_shown(c).rtss.limit == .Some(144u32) && rtss_shown(c).rtss.draft == .Some(60u32)
+                assert sql"SELECT count(*) FROM rtss_limits".scalar<i64>()? == 0
+            }
+            // A failure can come after the write, so what the removal needs stays.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.answer = .Some(RTSS_FAILED.to_i64()) })
+            rtss_send(mut c, lab, .ApplyLimit)
+            assert rtss_shown(c).rtss.trouble == .Some(.Failed) && c.rtss.docs.limits.len() == 1u64 && sql"SELECT count(*) FROM rtss_limits".scalar<i64>()? == 1
+            std.sync.Shared.with_mutex(rt, |mut m| { m.answer = .Some(0) })
+            rtss_send(mut c, lab, .ApplyLimit)
+            assert rtss_shown(c).rtss.trouble is .None && rtss_shown(c).rtss.draft is .None
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.asked[m.asked.len() - 1u64].clone()) == ["--rtss-limit", "global", "60"]
+            assert sql"SELECT former FROM rtss_limits WHERE program = ''".scalar<i64>()? == 14400 && sql"SELECT former_denominator FROM rtss_limits WHERE program = ''".scalar<i64>()? == 100
+
+            // One game. The program of a DRM-free game is its executable, before the first run too.
+            rtss_send(mut c, lab, .Open(RT_ONE))
+            rtss_send(mut c, lab, .SetMode(.Custom))
+            assert rtss_editor(c).rtss.program == "one.exe" && rtss_editor(c).rtss.limit is .Default && rtss_editor(c).rtss.shares.is_empty()
+            rtss_send(mut c, lab, .DraftGameLimit(.Fps(30u32)))
+            rtss_send(mut c, lab, .ApplyGameLimit)
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.asked[m.asked.len() - 1u64].clone()) == ["--rtss-limit", "one.exe", "30"]
+            assert c.rtss.docs.limits.len() == 2u64 && sql"SELECT made FROM rtss_limits WHERE program = 'one.exe'".scalar<i64>()? == 1
+            // The limit stays when the mode changes, and can go back to the default one.
+            std.sys.write_text("$folder/Profiles/one.exe.cfg", "[Framerate]\r\nLimit=30\r\n")?
+            rtss_send(mut c, lab, .SetMode(.Off))
+            rtss_send(mut c, lab, .Check)
+            assert rtss_editor(c).rtss.limit == .Fps(30u32)
+            rtss_send(mut c, lab, .UseDefaultLimit)
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.asked[m.asked.len() - 1u64].clone()) == ["--rtss-limit", "one.exe", "default"]
+            // Another game with a program of the same name.
+            rtss_learned(mut c, RT_TWO, "ONE.exe")
+            rtss_settle(mut c, lab)
+            assert rtss_editor(c).rtss.shares == "Game two"
+            // A game whose program is not known yet: no limit of its own.
+            p_run_file(lab, "$dir/three/start.bat", "", false)
+            c.handle(.Local(.Picked { replace: "", game: .Some(p_game("three", "$dir/three", "$dir/three/start.bat")), error: "" }))
+            rtss_settle(mut c, lab)
+            rtss_send(mut c, lab, .Open("manual:three"))
+            rtss_send(mut c, lab, .SetMode(.Custom))
+            // The default profile has 60, which is no limit of this game.
+            assert rtss_editor(c).key == "manual:three" && rtss_editor(c).rtss.program.is_empty() && rtss_editor(c).rtss.limit is .Default
+            let asked = std.sync.Shared.with_mutex(rt, |mut m| m.asked.len())
+            rtss_send(mut c, lab, .DraftGameLimit(.Fps(30u32)))
+            rtss_send(mut c, lab, .ApplyGameLimit)
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.asked.len()) == asked
+            // The removal gives RTSS every limit that GameNode wrote.
+            rtss_send(mut c, lab, .RtssRemove)
+            let args = std.sync.Shared.with_mutex(rt, |mut m| m.asked[m.asked.len() - 1u64].clone())
+            assert args[0] == "--rtss-remove" && args.len() == 3u64 + 9u64 + 10u64 && sql"SELECT count(*) FROM rtss_limits".scalar<i64>()? == 0
+        }
+    }
+}
+
+test "rtss: the shortcut, the controller and the statistics" {
+    assert rtss_combination(["F10"]) == .Some((0u32, 0x79u32)) && rtss_combination(["Control_L", "Shift_R", "a"]) == .Some((gn.os.KEY_CONTROL | gn.os.KEY_SHIFT, 0x41u32))
+    assert rtss_combination(["Control_L", "Shift_L", "F12"]) is .None && rtss_combination(["Control_L"]) is .None && rtss_combination(["a", "b"]) is .None && rtss_combination(["Nothing"]) is .None
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-rtss-keys")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        rt_folder(dir)?
+        rtss_program_file("$dir/rtss-install")?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let rt = std.sync.Shared.new_mutex(Rt {})
+        defer std.sync.Shared.release_mutex(move rt)
+        let data = "$dir/data"
+        let folder = "$dir/rtss-install"
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing, RtFake(rt, folder.clone(), data.clone()), RtRegistry(rt, folder.clone()) } {
+            let c = rtss_ready(dir, lab)
+            let p = gn.contract.HudProfile { metrics: [.Fps, .Lows], toggle_buttons: [.Menu, .X] }
+            rt_custom(mut c, lab, RT_ONE, p)
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.hotkeys.is_empty()) && !rtss_shown(c).controller_active
+            // The game draws: RTSS has it, so its statistics go on and its program is known.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.apps = [(11u32, "C:\\Games\\one\\Real.exe")] })
+            let procs: Vec<gn.os.Process> = [rt_runs(10u32, 1010, rt_exe(dir, "one")), gn.os.Process { pid: 11u32, parent: 10u32, started: 1_011_000, exe: rt_exe(dir, "one") }]
+            rtss_tick(mut c, lab, 20, procs.clone())
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.hotkeys.clone()) == [(0u32, 0x79u32)] && std.sync.Shared.with_mutex(rt, |mut m| m.stats.contains(11u32)) && rtss_shown(c).controller_active
+            assert c.rtss.docs.programs.lookup(RT_ONE) == .Some("Real.exe")
+            let shown = rt_text(p)
+            let hidden = rtss_layout(p, 4u64, true).text
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == shown
+            // The keyboard shortcut hides and shows, and the saved profile stays.
+            c.handle(.Outside("hotkey"))
+            rtss_settle(mut c, lab)
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == hidden
+            c.handle(.Outside("hotkey"))
+            rtss_settle(mut c, lab)
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == shown && !hud_own(c, RT_ONE).start_hidden
+            // The controller does the same, once for each press.
+            let both = gn.contract.PAD_BIT_MENU | gn.contract.PAD_BIT_X
+            rtss_send(mut c, lab, .PadState(both))
+            rtss_send(mut c, lab, .PadState(both | gn.contract.PAD_BIT_A))
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == hidden
+            // A shortcut that another program has.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.taken = true })
+            rtss_send(mut c, lab, .SetProfile(gn.contract.HudProfile { toggle_keys: ["F9"], ..p.clone() }))
+            assert rtss_shown(c).rtss.key_busy
+            // No game with an overlay: the shortcut is free again.
+            rtss_tick(mut c, lab, 20, [])
+            rtss_tick(mut c, lab, 20, [])
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.hotkeys[m.hotkeys.len() - 1u64]) == (0u32, 0u32) && !rtss_shown(c).rtss.key_busy
+        }
+    }
+}

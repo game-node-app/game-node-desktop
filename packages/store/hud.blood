@@ -47,6 +47,7 @@ fn save_hud_game(tx: sql.Tx, key: str, g: HudGame) needs { sql.Db } fails { sql.
 fn forget_hud_game(tx: sql.Tx, key: str) needs { sql.Db } fails { sql.Error } {
     run(tx, sql"DELETE FROM hud_games WHERE entry_key = ${key}")?
     if !key.is_empty() { run(tx, sql"DELETE FROM hud_profiles WHERE owner = ${key}")? }
+    run(tx, sql"DELETE FROM rtss_programs WHERE entry_key = ${key}")?
 }
 
 fn load_hud(tx: sql.Tx) -> HudDocs needs { sql.Db } fails { sql.Error } {

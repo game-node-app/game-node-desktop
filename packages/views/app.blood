@@ -32,6 +32,8 @@ pub enum Dialog {
     CloudDisconnect, CloudDelete(str)
     /// The cover and the artwork of a game.
     Pictures(str)
+    /// What the setup of RTSS changes, before Windows is asked.
+    RtssSetup
 }
 
 pub struct Toast {

@@ -1,0 +1,270 @@
+/// RTSS, the overlay of games on Windows: what its screens say and offer beyond the form, the preview and the window of
+/// `hud.blood`, which both overlays use.
+namespace gn.views
+
+fn on_rtss(a: App) -> bool { a.snap.hud is .Some(h) && h.overlay is .Rtss }
+
+/// The name of the overlay of this computer.
+fn hud_name(a: App) -> str { a.t(if on_rtss(a) { "rtss.title" } else { "hud.title" }) }
+
+/// RTSS reads neither the battery nor Wine.
+fn hud_has(a: App, m: gn.contract.HudMetric) -> bool { !on_rtss(a) || !(m is .Wine | .Battery) }
+
+/// The profile as the preview shows it.
+fn hud_shown(a: App, p: gn.contract.HudProfile) -> gn.contract.HudProfile {
+    if !on_rtss(a) { return p.clone() }
+    gn.contract.HudProfile { metrics: [m for m in p.metrics if hud_has(a, m)], ..p.clone() }
+}
+
+// ---- The state of RTSS -------------------------------------------------------------------------
+
+fn rtss_trouble_text(a: App, t: gn.contract.RtssTrouble) -> (str, str) {
+    match t {
+        .Refused => (a.t("rtss.refused"), a.t("hud.failText"))
+        .GameRunning => (a.t("rtss.gameRunning"), "")
+        .NotSaved => (a.t("rtss.notSaved"), a.t("hud.failText"))
+        .NotKept => (a.t("rtss.notKept"), a.t("rtss.notKeptText"))
+        .Failed => (a.t("rtss.failed"), "")
+    }
+}
+
+fn rtss_warning(title: str, body: str) -> HudNote { HudNote { tone: .Warning, icon: .AlertTriangle, title: title.clone(), body: body.clone() } }
+
+/// The first thing about RTSS that needs words. The page of the settings also says that it is ready, and offers the
+/// removal; the window of a game says nothing then.
+fn rtss_note(a: App, r: gn.contract.RtssView, page: bool) -> Option<HudNote> {
+    if r.busy is .Some(action) { return .Some(HudNote { icon: .Loader2, body: a.t(if action is .Start { "rtss.starting" } else { "rtss.asking" }) }) }
+    let check: Option<(str, gn.contract.HudInput)> = .Some((a.t("Check again"), .Check))
+    let setup: Option<(str, gn.contract.HudInput)> = .Some((a.t("rtss.setup"), .RtssSetup))
+    let download: Option<(str, gn.contract.HudInput)> = .Some((a.t("rtss.download"), .RtssDownload))
+    let remove: Option<(str, gn.contract.HudInput)> = .Some((a.t("rtss.remove"), .RtssRemove))
+    let note: Option<HudNote> = match r.state {
+        .Checking => .None
+        .NotInstalled => .Some(HudNote { go: download, also: check, main: true, ..rtss_warning(a.t("rtss.notInstalled"), "") })
+        .TooOld => .Some(HudNote { go: download, also: check, main: true, ..rtss_warning(a.t("rtss.tooOld"), a.t("rtss.tooOldText")) })
+        .KeyInUse => .Some(HudNote { go: check, ..rtss_warning(a.t("rtss.keyInUse"), a.t("rtss.keyInUseText")) })
+        .NotSetUp => .Some(HudNote { tone: .Brand, icon: .PlugConnected, title: a.t("rtss.notSetUp"), body: a.t("rtss.notSetUpText"), go: setup, main: true })
+        .NotRunning => {
+            let go: Option<(str, gn.contract.HudInput)> = if r.game_running { .None } else { .Some((a.t("rtss.start"), .RtssStart)) }
+            .Some(HudNote { go, main: true, ..rtss_warning(a.t("rtss.notRunning"), a.t("rtss.notRunningText")) })
+        }
+        .Ready => if page { .Some(HudNote { tone: .Success, icon: .CircleCheck, title: a.t("rtss.ready") }) } else { .None }
+    }
+    // What GameNode wrote can be taken back in every state in which RTSS is there.
+    if page && r.set_up && note is .Some(n) && !(r.state is .NotInstalled) {
+        // An RTSS that is too old keeps *Check again*, so the removal is one more button.
+        note = .Some(if n.also is .None { HudNote { also: remove, ..n.clone() } } else { HudNote { extra: remove, ..n.clone() } })
+    }
+    if r.trouble is .Some(t) {
+        let (title, body) = rtss_trouble_text(a, t)
+        let n = note ?? HudNote {}
+        return .Some(HudNote { tone: .Danger, icon: .AlertTriangle, title: move title, body: move body, ..n })
+    }
+    if r.waits && r.state is .Ready {
+        let n = note ?? HudNote {}
+        return .Some(HudNote { tone: .Warning, icon: .AlertTriangle, title: a.t("rtss.waits"), body: a.t("rtss.waitsText"), ..n })
+    }
+    note
+}
+
+/// The setup says first what changes in RTSS; the removal and the rest go to Windows at once.
+fn rtss_msg(i: gn.contract.HudInput) -> Msg { if i is .RtssSetup { .Show(.RtssSetup) } else { .Do(.Hud(i.clone())) } }
+
+fn rtss_icon(i: gn.contract.HudInput) -> gn.uikit.IconName {
+    match i {
+        .RtssSetup => .PlugConnected
+        .RtssDownload => .Download
+        .RtssStart => .CirclePlay
+        .RtssRemove => .ArrowBackUp
+        _ => .Refresh
+    }
+}
+
+fn rtss_confirm(a: App, mut v: ui.View<Msg>) {
+    let p = gn.uikit.confirm(mut v, "rtss-setup", .Brand, .PlugConnected, a.t("rtss.confirm.title"), a.t("rtss.confirm.body"), Msg.Hide)
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "c", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "r", a.t("rtss.confirm.accept"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.ShieldCheck) }, .All([.Hide, .Do(.Hud(.RtssSetup))]))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+fn rtss_online(a: App, mut v: ui.View<Msg>, w: f32) {
+    gn.uikit.para(mut v, "online", a.t("rtss.online"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+}
+
+// ---- The FPS limit -----------------------------------------------------------------------------
+
+/// A limit in a sentence.
+fn rtss_fps_text(a: App, n: u32) -> str { if n == 0u32 { a.t("hud.noLimit") } else { "$n FPS" } }
+
+/// The limit of the default profile or of the game in the window, as the controls show it.
+struct RtssLimitLine {
+    value: str = "—"
+    help: str = ""
+    warn: bool = false
+    enabled: bool = false
+    /// A choice waits for "Apply".
+    draft: bool = false
+}
+
+fn rtss_own_text(a: App, l: gn.contract.RtssLimit) -> str {
+    match l { .Default => a.t("rtss.limit.same"), .Fps(n) => hud_limit_text(a, n) }
+}
+
+/// The limit that the default profile shows: the one that waits for "Apply", else the one of RTSS.
+fn rtss_default_limit(r: gn.contract.RtssView) -> Option<u32> { if r.draft is .Some(n) { .Some(n) } else { r.limit } }
+
+fn rtss_limit_line(a: App, h: gn.contract.HudView, game: bool) -> RtssLimitLine {
+    let free = h.rtss.set_up && h.rtss.busy is .None
+    if !game {
+        let value: str = match rtss_default_limit(h.rtss) { .Some(n) => hud_limit_text(a, n), .None => "—" }
+        return RtssLimitLine { value, help: a.t(if h.rtss.set_up { "rtss.limit.defaultHelp" } else { "rtss.limit.setupFirst" }), enabled: free, draft: h.rtss.draft is .Some(_) }
+    }
+    let .Some(e) = h.editor else { return RtssLimitLine {} }
+    let g = e.rtss
+    let help = if !h.rtss.set_up { a.t("rtss.limit.setupFirst") }
+        else if g.program.is_empty() { a.t("rtss.limit.openOnce") }
+        else if !g.shares.is_empty() { a.t1("rtss.limit.shares", g.shares) }
+        else { "".clone() }
+    let shown: gn.contract.RtssLimit = g.draft ?? g.limit
+    RtssLimitLine { value: rtss_own_text(a, shown), help, warn: !g.shares.is_empty(), enabled: free && !g.program.is_empty(), draft: g.draft is .Some(_) }
+}
+
+/// The FPS limit of RTSS: a draft until "Apply", which asks Windows.
+fn rtss_limit(a: App, mut v: ui.View<Msg>, game: bool, w: f32) {
+    let .Some(h) = a.snap.hud.clone() else { return }
+    let l = rtss_limit_line(a, h.clone(), game)
+    let apply = a.t("rtss.apply")
+    let busy = h.rtss.busy == .Some(gn.contract.RtssAction.Limit)
+    let show = l.draft || busy
+    // Wide enough for "Same as default" in the menu of a game.
+    let pick = if game { 184.0 } else { 150.0 }
+    let side = pick + (if show { btn_w(mut v, apply, true) + 8.0 } else { 0.0 })
+    let scope = hud_scope(game)
+    line(a, mut v, "limit", w, SettingLine { label: a.t("hud.limit"), help: l.help.clone(), help_warn: l.warn, side }, |mut v| {
+        v.row("c", ui.Box { w: .Fixed { pt: side }, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            picker(a, mut v, "c", "rtss-limit:$scope", l.value, !l.enabled, true, pick)
+            if show { act(mut v, "apply", apply, gn.uikit.Btn { kind: .Primary, icon: .Some(.ShieldCheck), loading: busy, disabled: !l.enabled }, .Do(.Hud(if game { .ApplyGameLimit } else { .ApplyLimit }))) }
+        })
+    })
+}
+
+/// A game that is off or uses the default profile keeps a limit of its own in RTSS until the user takes it out.
+fn rtss_own_limit(a: App, mut v: ui.View<Msg>, e: gn.contract.HudEditor, w: f32) {
+    let .Some(h) = a.snap.hud.clone() else { return }
+    let .Fps(n) = e.rtss.limit else { return }
+    let label = a.t("rtss.limit.useDefault")
+    let busy = h.rtss.busy == .Some(gn.contract.RtssAction.Limit)
+    let card = open_card(mut v, "own-limit", w, gn.uikit.COLOR_BORDER_SUBTLE)
+    let side = btn_w(mut v, label, true)
+    line(a, mut v, "l", w - 2.0, SettingLine { first: true, label: a.t1("rtss.limit.own", rtss_fps_text(a, n)), side }, |mut v| {
+        act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.ShieldCheck), loading: busy, disabled: !h.rtss.set_up || h.rtss.busy is .Some(_) }, .Do(.Hud(.UseDefaultLimit)))
+    })
+    v.end(move card)
+}
+
+/// The list of the limit of "game" or "default".
+fn rtss_menu(a: App, scope: str) -> Vec<gn.uikit.MenuItem<Msg>> {
+    let game = scope == "game"
+    [choice_item(x.1.clone(), x.2, rtss_pick_msg(game, x.0.clone())) for x in rtss_values(a, game)]
+}
+
+fn rtss_pick_msg(game: bool, value: str) -> Msg {
+    let n: Option<u32> = if value == "default" { .None } else { .Some((std.num.parse_u64(value) ?? 0u64).to_u32()) }
+    if game { .Do(.Hud(.DraftGameLimit(match n { .Some(x) => .Fps(x), .None => .Default }))) }
+    else { .Do(.Hud(.DraftLimit(n ?? 0u32))) }
+}
+
+// ---- The page of the settings ------------------------------------------------------------------
+
+fn rtss_page(a: App, mut v: ui.View<Msg>, h: gn.contract.HudView, w: f32) {
+    if rtss_note(a, h.rtss, true) is .Some(n) { hud_callout(a, mut v, n, h.rtss.busy is .Some(_), w) }
+    let card = open_card(mut v, "source", w, gn.uikit.COLOR_BORDER_SUBTLE)
+    line(a, mut v, "l", w - 2.0, SettingLine { first: true, label: a.t("hud.default"), help: a.t1("hud.defaultText", "${h.default_count}"), side: 0.0 }, |mut v| {})
+    v.end(move card)
+    hud_preview(a, mut v, h.default_profile, if h.default_profile.start_hidden { a.t("hud.hidden") } else { "" }, "", w, 190.0)
+    hud_form(a, mut v, h.default_profile, false, false, w)
+    rtss_online(a, mut v, w)
+}
+
+// ---- Big Picture -------------------------------------------------------------------------------
+
+/// The controls under the mode selector: the actions that the state of RTSS asks for, and then the profile.
+fn bp_rtss_rows(a: App, h: gn.contract.HudView, game: bool) -> Vec<BpHudRow> {
+    let out: Vec<BpHudRow> = []
+    let e: Option<gn.contract.HudEditor> = if game { h.editor.clone() } else { .None }
+    if game && e is .None { return out }
+    if rtss_note(a, h.rtss, !game) is .Some(n) {
+        for x in [n.go.clone(), n.also.clone(), n.extra.clone()] {
+            let .Some(g) = x else { continue }
+            match g.1 {
+                .RtssSetup => out.push(.RtssSetup)
+                .RtssRemove => out.push(.RtssRemove)
+                .RtssStart => out.push(.RtssStart)
+                .RtssDownload => out.push(.RtssDownload)
+                .Check => out.push(.Check)
+                _ => {}
+            }
+        }
+    }
+    if e is .Some(x) {
+        if !(x.mode is .Custom) && x.rtss.limit is .Fps(_) { out.push(.UseDefaultLimit) }
+        if x.mode is .Default { out.push(.OpenDefault) }
+        if !(x.mode is .Custom) { return out }
+    }
+    out.push(.Preset)
+    for m in gn.contract.HUD_METRICS { if hud_has(a, m) { out.push(.Metric(m)) } }
+    out.push(.Position)
+    out.push(.Layout)
+    out.push(.Size)
+    out.push(.Background)
+    out.push(.Limit)
+    let line = rtss_limit_line(a, h.clone(), game)
+    if line.draft && line.enabled { out.push(.ApplyLimit) }
+    out.push(.StartHidden)
+    out.push(.ToggleKey)
+    out.push(.TogglePad)
+    out.push(.ResetKeys)
+    out.push(.ResetProfile)
+    out
+}
+
+/// The limits for the picker of Big Picture: the value, its text, a note and whether it is the chosen one.
+fn bp_rtss_limits(a: App, game: bool) -> Vec<(str, str, str, bool)> {
+    let out: Vec<(str, str, str, bool)> = []
+    for item in rtss_values(a, game) { out.push((item.0.clone(), item.1.clone(), "", item.2)) }
+    out
+}
+
+/// The values of the limit: "default" or the number, its text, and whether it is the chosen one.
+fn rtss_values(a: App, game: bool) -> Vec<(str, str, bool)> {
+    let out: Vec<(str, str, bool)> = []
+    let .Some(h) = a.snap.hud.clone() else { return out }
+    if game {
+        let .Some(e) = h.editor.clone() else { return out }
+        let now: gn.contract.RtssLimit = e.rtss.draft ?? e.rtss.limit
+        out.push(("default".clone(), a.t("rtss.limit.same"), now is .Default))
+        for n in gn.contract.HUD_LIMITS { out.push(("$n", hud_limit_text(a, n), now == .Fps(n))) }
+    } else {
+        let now = rtss_default_limit(h.rtss)
+        for n in gn.contract.HUD_LIMITS { out.push(("$n", hud_limit_text(a, n), now == .Some(n))) }
+    }
+    out
+}
+
+fn bp_rtss_pick(mut a: App, game: bool, value: str) {
+    if rtss_pick_msg(game, value) is .Do(command) { send(mut a, command) }
+}
+
+/// Left and right on the limit row: the next value, as a draft.
+fn bp_rtss_step(mut a: App, game: bool, delta: i64) {
+    let .Some(h) = a.snap.hud.clone() else { return }
+    if !rtss_limit_line(a, h, game).enabled { return }
+    let values = rtss_values(a, game)
+    let n = values.len()
+    if n == 0u64 { return }
+    let at: u64 = 0
+    for i in 0u64..n { if values[i].2 { at = i } }
+    bp_rtss_pick(mut a, game, values[bp_hud_wrap(at, n, delta)].0.clone())
+}

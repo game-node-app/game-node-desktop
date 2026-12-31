@@ -1,0 +1,91 @@
+namespace gn.engine
+
+/// The part of the file that draws: the text of the layer, without its mark.
+fn rtss_drawn(l: RtssLayout) -> str {
+    for line in l.text.lines() {
+        let clean = line.trim().clone()
+        if clean.starts_with("Text=") { return std.text.replace(std.text.replace(clean[5u64..clean.len()].clone(), l.mark, ""), RTSS_NAMES, "") }
+    }
+    "no text"
+}
+
+fn rtss_with(metrics: Vec<gn.contract.HudMetric>) -> RtssLayout { rtss_layout(gn.contract.HudProfile { metrics: metrics.clone() }, 4u64, false) }
+
+/// The tag that shows each metric. Wine and the battery have none.
+fn rtss_tag(m: gn.contract.HudMetric) -> str {
+    match m {
+        .Fps => "<FR>", .Frametime => "<FT>", .Graph => "<G=Frametime,", .Lows => "<FR10L>"
+        .GpuUse => "%GPU1 usage%", .GpuTemp => "%GPU1 temperature%", .GpuClock => "%GPU1 clock%", .GpuPower => "%GPU1 power%", .Vram => "%GPU1 memory usage%"
+        .CpuUse => "%CPU usage%", .CpuTemp => "%CPU temperature%", .CpuPower => "%CPU power%", .Cores => "%CPU4 usage%"
+        .Ram => "%RAM usage%", .Resolution => "<RES>", .Time => "<TIME=%H:%M>", .Battery => "", .Wine => ""
+    }
+}
+
+test "rtss: each metric has its tag and its source, and only when the profile has it" {
+    for m in gn.contract.HUD_METRICS {
+        let tag = rtss_tag(m)
+        let on = rtss_with(gn.contract.with_metric([], m, true))
+        let off = rtss_with([x for x in gn.contract.HUD_METRICS if x != m])
+        if tag.is_empty() {
+            assert rtss_drawn(on).is_empty()
+            continue
+        }
+        assert rtss_drawn(on).contains(tag) && !rtss_drawn(off).contains(tag)
+        if tag.starts_with("%") {
+            let source = "Name=${tag[1u64..tag.len() - 1u64]}\r\n"
+            assert on.text.contains(source) && !off.text.contains(source)
+        }
+    }
+    // One source for each core, and no more than the file can hold.
+    let cores = rtss_layout(gn.contract.HudProfile { metrics: gn.contract.HUD_METRICS.to_vec() }, 500u64, false)
+    assert cores.text.contains("%CPU64 usage%") && !cores.text.contains("%CPU65 usage%")
+    for line in cores.text.lines() { assert line.len() < 4095u64 }
+    assert cores.text.contains("Name=RAM usage\r\nUnits=GB\r\nFormat=%.1f\r\nFormula=x/1024\r\nProvider=HAL\r\nID=RAM usage\r\n")
+}
+
+test "rtss: the three models" {
+    let fps = rtss_drawn(rtss_with(gn.contract.hud_model(.Fps)))
+    assert fps == " <C4>FPS<C> <C5><A0><FR><A>FPS<C>"
+    let basic = rtss_drawn(rtss_with(gn.contract.hud_model(.Basic)))
+    assert basic == " <C0>GPU<C> <C5><A0>%GPU1 usage%<A>%<C>\\n <C1>CPU<C> <C5><A0>%CPU usage%<A>%<C>\\n <C4>FPS<C> <C5><A0><FR><A>FPS <A0><FT><A>ms<C>\\n <C4>Frametime<C>\\n <G=Frametime,-20,-2,1,0,50,0>"
+    let detailed = rtss_with(gn.contract.hud_model(.Detailed))
+    // The fourth value of the GPU goes to the next line, under the first one.
+    assert rtss_drawn(detailed).contains("<A0>%GPU1 power%<A>W<C>\\n      <C5><A0>%GPU1 clock%<A>MHz<C>\\n")
+    assert rtss_drawn(detailed).contains("\\n <C4>1%<C>   <C5><A0><FR10L><A>FPS<C>\\n")
+    assert detailed.text.contains("Sources=9\r\n") && detailed.text.contains("\r\nText=$RTSS_NAMES ")
+}
+
+test "rtss: the position, the size and the background" {
+    let p = gn.contract.HudProfile {}
+    let places: [(gn.contract.HudPosition, u64); 8] = [(.TopLeft, 0), (.TopCenter, 1), (.TopRight, 2), (.MiddleLeft, 3), (.MiddleRight, 5), (.BottomLeft, 6), (.BottomCenter, 7), (.BottomRight, 8)]
+    for x in places { assert rtss_layout(gn.contract.HudProfile { position: x.0, ..p.clone() }, 4u64, false).text.contains("\r\nPositionSticky=${x.1}\r\n") }
+    for x in [(18u32, 9u32), (24u32, 12u32), (32u32, 16u32)] { assert rtss_layout(gn.contract.HudProfile { size: x.0, ..p.clone() }, 4u64, false).text.contains("\r\nFontHeight=-${x.1}\r\n") }
+    for x in [(25u32, "40"), (50u32, "80"), (75u32, "BF"), (100u32, "FF")] { assert rtss_layout(gn.contract.HudProfile { background: x.0, ..p.clone() }, 4u64, false).text.contains("\r\nBgndColor=${x.1}000000\r\n") }
+    assert !rtss_layout(gn.contract.HudProfile { background: 0u32, ..p.clone() }, 4u64, false).text.contains("BgndColor")
+    // The box is as wide as the widest line and as high as all of them, with two lines for the graph.
+    assert rtss_layout(p, 4u64, false).text.contains("\r\nExtentX=-22\r\nExtentY=-6\r\n")
+}
+
+test "rtss: the layouts" {
+    let p = gn.contract.HudProfile {}
+    let wide = rtss_layout(gn.contract.HudProfile { layout: .Horizontal, ..p.clone() }, 4u64, false)
+    assert !rtss_drawn(wide).contains("\\n") && rtss_drawn(wide).contains("<G=Frametime,-7,-1,1,0,50,0>")
+    assert wide.text.contains("\r\nExtentY=-1\r\n")
+    let compact = rtss_layout(gn.contract.HudProfile { layout: .Compact, ..p }, 4u64, false)
+    assert rtss_drawn(compact).starts_with("<C0>GPU<C> ") && !rtss_drawn(compact).contains(">Frametime<C>") && rtss_drawn(compact).contains("<A1><FR><A>")
+    assert compact.text.contains("\r\nExtentY=-5\r\n")
+}
+
+test "rtss: an empty layout has only the mark, and each text has a mark of its own" {
+    let empty = rtss_empty_layout()
+    assert rtss_drawn(empty).is_empty() && empty.text.contains("\r\nText=${empty.mark}\r\n")
+    assert empty.text.contains("Sources=0\r\n") && empty.text.contains("Layers=1\r\n") && !empty.text.contains("BgndColor") && !empty.text.contains("Extent")
+    assert rtss_with([]).text == empty.text && rtss_with([.Wine, .Battery]).text == empty.text
+    assert rtss_layout(gn.contract.HudProfile {}, 4u64, true).text == empty.text
+    let p = gn.contract.HudProfile {}
+    let one = rtss_layout(p, 4u64, false)
+    assert one.mark == rtss_layout(p, 4u64, false).mark && one.mark.len() == 13u64 && one.mark.starts_with("<C=") && one.mark.ends_with("><C>")
+    assert one.mark != rtss_layout(gn.contract.HudProfile { position: .TopRight, ..p.clone() }, 4u64, false).mark && one.mark != empty.mark
+    assert one.text.ends_with("${one.mark}\r\n")
+    for i in 0u64..one.text.len() { assert one.text.byte(i) < 127u8 && (one.text.byte(i) != 10u8 || one.text.byte(i - 1u64) == 13u8) }
+}

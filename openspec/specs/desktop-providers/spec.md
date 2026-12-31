@@ -504,6 +504,15 @@ writes with `client_running` while Steam is running, and when Steam is closed SH
 surgical format-preserving atomic edit of `CompatToolMapping` in `config/config.vdf` (creating
 `config.vdf.gamenode.bak` and verifying the resulting VDF before renaming).
 
+#### Scenario: Facts of an installed game
+- **WHEN** the Steam scan runs on Linux
+- **THEN** every installed game reports whether it runs natively, through Proton or through another compatibility tool
+- **AND** the scan does not write Steam files and does not use the network
+
+#### Scenario: Change while Steam runs
+- **WHEN** the user changes the compatibility tool of a game while Steam is open
+- **THEN** the change is refused with `client_running` and Steam files do not change
+
 ### Requirement: Epic Games Store on Linux
 On Linux the Epic plugin SHALL discover installed games from the native Linux Epic Games Launcher
 data folder (`$XDG_DATA_HOME/com.epicgames.eglv2` or `~/.local/share/com.epicgames.eglv2`) by

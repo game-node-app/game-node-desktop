@@ -2,7 +2,7 @@
 namespace gn.engine
 
 /// Runs the engine in `dir`: sends `commands` when it is ready, waits until `done` says so, and ends it.
-fn live(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>, commands: Vec<gn.contract.Command>, done: (gn.contract.Snapshot) -> bool) -> gn.contract.Snapshot needs { gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+fn live(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>, commands: Vec<gn.contract.Command>, done: (gn.contract.Snapshot) -> bool) -> gn.contract.Snapshot needs { gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, gn.os.Registry, gn.os.Rtss } {
     let snap = gn.contract.Snapshot {}
     let (board, msgs, ended) = (board(), messages(), ending())
     let s = Setup { plugins: [], official_dir: "$dir/none", exe: "/app/gamenode", ..setup(dir) }
@@ -32,7 +32,7 @@ fn source_in(dir: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { sql.Er
 fn file_names(dir: str) -> Vec<str> needs { std.sys.Fs } { let out = [e.name.clone() for e in (std.sys.Fs.list(dir) ?? [])]; out.sort(); out }
 
 test "a copy is made, survives damaged data, and comes back" {
-    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.os.Registry.Live, gn.os.Rtss.Live } {
         let t = std.r#test.TempDir.with_prefix("gn-copies")?
         defer t.close()?
         let dir = t.path()
@@ -66,7 +66,7 @@ test "a copy is made, survives damaged data, and comes back" {
 }
 
 test "the user can start with empty data only when the old data cannot be read" {
-    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.os.Registry.Live, gn.os.Rtss.Live } {
         let t = std.r#test.TempDir.with_prefix("gn-copies")?
         defer t.close()?
         let dir = t.path()
@@ -87,8 +87,7 @@ fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Erro
     provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } {
         gn.store.prepare()?
         // As a version before the last migration left it.
-        let _ = sql"ALTER TABLE play_totals DROP COLUMN first_played_at".exec()?
-        let _ = sql"ALTER TABLE play_submissions DROP COLUMN accepted_first_played_at".exec()?
+        let _ = sql"ALTER TABLE rtss_limits DROP COLUMN former_denominator".exec()?
         let _ = sql"DELETE FROM schema_migrations WHERE version = ${gn.store.shape()}".exec()?
     }
 }
@@ -96,7 +95,7 @@ fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Erro
 fn shape_in(file: str) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } { provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } { sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? } }
 
 test "an update of the data waits for its copy" {
-    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.os.Registry.Live, gn.os.Rtss.Live } {
         let t = std.r#test.TempDir.with_prefix("gn-copies")?
         defer t.close()?
         let dir = t.path()

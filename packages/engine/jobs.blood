@@ -89,6 +89,7 @@ pub enum Msg {
     Proton(ProtonEvent)
     ProtonGet(GetEvent)
     Hud(HudEvent)
+    Rtss(RtssEvent)
     Tool(ToolEvent)
     Update(UpdateEvent)
     /// A line of the tray or of a second process.
@@ -179,6 +180,8 @@ pub enum Job {
     Proton(ProtonJob)
     ProtonGet(GetJob)
     Hud(HudJob)
+    /// `rtss_task` does these.
+    Rtss(RtssJob)
     Tool(ToolJob)
     Update(UpdateJob)
     Plugin(PluginJob)
@@ -191,6 +194,8 @@ pub enum StoreJob {
     Boot
     Library { op: u64, account: str }
     Write(Vec<gn.store.Change>)
+    /// Writes what a question of Windows needs first, and tells whether it is saved.
+    Rtss(Vec<gn.store.Change>)
     /// Writes changes that do not belong together, in this order. One that fails takes no other one with it.
     Each(Vec<gn.store.Change>)
     /// Writes a saved view and answers with its id.

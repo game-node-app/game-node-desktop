@@ -1,0 +1,594 @@
+/// RTSS, the overlay of games on Windows: its state, what it shows and the actions of the user. The work on its files and
+/// on its process is in `rtsswork.blood`; the profiles and the modes are those of `hud.blood`.
+namespace gn.engine
+
+/// The page where the user gets RTSS.
+const RTSS_PAGE: str = "https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/"
+
+pub struct RtssCore {
+    pub docs: gn.store.RtssDocs = gn.store.RtssDocs {}
+    /// The database was read. Without it nothing is written to RTSS.
+    pub read: bool = false
+    seen: RtssSeen = RtssSeen {}
+    busy: Option<gn.contract.RtssAction> = .None
+    trouble: Option<gn.contract.RtssTrouble> = .None
+    next: Option<RtssNext> = .None
+    draft: Option<u32> = .None
+    game_draft: Option<gn.contract.RtssLimit> = .None
+    /// Games that GameNode started and has not seen running yet: when, and the number of that start.
+    starting: Map<str, (i64, u64)> = Map.new()
+    /// The games with an overlay that run or start; the one that started last is at the end.
+    games: Vec<str> = []
+    /// A shortcut hid or showed the overlay of a game, against its profile.
+    hidden: Map<str, bool> = Map.new()
+    /// The layout that RTSS has, or "".
+    loaded: str = ""
+    loading: bool = false
+    stale: bool = false
+    /// The last load did not arrive, so another one follows.
+    retry: bool = false
+    waits: bool = false
+    /// The registered shortcut; a key of 0 is none.
+    modifiers: u32 = 0
+    key: u32 = 0
+    key_busy: bool = false
+}
+
+/// An action that waits for the database and then for Windows.
+struct RtssNext {
+    action: gn.contract.RtssAction
+    args: Vec<str> = []
+    setup: Option<gn.store.RtssSetup> = .None
+    limit: Option<gn.store.RtssLimitRow> = .None
+}
+
+fn rtss_on(c: Core) -> bool { c.setup.windows && c.hud.read && c.rtss.read }
+
+fn rtss_places(c: Core) -> RtssPlaces {
+    let file = gn.os.join(gn.os.join(c.setup.paths.data_dir(), "rtss"), "gamenode.ovl")
+    RtssPlaces { path: std.text.replace(file, "/", "\\"), file: move file }
+}
+
+/// The last part of a path.
+fn rtss_file_name(path: str) -> str {
+    let from: u64 = 0
+    for i in 0u64..path.len() { if path.byte(i) == '\\' || path.byte(i) == '/' { from = i + 1u64 } }
+    path[from..path.len()].clone()
+}
+
+fn rtss_boot(mut c: Core, docs: Option<gn.store.RtssDocs>) {
+    if !c.setup.windows { return }
+    if docs is .Some(d) { c.rtss.docs = d.clone(); c.rtss.read = true }
+    // A look that finds RTSS ready also takes away what a run that ended badly left on the screen.
+    rtss_look(mut c)
+}
+
+// --- the games ---------------------------------------------------------------------------------
+
+fn rtss_overlay(c: Core, key: str) -> bool { (c.play.runs.contains(key) || c.rtss.starting.contains(key)) && !(hud_game(c, key).mode is .Off) }
+
+/// Brings the list of games with an overlay up to date; whether it changed.
+fn rtss_games(mut c: Core) -> bool {
+    for key in c.rtss.starting.keys() {
+        if c.play.runs.contains(key) || c.now - (c.rtss.starting.lookup(key) ?? (0, 0u64)).0 > HUD_START {
+            if !c.play.runs.contains(key) { let _ = c.rtss.hidden.remove(key) }
+            let _ = c.rtss.starting.remove(key)
+        }
+    }
+    let games = [k.clone() for k in c.rtss.games if rtss_overlay(c, k)]
+    for key in c.play.runs.keys() { if !games.contains(key) && rtss_overlay(c, key) { games.push(key.clone()) } }
+    for key in c.rtss.starting.keys() { if !games.contains(key) && rtss_overlay(c, key) { games.push(key.clone()) } }
+    for key in c.rtss.hidden.keys() { if !games.contains(key) { let _ = c.rtss.hidden.remove(key) } }
+    if games == c.rtss.games { return false }
+    c.rtss.games = move games
+    c.dirty = true
+    true
+}
+
+fn rtss_changed(mut c: Core) {
+    if !rtss_on(c) { return }
+    let _ = rtss_games(mut c)
+    rtss_shortcut(mut c)
+    rtss_load(mut c, true)
+}
+
+/// Once a second: a game that began or ended, another window in front, or a load that did not arrive.
+fn rtss_follow(mut c: Core) {
+    if !rtss_on(c) { return }
+    if c.rtss.trouble == .Some(.GameRunning) && !rtss_game_runs(c) { c.rtss.trouble = .None; c.dirty = true }
+    let before = c.rtss.games.clone()
+    if rtss_games(mut c) {
+        if c.rtss.games.any(|k| !before.contains(k)) { rtss_look(mut c) }
+        rtss_shortcut(mut c)
+        rtss_load(mut c, false)
+    } else if !c.rtss.loading && (!c.rtss.games.is_empty() || c.rtss.retry) { rtss_load(mut c, false) }
+}
+
+/// The user started a game with *Play*: RTSS gets its layout before the game takes the front, so that a game that runs
+/// as administrator gets it too.
+fn rtss_play(mut c: Core, key: str, seq: u64) {
+    if !rtss_on(c) || hud_game(c, key).mode is .Off { return }
+    c.rtss.starting.insert(key.clone(), (c.now, seq))
+    let _ = c.rtss.hidden.remove(key)
+    c.rtss.games.retain(|k| k != key)
+    let _ = rtss_games(mut c)
+    rtss_shortcut(mut c)
+    rtss_load(mut c, false)
+}
+
+/// The start `seq` failed. Another action may have followed it; a later start of the same game has its own number.
+fn rtss_play_failed(mut c: Core, seq: u64) {
+    for key in c.rtss.starting.keys() {
+        if (c.rtss.starting.lookup(key) ?? (0, 0u64)).1 != seq { continue }
+        let _ = c.rtss.starting.remove(key)
+        rtss_changed(mut c)
+    }
+}
+
+// --- the layout --------------------------------------------------------------------------------
+
+fn rtss_hidden(c: Core, key: str, p: gn.contract.HudProfile) -> bool { c.rtss.hidden.lookup(key) ?? p.start_hidden }
+
+fn rtss_targets(c: Core) -> Vec<RtssTarget> {
+    let out: Vec<RtssTarget> = []
+    for key in c.rtss.games {
+        let p = hud_profile_of(c, key)
+        let hidden = rtss_hidden(c, key, p)
+        let pids = match c.play.runs.lookup(key) { .Some(r) => r.pids.clone(), .None => [] }
+        out.push(RtssTarget { key: key.clone(), pids, layout: rtss_layout(p, c.setup.cores, hidden), lows: !hidden && p.metrics.contains(.Lows) })
+    }
+    out
+}
+
+/// Whether a load can do something: GameNode set RTSS up, and the last look did not find the setup gone.
+fn rtss_usable(c: Core) -> bool { rtss_on(c) && c.rtss.docs.setup is .Some(_) && !(c.rtss.seen.state is .NotInstalled | .TooOld | .NotSetUp | .KeyInUse) }
+
+/// One load at a time; a change that comes during it follows.
+fn rtss_load(mut c: Core, rest: bool) {
+    if !rtss_usable(c) { c.rtss.retry = false; return }
+    if c.rtss.loading { c.rtss.stale = true; return }
+    c.rtss.loading = true
+    c.rtss.stale = false
+    c.jobs.push(.Rtss(.Load(RtssLoad { places: rtss_places(c), targets: rtss_targets(c), idle: rtss_empty_layout(), loaded: c.rtss.loaded.clone(), rest })))
+}
+
+/// The last job of the program: an overlay of GameNode must not stay on the screen.
+fn rtss_last(c: Core) -> Vec<Job> {
+    let idle = rtss_empty_layout()
+    // A load on its way can still put the layout of a game, so what RTSS has is then unknown.
+    if !rtss_usable(c) || c.rtss.games.is_empty() && !c.rtss.loading && !c.rtss.retry && (c.rtss.loaded.is_empty() || c.rtss.loaded == idle.text) { return [] }
+    let loaded = if c.rtss.loading { "".clone() } else { c.rtss.loaded.clone() }
+    [.Rtss(.Load(RtssLoad { places: rtss_places(c), idle: idle.clone(), loaded, tries: RTSS_LAST_TRIES }))]
+}
+
+// --- shortcuts ---------------------------------------------------------------------------------
+
+/// The key of Windows with this name of a key of the shortcut screen.
+fn rtss_virtual_key(name: str) -> Option<u32> {
+    if name.len() == 1u64 {
+        let b = name.byte(0)
+        if b >= 'a' && b <= 'z' { return .Some((b - 32u8).to_u32()) }
+        if b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' { return .Some(b.to_u32()) }
+        return .None
+    }
+    for n in 1u32..=12u32 { if name == "F$n" { return .Some(0x6Fu32 + n) } }
+    match name {
+        "Tab" => .Some(0x09u32), "Return" => .Some(0x0Du32), "BackSpace" => .Some(0x08u32), "space" => .Some(0x20u32)
+        "Insert" => .Some(0x2Du32), "Delete" => .Some(0x2Eu32), "Home" => .Some(0x24u32), "End" => .Some(0x23u32)
+        "Page_Up" => .Some(0x21u32), "Page_Down" => .Some(0x22u32), "Left" => .Some(0x25u32), "Up" => .Some(0x26u32)
+        "Right" => .Some(0x27u32), "Down" => .Some(0x28u32), "minus" => .Some(0xBDu32), "equal" => .Some(0xBBu32)
+        "bracketleft" => .Some(0xDBu32), "bracketright" => .Some(0xDDu32), "backslash" => .Some(0xDCu32)
+        "semicolon" => .Some(0xBAu32), "apostrophe" => .Some(0xDEu32), "comma" => .Some(0xBCu32)
+        "period" => .Some(0xBEu32), "slash" => .Some(0xBFu32), "grave" => .Some(0xC0u32)
+        _ => .None
+    }
+}
+
+/// The modifiers and the key of a combination; `.None` when Windows cannot take it, or it is the one of GameNode.
+fn rtss_combination(keys: Vec<str>) -> Option<(u32, u32)> {
+    if gn.contract.rtss_reserved(keys) { return .None }
+    let modifiers: u32 = 0
+    let key: u32 = 0
+    for k in keys {
+        match k {
+            "Control_L" | "Control_R" => { modifiers |= gn.os.KEY_CONTROL }
+            "Shift_L" | "Shift_R" => { modifiers |= gn.os.KEY_SHIFT }
+            "Alt_L" | "Alt_R" => { modifiers |= gn.os.KEY_ALT }
+            "Super_L" | "Super_R" => { modifiers |= gn.os.KEY_WIN }
+            _ => {
+                if key != 0u32 { return .None }
+                key = rtss_virtual_key(k) ?? return .None
+            }
+        }
+    }
+    if key == 0u32 { .None } else { .Some((modifiers, key)) }
+}
+
+/// Holds the shortcut of the game that started last, only while a game with an overlay runs.
+fn rtss_shortcut(mut c: Core) {
+    let wanted = (0u32, 0u32)
+    if rtss_usable(c) && !c.rtss.games.is_empty() {
+        let p = hud_profile_of(c, c.rtss.games[c.rtss.games.len() - 1u64])
+        wanted = rtss_combination(p.toggle_keys) ?? (0u32, 0u32)
+    }
+    if wanted.0 == c.rtss.modifiers && wanted.1 == c.rtss.key { return }
+    c.rtss.modifiers = wanted.0
+    c.rtss.key = wanted.1
+    if c.rtss.key_busy { c.rtss.key_busy = false; c.dirty = true }
+    c.jobs.push(.Rtss(.Hotkey { modifiers: wanted.0, key: wanted.1 }))
+}
+
+fn rtss_toggle(mut c: Core, key: str) {
+    let p = hud_profile_of(c, key)
+    let hidden = rtss_hidden(c, key, p)
+    c.rtss.hidden.insert(key.clone(), !hidden)
+}
+
+fn rtss_pressed(mut c: Core) {
+    if !rtss_on(c) || c.rtss.key == 0u32 { return }
+    let registered = (c.rtss.modifiers, c.rtss.key)
+    let changed = false
+    for key in c.rtss.games.clone() {
+        if rtss_combination(hud_profile_of(c, key).toggle_keys) == .Some(registered) { rtss_toggle(mut c, key); changed = true }
+    }
+    if changed { rtss_load(mut c, true) }
+}
+
+/// The buttons of the controller that are down now. A combination fires when all of its buttons go down together.
+fn rtss_pad(mut c: Core, mask: u32) {
+    let prev = c.hud.pad_prev
+    c.hud.pad_prev = mask
+    if mask == prev || !rtss_on(c) { return }
+    let changed = false
+    for key in c.rtss.games.clone() {
+        let p = hud_profile_of(c, key)
+        if p.toggle_buttons.is_empty() { continue }
+        let m = gn.contract.gamepad_mask_of(p.toggle_buttons)
+        if (mask & m) == m && (prev & m) != m { rtss_toggle(mut c, key); changed = true }
+    }
+    if changed { rtss_load(mut c, true) }
+}
+
+// --- the programs of the games -----------------------------------------------------------------
+
+/// The file name of the program of a game, or "" while nobody knows it.
+fn rtss_program(c: Core, key: str) -> str {
+    if c.rtss.docs.programs.lookup(key) is .Some(name) { return name.clone() }
+    if gn.contract.is_manual_key(key) {
+        for g in c.local.games {
+            if g.r.id != gn.contract.store_id_of(key) { continue }
+            let name = rtss_file_name(g.r.executable)
+            if rtss_program_ok(name) { return name }
+        }
+    }
+    ""
+}
+
+fn rtss_learned(mut c: Core, key: str, name: str) {
+    if !c.rtss.read || !rtss_program_ok(name) || c.rtss.docs.programs.lookup(key) == .Some(name.clone()) { return }
+    c.rtss.docs.programs.insert(key.clone(), name.clone())
+    save_small(mut c, .RtssProgramSaved { key: key.clone(), program: name.clone() })
+    c.dirty = true
+}
+
+/// The programs of the games that run. A name that is one of the processes of the game stays; else the one that started
+/// last is the game, because launchers start first.
+fn rtss_processes(mut c: Core, list: Vec<gn.os.Process>) {
+    if !c.setup.windows || !c.rtss.read { return }
+    for key in c.play.runs.keys() {
+        let .Some(run) = c.play.runs.lookup(key) else { continue }
+        let known = gn.text.lower(c.rtss.docs.programs.lookup(key) ?? "")
+        let newest = ""
+        let at: i64 = 0
+        let there = false
+        for p in list {
+            if !run.pids.contains(p.pid) { continue }
+            let name = rtss_file_name(p.exe)
+            if !rtss_program_ok(name) { continue }
+            if gn.text.lower(name) == known { there = true }
+            if newest.is_empty() || p.started > at { at = p.started; newest = name }
+        }
+        if !there && !newest.is_empty() { rtss_learned(mut c, key, newest) }
+    }
+}
+
+/// The title of another game whose program has the same name, or "".
+fn rtss_shares(c: Core, key: str, program: str) -> str {
+    if program.is_empty() { return "" }
+    let wanted = gn.text.lower(program)
+    let others: Vec<str> = [k.clone() for k in c.rtss.docs.programs.keys()]
+    for g in c.local.games { let k = gn.contract.manual_key(g.r.id); if !g.r.removed && !others.contains(k) { others.push(move k) } }
+    for other in others {
+        if other == key || gn.text.lower(rtss_program(c, other)) != wanted { continue }
+        if c.m.entries.get_view(other) is .Some(e) && e.name is .Some(n) { return n.clone() }
+    }
+    ""
+}
+
+// --- the actions -------------------------------------------------------------------------------
+
+fn rtss_look(mut c: Core) {
+    if !c.setup.windows { return }
+    let program = if c.hud.key.is_empty() { "".clone() } else { rtss_program(c, c.hud.key) }
+    c.jobs.push(.Rtss(.Look { places: rtss_places(c), program }))
+}
+
+fn rtss_game_runs(c: Core) -> bool { !c.play.runs.is_empty() || !c.rtss.starting.is_empty() || !c.play.began.is_empty() }
+
+/// Whether a new action can begin.
+fn rtss_free(mut c: Core) -> bool {
+    if c.rtss.busy is .Some(_) { return false }
+    c.rtss.trouble = .None
+    if !rtss_on(c) { c.rtss.trouble = .Some(.NotSaved); return false }
+    true
+}
+
+fn rtss_setup_start(mut c: Core) {
+    if !rtss_free(mut c) { return }
+    if rtss_game_runs(c) { c.rtss.trouble = .Some(.GameRunning); return }
+    c.rtss.busy = .Some(.Setup)
+    c.jobs.push(.Rtss(.BeforeSetup { places: rtss_places(c), layout: rtss_empty_layout().text, saved: c.rtss.docs.setup.clone() }))
+}
+
+fn rtss_remove_start(mut c: Core) {
+    if !rtss_free(mut c) { return }
+    let .Some(setup) = c.rtss.docs.setup.clone() else { return }
+    if rtss_game_runs(c) { c.rtss.trouble = .Some(.GameRunning); return }
+    c.rtss.busy = .Some(.Remove)
+    let args: Vec<str> = [c.setup.exe.clone()]
+    for a in rtss_remove_args(rtss_places(c).path, setup, c.rtss.docs.limits) { args.push(a.clone()) }
+    c.rtss.next = .None
+    c.jobs.push(.Rtss(.Elevate { action: .Remove, args }))
+}
+
+fn rtss_limit_row(c: Core, program: str) -> Option<gn.store.RtssLimitRow> {
+    for l in c.rtss.docs.limits { if gn.text.lower(l.program) == gn.text.lower(program) { return .Some(l.clone()) } }
+    .None
+}
+
+/// `program` "" is the global limit; `.None` is "Same as default".
+fn rtss_limit_start(mut c: Core, program: str, fps: Option<u32>) {
+    if !rtss_free(mut c) || c.rtss.docs.setup is .None { return }
+    c.rtss.busy = .Some(.Limit)
+    c.jobs.push(.Rtss(.BeforeLimit { program: program.clone(), fps, saved: rtss_limit_row(c, program) }))
+}
+
+/// Saves the former values first: without that nothing is asked.
+fn rtss_save_first(mut c: Core, move next: RtssNext, change: gn.store.Change) {
+    c.rtss.next = .Some(move next)
+    c.writes.push(.Rtss([change.clone()]))
+}
+
+fn rtss_input(mut c: Core, i: gn.contract.HudInput) {
+    let key = c.hud.key.clone()
+    match i {
+        .Open(wanted) => {
+            let .Some(row) = c.m.row(wanted) else { return }
+            if !row.installed { return }
+            c.hud.key = wanted.clone()
+            c.rtss.game_draft = .None
+            c.rtss.trouble = .None
+            rtss_look(mut c)
+        }
+        .Close => { c.hud.key = ""; c.rtss.game_draft = .None }
+        .SetMode(mode) => {
+            if key.is_empty() || !c.hud.read { return }
+            if mode is .Custom && !c.hud.docs.profiles.contains(key) { put_hud_profile(mut c, key, hud_default(c)) }
+            put_hud_game(mut c, key, gn.store.HudGame { mode, ..hud_game(c, key) })
+        }
+        .SetProfile(p) => {
+            if key.is_empty() || !(hud_game(c, key).mode is .Custom) { return }
+            if hud_own(c, key).start_hidden != p.start_hidden { let _ = c.rtss.hidden.remove(key) }
+            put_hud_profile(mut c, key, clean_profile(p))
+        }
+        .SetDefault(p) => {
+            if hud_default(c).start_hidden != p.start_hidden { for k in c.rtss.games { if hud_game(c, k).mode is .Default { let _ = c.rtss.hidden.remove(k) } } }
+            put_hud_profile(mut c, "", clean_profile(p))
+        }
+        .Check => { c.rtss.trouble = .None; rtss_look(mut c) }
+        .PadState(mask) => rtss_pad(mut c, mask)
+        .RtssSetup => rtss_setup_start(mut c)
+        .RtssRemove => rtss_remove_start(mut c)
+        .RtssStart => {
+            if !rtss_free(mut c) { return }
+            if rtss_game_runs(c) { c.rtss.trouble = .Some(.GameRunning); return }
+            c.rtss.busy = .Some(.Start)
+            c.rtss.next = .None
+            c.jobs.push(.Rtss(.Start))
+        }
+        .RtssDownload => c.jobs.push(.Open(RTSS_PAGE.clone()))
+        .DraftLimit(n) => {
+            if !gn.contract.HUD_LIMITS.any(|x| x == n) { return }
+            c.rtss.draft = if c.rtss.seen.limit == .Some(n) { .None } else { .Some(n) }
+            c.rtss.trouble = .None
+        }
+        .ApplyLimit => { if c.rtss.draft is .Some(n) { rtss_limit_start(mut c, "", .Some(n)) } }
+        .DraftGameLimit(limit) => {
+            if key.is_empty() || limit is .Fps(n) && !gn.contract.HUD_LIMITS.any(|x| x == n) { return }
+            c.rtss.game_draft = if rtss_game(c, key).limit == limit { .None } else { .Some(limit) }
+            c.rtss.trouble = .None
+        }
+        .ApplyGameLimit => {
+            if key.is_empty() { return }
+            let program = rtss_program(c, key)
+            let .Some(limit) = c.rtss.game_draft else { return }
+            if !program.is_empty() { rtss_limit_start(mut c, program, match limit { .Default => .None, .Fps(n) => .Some(n) }) }
+        }
+        .UseDefaultLimit => {
+            if key.is_empty() { return }
+            let program = rtss_program(c, key)
+            if !program.is_empty() { rtss_limit_start(mut c, program, .None) }
+        }
+        // MangoHud only.
+        .UseUserFile(_) | .Activate | .Remove | .CopyText => {}
+    }
+}
+
+// --- answers -----------------------------------------------------------------------------------
+
+fn rtss_failed(mut c: Core, why: gn.contract.RtssTrouble) {
+    c.rtss.busy = .None
+    c.rtss.next = .None
+    c.rtss.trouble = .Some(why)
+    rtss_look(mut c)
+}
+
+fn rtss_event(mut c: Core, e: RtssEvent) {
+    match e {
+        .Looked(seen) => {
+            c.rtss.seen = seen.clone()
+            if seen.state is .NotRunning { c.rtss.loaded = "" }
+            if seen.state is .Ready { rtss_shortcut(mut c); rtss_load(mut c, true) }
+        }
+        .Loaded { text, result, programs } => rtss_loaded(mut c, text, result, programs)
+        .Hotkey { busy } => { c.rtss.key_busy = busy }
+        .SetupRead(answer) => {
+            if c.rtss.busy != .Some(.Setup) { return }
+            match answer {
+                .Ok(setup) => {
+                    let args: Vec<str> = [c.setup.exe.clone()]
+                    for a in rtss_setup_args(rtss_places(c).path, setup.slot) { args.push(a.clone()) }
+                    rtss_save_first(mut c, RtssNext { action: .Setup, args, setup: .Some(setup.clone()) }, .RtssSetupSaved(setup.clone()))
+                }
+                .Err(why) => rtss_failed(mut c, why)
+            }
+        }
+        .LimitRead(answer) => {
+            if c.rtss.busy != .Some(.Limit) { return }
+            match answer {
+                .Ok(row) => {
+                    let args: Vec<str> = [c.setup.exe.clone()]
+                    for a in rtss_limit_args(row.program, row.fps) { args.push(a.clone()) }
+                    rtss_save_first(mut c, RtssNext { action: .Limit, args, limit: .Some(row.clone()) }, .RtssLimitSaved(row.clone()))
+                }
+                .Err(why) => rtss_failed(mut c, why)
+            }
+        }
+        .Saved(ok) => {
+            let .Some(next) = c.rtss.next.clone() else { return }
+            if !ok { rtss_failed(mut c, .NotSaved); return }
+            c.jobs.push(.Rtss(.Elevate { action: next.action, args: next.args.clone() }))
+        }
+        .Ran { action, code } => rtss_ran(mut c, action, code)
+    }
+}
+
+fn rtss_loaded(mut c: Core, text: str, result: RtssResult, programs: Vec<(str, str)>) {
+    c.rtss.loading = false
+    c.rtss.waits = result is .Waits
+    c.rtss.retry = result is .Waits | .Missed | .Failed
+    match result {
+        .Done => {
+            c.rtss.loaded = text.clone()
+            if c.rtss.seen.state is .NotRunning { c.rtss.seen.state = .Ready }
+        }
+        .NotRunning => {
+            c.rtss.loaded = ""
+            if c.rtss.seen.state is .Ready { c.rtss.seen.state = .NotRunning }
+        }
+        .Missed => { c.rtss.loaded = "" }
+        .Waits | .Failed => {}
+    }
+    for p in programs {
+        // RTSS can draw on a launcher and on its game. The known one stays while it is one of them.
+        let known = gn.text.lower(c.rtss.docs.programs.lookup(p.0) ?? "")
+        if programs.any(|x| x.0 == p.0 && gn.text.lower(x.1) == known) { continue }
+        rtss_learned(mut c, p.0, p.1)
+    }
+    if c.rtss.stale { rtss_load(mut c, true) }
+}
+
+fn rtss_ran(mut c: Core, action: gn.contract.RtssAction, code: Option<i64>) {
+    if c.rtss.busy != .Some(action) { return }
+    let next = std.mem.take(mut c.rtss.next)
+    c.rtss.busy = .None
+    let done = code == .Some(RTSS_DONE.to_i64())
+    if done {
+        match action {
+            .Setup => {
+                if next is .Some(n) { c.rtss.docs.setup = n.setup.clone() }
+                c.rtss.loaded = ""
+            }
+            .Remove => {
+                c.rtss.docs.setup = .None
+                c.rtss.docs.limits = []
+                c.writes.push(.Write([.RtssForgotten]))
+                c.rtss.loaded = ""
+                c.rtss.draft = .None
+                c.rtss.game_draft = .None
+            }
+            .Limit => {
+                if next is .Some(n) && n.limit is .Some(row) {
+                    rtss_keep_limit(mut c, row.clone())
+                    if row.program.is_empty() { c.rtss.seen.limit = row.fps; c.rtss.draft = .None }
+                    else { c.rtss.seen.own = match row.fps { .Some(n) => .Fps(n), .None => .Default }; c.rtss.game_draft = .None }
+                }
+            }
+            .Start => {}
+        }
+    } else {
+        c.rtss.trouble = .Some(match code {
+            .None => .Refused
+            .Some(x) => if x == RTSS_NOT_KEPT.to_i64() { .NotKept } else { .Failed }
+        })
+        // Nothing changed in RTSS, so the database gets back what it had.
+        let untouched = code is .None || code == .Some(RTSS_BAD_ARGUMENT.to_i64()) || code == .Some(RTSS_MISSING.to_i64()) || code == .Some(RTSS_IN_USE.to_i64()) || code == .Some(RTSS_STILL_RUNS.to_i64()) || code == .Some(RTSS_NOT_KEPT.to_i64())
+        if untouched && next is .Some(n) { rtss_undo(mut c, n) }
+        // A setup or a limit that ended half done stays known, so that a removal can give back what was there.
+        if action is .Setup && !untouched && next is .Some(n) { c.rtss.docs.setup = n.setup.clone() }
+        if action is .Limit && !untouched && next is .Some(n) && n.limit is .Some(row) { rtss_keep_limit(mut c, row.clone()) }
+    }
+    rtss_look(mut c)
+}
+
+fn rtss_keep_limit(mut c: Core, move row: gn.store.RtssLimitRow) {
+    c.rtss.docs.limits.retain(|l| gn.text.lower(l.program) != gn.text.lower(row.program))
+    c.rtss.docs.limits.push(move row)
+}
+
+fn rtss_undo(mut c: Core, next: RtssNext) {
+    if next.action is .Setup {
+        // A setup that was there before stays; its former values are the ones that were saved again.
+        if c.rtss.docs.setup is .None { c.writes.push(.Write([.RtssForgotten])) }
+    } else if next.limit is .Some(row) {
+        let change: gn.store.Change = match rtss_limit_row(c, row.program) { .Some(old) => .RtssLimitSaved(old.clone()), .None => .RtssLimitForgotten(row.program.clone()) }
+        c.writes.push(.Write([change]))
+    }
+}
+
+// --- the picture -------------------------------------------------------------------------------
+
+fn rtss_game(c: Core, key: str) -> gn.contract.RtssGame {
+    let program = rtss_program(c, key)
+    // An empty program is the row of the global limit, which is not the one of this game.
+    let limit: gn.contract.RtssLimit = if program.is_empty() { .Default }
+        else if gn.text.lower(c.rtss.seen.program) == gn.text.lower(program) { c.rtss.seen.own }
+        else { match rtss_limit_row(c, program) { .Some(l) => match l.fps { .Some(n) => .Fps(n), .None => .Default }, .None => .Default } }
+    gn.contract.RtssGame { shares: rtss_shares(c, key, program), program: move program, limit, draft: c.rtss.game_draft }
+}
+
+fn rtss_publish(mut c: Core) {
+    let v = gn.contract.HudView {
+        overlay: .Rtss, default_profile: hud_default(c)
+        installed: match c.rtss.seen.state { .Checking => .None, .NotInstalled => .Some(false), _ => .Some(true) }
+        rtss: gn.contract.RtssView { state: c.rtss.seen.state, busy: c.rtss.busy, trouble: c.rtss.trouble, set_up: c.rtss.docs.setup is .Some(_), game_running: rtss_game_runs(c), limit: c.rtss.seen.limit, draft: c.rtss.draft, waits: c.rtss.waits, key_busy: c.rtss.key_busy }
+    }
+    for key in c.hud.docs.games.keys() {
+        if !c.m.entries.contains(key) { continue }
+        let g = hud_game(c, key)
+        if g.mode is .Default { v.default_count += 1u64 }
+        if gn.contract.is_manual_key(key) && !(g.mode is .Off) { v.local.push((key.clone(), g.mode)) }
+    }
+    for key in c.rtss.games { if !hud_profile_of(c, key).toggle_buttons.is_empty() { v.controller_active = true } }
+    if !c.hud.key.is_empty() {
+        let key = c.hud.key.clone()
+        if c.m.row(key) is .Some(row) {
+            let mode = hud_game(c, key).mode
+            v.editor = .Some(gn.contract.HudEditor {
+                key: key.clone(), title: row.title.clone(), mode, profile: if mode is .Custom { hud_own(c, key) } else { hud_default(c) }
+                live: c.rtss.seen.state is .Ready && c.rtss.games.contains(key), artwork_file: c.m.artwork_of(key, game_of_entry(c, key)) ?? "", rtss: rtss_game(c, key)
+            })
+        } else { c.hud.key = "" }
+    }
+    c.snap.hud = .Some(v)
+}

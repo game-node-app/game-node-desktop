@@ -185,7 +185,7 @@ runs:
         has_any_in affected_tests_or_src \
           gn.cloud gn.contract gn.dev gn.emulation gn.i18n gn.library gn.mock \
           gn.plugin gn.heroic gn.plugin_host gn.lutris gn.plugin_pack gn.packages \
-          gn.plugin_sdk gn.xbox gn.proton gn.text && test_core=true
+          gn.plugin_sdk gn.xbox gn.local_achievements gn.proton gn.text && test_core=true
 
         test_net_plugins=false
         has_any_in affected_tests_or_src \
@@ -195,11 +195,11 @@ runs:
         plugins=false
         has_any_in affected_all \
           gn.plugin_tool gn.pluginlab example.shelf example.diary \
-          gn.steam gn.epic gn.gog gn.heroic gn.lutris gn.packages gn.xbox && plugins=true
+          gn.steam gn.epic gn.gog gn.heroic gn.lutris gn.packages gn.xbox gn.local_achievements && plugins=true
 
         windows=false
         if [[ $windows_extra == true ]] || has_any_in affected_all \
-          gamenode gn.login gn.romhash gn.setup gn.steam gn.epic gn.gog gn.xbox; then
+          gamenode gn.login gn.romhash gn.setup gn.steam gn.epic gn.gog gn.xbox gn.local_achievements; then
           windows=true
         fi
 

@@ -708,10 +708,10 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind, force: bool = fal
     if kind is .Play {
         if !force && cloud_holds_start(mut c, key) { return }
         c.cloud.launched.insert(key.clone(), c.now)
-        rtss_play(mut c, key)
     }
     c.launch_seq += 1u64
     let seq = c.launch_seq
+    if kind is .Play { rtss_play(mut c, key, seq) }
     c.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: key.clone(), kind })
     if kind is .Play { if custom_start(c, key) is .Some(s) { c.jobs.push(.StartGame { seq, dir: s.0.clone(), args: s.1.clone() }); return } }
     if e.provider == EMULATED {
@@ -868,6 +868,7 @@ fn launched(mut c: Core, seq: u64, error: Option<gn.contract.LaunchError>, pid: 
         let _ = c.emulation.starting.remove(seq)
         if error is .None && pid != 0u32 { play_began(mut c, key, pid) }
     }
+    if error is .Some(_) { rtss_play_failed(mut c, seq) }
     if seq != c.launch_seq { return }
     c.dirty = true
     c.play.next_list = 0
@@ -876,7 +877,6 @@ fn launched(mut c: Core, seq: u64, error: Option<gn.contract.LaunchError>, pid: 
         .Some(why) => {
             if c.snap.launch.clone() is .Some(l) {
                 c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .Some(why), ..l.clone() })
-                rtss_play_failed(mut c, l.entry_key)
             }
         }
     }

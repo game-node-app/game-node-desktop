@@ -15,8 +15,8 @@ pub struct RtssCore {
     next: Option<RtssNext> = .None
     draft: Option<u32> = .None
     game_draft: Option<gn.contract.RtssLimit> = .None
-    /// Games that GameNode started and has not seen running yet, and when.
-    starting: Map<str, i64> = Map.new()
+    /// Games that GameNode started and has not seen running yet: when, and the number of that start.
+    starting: Map<str, (i64, u64)> = Map.new()
     /// The games with an overlay that run or start; the one that started last is at the end.
     games: Vec<str> = []
     /// A shortcut hid or showed the overlay of a game, against its profile.
@@ -70,7 +70,7 @@ fn rtss_overlay(c: Core, key: str) -> bool { (c.play.runs.contains(key) || c.rts
 /// Brings the list of games with an overlay up to date; whether it changed.
 fn rtss_games(mut c: Core) -> bool {
     for key in c.rtss.starting.keys() {
-        if c.play.runs.contains(key) || c.now - (c.rtss.starting.lookup(key) ?? 0) > HUD_START {
+        if c.play.runs.contains(key) || c.now - (c.rtss.starting.lookup(key) ?? (0, 0u64)).0 > HUD_START {
             if !c.play.runs.contains(key) { let _ = c.rtss.hidden.remove(key) }
             let _ = c.rtss.starting.remove(key)
         }
@@ -106,9 +106,9 @@ fn rtss_follow(mut c: Core) {
 
 /// The user started a game with *Play*: RTSS gets its layout before the game takes the front, so that a game that runs
 /// as administrator gets it too.
-fn rtss_play(mut c: Core, key: str) {
+fn rtss_play(mut c: Core, key: str, seq: u64) {
     if !rtss_on(c) || hud_game(c, key).mode is .Off { return }
-    c.rtss.starting.insert(key.clone(), c.now)
+    c.rtss.starting.insert(key.clone(), (c.now, seq))
     let _ = c.rtss.hidden.remove(key)
     c.rtss.games.retain(|k| k != key)
     let _ = rtss_games(mut c)
@@ -116,7 +116,14 @@ fn rtss_play(mut c: Core, key: str) {
     rtss_load(mut c, false)
 }
 
-fn rtss_play_failed(mut c: Core, key: str) { if c.rtss.starting.remove(key) is .Some(_) { rtss_changed(mut c) } }
+/// The start `seq` failed. Another action may have followed it; a later start of the same game has its own number.
+fn rtss_play_failed(mut c: Core, seq: u64) {
+    for key in c.rtss.starting.keys() {
+        if (c.rtss.starting.lookup(key) ?? (0, 0u64)).1 != seq { continue }
+        let _ = c.rtss.starting.remove(key)
+        rtss_changed(mut c)
+    }
+}
 
 // --- the layout --------------------------------------------------------------------------------
 

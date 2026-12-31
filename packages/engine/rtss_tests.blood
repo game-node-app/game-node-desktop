@@ -354,6 +354,21 @@ test "rtss: Play loads the layout before the game takes the front" {
             rtss_settle(mut c, lab)
             assert c.snap.launch is .Some(l) && l.failed is .Some(_)
             assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rtss_empty_layout().text && c.rtss.starting.is_empty()
+            // It also leaves when another action followed that start. A later start of the game stays.
+            c.handle(.Command(.Launch { key: RT_ONE, kind: .Play }))
+            let first = c.launch_seq
+            c.jobs.retain(|j| j is .Rtss(_))
+            c.launch_seq += 1u64
+            c.handle(.Launched { seq: first, error: .Some(.Unsupported), pid: 0u32 })
+            assert c.rtss.starting.is_empty()
+            rtss_settle(mut c, lab)
+            c.snap.launch = .None
+            c.handle(.Command(.Launch { key: RT_ONE, kind: .Play }))
+            c.jobs.retain(|j| j is .Rtss(_))
+            c.handle(.Launched { seq: first, error: .Some(.Unsupported), pid: 0u32 })
+            assert c.rtss.starting.contains(RT_ONE)
+            c.handle(.Launched { seq: c.launch_seq, error: .Some(.Unsupported), pid: 0u32 })
+            rtss_settle(mut c, lab)
             // A game that is off loads nothing.
             let sent = std.sync.Shared.with_mutex(rt, |mut m| m.sent)
             c.handle(.Command(.Launch { key: RT_TWO, kind: .Play }))

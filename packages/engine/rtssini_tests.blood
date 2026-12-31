@@ -51,7 +51,7 @@ test "rtss ini: a removal gives back the same bytes" {
 
 test "rtss ini: a value that somebody changed later stays" {
     let file = ini_b("[Settings]\r\nLayout=theirs.ovl\r\n")
-    for former in [RtssFormer.NoSection, RtssFormer.NoKey, RtssFormer.Value(ini_b("first.ovl"))] {
+    for former in [gn.store.RtssFormer.NoSection, gn.store.RtssFormer.NoKey, gn.store.RtssFormer.Value(ini_b("first.ovl"))] {
         assert ini_t(rtss_ini_restore(file, "Settings", "Layout", ini_b("ours.ovl"), former)) == "[Settings]\r\nLayout=theirs.ovl\r\n"
     }
     // Spaces that somebody added do not make our value theirs.

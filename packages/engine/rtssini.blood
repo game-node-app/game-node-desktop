@@ -4,16 +4,6 @@
 /// ignore case, and a space around `=` is no part of a name or a value.
 namespace gn.engine
 
-/// What a key had before GameNode wrote it, so that a removal gives back the same bytes.
-@derive(Eq, Show)
-pub enum RtssFormer {
-    /// The section was not there.
-    NoSection
-    NoKey
-    /// The bytes after `=`.
-    Value(Vec<u8>)
-}
-
 /// One line: its content is `start..stop`, and `stop..next` is its line break.
 @derive(Copy)
 struct IniLine { start: u64, stop: u64, next: u64 }
@@ -116,7 +106,7 @@ pub fn rtss_ini_get(b: [u8], section: str, key: str) -> Option<Vec<u8>> {
 }
 
 /// What the key has now.
-pub fn rtss_ini_former(b: [u8], section: str, key: str) -> RtssFormer {
+pub fn rtss_ini_former(b: [u8], section: str, key: str) -> gn.store.RtssFormer {
     if ini_raw(b, section, key) is .Some(raw) { return .Value(raw.clone()) }
     if ini_find(b, section, key).section is .Some(_) { .NoKey } else { .NoSection }
 }
@@ -178,7 +168,7 @@ pub fn rtss_ini_remove(b: [u8], section: str, key: str, with_section: bool) -> V
 }
 
 /// Gives a key back what it had, only while it still has `ours`. A value that somebody changed stays.
-pub fn rtss_ini_restore(b: [u8], section: str, key: str, ours: [u8], former: RtssFormer) -> Vec<u8> {
+pub fn rtss_ini_restore(b: [u8], section: str, key: str, ours: [u8], former: gn.store.RtssFormer) -> Vec<u8> {
     let now = rtss_ini_get(b, section, key)
     let same = if now is .Some(v) { v.len() == ours.len() && ini_same(v, ours) } else { false }
     if !same {
@@ -189,7 +179,8 @@ pub fn rtss_ini_restore(b: [u8], section: str, key: str, ours: [u8], former: Rts
     match former {
         .Value(v) => rtss_ini_set(b, section, key, v)
         .NoKey => rtss_ini_remove(b, section, key, false)
-        .NoSection => rtss_ini_remove(b, section, key, true)
+        // A file that was not there is the whole file, which the caller deletes.
+        .NoSection | .NoFile => rtss_ini_remove(b, section, key, true)
     }
 }
 

@@ -1,0 +1,100 @@
+/// RivaTuner Statistics Server, the overlay of games on Windows: what RTSS had before GameNode wrote it, so that a
+/// removal gives it back, and the program of each game. They belong to the computer.
+namespace gn.store
+
+/// What a key of a file of RTSS had before GameNode wrote it.
+@derive(Eq, Show)
+pub enum RtssFormer {
+    /// The file was not there.
+    NoFile
+    NoSection
+    NoKey
+    /// The bytes after `=`, in the code page of Windows.
+    Value(Vec<u8>)
+}
+
+/// The files of RTSS that the setup writes.
+@derive(Copy, Eq, Show, std.Json)
+pub enum RtssFile { Config, Overlay, Hotkey, Gamenode }
+
+/// One key that the setup writes, and what it had.
+@derive(Eq, Show)
+pub struct RtssKept { pub file: RtssFile, pub section: str, pub key: str, pub former: RtssFormer }
+
+/// A setup of GameNode: the place of its shortcut in HotkeyHandler, 1 to 4, and the former values.
+@derive(Eq, Show)
+pub struct RtssSetup { pub slot: u32, pub kept: Vec<RtssKept> = [] }
+
+/// An FPS limit that GameNode wrote. An empty `program` is the global limit of RTSS.
+@derive(Eq, Show)
+pub struct RtssLimitRow {
+    pub program: str = ""
+    /// `.None` is "Same as default": the profile of the program has no limit of its own.
+    pub fps: Option<u32> = .None
+    /// The limit before GameNode wrote the first one; `.None` was not there.
+    pub former: Option<u32> = .None
+    /// The profile of the program was not there, so the removal deletes it.
+    pub made: bool = false
+}
+
+@derive(Eq)
+pub struct RtssDocs {
+    pub setup: Option<RtssSetup> = .None
+    pub limits: Vec<RtssLimitRow> = []
+    /// The file name of the program of each game that ran, by entry.
+    pub programs: Map<str, str> = Map.new()
+}
+
+fn save_rtss_setup(tx: sql.Tx, s: RtssSetup) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"DELETE FROM rtss_former")?
+    run(tx, sql"INSERT INTO rtss_setup (id, slot) VALUES (1, ${s.slot}) ON CONFLICT (id) DO UPDATE SET slot = excluded.slot")?
+    for k in s.kept {
+        let (state, value) = match k.former {
+            .NoFile => ("NoFile", "".clone())
+            .NoSection => ("NoSection", "".clone())
+            .NoKey => ("NoKey", "".clone())
+            .Value(v) => ("Value", std.enc.hex_str(v))
+        }
+        run(tx, sql"INSERT INTO rtss_former (file, section, name, state, value) VALUES (${word(k.file)}, ${k.section}, ${k.key}, ${state}, ${value})")?
+    }
+}
+
+/// After a removal nothing of the setup stays, and no limit of GameNode is in RTSS.
+fn forget_rtss(tx: sql.Tx) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"DELETE FROM rtss_former")?
+    run(tx, sql"DELETE FROM rtss_setup")?
+    run(tx, sql"DELETE FROM rtss_limits")?
+}
+
+/// The first former value of a program stays: a later limit of GameNode is no former one.
+fn save_rtss_limit(tx: sql.Tx, l: RtssLimitRow) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"INSERT INTO rtss_limits (program, fps, former, made) VALUES (${l.program}, ${l.fps}, ${l.former}, ${l.made}) ON CONFLICT (program) DO UPDATE SET fps = excluded.fps")?
+}
+
+fn save_rtss_program(tx: sql.Tx, key: str, program: str) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"INSERT INTO rtss_programs (entry_key, program) VALUES (${key}, ${program}) ON CONFLICT (entry_key) DO UPDATE SET program = excluded.program")?
+}
+
+@derive(sql.Row)
+struct RtssFormerRow { file: str, section: str, name: str, state: str, value: str }
+@derive(sql.Row)
+struct RtssLimitDbRow { program: str, fps: Option<u32>, former: Option<u32>, made: bool }
+@derive(sql.Row)
+struct RtssProgramRow { entry_key: str, program: str }
+
+fn load_rtss(tx: sql.Tx) -> RtssDocs needs { sql.Db } fails { sql.Error } {
+    let out = RtssDocs {}
+    if tx.scalar<i64>(sql"SELECT count(*) FROM rtss_setup")? > 0 {
+        let setup = RtssSetup { slot: tx.scalar<i64>(sql"SELECT slot FROM rtss_setup WHERE id = 1")?.to_u32() }
+        for r in tx.query_as<RtssFormerRow>(sql"SELECT * FROM rtss_former ORDER BY file, section, name")? {
+            let former = if r.state == "Value" {
+                RtssFormer.Value(std.enc.hex_decode_vec(r.value) ?? fail sql.Error.Decode)
+            } else if r.state == "NoFile" { RtssFormer.NoFile } else if r.state == "NoSection" { RtssFormer.NoSection } else { RtssFormer.NoKey }
+            setup.kept.push(RtssKept { file: unword<RtssFile>(r.file)?, section: r.section.clone(), key: r.name.clone(), former })
+        }
+        out.setup = .Some(move setup)
+    }
+    for r in tx.query_as<RtssLimitDbRow>(sql"SELECT program, fps, former, made FROM rtss_limits ORDER BY program")? { out.limits.push(RtssLimitRow { program: r.program.clone(), fps: r.fps, former: r.former, made: r.made }) }
+    for r in tx.query_as<RtssProgramRow>(sql"SELECT entry_key, program FROM rtss_programs ORDER BY entry_key")? { out.programs.insert(r.entry_key.clone(), r.program.clone()) }
+    out
+}

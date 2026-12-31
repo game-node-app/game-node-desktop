@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Persist the setup of RTSS
-The local database SHALL keep the values that RTSS had before the setup, and the FPS limits that the application set, with the former limits, global and of each program. They SHALL belong to this computer, not to the account.
+The local database SHALL keep the values that RTSS had before the setup, the FPS limits that the application set, with the former limits, global and of each program, and the program name of each game that ran. They SHALL belong to this computer, not to the account.
 
 #### Scenario: Removal after a restart
 - **WHEN** the user sets up RTSS, restarts the application and later removes the setup

@@ -391,6 +391,8 @@ pub struct Start {
     pub pictures: Option<Vec<gn.library.ChosenPicture>> = .None
     /// What the user chose for MangoHud; `.None` when nobody could read it.
     pub hud: Option<HudDocs> = .None
+    /// What GameNode did in RTSS; `.None` when nobody could read it.
+    pub rtss: Option<RtssDocs> = .None
     pub cloud: CloudDocs = CloudDocs {}
     pub emulation: EmulationDocs = EmulationDocs {}
     pub tools: Vec<ToolList> = []
@@ -475,6 +477,13 @@ pub enum Change {
     HudGameForgotten(str)
     /// Whether the default profile is the file of the user.
     HudSourceSaved(bool)
+    /// What RTSS had before a setup of GameNode.
+    RtssSetupSaved(RtssSetup)
+    /// RTSS has nothing of GameNode any more.
+    RtssForgotten
+    RtssLimitSaved(RtssLimitRow)
+    /// The file name of the program that a game ran.
+    RtssProgramSaved { key: str, program: str }
 
     LocalGame(LocalGame)
     /// The folder of the default Proton version; `.None` is automatic.

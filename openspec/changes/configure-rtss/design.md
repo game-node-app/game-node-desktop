@@ -142,8 +142,10 @@ The shortcut for the FPS limit is not shown on Windows.
 
 One migration, with the usual tests:
 
-- `rtss_setup`: one row with the slot and the former values of each key of D4, also "was not there".
-- `rtss_limits`: program (empty for the global limit), limit, former limit or "was not there", and whether GameNode made the profile.
+- `rtss_setup`: one row with the slot. `rtss_former`: one row for each key of D4, with what it had: no file, no section, no key, or its bytes (in hex, because
+  they are in the code page of Windows).
+- `rtss_limits`: program (empty for the global limit), limit or "Same as default", former limit or "was not there", and whether GameNode made the profile.
+- `rtss_programs`: the program name of each game that ran (D5), so that its limit can be set while it does not run.
 
 Profiles and modes use the present `hud_*` tables. A profile keeps the values that Windows does not show.
 

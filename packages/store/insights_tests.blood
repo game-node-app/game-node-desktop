@@ -125,7 +125,7 @@ fn hidden_plays() needs { sql.Db } fails { sql.Error } {
     write([.Hidden { account: "u", keys: ["shop:hidden"], hidden: false }])?
     assert load_plays("u")?.len() == 4u64
 }
-test "hidden games are not read, and removed ones are" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { hidden_plays()? } }
+test "hidden games are not read, and removed ones are" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { hidden_plays()? } }
 
 fn got(key: str, at: i64, rarity: Option<u64>) -> PlayUnlock { PlayUnlock { keys: [key.clone()], at, name: "At $at", rarity } }
 
@@ -196,4 +196,4 @@ fn pace_reads() needs { sql.Db } fails { sql.Error } {
     assert [r.entry_key.clone() for r in rows] == ["shop:1", "emulated:g2"] && first == .Some(Y26 - 95 * D)
     assert load_recent("nobody", Y26)?.1 is .None
 }
-test "unlocks come from the connected accounts and the pairs of emulated games" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { pace_reads()? } }
+test "unlocks come from the connected accounts and the pairs of emulated games" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { pace_reads()? } }

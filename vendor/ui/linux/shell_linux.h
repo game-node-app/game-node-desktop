@@ -211,6 +211,7 @@ typedef struct LinuxShell {
     int32_t               wl_cursor_scale; // the buffer scale the theme was loaded for
     struct wl_surface    *wl_cursor_surf;
     bool                  axis_fine;
+    int32_t               axis_discrete_y;
 
     // Keyboard: xkbcommon state, and key repeat on Wayland (X11 repeats on its own).
     struct xkb_context   *xkb_ctx;

@@ -1740,9 +1740,9 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                                                   .b = clamp_fp16(bp->event_y / es), .t_ns = ts });
                     bool vertical = bp->detail == 4 || bp->detail == 5;
                     int dir = (bp->detail == 4 || bp->detail == 6) ? 1 : -1;
-                    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = mods,
-                                                  .a = vertical ? 0 : dir * 60 * 16,
-                                                  .b = vertical ? dir * 60 * 16 : 0, .t_ns = ts });
+                    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = mods | UI_WHEEL_NOTCH,
+                                                  .a = vertical ? 0 : dir * 120 * 16,
+                                                  .b = vertical ? dir * 120 * 16 : 0, .t_ns = ts });
                 }
             }
         } else if (type == XCB_SELECTION_CLEAR) {

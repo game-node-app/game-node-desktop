@@ -27,7 +27,7 @@ fn live(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>, commands: Vec<gn.co
     snap
 }
 
-fn source_in(dir: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } { provide { sql.sqlite.Open(gn.os.DataPaths.at(dir).database_file(), sql.sqlite.OpenOptions {}) } { sql"SELECT source FROM playtime_preferences".scalar<str>()? } }
+fn source_in(dir: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error } { provide { sql.sqlite.Open(gn.os.DataPaths.at(dir).database_file(), sql.sqlite.OpenOptions {}) } { sql"SELECT source FROM playtime_preferences".scalar<str>()? } }
 
 fn file_names(dir: str) -> Vec<str> needs { std.sys.Fs } { let out = [e.name.clone() for e in (std.sys.Fs.list(dir) ?? [])]; out.sort(); out }
 
@@ -83,7 +83,7 @@ test "the user can start with empty data only when the old data cannot be read" 
     }
 }
 
-fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } {
         gn.store.prepare()?
         // As a version before the last migration left it.
@@ -93,7 +93,7 @@ fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Erro
     }
 }
 
-fn shape_in(file: str) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } { provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } { sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? } }
+fn shape_in(file: str) -> i64 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error } { provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } { sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? } }
 
 test "an update of the data waits for its copy" {
     provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
@@ -173,7 +173,7 @@ test "without a restart by itself, the user is asked to do it" {
 }
 
 /// Runs `keep` with these jobs, and gives what it told.
-fn kept(file: str, list: Vec<StoreJob>, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>) -> Vec<Msg> needs { gn.os.Native, std.sys.Fs, std.sys.Clock } {
+fn kept(file: str, list: Vec<StoreJob>, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>) -> Vec<Msg> needs { gn.os.Native, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let (jobs, msgs) = (std.sync.Channel.unbounded<StoreJob>(), messages())
     let known = std.sync.Shared.new_atomic<u64>(FRESH)
     for j in list { let _ = std.sync.Channel.send(jobs, j.clone()) }
@@ -186,7 +186,7 @@ fn kept(file: str, list: Vec<StoreJob>, back: std.sync.Channel<StoreJob>, turn: 
 fn is_made(m: Msg) -> bool { m is .Copies(.Made { .. }) }
 
 /// A folder of data with an older daily copy.
-fn with_daily(dir: str) -> (str, str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error, gn.contract.CopyProblem, std.sys.IoError } {
+fn with_daily(dir: str) -> (str, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, gn.contract.CopyProblem, std.sys.IoError } {
     let p = gn.os.DataPaths.at(dir)
     std.sys.Fs.make_dir_all(p.data_dir())?
     provide { sql.sqlite.Open(p.database_file(), gn.store.open_options()) } { gn.store.prepare()?; gn.store.finish() }

@@ -1,6 +1,6 @@
-# Changes to Blood's `ui` 0.0.26
+# Changes to Blood's `ui` 0.0.28
 
-This folder is a copy of `ui` from the Blood 0.0.26 toolchain (MIT, see `LICENSE`). Its tests and the
+This folder is a copy of `ui` from the Blood 0.0.28 toolchain (MIT, see `LICENSE`). Its tests and the
 sources for other platforms are left out. The native libraries in `linux/third_party/wgpu/lib`
 are downloaded by `scripts/gnb deps`.
 
@@ -19,7 +19,7 @@ A change belongs here only if GameNode uses it, and each one makes the next upda
 Merge the changes between the two versions into this folder, from the top of the repository:
 
 ```sh
-old=0.0.26 new=0.0.27 tmp=$(mktemp -d)
+old=0.0.28 new=0.0.29 tmp=$(mktemp -d)
 for v in $old $new; do git clone -q --depth 1 --branch v$v https://github.com/anomalyco/blood $tmp/$v & done; wait
 git ls-files vendor/ui | while read -r f; do
   a=$tmp/$old/pkg/${f#vendor/} b=$tmp/$new/pkg/${f#vendor/}
@@ -28,7 +28,7 @@ git ls-files vendor/ui | while read -r f; do
   elif cmp -s "$f" "$a"; then cp "$b" "$f"        # no change of GameNode in it
   else git merge-file -q --diff3 "$f" "$a" "$b" || echo "conflict: $f"; fi
 done
-diff -rq $tmp/$old/pkg/ui $tmp/$new/pkg/ui | grep "^Only in $tmp/$new"   # new files
+LC_ALL=C diff -rq $tmp/$old/pkg/ui $tmp/$new/pkg/ui | grep "^Only in $tmp/$new"   # new files
 ```
 
 Then:
@@ -46,11 +46,10 @@ Then:
 |---|---|---|
 | Frameless window | `WindowKind.Standard { frameless, caption_h, maximized }`: the app draws the title bar; resize borders, shadow, snapping and double-press-to-maximize stay native | `app/spec`, `app/runner`, `host/abi`, `win/shell_win.c`, `linux/{shell,wayland,x11}_linux.c` |
 | Window control | `ui.window_command`, `window_state`, `window_frame`, `main_window` (4 new host functions) | `window/shell`, `host/abi`, `ui_host_abi*.h`, the hosts |
-| Fullscreen on a display | `ui.WindowHost.fullscreen_on(host, display)` (64 host functions in total) enters fullscreen on a named display, or moves an already fullscreen window to it, on Wayland (`wl_output` v4 name, unsetting and re-setting fullscreen with a `wl_display_sync` fence so KWin moves it without stale configures exiting fullscreen), X11 (`_NET_WM_FULLSCREEN_MONITORS`, matched by EDID/connector and falling back to the window's current monitor for unknown names), and Windows (`HMONITOR` matched by device name or interface path, preserving DPI scale across monitors) | `host/abi`, `ui_host_abi_gen.h`, `linux/{shell,wayland,x11}_linux.c`, `linux/shell_linux.h`, `win/shell_win.c` |
+| Fullscreen on a display | `ui.WindowHost.fullscreen_on(host, display)` (65 host functions in total) enters fullscreen on a named display, or moves an already fullscreen window to it, on Wayland (`wl_output` v4 name, unsetting and re-setting fullscreen with a `wl_display_sync` fence so KWin moves it without stale configures exiting fullscreen), X11 (`_NET_WM_FULLSCREEN_MONITORS`, matched by EDID/connector and falling back to the window's current monitor for unknown names), and Windows (`HMONITOR` matched by device name or interface path, preserving DPI scale across monitors) | `host/abi`, `ui_host_abi_gen.h`, `linux/{shell,wayland,x11}_linux.c`, `linux/shell_linux.h`, `win/shell_win.c` |
 | Saved place | A window with a saved place opens hidden, moves there, then shows, on each platform; upstream does this only on Linux | `app/runner` |
 | Pointer | `Style.cursor`, `Scene.cursor_at`, two diagonal shapes and "not allowed"; the user's cursor theme on Linux, also when the Wayland compositor has no `cursor-shape-v1`. Upstream has the basic X11 cursors and the pointer-left event | `style`, `routing/routes`, `host/abi`, the hosts |
-| Wheel | One notch scrolls as far as in a browser of the same system; on X11 also the horizontal wheel (buttons 6 and 7). On Windows, Blood reads the lines setting; only the points for each line differ (`ui_win_wheel_delta_pt`) | the hosts |
-| Wheel over items | A wheel turn that an `on_input` handler passes goes to the next handler below, so a list scrolls with the pointer over its items | `step` |
+| Wheel | Horizontal wheel on Linux: Wayland horizontal axis and X11 buttons 6 and 7, using upstream's 120 pt/notch distance and `UI_WHEEL_NOTCH` / `UI_WHEEL_PRECISE` flags | `linux/{wayland,x11}_linux.c` |
 | Buttons and keys | On Linux every pointer event also carries the modifier keys, for Ctrl and Shift clicks | `linux/{shell,wayland,x11}_linux.c` |
 | Wide tables | `ui.ListAt.left` moves the rows of a virtual list sideways | `slab/fenwick`, `slab/layout` |
 | Shortcuts | A shortcut that is a plain character or an editing key does not take it from a text field | `step` |

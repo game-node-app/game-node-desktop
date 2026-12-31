@@ -33,7 +33,7 @@ fn free_bytes(file: str) -> Option<u64> needs { gn.os.Native } {
 
 /// Looks after the file before its first use in this run: ends a change that was interrupted, and makes a
 /// copy when the file is about to get a new shape. A problem means that it must stay closed.
-fn ready_file(file: str) -> Option<gn.contract.StorageProblem> needs { gn.os.Native, std.sys.Fs, std.sys.Clock } {
+fn ready_file(file: str) -> Option<gn.contract.StorageProblem> needs { gn.os.Native, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let dir = copies_dir_of(file)
     if !gn.store.settle(file, dir) || gn.store.is_lost(file, dir) { return .Some(.Unreadable) }
     // A file that does not open has its answer when the core reads it.
@@ -42,7 +42,7 @@ fn ready_file(file: str) -> Option<gn.contract.StorageProblem> needs { gn.os.Nat
     match copied(file, .Update, "") { .None => .None, .Some(.Damaged) => .Some(.Unreadable), .Some(_) => .Some(.NotCopied) }
 }
 
-fn copied(file: str, reason: gn.contract.CopyReason, spare: str) -> Option<gn.contract.CopyProblem> needs { gn.os.Native, std.sys.Fs, std.sys.Clock } {
+fn copied(file: str, reason: gn.contract.CopyReason, spare: str) -> Option<gn.contract.CopyProblem> needs { gn.os.Native, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     try { gn.store.make_copy(file, copies_dir_of(file), reason, seconds(), free_bytes(file), spare)?; Option<gn.contract.CopyProblem>.None } catch { p => .Some(p) }
 }
 
@@ -61,13 +61,13 @@ fn take_turn(turn: std.sync.Channel<bool>) { let _ = try { std.sync.Channel.recv
 fn give_turn(turn: std.sync.Channel<bool>) { let _ = std.sync.Channel.send(turn, true) }
 
 /// Copies the bytes, and leaves the rest to `check_copy` in another task. The caller has the turn, which goes along.
-fn begin_copy(file: str, reason: gn.contract.CopyReason, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>) needs { Inbox, gn.os.Native, std.sys.Fs, std.sys.Clock } {
+fn begin_copy(file: str, reason: gn.contract.CopyReason, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>) needs { Inbox, gn.os.Native, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let raw = try { gn.store.take_copy(file, copies_dir_of(file), reason, seconds(), free_bytes(file), "")? } catch { p => { end_copy(copies_dir_of(file), reason, .Some(p), turn); return } }
     // At the end of the program nobody takes the job any more.
     if std.sync.Channel.send(back, .CheckCopy(raw.clone())) is .Err(_) { check_copy(raw, turn) }
 }
 
-fn check_copy(raw: gn.store.RawCopy, turn: std.sync.Channel<bool>) needs { Inbox, std.sys.Fs, std.sys.Clock } {
+fn check_copy(raw: gn.store.RawCopy, turn: std.sync.Channel<bool>) needs { Inbox, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let problem = try { gn.store.finish_copy(raw)?; Option<gn.contract.CopyProblem>.None } catch { p => .Some(p) }
     end_copy(raw.dir, raw.reason, problem, turn)
 }
@@ -79,7 +79,7 @@ fn end_copy(dir: str, reason: gn.contract.CopyReason, problem: Option<gn.contrac
 }
 
 /// Does a job of `wants_closed`, and gives what the keeper then knows about the file. `back` leads to `keep_task`.
-fn closed_job(job: StoreJob, file: str, state: u64, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>) -> u64 needs { Inbox, gn.os.Native, std.sys.Fs, std.sys.Clock } {
+fn closed_job(job: StoreJob, file: str, state: u64, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>) -> u64 needs { Inbox, gn.os.Native, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     match job {
         .DailyCopy => {
             if state == GOOD {
@@ -109,7 +109,7 @@ fn closed_job(job: StoreJob, file: str, state: u64, back: std.sync.Channel<Store
 }
 
 /// Data that can be read gets a copy first, so that the user can come back to it.
-fn replaced(file: str, id: Option<str>, readable: bool) -> Option<gn.contract.CopyProblem> needs { gn.os.Native, std.sys.Fs, std.sys.Clock } {
+fn replaced(file: str, id: Option<str>, readable: bool) -> Option<gn.contract.CopyProblem> needs { gn.os.Native, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let safe = false
     if readable {
         match copied(file, .Restore, id ?? "") { .None => { safe = true }, .Some(.Damaged) => {}, .Some(p) => return .Some(p) }

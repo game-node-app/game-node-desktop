@@ -1,5 +1,5 @@
 // Native Windows desktop shell for Blood UI (pkg/ui/win/shell_win.c):
-// Implements all 63 blood_ui_* host functions from pkg/ui/ui_host_abi.h backed by:
+// Implements all 65 blood_ui_* host functions from pkg/ui/ui_host_abi.h backed by:
 // - pkg/ui/ui_host_table.h (Win32 SRWLOCK + CONDITION_VARIABLE 16-slot ABA-safe handle table)
 // - pkg/ui/ui_ime.h (RFC-3629 UTF-8 clamping + UiImeCommitQueue FIFO)
 // - pkg/ui/win/d3d12_win.c (owned D3D12 renderer + offline signed DXIL)
@@ -114,6 +114,9 @@ _Static_assert((UI_BUTTON_MASK & (UI_MOD_CMD | UI_MOD_SHIFT | UI_MOD_OPT | UI_MO
 #endif
 #ifndef SPI_GETWHEELSCROLLCHARS
 #define SPI_GETWHEELSCROLLCHARS         0x006Cu
+#endif
+#ifndef SPI_SETCLIENTAREAANIMATION
+#define SPI_SETCLIENTAREAANIMATION      0x1043u
 #endif
 #define WIN_CAPTION_BTN_W               46.0f
 #define WIN_CAPTION_BTN_H               32.0f
@@ -2012,21 +2015,27 @@ _Static_assert((uint32_t)WHEEL_PAGESCROLL == UINT32_MAX, "WHEEL_PAGESCROLL must 
 
 double ui_win_wheel_delta_pt(int32_t delta, uint32_t scroll_units, uint32_t page_pt) {
     if (delta == 0 || scroll_units == 0u) return 0.0;
+    double ticks = (double)delta / (double)WHEEL_DELTA;
     double step_pt = 0.0;
     if (scroll_units == (uint32_t)WHEEL_PAGESCROLL) {
-        uint32_t p = page_pt < 24u ? 24u : (page_pt > 16384u ? 16384u : page_pt);
-        step_pt = (double)p;
+        // Chromium 152: cc/input/input_handler.cc, ResolveScrollGranularityToPixels (0.875 page
+        // fraction; pkg/ui scales down to min(scroller, window) when UI_WHEEL_PAGE is set).
+        uint32_t p = page_pt > 16384u ? 16384u : page_pt;
+        double page = (double)p * 0.875;
+        double min_step = 1.0 / fabs(ticks);
+        step_pt = page < min_step ? min_step : page;
     } else {
-        // Windows Settings allows 1..100. GameNode: the default of 3 is 100 pt/notch, as in browsers.
+        // Chromium 152: ui/events/blink/web_input_event_builders_win.cc (100/3 pt per scroll line,
+        // 100 pt/notch at the default of 3 lines). Windows Settings allows 1..100.
         uint32_t u = scroll_units > 100u ? 100u : scroll_units;
         step_pt = (double)u * (100.0 / 3.0);
     }
-    return ((double)delta / (double)WHEEL_DELTA) * step_pt;
+    return ticks * step_pt;
 }
 
-static uint32_t win_query_wheel_units(UINT spi) {
-    UINT units = 3u;
-    if (!SystemParametersInfoW(spi, 0u, &units, 0u)) return 3u;
+static uint32_t win_query_wheel_units(UINT spi, uint32_t fallback) {
+    UINT units = (UINT)fallback;
+    if (!SystemParametersInfoW(spi, 0u, &units, 0u)) return fallback;
     return (uint32_t)units;
 }
 
@@ -2481,7 +2490,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         }
 
         case WM_SETTINGCHANGE:
-            if (wp == SPI_SETHIGHCONTRAST ||
+            if (wp == SPI_SETHIGHCONTRAST || wp == SPI_SETCLIENTAREAANIMATION ||
                 (lp != 0 && wcscmp((const wchar_t *)lp, L"ImmersiveColorSet") == 0)) {
                 (void)apply_dwm_attributes(s);
                 (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = mono_ns() });
@@ -2494,6 +2503,12 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 signal_wake(s);
             }
             return 0;
+
+        case WM_DISPLAYCHANGE:
+            ui_gpu_refresh_cleartype();
+            (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = mono_ns() });
+            signal_wake(s);
+            return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
 
         case WM_DWMCOLORIZATIONCOLORCHANGED:
             apply_dwm_border(s);
@@ -2622,14 +2637,16 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             uint64_t ts = mono_ns();
             push_wheel_pointer(s, hwnd, lp, mods, ts);
             short delta = (short)HIWORD(wp);
-            uint32_t lines = win_query_wheel_units(SPI_GETWHEELSCROLLLINES);
+            uint32_t lines = win_query_wheel_units(SPI_GETWHEELSCROLLLINES, 3u);
             int32_t dy_fp = clamp_fp16(ui_win_wheel_delta_pt((int32_t)delta, lines, s->h_pt));
             // Keep Shift+Wheel on the vertical axis with UI_MOD_SHIFT intact (matching Linux and
             // pkg/ui/terminal's Shift+Wheel scrollback bypass).
             if (dy_fp != 0) {
+                uint32_t wheel_mods = mods | (((int32_t)delta % WHEEL_DELTA) == 0 ? UI_WHEEL_NOTCH : UI_WHEEL_PRECISE);
+                if (lines == (uint32_t)WHEEL_PAGESCROLL) wheel_mods |= UI_WHEEL_PAGE;
                 (void)push_event_shell(s, (HostEvent){
                     .kind = EV_SCROLL,
-                    .mods = mods,
+                    .mods = wheel_mods,
                     .a = 0,
                     .b = dy_fp,
                     .t_ns = ts,
@@ -2643,12 +2660,14 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             uint64_t ts = mono_ns();
             push_wheel_pointer(s, hwnd, lp, mods, ts);
             short delta = (short)HIWORD(wp);
-            uint32_t chars = win_query_wheel_units(SPI_GETWHEELSCROLLCHARS);
+            uint32_t chars = win_query_wheel_units(SPI_GETWHEELSCROLLCHARS, 1u);
             int32_t dx_fp = clamp_fp16(-ui_win_wheel_delta_pt((int32_t)delta, chars, s->w_pt));
             if (dx_fp != 0) {
+                uint32_t wheel_mods = mods | (((int32_t)delta % WHEEL_DELTA) == 0 ? UI_WHEEL_NOTCH : UI_WHEEL_PRECISE);
+                if (chars == (uint32_t)WHEEL_PAGESCROLL) wheel_mods |= UI_WHEEL_PAGE;
                 (void)push_event_shell(s, (HostEvent){
                     .kind = EV_SCROLL,
-                    .mods = mods,
+                    .mods = wheel_mods,
                     .a = dx_fp,
                     .b = 0,
                     .t_ns = ts,
@@ -6421,6 +6440,20 @@ uint64_t blood_ui_unwatch_fd(uint64_t watch) {
 // 47. blood_ui_font_features (unsupported on Windows; returns 0 cleanly)
 uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *features, uint64_t features_len) {
     (void)host; (void)face; (void)features; (void)features_len;
+    return 0uLL;
+}
+
+// blood_ui_show_alert (unsupported on Windows; returns 0 cleanly)
+uint64_t blood_ui_show_alert(
+    uint64_t host,
+    const uint8_t *title, uint64_t title_len,
+    const uint8_t *message, uint64_t message_len,
+    const uint8_t *confirm, uint64_t confirm_len,
+    const uint8_t *cancel, uint64_t cancel_len,
+    uint64_t flags
+) {
+    (void)host; (void)title; (void)title_len; (void)message; (void)message_len;
+    (void)confirm; (void)confirm_len; (void)cancel; (void)cancel_len; (void)flags;
     return 0uLL;
 }
 

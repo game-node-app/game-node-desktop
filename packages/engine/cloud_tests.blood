@@ -1091,17 +1091,19 @@ test "cloud: a cancelled sign-in during the token exchange saves no secret" {
                 gn.drive.Fake.slow_at(world, "token", 1u64, 400u64)
                 provide { Inbox.Lab(lab) } {
                     provide { gn.drive.Cloud.Google(client.clone()) } {
-                        let job = fork {
-                            let worker = CloudWorker { client: client.clone(), paths: paths.clone(), home: "$dir/home".clone(), windows: true, computer: "test-pc".clone(), sign_in_line: "Sign in".clone() }
-                            cloud_job(mut worker, .SignIn { gen: 1u64, serial: 1u64, stop: 0u64 }, 1_700_000_000i64, 0u64, ex)
+                        scope {
+                            let job = fork {
+                                let worker = CloudWorker { client: client.clone(), paths: paths.clone(), home: "$dir/home".clone(), windows: true, computer: "test-pc".clone(), sign_in_line: "Sign in".clone() }
+                                cloud_job(mut worker, .SignIn { gen: 1u64, serial: 1u64, stop: 0u64 }, 1_700_000_000i64, 0u64, ex)
+                            }
+                            for _ in 0..200u64 {
+                                if gn.drive.Fake.count(world, "token") >= 1u64 { break }
+                                try { std.tasks.sleep(std.time.millis(5))? } catch { _ => break }
+                            }
+                            assert gn.drive.Fake.count(world, "token") == 1u64
+                            std.sync.Shared.with_mutex(ex, |mut x| x.cloud_stop = 1u64)
+                            std.tasks.Task.join_ok(move job)
                         }
-                        for _ in 0..200u64 {
-                            if gn.drive.Fake.count(world, "token") >= 1u64 { break }
-                            try { std.tasks.sleep(std.time.millis(5))? } catch { _ => break }
-                        }
-                        assert gn.drive.Fake.count(world, "token") == 1u64
-                        std.sync.Shared.with_mutex(ex, |mut x| x.cloud_stop = 1u64)
-                        std.tasks.Task.join_ok(move job)
                     }
                 }
                 let ended = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
@@ -1142,17 +1144,19 @@ test "cloud: a cancelled sign-in after about and after saving the secret leaves 
                 gn.drive.Fake.slow_at(world, "about", 1u64, 400u64)
                 provide { Inbox.Lab(lab) } {
                     provide { gn.drive.Cloud.Google(client.clone()) } {
-                        let job = fork {
-                            let worker = CloudWorker { client: client.clone(), paths: paths.clone(), home: "$dir/home".clone(), windows: true, computer: "test-pc".clone(), sign_in_line: "Sign in".clone() }
-                            cloud_job(mut worker, .SignIn { gen: 1u64, serial: 1u64, stop: 0u64 }, 1_700_000_000i64, 0u64, ex1)
+                        scope {
+                            let job = fork {
+                                let worker = CloudWorker { client: client.clone(), paths: paths.clone(), home: "$dir/home".clone(), windows: true, computer: "test-pc".clone(), sign_in_line: "Sign in".clone() }
+                                cloud_job(mut worker, .SignIn { gen: 1u64, serial: 1u64, stop: 0u64 }, 1_700_000_000i64, 0u64, ex1)
+                            }
+                            for _ in 0..200u64 {
+                                if gn.drive.Fake.count(world, "about") >= 1u64 { break }
+                                try { std.tasks.sleep(std.time.millis(5))? } catch { _ => break }
+                            }
+                            assert gn.drive.Fake.count(world, "about") == 1u64
+                            std.sync.Shared.with_mutex(ex1, |mut x| x.cloud_stop = 1u64)
+                            std.tasks.Task.join_ok(move job)
                         }
-                        for _ in 0..200u64 {
-                            if gn.drive.Fake.count(world, "about") >= 1u64 { break }
-                            try { std.tasks.sleep(std.time.millis(5))? } catch { _ => break }
-                        }
-                        assert gn.drive.Fake.count(world, "about") == 1u64
-                        std.sync.Shared.with_mutex(ex1, |mut x| x.cloud_stop = 1u64)
-                        std.tasks.Task.join_ok(move job)
                     }
                 }
                 let ended1 = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
@@ -1169,17 +1173,19 @@ test "cloud: a cancelled sign-in after about and after saving the secret leaves 
                 std.sync.Shared.with_mutex(lab, |mut l| { l.sent = []; l.inbox = [] })
                 provide { Inbox.Lab(lab) } {
                     provide { gn.drive.Cloud.Google(client.clone()) } {
-                        let job = fork {
-                            let worker = CloudWorker { client: client.clone(), paths: paths.clone(), home: "$dir/home".clone(), windows: true, computer: "test-pc".clone(), sign_in_line: "Sign in".clone() }
-                            cloud_job(mut worker, .SignIn { gen: 2u64, serial: 2u64, stop: 0u64 }, 1_700_000_000i64, 0u64, ex2)
+                        scope {
+                            let job = fork {
+                                let worker = CloudWorker { client: client.clone(), paths: paths.clone(), home: "$dir/home".clone(), windows: true, computer: "test-pc".clone(), sign_in_line: "Sign in".clone() }
+                                cloud_job(mut worker, .SignIn { gen: 2u64, serial: 2u64, stop: 0u64 }, 1_700_000_000i64, 0u64, ex2)
+                            }
+                            for _ in 0..200u64 {
+                                if std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|x| x.starts_with("secret_set"))) { break }
+                                try { std.tasks.sleep(std.time.millis(5))? } catch { _ => break }
+                            }
+                            assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|x| x.starts_with("secret_set")))
+                            std.sync.Shared.with_mutex(ex2, |mut x| x.cloud_stop = 1u64)
+                            std.tasks.Task.join_ok(move job)
                         }
-                        for _ in 0..200u64 {
-                            if std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|x| x.starts_with("secret_set"))) { break }
-                            try { std.tasks.sleep(std.time.millis(5))? } catch { _ => break }
-                        }
-                        assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|x| x.starts_with("secret_set")))
-                        std.sync.Shared.with_mutex(ex2, |mut x| x.cloud_stop = 1u64)
-                        std.tasks.Task.join_ok(move job)
                     }
                 }
                 let ended2 = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))

@@ -73,7 +73,7 @@ fn library_round_trip() needs { sql.Db } fails { sql.Error } {
     assert after.cache.favorites.len() == 1u64
     assert count(sql"SELECT (SELECT count(*) FROM library_entry_fields) + (SELECT count(*) FROM library_entry_target_arguments) + (SELECT count(*) FROM account_entry_platforms)")? == 1
 }
-test "the library of an account survives the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { library_round_trip()? } }
+test "the library of an account survives the database" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { library_round_trip()? } }
 
 fn waiting_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -95,7 +95,7 @@ fn waiting_round_trip() needs { sql.Db } fails { sql.Error } {
     assert count(sql"SELECT count(*) FROM waiting_entry_collections")? == 0
     assert fails([.WaitingRating { account: "u1", rating: WaitingRating { rating: 0u64, ..rating } }])
 }
-test "what waits for GameNode survives the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { waiting_round_trip()? } }
+test "what waits for GameNode survives the database" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { waiting_round_trip()? } }
 
 fn quiet_scan() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -128,7 +128,7 @@ fn quiet_scan() needs { sql.Db } fails { sql.Error } {
     write([.StoreEntries { account: "u", store: "shop", entries: list, scan: .None }])?
     assert count(sql"SELECT count(*) FROM touched WHERE key = 'shop:2'")? == 1 && count(sql"SELECT count(*) FROM touched")? == 5
 }
-test "a scan writes only the games that changed" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { quiet_scan()? } }
+test "a scan writes only the games that changed" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { quiet_scan()? } }
 
 /// Every word of every enum that has a CHECK or that comes back from a text.
 fn words() needs { sql.Db } fails { sql.Error } {
@@ -164,7 +164,7 @@ fn words() needs { sql.Db } fails { sql.Error } {
     let sources: Vec<gn.contract.PlaytimeSource> = [.Internal, .Store]
     for s in sources { write([.Source(s.clone())])?; assert load_start()?.source == s }
 }
-test "every word of the model has its place" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { words()? } }
+test "every word of the model has its place" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { words()? } }
 
 fn program_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -193,7 +193,7 @@ fn program_round_trip() needs { sql.Db } fails { sql.Error } {
     assert out.user is .None && out.scheme.is_empty() && out.accounts.is_empty()
     assert count(sql"SELECT count(*) FROM accounts WHERE name IS NOT NULL OR email IS NOT NULL")? == 0 && count(sql"SELECT count(*) FROM accounts")? == 2
 }
-test "the program keeps its own data" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { program_round_trip()? } }
+test "the program keeps its own data" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { program_round_trip()? } }
 
 fn play_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -265,7 +265,7 @@ fn measured_round_trip() needs { sql.Db } fails { sql.Error } {
     assert load_library("u")?.play.measured == [MeasuredSent { confirmed: false, ..sent.clone() }] && load_library("v")?.play.measured == [sent]
     assert load_library("v")?.play.elsewhere.is_empty()
 }
-test "measured play time survives the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { measured_round_trip()? } }
+test "measured play time survives the database" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { measured_round_trip()? } }
 
 /// Who agreed to the older explanation did not read about measured play time.
 fn older_consent() needs { sql.Db } fails { sql.Error } {
@@ -276,9 +276,9 @@ fn older_consent() needs { sql.Db } fails { sql.Error } {
     let s = load_start()?
     assert s.sync.enabled && s.sync.explained && !s.sync.measured && s.device.len() == 32u64
 }
-test "a database from before measured play time gets a device and asks again" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_consent()? } }
+test "a database from before measured play time gets a device and asks again" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_consent()? } }
 
-test "play time and achievements survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { play_round_trip()? } }
+test "play time and achievements survive the database" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { play_round_trip()? } }
 
 fn won(id: str, at: Option<i64>, rarity: Option<u64>) -> gn.contract.AchievementRecord { gn.contract.AchievementRecord { id: id.clone(), name: "Name $id", icon_file: .Some("https://x.example/i/$id.jpg"), icon_gray_file: .Some("https://x.example/i/g$id.jpg"), unlocked: at is .Some(_), unlocked_at: at, global_centi: rarity } }
 
@@ -297,7 +297,7 @@ fn unlocked_in_a_time() needs { sql.Db } fails { sql.Error } {
     assert got[1].key == "shop:2" && got[1].count == 1u64 && got[1].rarity is .None && got[1].name == "Name x"
     assert load_unlocked("shop", "7", 400, 500)?.is_empty() && load_unlocked("other", "7", 100, 200)?.is_empty()
 }
-test "the achievements of a time come with the rarest one" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { unlocked_in_a_time()? } }
+test "the achievements of a time come with the rarest one" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { unlocked_in_a_time()? } }
 
 fn local_achievements() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -323,7 +323,7 @@ fn local_achievements() needs { sql.Db } fails { sql.Error } {
     assert load_achievements("manual", "u")?.is_empty() && load_achievements("manual", "v")?.len() == 1u64 && load_start()?.local.achievement_places.is_empty()
     assert count(sql"SELECT count(*) FROM achievements")? == 1
 }
-test "the achievements of DRM-free games survive the database and go with their game" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { local_achievements()? } }
+test "the achievements of DRM-free games survive the database and go with their game" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { local_achievements()? } }
 
 fn older_achievements() needs { sql.Db } fails { sql.Error } {
     let _ = sql.migrate([m.clone() for m in migrations() if m.version <= 25])?
@@ -333,7 +333,7 @@ fn older_achievements() needs { sql.Db } fails { sql.Error } {
     assert g.len() == 1u64 && g[0].1.summary.complete && g[0].1.summary.total == 2u64 && g[0].1.list_store is .None && g[0].1.list_read_at is .None
     assert load_start()?.local.achievement_places.is_empty()
 }
-test "a database from before local achievements keeps its lists as complete" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_achievements()? } }
+test "a database from before local achievements keeps its lists as complete" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_achievements()? } }
 
 fn local_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -371,7 +371,7 @@ fn local_round_trip() needs { sql.Db } fails { sql.Error } {
     write([.DropBackup("j")])?
     assert load_start()?.local.works.is_empty()
 }
-test "DRM-free games and saves survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { local_round_trip()? } }
+test "DRM-free games and saves survive the database" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { local_round_trip()? } }
 
 fn plugin_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -391,7 +391,7 @@ fn plugin_round_trip() needs { sql.Db } fails { sql.Error } {
     let gone = load_start()?.plugins
     assert gone.installed.is_empty() && gone.rights.is_empty() && count(sql"SELECT count(*) FROM plugin_launch_arguments")? == 0
 }
-test "plugins and their rights survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { plugin_round_trip()? } }
+test "plugins and their rights survive the database" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { plugin_round_trip()? } }
 
 fn fails(changes: Vec<Change>) -> bool needs { sql.Db } { try { write(changes)?; false } catch { _ => true } }
 
@@ -403,7 +403,7 @@ fn whole_or_nothing() needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE store_scans SET catalog_error = 'Moon'".exec()?
     assert (try load_library("u")) is .Err(_)
 }
-test "a change is written whole, and a wrong value is an error" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { whole_or_nothing()? } }
+test "a change is written whole, and a wrong value is an error" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { whole_or_nothing()? } }
 
 fn newer() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -426,7 +426,7 @@ fn older_saves() needs { sql.Db } fails { sql.Error } {
     sql"DELETE FROM save_profiles WHERE id = 'z'".exec()?
     assert count(sql"SELECT count(*) FROM backup_jobs")? == 0 && count(sql"SELECT count(*) FROM save_profile_places")? == 0
 }
-test "a database from before the diary keeps its saves" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_saves()? } }
+test "a database from before the diary keeps its saves" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_saves()? } }
 
 fn emulation_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -480,8 +480,8 @@ fn older_emulated_games() needs { sql.Db } fails { sql.Error } {
     prepare()?
     assert load_start()?.emulation.games == [EmulatedGame { id: "g", folder: "f", path: "A.sfc", size: 5u64, title: "A", console: "snes" }]
 }
-test "a database from before the hashes keeps its emulated games" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_emulated_games()? } }
-test "emulators, game folders and emulated games survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { emulation_round_trip()? } }
+test "a database from before the hashes keeps its emulated games" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_emulated_games()? } }
+test "emulators, game folders and emulated games survive the database" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { emulation_round_trip()? } }
 
 /// A counter and a waiting change of the version before the emulated games.
 fn older_platforms() needs { sql.Db } fails { sql.Error } {
@@ -500,7 +500,7 @@ fn older_platforms() needs { sql.Db } fails { sql.Error } {
     assert !l.cache.changes[0].bulk
     assert load_start()?.emulation.games.is_empty()
 }
-test "a database from before the emulated games is for PC" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_platforms()? } }
+test "a database from before the emulated games is for PC" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_platforms()? } }
 
 /// The layout, a saved view and the games of the version before the sizes.
 fn older_views() needs { sql.Db } fails { sql.Error } {
@@ -528,7 +528,7 @@ fn older_views() needs { sql.Db } fails { sql.Error } {
     write([.DropView { account: "u", id: 3u64 }])?
     assert count(sql"SELECT count(*) FROM library_view_filters")? == 3
 }
-test "a database from before the sizes keeps its views" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_views()? } }
+test "a database from before the sizes keeps its views" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_views()? } }
 
 /// A database of the first version with this start scope, as the present version reads it.
 fn older(scope: str) -> gn.contract.AppPreferences needs { sql.Db } fails { sql.Error } {
@@ -572,10 +572,10 @@ fn adoption() needs { sql.Db } fails { sql.Error } {
     assert l.layout == .Some(layout)
     assert load_library(GUEST)?.cache.entries.is_empty() && count(sql"SELECT count(*) FROM accounts")? == 1
 }
-test "the account that signs in gets what was kept without one" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { adoption()? } }
-test "a database of the first version keeps its settings" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_settings()? }; provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_start()? } }
+test "the account that signs in gets what was kept without one" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { adoption()? } }
+test "a database of the first version keeps its settings" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_settings()? }; provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_start()? } }
 
-test "a database of a newer version is refused" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { newer()? } }
+test "a database of a newer version is refused" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { newer()? } }
 
 test "a file keeps its data for the next start" {
     provide { std.sys.Host } {
@@ -652,7 +652,7 @@ fn schema_snapshot() -> Vec<str> needs { sql.Db } fails { sql.Error } {
 }
 
 test "a fresh database matches replaying every historical migration" {
-    provide { std.sys.Clock.Live } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live } {
         let migrated: Vec<str> = []
         provide { sql.sqlite.Memory } {
             let _ = sql.migrate(migrations())?
@@ -715,7 +715,7 @@ fn proton_round_trip() needs { sql.Db } fails { sql.Error } {
     let e = load_start()?.local
     assert e.proton_default is .None && e.proton_folders == ["/b/versions"]
 }
-test "Proton choices of games survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { proton_round_trip()? } }
+test "Proton choices of games survive the database" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { proton_round_trip()? } }
 
 fn older_proton() needs { sql.Db } fails { sql.Error } {
     let first: Vec<sql.Migration> = []
@@ -733,7 +733,7 @@ fn older_proton() needs { sql.Db } fails { sql.Error } {
     let again = load_start()?.local
     assert again.games[0].r.proton.version == Option.Some("/p") && again.proton_default == Option.Some("/p") && again.proton_folders == ["/f"]
 }
-test "a database from before Proton keeps its games and has default options" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_proton()? } }
+test "a database from before Proton keeps its games and has default options" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_proton()? } }
 
 fn proton_of_computer() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -748,7 +748,7 @@ fn proton_of_computer() needs { sql.Db } fails { sql.Error } {
     let c = load_start()?
     assert c.local.proton_default == Option.Some("/p") && c.local.proton_folders == ["/f"] && c.local.games[0].r.proton == game.r.proton
 }
-test "Proton choices belong to the computer, not to an account" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { proton_of_computer()? } }
+test "Proton choices belong to the computer, not to an account" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { proton_of_computer()? } }
 
 fn cloud_account() -> CloudAccount {
     CloudAccount { provider: "google", name: "ana@example.com", connected_at: 1700000000, computer_id: "computer-01", computer: "Ana PC", folder: "folder-01", first_run_done: true }
@@ -829,7 +829,7 @@ fn cloud_round_trip() needs { sql.Db } fails { sql.Error } {
     assert fails([.CloudUpload(CloudUpload { version: "", owner: "shop:1", profile: "p", destination: "/b", copy: "b.zip" })])
     assert fails([.CloudVersions { game: "game-000001", list: [CloudVersion { id: "", game: "game-000001", record_file: "r" }] }])
 }
-test "saves in the cloud survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { cloud_round_trip()? } }
+test "saves in the cloud survive the database" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { cloud_round_trip()? } }
 
 fn older_cloud() needs { sql.Db } fails { sql.Error } {
     let first: Vec<sql.Migration> = []
@@ -853,7 +853,7 @@ fn older_cloud() needs { sql.Db } fails { sql.Error } {
     let c = load_start()?.cloud
     assert c.account is .None && c.games.is_empty() && c.versions.is_empty() && c.uploads.is_empty()
 }
-test "a database from before the cloud keeps its copies" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_cloud()? } }
+test "a database from before the cloud keeps its copies" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_cloud()? } }
 
 @derive(Eq, sql.Row)
 struct TestReading { entry_key: str, store_account_id: Option<str>, seconds: i64, read_at: i64 }
@@ -902,7 +902,7 @@ fn counter_history() needs { sql.Db } fails { sql.Error } {
     let t = load_library("u")?.play.totals
     assert t.len() == 1u64 && t[0].seconds == 160 && t[0].account == .Some("b")
 }
-test "each change of a counter is kept once" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { counter_history()? } }
+test "each change of a counter is kept once" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { counter_history()? } }
 
 fn played(n: i64, key: str, game_id: Option<u64>) -> Change { .Session { account: "u", session: PlaySession { id: "s$n", key: key.clone(), started_at: n, ended_at: .Some(n + 100), checkpoint_at: n + 100, game_id } } }
 fn store_of(store: str, list: Vec<gn.library.Entry>) -> Change { .StoreEntries { account: "u", store: store.clone(), entries: list.clone(), scan: .None } }
@@ -945,7 +945,7 @@ fn kept_titles() needs { sql.Db } fails { sql.Error } {
     write([store_of("other", [named("other", "9", .Some("Nine"))])])?
     assert title_of("u", "other:9")? == .Some("Nine")
 }
-test "the titles of played games outlive their entries" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { kept_titles()? } }
+test "the titles of played games outlive their entries" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { kept_titles()? } }
 
 fn total_of(account: str, seconds: i64, at: i64) -> Change { .Totals { account: account.clone(), list: [Total { key: "shop:1", provider: "shop", seconds, read_at: at }] } }
 fn played_by(account: str, id: str, key: str) -> Change { .Session { account: account.clone(), session: PlaySession { id: id.clone(), key: key.clone(), started_at: 1, ended_at: .Some(100), checkpoint_at: 100 } } }
@@ -962,7 +962,7 @@ fn adopted_facts() needs { sql.Db } fails { sql.Error } {
     assert title_of("u", "shop:1")? == .Some("Of the account") && title_of("u", "shop:2")? == .Some("Only the guest") && count(sql"SELECT count(*) FROM played_games")? == 2
     assert load_library("u")?.play.sessions.len() == 3u64
 }
-test "the account that signs in gets the counter history and the titles" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { adopted_facts()? } }
+test "the account that signs in gets the counter history and the titles" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { adopted_facts()? } }
 
 fn t_picture(owner: gn.library.PictureOwner, kind: gn.contract.PictureKind, file: str, image: str) -> gn.library.ChosenPicture {
     gn.library.ChosenPicture { owner: owner.clone(), kind, picture: gn.library.Picture { file: file.clone(), image_id: filled(image) } }
@@ -985,7 +985,7 @@ fn pictures_round_trip() needs { sql.Db } fails { sql.Error } {
     assert load_start()?.pictures == .Some([all[0].clone(), all[3].clone()])
     assert fails([.ChosenPicture(t_picture(game, .Cover, "", ""))])
 }
-test "the chosen pictures survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { pictures_round_trip()? } }
+test "the chosen pictures survive the database" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { pictures_round_trip()? } }
 
 /// Version 21 kept the cover of a DRM-free game in its own row.
 fn older_covers() needs { sql.Db } fails { sql.Error } {
@@ -998,7 +998,7 @@ fn older_covers() needs { sql.Db } fails { sql.Error } {
     assert l.pictures == .Some([t_picture(.Entry("manual:g"), .Cover, "local-g-0123456789abcdef.png", "")])
     assert l.local.games.len() == 2u64 && count(sql"SELECT count(*) FROM local_games WHERE custom_cover IS NOT NULL")? == 0
 }
-test "a database from before the chosen pictures keeps its own covers" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_covers()? } }
+test "a database from before the chosen pictures keeps its own covers" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_covers()? } }
 
 fn t_hud() -> gn.contract.HudProfile {
     gn.contract.HudProfile {
@@ -1038,7 +1038,7 @@ fn hud_round_trip() needs { sql.Db } fails { sql.Error } {
     assert fails([.HudProfileSaved { owner: "", profile: gn.contract.HudProfile { size: 25u32 } }])
     assert load_start()?.hud == .Some(c)
 }
-test "the profiles of the overlay survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { hud_round_trip()? } }
+test "the profiles of the overlay survive the database" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { hud_round_trip()? } }
 
 /// Version 24 had a single `toggle_key` column on `hud_profiles` and no `hud_bindings` table.
 fn older_overlay_keys() needs { sql.Db } fails { sql.Error } {
@@ -1055,7 +1055,7 @@ fn older_overlay_keys() needs { sql.Db } fails { sql.Error } {
     assert count(sql"SELECT count(*) FROM hud_bindings WHERE device = 'Controller'")? == 0
     assert count(sql"SELECT count(*) FROM schema_migrations WHERE version = 25 AND name = 'overlay keys'")? == 1
 }
-test "a database from version 24 migrates its toggle keys into hud_bindings" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_overlay_keys()? } }
+test "a database from version 24 migrates its toggle keys into hud_bindings" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_overlay_keys()? } }
 
 /// Version 23 is the shape with Big Picture preferences and no HUD tables yet.
 fn older_big_picture() needs { sql.Db } fails { sql.Error } {
@@ -1068,7 +1068,7 @@ fn older_big_picture() needs { sql.Db } fails { sql.Error } {
     assert count(sql"SELECT count(*) FROM schema_migrations WHERE version = 23 AND name = 'big picture'")? == 1
     assert count(sql"SELECT count(*) FROM schema_migrations WHERE version = 24 AND name = 'overlay'")? == 1
 }
-test "a database from Big Picture gets the overlay tables and keeps its preferences" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_big_picture()? } }
+test "a database from Big Picture gets the overlay tables and keeps its preferences" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_big_picture()? } }
 
 /// Version 22 had one switch in the options of Proton.
 fn older_switch(on: bool) needs { sql.Db } fails { sql.Error } {
@@ -1085,5 +1085,5 @@ fn older_switch(on: bool) needs { sql.Db } fails { sql.Error } {
     assert l.local.games.len() == 2u64 && l.local.games[0].r.proton == gn.contract.ProtonOptions { version: .Some("/p"), gamemode: true }
     assert count(sql"SELECT count(*) FROM local_game_proton WHERE mangohud = 1")? == 0
 }
-test "a game with the former MangoHud switch gets the default profile" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_switch(true)? } }
-test "without the former MangoHud switch every game is off" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_switch(false)? } }
+test "a game with the former MangoHud switch gets the default profile" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_switch(true)? } }
+test "without the former MangoHud switch every game is off" { provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } { older_switch(false)? } }

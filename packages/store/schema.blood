@@ -1422,6 +1422,11 @@ const RTSS: str = """
     ) STRICT;
     """
 
+/// A limit of RTSS is `Limit / LimitDenominator`, so a removal needs both.
+const RTSS_DENOMINATOR: str = """
+    ALTER TABLE rtss_limits ADD COLUMN former_denominator INTEGER CHECK (former_denominator >= 0);
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
@@ -1445,9 +1450,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 26, name: "local achievements", up: LOCAL_ACHIEVEMENTS.clone() }
         sql.Migration { version: 27, name: "first played", up: FIRST_PLAYED.clone() }
         sql.Migration { version: 28, name: "rtss", up: RTSS.clone() }
+        sql.Migration { version: 29, name: "rtss limit denominator", up: RTSS_DENOMINATOR.clone() }
     ]
 }
-const NEWEST: i64 = 28
+const NEWEST: i64 = 29
 
 /// Consolidated schema at version `NEWEST` for brand-new empty databases.
 /// Avoids replaying all 16 historical migrations (including table drop/rebuild cycles) on fresh databases
@@ -2463,7 +2469,8 @@ const FRESH_SCHEMA: str = """
         program TEXT PRIMARY KEY NOT NULL,
         fps INTEGER CHECK (fps IN (0, 30, 40, 45, 60, 72, 90, 120, 144, 165, 240)),
         former INTEGER CHECK (former >= 0),
-        made INTEGER NOT NULL CHECK (made IN (0, 1))
+        made INTEGER NOT NULL CHECK (made IN (0, 1)),
+        former_denominator INTEGER CHECK (former_denominator >= 0)
     ) STRICT;
     CREATE TABLE rtss_programs (
         entry_key TEXT PRIMARY KEY NOT NULL,

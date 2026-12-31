@@ -130,9 +130,11 @@ fn rtss_look_at(places: RtssPlaces, program: str) -> RtssSeen needs { gn.os.Regi
     let seen = RtssSeen { program: program.clone(), state: .NotInstalled }
     let .Some(dir) = rtss_folder() else { return seen }
     if !rtss_new_enough(rtss_version()) { seen.state = .TooOld; return seen }
-    seen.limit = try { .Some(rtss_profile_limit(dir, "")?.0 ?? 0u32) } catch { _ => Option<u32>.None }
+    seen.limit = try { .Some(rtss_rounded(rtss_profile_limit(dir, "")?.0 ?? 0u32, rtss_profile_denominator(dir, "")?)) } catch { _ => Option<u32>.None }
     if !program.is_empty() && rtss_program_ok(program) {
-        if try { rtss_profile_limit(dir, program)?.0 } catch { _ => Option<u32>.None } is .Some(n) { seen.own = .Fps(n) }
+        if try { rtss_profile_limit(dir, program)?.0 } catch { _ => Option<u32>.None } is .Some(n) {
+            seen.own = .Fps(rtss_rounded(n, try { rtss_profile_denominator(dir, program)? } catch { _ => Option<u32>.None }))
+        }
     }
     seen.state = try {
         let path = gn.os.Rtss.ansi(places.path)?
@@ -141,6 +143,12 @@ fn rtss_look_at(places: RtssPlaces, program: str) -> RtssSeen needs { gn.os.Regi
         else { .NotSetUp }
     } catch { _ => gn.contract.RtssState.NotSetUp }
     seen
+}
+
+/// The whole FPS of a limit with a denominator, such as 60 for 5994 and 100.
+fn rtss_rounded(limit: u32, by: Option<u32>) -> u32 {
+    let d = (by ?? 1u32).to_u64()
+    if d < 2u64 { limit } else { ((limit.to_u64() + d / 2u64) / d).to_u32() }
 }
 
 /// Writes the layout when the file has another one.
@@ -224,6 +232,6 @@ fn rtss_before_limit(program: str, fps: Option<u32>, saved: Option<gn.store.Rtss
     if !program.is_empty() && !rtss_program_ok(program) { return .Err(.Failed) }
     try {
         let (now, there) = rtss_profile_limit(dir, program)?
-        .Ok(gn.store.RtssLimitRow { program: program.clone(), fps, former: now, made: !there && !program.is_empty() })
+        .Ok(gn.store.RtssLimitRow { program: program.clone(), fps, former: now, former_denominator: rtss_profile_denominator(dir, program)?, made: !there && !program.is_empty() })
     } catch { _ => .Err(.NotSaved) }
 }

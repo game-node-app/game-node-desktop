@@ -413,7 +413,7 @@ test "rtss: the FPS limit" {
         let folder = "$dir/rtss-install"
         provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing, RtFake(rt, folder.clone(), data.clone()), RtRegistry(rt, folder.clone()) } {
             let c = rtss_ready(dir, lab)
-            std.sys.write_text(rtss_file_path(folder, .Global), "[OSD]\r\nEnableStat=0\r\n[Framerate]\r\nLimit=144\r\n")?
+            std.sys.write_text(rtss_file_path(folder, .Global), "[OSD]\r\nEnableStat=0\r\n[Framerate]\r\nLimit=14400\r\nLimitDenominator=100\r\n")?
             rtss_send(mut c, lab, .Check)
             assert rtss_shown(c).rtss.limit == .Some(144u32)
             // A draft asks nothing.
@@ -432,7 +432,7 @@ test "rtss: the FPS limit" {
             rtss_send(mut c, lab, .ApplyLimit)
             assert rtss_shown(c).rtss.trouble is .None && rtss_shown(c).rtss.draft is .None
             assert std.sync.Shared.with_mutex(rt, |mut m| m.asked[m.asked.len() - 1u64].clone()) == ["--rtss-limit", "global", "60"]
-            assert sql"SELECT former FROM rtss_limits WHERE program = ''".scalar<i64>()? == 144
+            assert sql"SELECT former FROM rtss_limits WHERE program = ''".scalar<i64>()? == 14400 && sql"SELECT former_denominator FROM rtss_limits WHERE program = ''".scalar<i64>()? == 100
 
             // One game. The program of a DRM-free game is its executable, before the first run too.
             rtss_send(mut c, lab, .Open(RT_ONE))
@@ -468,7 +468,7 @@ test "rtss: the FPS limit" {
             // The removal gives RTSS every limit that GameNode wrote.
             rtss_send(mut c, lab, .RtssRemove)
             let args = std.sync.Shared.with_mutex(rt, |mut m| m.asked[m.asked.len() - 1u64].clone())
-            assert args[0] == "--rtss-remove" && args.len() == 3u64 + 9u64 + 8u64 && sql"SELECT count(*) FROM rtss_limits".scalar<i64>()? == 0
+            assert args[0] == "--rtss-remove" && args.len() == 3u64 + 9u64 + 10u64 && sql"SELECT count(*) FROM rtss_limits".scalar<i64>()? == 0
         }
     }
 }

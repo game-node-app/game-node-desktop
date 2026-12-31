@@ -1051,7 +1051,7 @@ fn rtss_round_trip() needs { sql.Db } fails { sql.Error } {
         RtssKept { file: .Overlay, section: "Settings", key: "Layout", former: .Value(path) }
         RtssKept { file: .Overlay, section: "Settings", key: "Other", former: .NoSection }
     ] }
-    let global = RtssLimitRow { fps: .Some(60u32), former: .Some(144u32) }
+    let global = RtssLimitRow { fps: .Some(60u32), former: .Some(5994u32), former_denominator: .Some(100u32) }
     let game = RtssLimitRow { program: "game.exe", fps: .Some(0u32), made: true }
     write([.RtssSetupSaved(setup.clone()), .RtssLimitSaved(global.clone()), .RtssLimitSaved(game.clone()), .RtssProgramSaved { key: "shop:1", program: "old.exe" }, .RtssProgramSaved { key: "shop:1", program: "game.exe" }, .RtssProgramSaved { key: "manual:g", program: "g.exe" }])?
     let a = load_start()?.rtss ?? assert false

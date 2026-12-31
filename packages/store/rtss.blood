@@ -33,6 +33,8 @@ pub struct RtssLimitRow {
     pub fps: Option<u32> = .None
     /// The limit before GameNode wrote the first one; `.None` was not there.
     pub former: Option<u32> = .None
+    /// RTSS shows `former / former_denominator` FPS; `.None` was not there.
+    pub former_denominator: Option<u32> = .None
     /// The profile of the program was not there, so the removal deletes it.
     pub made: bool = false
 }
@@ -68,7 +70,7 @@ fn forget_rtss(tx: sql.Tx) needs { sql.Db } fails { sql.Error } {
 
 /// The first former value of a program stays: a later limit of GameNode is no former one.
 fn save_rtss_limit(tx: sql.Tx, l: RtssLimitRow) needs { sql.Db } fails { sql.Error } {
-    run(tx, sql"INSERT INTO rtss_limits (program, fps, former, made) VALUES (${l.program}, ${l.fps}, ${l.former}, ${l.made}) ON CONFLICT (program) DO UPDATE SET fps = excluded.fps")?
+    run(tx, sql"INSERT INTO rtss_limits (program, fps, former, former_denominator, made) VALUES (${l.program}, ${l.fps}, ${l.former}, ${l.former_denominator}, ${l.made}) ON CONFLICT (program) DO UPDATE SET fps = excluded.fps")?
 }
 
 fn forget_rtss_limit(tx: sql.Tx, program: str) needs { sql.Db } fails { sql.Error } {
@@ -82,7 +84,7 @@ fn save_rtss_program(tx: sql.Tx, key: str, program: str) needs { sql.Db } fails 
 @derive(sql.Row)
 struct RtssFormerRow { file: str, section: str, name: str, state: str, value: str }
 @derive(sql.Row)
-struct RtssLimitDbRow { program: str, fps: Option<u32>, former: Option<u32>, made: bool }
+struct RtssLimitDbRow { program: str, fps: Option<u32>, former: Option<u32>, former_denominator: Option<u32>, made: bool }
 @derive(sql.Row)
 struct RtssProgramRow { entry_key: str, program: str }
 
@@ -98,7 +100,7 @@ fn load_rtss(tx: sql.Tx) -> RtssDocs needs { sql.Db } fails { sql.Error } {
         }
         out.setup = .Some(move setup)
     }
-    for r in tx.query_as<RtssLimitDbRow>(sql"SELECT program, fps, former, made FROM rtss_limits ORDER BY program")? { out.limits.push(RtssLimitRow { program: r.program.clone(), fps: r.fps, former: r.former, made: r.made }) }
+    for r in tx.query_as<RtssLimitDbRow>(sql"SELECT program, fps, former, former_denominator, made FROM rtss_limits ORDER BY program")? { out.limits.push(RtssLimitRow { program: r.program.clone(), fps: r.fps, former: r.former, former_denominator: r.former_denominator, made: r.made }) }
     for r in tx.query_as<RtssProgramRow>(sql"SELECT entry_key, program FROM rtss_programs ORDER BY entry_key")? { out.programs.insert(r.entry_key.clone(), r.program.clone()) }
     out
 }

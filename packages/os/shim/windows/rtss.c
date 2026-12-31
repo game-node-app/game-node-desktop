@@ -239,8 +239,10 @@ static int32_t limit(char **arg, GnosBuffer *out) {
         DWORD value = 0;
         if (arg[2][0] != 0) {
             value = (DWORD)strtoul(arg[2], NULL, 10);
+            /* RTSS divides the limit by the denominator: with a former 100, a limit of 60 would be 0.6 FPS. */
+            DWORD one = 1;
             load(profile);
-            if (!set("FramerateLimit", (LPBYTE)&value, sizeof value)) status = GNOS_ERR_FAILED;
+            if (!set("FramerateLimitDenominator", (LPBYTE)&one, sizeof one) || !set("FramerateLimit", (LPBYTE)&value, sizeof value)) status = GNOS_ERR_FAILED;
             else save(profile);
         }
         if (status == GNOS_OK) {
@@ -248,6 +250,8 @@ static int32_t limit(char **arg, GnosBuffer *out) {
             DWORD got = 0;
             load(profile);
             if (!get("FramerateLimit", (LPBYTE)&got, sizeof got)) status = GNOS_ERR_FAILED;
+            DWORD by = 0;
+            if (arg[2][0] != 0 && (!get("FramerateLimitDenominator", (LPBYTE)&by, sizeof by) || by != 1)) status = GNOS_ERR_FAILED;
             char text[16];
             snprintf(text, sizeof text, "%lu", (unsigned long)got);
             if (status == GNOS_OK) gnos_buffer_text(out, text);

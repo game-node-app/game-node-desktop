@@ -2,6 +2,24 @@
 
 ## ADDED Requirements
 
+### Requirement: Saves beside the achievement files
+
+Some DRM-free games keep their saves in the folder of the program that answers in place of a store, and not in the usual place.
+A copy of the saves of a DRM-free game SHALL hold everything in the folders that the application knows for that game. When the list of save
+folders has only the folder of a store for the game, these folders SHALL take its place.
+
+#### Scenario: Saves in such a folder
+- **WHEN** a DRM-free game with a save profile wrote a save into the folder of such a program
+- **THEN** the next copy has it, and a restore brings it back to the same place
+
+#### Scenario: Only the folder of a store is known
+- **WHEN** the list of save folders names only a folder of a store for the game, and the folders of the game were found
+- **THEN** the game gets a save profile with the saves in these folders
+
+#### Scenario: Another game in the same place
+- **WHEN** the same place has a folder of another game
+- **THEN** it is not in the copy
+
 ### Requirement: Achievement files are part of the copies of a DRM-free game
 
 A copy of the saves of a DRM-free game SHALL also hold the achievement files that the application knows for it. They SHALL
@@ -29,7 +47,7 @@ profile SHALL get no copy only for its achievements.
 - **THEN** the file goes to its place inside the prefix, also when this computer had no achievement file
 
 #### Scenario: Another computer with an older application
-- **WHEN** an older application that does not know achievement files finds such a version in the cloud
+- **WHEN** an older application that does not know achievement files finds a version with an achievement file, or a save beside it, in the cloud
 - **THEN** it leaves the version alone and says that an update is necessary
 
 #### Scenario: Reading is stopped

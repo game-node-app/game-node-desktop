@@ -17,6 +17,7 @@ progress is then missing from the details of the game, the diary, the recap, the
   not have them. No sign-in to that store is necessary.
 - When no list is known, the app shows what is unlocked and does not invent a total.
 - The knowledge of file layouts is in a new plugin that comes with the app. The user can stop it.
+- Saves that a game keeps beside its achievement files, instead of in its usual folder, are in the copies too.
 - The achievement files of a game are part of the copies of its saves, and so also of the user's own cloud when that is on.
 - An unlock that was read once stays, also after an older save is restored.
 - Nothing of this goes to GameNode or to a store.

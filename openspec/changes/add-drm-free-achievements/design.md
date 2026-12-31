@@ -63,7 +63,7 @@ role: roaming data, local data, documents, public documents, program data, and t
 them, because it knows the redirected folders of Windows and the prefix on Linux; in a prefix they are below `drive_c`. The
 plugin therefore has one way for both systems. A native Linux game gets only the Linux places.
 
-`places` has every path where this game may keep an achievement file, at most 32, also when no file is there yet (D10).
+`places` has every folder or file where this game may keep achievements, at most 128, also when nothing is there yet (D10).
 
 `last` holds the files of the last answer. The engine keeps them in memory only. The plugin always checks the known places,
 and skips the search of the game folder when `last` still has a readable file there.
@@ -93,11 +93,14 @@ A reader takes bytes and gives rows, or says that the layout is not its own. The
 | JSON object by code | unlocked flag and time |
 | JSON list | code, unlocked flag, time, and optionally name, description, hidden, icons |
 | INI with one section for each achievement | flag and time under several common key names |
-| INI with one list of codes | value with the flag, or the flag and the time |
+| INI with one list of codes | value with the flag, or the flag and the time, also in braces |
+| INI with hexadecimal numbers, or with a list of flags and one of times | flag and time |
+| Table of bytes with the CRC-32 of each code | flag and time; the code comes from a list |
+| JSON with a time and no flag, and plain lines | only in a known place |
 
 A file of at most 4 MiB is read, as UTF-8 or UTF-16 with a mark. Times are seconds; 0, times before 2000 and times in the
-future mean "no time". A definition list beside the program (the JSON list with names) makes the answer `complete`. A
-binary layout is added only with a real sample.
+future mean "no time". A definition list beside the program (the JSON list with names) makes the answer `complete`. A layout
+without a real sample is *not confirmed*.
 
 **Provenance.** No game has to be played for this. The layouts come from public documentation, first of all from the projects that
 write the files: the JSON object, its places on Windows and Linux, the settings that move it and the definition list are
@@ -129,9 +132,9 @@ day while a code is missing.
 ### D6. The ids of GameNode
 
 `packages/account` gets `Api.store_ids(game_id)` for `external-stores`; 404 is an empty list. The first question to the
-plugin has no ids, so only those of the game folder count. When the answer names no id and finds no file, the worker asks a
-second time with the ids of GameNode, if the game has a match, followed by those of the save list. This keeps the order of
-the spec and saves a request for each game whose folder has an id. GameNode's answer is kept in memory for the run of the
+plugin has no ids, so only those of the game folder count. When the answer names no id, the worker asks a
+second time with the ids of GameNode, if the game has a match, followed by those of the save list. It does this also when the
+first answer had files, because only an id brings the names from a store. This keeps the order of the spec and saves a request for each game whose folder has an id. GameNode's answer is kept in memory for the run of the
 app, and a failure only leaves the ids of the save list.
 
 The server gives one id for each store. When a game has several there, the first question or the game folder must find the
@@ -173,17 +176,23 @@ present controls.
 ### D10. Achievement files in the copies of the saves
 
 `write_rules` (`packages/engine/savework.blood`) makes the rules for the backup program at each run from the save profile. For a
-DRM-free game it adds the `places` as file rules. They pass the same check for safe places as the other rules. The profile, its
+DRM-free game it adds the `places` as rules: a folder takes everything in it. A program that answers in place of a store also takes the
+saves that go through its cloud functions, so its folder of the game has both. The engine knows no name of such a program. They pass the same check for safe places as the other rules. The profile, its
 hash and its definition do not change, so no waiting job and no choice of the user is lost. The backup program ignores a path that
 does not exist.
 
-All possible places are in the rules, not only the files that were found. A restore from the cloud refuses a version when one path has
+All possible places are in the rules, not only the ones that were found. After a file was found for an id, only the folders of that id stay. A restore from the cloud refuses a version when one path has
 no safe place in the rules of this computer. A new computer has no achievement file yet, and a rule only for found files would make it
 refuse the saves too. When a game has no stored `places`, the plan of a restore waits for one read of the game.
 
 An older app does not know these places and would refuse the saves with a message that does not help. A version with at least one
-achievement file therefore gets a record of form 2, which an older app leaves alone with the hint to update. Other versions keep form 1,
+file in these places therefore gets a record of form 2, which an older app leaves alone with the hint to update. Other versions keep form 1,
 and this app reads both.
+
+A rule for the folder of a store (`<root>`) has no meaning for a DRM-free game. With a safe place it is skipped, so the game can still get a
+profile. A game without a profile is looked at again when its places become known.
+
+A place whose name cannot be computed on another computer is read but not copied: a version with it would be refused there.
 
 - *The rows of the database in the copy*: they would come to another computer, but the game itself would not know its unlocks there.
 - *A separate copy for achievements*: a second history that the user must understand and restore.

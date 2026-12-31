@@ -40,7 +40,7 @@ shown as a game with none unlocked.
 ### Requirement: The ids of the game
 
 The application SHALL look for files with the store ids of the game, in this order: ids that the files of the game
-name, ids that GameNode maps to its matched game, and ids of its entry in the list of save folders. An id SHALL be used
+name, also ids of other stores, ids that GameNode maps to its matched game, and ids of its entry in the list of save folders. An id SHALL be used
 only for a store that the application knows.
 
 #### Scenario: The game folder names the id
@@ -77,6 +77,10 @@ prefix. It SHALL NOT scan disks or folders that do not belong to the game.
 - **WHEN** a known place has files for an id that is not one of the game
 - **THEN** they are not used for it
 
+#### Scenario: A list beside the game decides
+- **WHEN** a known place has folders with numbers that nothing names, and the game folder has the list of its codes
+- **THEN** only a file with all of these codes is used
+
 ### Requirement: The search is bounded
 
 The search of a game folder SHALL be limited in depth, in number of folders and in time, and SHALL NOT follow a link out
@@ -110,6 +114,10 @@ layout SHALL NOT be used and SHALL NOT be shown as achievements.
 #### Scenario: The game is writing the file
 - **WHEN** the file is incomplete at the moment of the read
 - **THEN** the stored achievements stay as they are and the game is read again later
+
+#### Scenario: A file without codes
+- **WHEN** a file records only a checksum of each code and the store has a public list
+- **THEN** the unlocked achievements are found in that list
 
 ### Requirement: Several files of one game
 

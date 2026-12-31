@@ -491,7 +491,8 @@ Found and fixed in this run:
 - The message about a refused request was at the top of the page, out of sight. It is now also a notification.
 - "Same as default" was cut off in the menu of the FPS limit.
 
-Memory, private working set in MB, two runs each after one start to warm up, each build with a new data folder. "Before" is the commit where the branch started.
+Memory, private working set in MB, two runs each after one start to warm up, each build with a new data folder. "Before" is commit `eaab2bba`, an
+older `main`: it is 24 commits before the point where the branch started, so the difference also holds the work of those commits.
 
 | State | Before | With the change |
 |---|---|---|

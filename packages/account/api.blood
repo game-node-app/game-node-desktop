@@ -530,9 +530,10 @@ pub fn Api.rate(api: Api, game_id: u64, rating: u64) -> () needs { gn.net.Http }
 pub enum SubmitError { Unauthorized, Rejected, Unavailable }
 
 /// Sends the total play time of one game from one store. `source` is the store's fixed name.
-pub fn Api.submit_playtime(api: Api, game_id: u64, source: str, seconds: i64, last_played: Option<i64>) -> () needs { gn.net.Http } fails { SubmitError } {
+pub fn Api.submit_playtime(api: Api, game_id: u64, source: str, seconds: i64, last_played: Option<i64>, first_played: Option<i64>) -> () needs { gn.net.Http } fails { SubmitError } {
     let body = "{\"gameId\":$game_id,\"platformId\":6,\"source\":${text(source)},\"totalPlaytimeSeconds\":$seconds"
     if last_played is .Some(at) { body.push(",\"lastPlayedDate\":${text(iso_date(at))}") }
+    if first_played is .Some(at) { body.push(",\"firstPlayedDate\":${text(iso_date(at))}") }
     body.push("}")
     let r = try { send(api, "POST", "playtime", body)? } catch { gn.net.NetError { .. } => fail SubmitError.Unavailable }
     if r.ok() { return }

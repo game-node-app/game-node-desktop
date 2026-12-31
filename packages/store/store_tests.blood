@@ -204,15 +204,15 @@ fn play_round_trip() needs { sql.Db } fails { sql.Error } {
     let changes: Vec<Change> = [
         .Session { account: a.clone(), session: PlaySession { id: "s1", key: "shop:1", started_at: 10, ended_at: .Some(15), checkpoint_at: 15 } }, .Session { account: a.clone(), session: running.clone() }
         .Note { account: a.clone(), note: note.clone() }, .Note { account: a.clone(), note: gn.contract.DiaryNote { id: "n2", written_at: 11, ..note.clone() } }
-        .Totals { account: a.clone(), list: [Total { key: "shop:1", provider: "shop", seconds: 60, last_played: .Some(15) }] }
-        .Sent { account: a.clone(), list: [Sent { provider: "shop", game_id: 7u64, accepted: .Some(60) }, Sent { provider: "shop", game_id: 8u64, rejected: .Some(6) }] }, .Summary { account: a.clone(), summary: summary.clone() }
+        .Totals { account: a.clone(), list: [Total { key: "shop:1", provider: "shop", seconds: 60, last_played: .Some(15), first_played: .Some(3) }] }
+        .Sent { account: a.clone(), list: [Sent { provider: "shop", game_id: 7u64, accepted: .Some(60), first_played: .Some(3) }, Sent { provider: "shop", game_id: 8u64, rejected: .Some(6) }] }, .Summary { account: a.clone(), summary: summary.clone() }
     ]
     write(changes.clone())?
     write(changes)?
     let p = load_library(a)?.play
     assert p.sessions.len() == 2u64 && json(p.sessions[1]) == json(running) && p.sessions[0].ended_at == .Some(15)
-    assert p.totals.len() == 1u64 && p.totals[0].provider == "shop" && p.totals[0].last_played == .Some(15)
-    assert p.sent.len() == 2u64 && p.sent[0].accepted == .Some(60) && p.sent[1].rejected == .Some(6)
+    assert p.totals.len() == 1u64 && p.totals[0].provider == "shop" && p.totals[0].last_played == .Some(15) && p.totals[0].first_played == .Some(3)
+    assert p.sent.len() == 2u64 && p.sent[0].accepted == .Some(60) && p.sent[0].first_played == .Some(3) && p.sent[1].first_played is .None && p.sent[1].rejected == .Some(6)
     assert p.summary == .Some(summary)
     assert p.notes.len() == 2u64 && p.notes[0].id == "n2" && p.notes[1] == note
     write([.Note { account: a.clone(), note: gn.contract.DiaryNote { text: "Second", ..note } }, .DropNote { account: a.clone(), id: "n2" }, .Shared { account: a.clone(), file: "/shots/1.jpg", at: 20 }, .Shared { account: a.clone(), file: "/shots/1.jpg", at: 21 }])?

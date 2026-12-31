@@ -21,6 +21,8 @@ pub struct Total {
     pub provider: str
     pub seconds: i64
     pub last_played: Option<i64> = .None
+    /// Not every store tells it.
+    pub first_played: Option<i64> = .None
     pub game_id: Option<u64> = .None
     /// The store account of the counter. In a total from the database, the last one that was known.
     pub account: Option<str> = .None
@@ -28,9 +30,9 @@ pub struct Total {
     pub read_at: i64 = 0
 }
 
-/// What GameNode accepted or refused last for a game of a store.
+/// What GameNode accepted or refused last for a game of a store. `first_played` came with the accepted total.
 @derive(std.Json)
-pub struct Sent { pub provider: str = "", pub game_id: u64, pub accepted: Option<i64> = .None, pub rejected: Option<i64> = .None }
+pub struct Sent { pub provider: str = "", pub game_id: u64, pub accepted: Option<i64> = .None, pub rejected: Option<i64> = .None, pub first_played: Option<i64> = .None }
 
 /// What GameNode has of the measured play time of one library entry, and the game it did not know last.
 @derive(Eq, std.Json)

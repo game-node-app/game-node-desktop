@@ -134,13 +134,22 @@ of them says so, with the earliest time that is known.
 
 ### Requirement: Names, icons and the total
 
-The application SHALL take names, descriptions, icons and the total from the files of the game when they have the full
-list, and otherwise from the public achievement list of a store that has the id. That list SHALL be asked for in the
+The application SHALL take names, descriptions, icons and the total from the public achievement list of a store that has the
+id, as for a game of that store. When that list is not available, or does not have an achievement that is unlocked, the full
+list in the files of the game SHALL be used when there is one. The public list SHALL be asked for in the
 language of the application and SHALL need no sign-in. Its rarity SHALL be shown as for a store game.
 
 #### Scenario: Files with codes only
 - **WHEN** the files record only codes and the store has a public list
 - **THEN** the list shows names, descriptions, icons and all the achievements, with 12 of 40 unlocked
+
+#### Scenario: The files have a full list without icons
+- **WHEN** the files of a game have a full list without icons, and the store has a public list with the same achievements
+- **THEN** the list shows the names, icons and rarity of the store, with the unlocks of the files
+
+#### Scenario: No answer from the store
+- **WHEN** the application is offline, no list of the store is stored, and the files have the full list
+- **THEN** the list shows the names and the total of the files
 
 #### Scenario: Only games with files are asked about
 - **WHEN** no achievement file was found for a game

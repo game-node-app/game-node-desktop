@@ -114,7 +114,7 @@ release note does not claim it.
 
 ### D5. The full list comes from the store plugin
 
-The app, not the extension, asks for names. When an answer has rows, is not `complete` and has an id, the worker looks for the
+The app, not the extension, asks for names. When an answer has rows and has an id, the worker looks for the
 provider whose manifest has that `category` and `achievements.read`, and asks it `achievements.list { id, locale }`. The Steam
 plugin answers from its public list. GOG and others answer `unsupported` for now.
 
@@ -125,6 +125,9 @@ The worker joins by code. The code is compared exactly, then without case when t
 give text, icons, rarity and order; the files give the flag and the time. A code that the list does not have is left out, so
 that the total stays the one of the store. If no code fits, the list belongs to another game: it is dropped, and the answer
 stays without a total.
+
+An answer that is `complete` is the reserve: the files of a real game had names but no icons. Its rows are used when the store
+gives no list, or one without a code that is unlocked. So a DRM-free game looks like a game of the store when both are known.
 
 The saved rows are the cache of the list. The store is asked again after seven days, after a change of the language, or once a
 day while a code is missing.

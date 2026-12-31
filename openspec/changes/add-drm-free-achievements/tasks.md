@@ -102,7 +102,8 @@
 - [x] 11.4 Put the folders of the game in the copies of its saves; verify with the backup program a copy, a restore, a restore from Windows into a
   prefix, and that another game stays out
 - [x] 11.5 Make a profile for a game whose only rule is the folder of a store; verify it after the first read
-- [ ] 11.6 Confirm the rows with files of real programs
+- [x] 11.6 Take the list of the store before the full list of the files; verify icons, no answer, and an unlock that the store does not have
+- [ ] 11.7 Confirm the rows with files of real programs
 
 ## Workflow follow-up
 

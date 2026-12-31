@@ -12,7 +12,7 @@ Set `GNB_VIEWS` as in `AGENTS.md`, and use `-k` while you work. Read `research.m
 ## 2. Pure parts and storage
 
 - [x] 2.1 Write the text of a layout as a pure function (D1). Tests: each metric, the three models, each position, layout, size and background, hidden, and empty.
-- [ ] 2.2 Read and change one key of an INI text and keep all other bytes (D4). Tests: missing file, missing section, CRLF, other keys, a value that the user changed later.
+- [x] 2.2 Read and change one key of an INI text and keep all other bytes (D4). Tests: missing file, missing section, CRLF, other keys, a value that the user changed later.
 - [ ] 2.3 Add the migration, `FRESH_SCHEMA`, the cases of `Change` and the reading (D9). Tests in `store_tests.blood`: a round trip of each case, and a new and a migrated database with the same shape.
 
 ## 3. Windows shim

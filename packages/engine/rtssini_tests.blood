@@ -1,0 +1,66 @@
+namespace gn.engine
+
+fn ini_b(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+
+/// The text of a file of ASCII, for comparisons.
+fn ini_t(b: Vec<u8>) -> str { std.text.from_utf8(b) catch { _ => "not text".clone() } }
+
+fn ini_put(file: str, section: str, key: str, value: str) -> str { ini_t(rtss_ini_set(ini_b(file), section, key, ini_b(value))) }
+
+/// The file after our value, and then after its removal.
+fn ini_round(file: str, section: str, key: str) -> (str, str) {
+    let former = rtss_ini_former(ini_b(file), section, key)
+    let with = rtss_ini_set(ini_b(file), section, key, ini_b("new"))
+    let back = rtss_ini_restore(with, section, key, ini_b("new"), former)
+    (ini_t(with), ini_t(back))
+}
+
+test "rtss ini: one key changes, and every other byte stays" {
+    let file = "; keep\r\n[Settings]\r\nName = a b \r\nlayout=old.ovl\r\n\r\n[Other]\r\nLayout=x\r\n"
+    assert ini_put(file, "Settings", "Layout", "n.ovl") == "; keep\r\n[Settings]\r\nName = a b \r\nlayout=n.ovl\r\n\r\n[Other]\r\nLayout=x\r\n"
+    assert rtss_ini_get(ini_b(file), "settings", "NAME") == .Some(ini_b("a b"))
+    assert rtss_ini_get(ini_b(file), "Settings", "Missing") is .None && rtss_ini_get(ini_b(file), "Missing", "Layout") is .None
+    // A new key goes to the end of its section, before the blank line.
+    assert ini_put(file, "Settings", "New", "1") == "; keep\r\n[Settings]\r\nName = a b \r\nlayout=old.ovl\r\nNew=1\r\n\r\n[Other]\r\nLayout=x\r\n"
+}
+
+test "rtss ini: a missing file, a missing section, and the line breaks of the file" {
+    assert ini_put("", "Hooking", "EnableHooking", "0") == "[Hooking]\r\nEnableHooking=0\r\n"
+    assert ini_put("[A]\r\nx=1\r\n", "Hooking", "EnableHooking", "0") == "[A]\r\nx=1\r\n[Hooking]\r\nEnableHooking=0\r\n"
+    assert ini_put("[A]\nx=1\n", "A", "y", "2") == "[A]\nx=1\ny=2\n"
+    assert ini_put("[A]\r\nx=1", "A", "y", "2") == "[A]\r\nx=1\r\ny=2"
+    assert ini_put("[A]\r\nx=1", "B", "y", "2") == "[A]\r\nx=1\r\n[B]\r\ny=2"
+    assert ini_put("[A]", "A", "y", "2") == "[A]\r\ny=2"
+}
+
+test "rtss ini: a removal gives back the same bytes" {
+    let files = [
+        "", "[Settings]\r\nLayout=old\r\n", "[Settings]\r\nLayout = old  \r\nb=2\r\n", "[Settings]\r\nb=2\r\n", "[Settings]\r\nb=2", "[Settings]\r\n",
+        "[Settings]\r\n\r\n[Other]\r\n", "[Other]\r\na=1\r\n", "[Other]\r\na=1", "\u{FEFF}[Settings]\r\nLayout=\r\n"
+    ]
+    for f in files {
+        let (with, back) = ini_round(f, "Settings", "Layout")
+        assert with != f && back == f
+        assert rtss_ini_get(ini_b(with), "Settings", "Layout") == .Some(ini_b("new"))
+    }
+    // Two keys of a section that GameNode made go with it.
+    let was = "[Other]\r\na=1\r\n"
+    let both = rtss_ini_set(rtss_ini_set(ini_b(was), "Plugins", "A.dll", ini_b("1")), "Plugins", "B.dll", ini_b("1"))
+    assert ini_t(rtss_ini_restore(rtss_ini_restore(both, "Plugins", "A.dll", ini_b("1"), .NoSection), "Plugins", "B.dll", ini_b("1"), .NoSection)) == was
+}
+
+test "rtss ini: a value that somebody changed later stays" {
+    let file = ini_b("[Settings]\r\nLayout=theirs.ovl\r\n")
+    for former in [RtssFormer.NoSection, RtssFormer.NoKey, RtssFormer.Value(ini_b("first.ovl"))] {
+        assert ini_t(rtss_ini_restore(file, "Settings", "Layout", ini_b("ours.ovl"), former)) == "[Settings]\r\nLayout=theirs.ovl\r\n"
+    }
+    // Spaces that somebody added do not make our value theirs.
+    assert ini_t(rtss_ini_restore(ini_b("[Settings]\r\nLayout = ours.ovl \r\n"), "Settings", "Layout", ini_b("ours.ovl"), .Value(ini_b("first.ovl")))) == "[Settings]\r\nLayout =first.ovl\r\n"
+    // A path in the code page of Windows is not UTF-8, and stays as it is.
+    let ansi: Vec<u8> = ini_b("[Settings]\r\nLayout=C:\\Jos")
+    ansi.push(0xE9u8)
+    ansi.push('\r')
+    ansi.push('\n')
+    let after = rtss_ini_set(ansi, "Settings", "x", ini_b("1"))
+    assert after.len() == ansi.len() + 5u64 && after.contains(0xE9u8)
+}

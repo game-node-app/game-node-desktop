@@ -482,7 +482,12 @@ fn rtss_loaded(mut c: Core, text: str, result: RtssResult, programs: Vec<(str, s
         .Missed => { c.rtss.loaded = "" }
         .Waits | .Failed => {}
     }
-    for p in programs { rtss_learned(mut c, p.0, p.1) }
+    for p in programs {
+        // RTSS can draw on a launcher and on its game. The known one stays while it is one of them.
+        let known = gn.text.lower(c.rtss.docs.programs.lookup(p.0) ?? "")
+        if programs.any(|x| x.0 == p.0 && gn.text.lower(x.1) == known) { continue }
+        rtss_learned(mut c, p.0, p.1)
+    }
     if c.rtss.stale { rtss_load(mut c, true) }
 }
 

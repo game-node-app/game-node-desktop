@@ -278,6 +278,14 @@ test "rtss: the layout follows the games" {
             std.sync.Shared.with_mutex(rt, |mut m| { m.deaf = false })
             rtss_tick(mut c, lab, 1, [one.clone(), two.clone()])
             assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == rt_text(bottom)
+            // RTSS draws on a launcher and on the game: one program stays.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.apps = [(10u32, "C:\\g\\launcher.exe".clone()), (10u32, "C:\\g\\game.exe".clone())] })
+            rtss_tick(mut c, lab, 1, [one.clone(), two.clone()])
+            let program = c.rtss.docs.programs.lookup(RT_ONE)
+            c.handle(.Rtss(.Loaded { text: rt_text(top), result: .Done, programs: [(RT_ONE, "launcher.exe".clone()), (RT_ONE, "game.exe".clone())] }))
+            assert program is .Some(_) && c.rtss.docs.programs.lookup(RT_ONE) == program && c.writes.is_empty()
+            rtss_settle(mut c, lab)
+            std.sync.Shared.with_mutex(rt, |mut m| { m.apps = [] })
             // Changes during the game, and Off.
             rtss_send(mut c, lab, .Open(RT_TWO))
             rtss_send(mut c, lab, .SetProfile(rt_profile(.TopCenter)))

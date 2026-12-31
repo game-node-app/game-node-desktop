@@ -158,7 +158,7 @@ fn rtss_last(c: Core) -> Vec<Job> {
     // A load on its way can still put the layout of a game, so what RTSS has is then unknown.
     if !rtss_usable(c) || c.rtss.games.is_empty() && !c.rtss.loading && !c.rtss.retry && (c.rtss.loaded.is_empty() || c.rtss.loaded == idle.text) { return [] }
     let loaded = if c.rtss.loading { "".clone() } else { c.rtss.loaded.clone() }
-    [.Rtss(.Load(RtssLoad { places: rtss_places(c), idle: idle.clone(), loaded }))]
+    [.Rtss(.Load(RtssLoad { places: rtss_places(c), idle: idle.clone(), loaded, tries: RTSS_LAST_TRIES }))]
 }
 
 // --- shortcuts ---------------------------------------------------------------------------------

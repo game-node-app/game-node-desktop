@@ -10,6 +10,8 @@ struct Rt {
     front: u32 = 0
     elevated: bool = false
     modifiers: u32 = 0
+    /// Asks of the keys after which the user lets them go; 0 keeps them as they are.
+    release: u64 = 0
     /// The keys arrive, and nothing is loaded.
     deaf: bool = false
     sent: u64 = 0
@@ -39,7 +41,13 @@ fn rt_install(dir: str, layout: str, slot: u32) needs { std.sys.Fs } {
 }
 
 layer RtFake(rt: std.sync.Shared<std.sync.Mutex<Rt>>, dir: str, data: str): gn.os.Rtss needs { std.sys.Fs } {
-    fn modifiers() -> u32 { std.sync.Shared.with_mutex(rt, |mut m| m.modifiers) }
+    fn modifiers() -> u32 {
+        std.sync.Shared.with_mutex(rt, |mut m| {
+            let now = m.modifiers
+            if m.release > 0u64 { m.release -= 1u64; if m.release == 0u64 { m.modifiers = 0u32 } }
+            now
+        })
+    }
     fn front_elevated() -> bool { std.sync.Shared.with_mutex(rt, |mut m| m.elevated) }
     fn front_pid() -> u32 { std.sync.Shared.with_mutex(rt, |mut m| m.front) }
     fn send_key(modifiers: u32, key: u32) -> () fails { gn.os.DeskError } {
@@ -308,6 +316,10 @@ test "rtss: the layout follows the games" {
             assert last.len() == 1u64
             for j in last { if j is .Rtss(x) { rtss_job(x) } }
             assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == empty && rtss_on_disk(dir) == empty
+            // The last load has no later one, so it tries again while keys are down.
+            std.sync.Shared.with_mutex(rt, |mut m| { m.overlay = rt_text(top); m.modifiers = gn.os.KEY_CONTROL; m.release = 2u64 })
+            for j in rtss_last(c) { if j is .Rtss(x) { rtss_job(x) } }
+            assert std.sync.Shared.with_mutex(rt, |mut m| m.overlay.clone()) == empty
             // The games end.
             rtss_tick(mut c, lab, 20, [])
             rtss_tick(mut c, lab, 20, [])

@@ -338,11 +338,8 @@ fn rtss_do_remove(dir: str, args: Vec<str>) -> u8 needs { std.sys.Fs, gn.os.Rtss
         if at >= args.len() { break }
         let program = if args[at] == "global" { "".clone() } else if rtss_program_ok(args[at]) { args[at].clone() } else { return RTSS_BAD_ARGUMENT }
         let fps = if args[at + 1u64] == "default" { Option<u32>.None } else { Option.Some(rtss_fps(args[at + 1u64]) ?? return RTSS_BAD_ARGUMENT) }
-        let was = if args[at + 2u64] == "none" { Option<u32>.None } else {
-            let n = rtss_number(std.bytes.of_str(args[at + 2u64])) ?? return RTSS_BAD_ARGUMENT
-            if n > 1000u32 { return RTSS_BAD_ARGUMENT }
-            Option.Some(n)
-        }
+        // Whatever RTSS had comes back, such as 5994 with a denominator of 100.
+        let was = if args[at + 2u64] == "none" { Option<u32>.None } else { Option.Some(rtss_number(std.bytes.of_str(args[at + 2u64])) ?? return RTSS_BAD_ARGUMENT) }
         let made = args[at + 3u64] == "1"
         if !made && args[at + 3u64] != "0" { return RTSS_BAD_ARGUMENT }
         limits.push(gn.store.RtssLimitRow { program, fps, former: was, made })

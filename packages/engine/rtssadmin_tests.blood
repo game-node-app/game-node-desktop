@@ -153,7 +153,7 @@ test "rtss admin: a combination in use, no free place, RTSS that stays, and bad 
         assert ra_ends(log).0 == 0u64 && ra_limits(log).is_empty()
         // A removal checks its limits before it changes anything.
         let remove = rtss_remove_args(RA_LAYOUT, gn.store.RtssSetup { slot: 2u32 }, [gn.store.RtssLimitRow { program: "game.exe", fps: .Some(60u32) }])
-        remove[remove.len() - 2u64] = "5000".clone()
+        remove[remove.len() - 2u64] = "many".clone()
         assert ra_run(dir, log, remove) == RTSS_BAD_ARGUMENT
         ra_stuck(log)
         assert ra_run(dir, log, rtss_setup_args(RA_LAYOUT, 2u32)) == RTSS_STILL_RUNS
@@ -200,14 +200,14 @@ test "rtss admin: the FPS limit, and its removal" {
         ra_put("$dir/Profiles/changed.exe.cfg", "[Framerate]\r\nLimit=90\r\n")?
         let limits: Vec<gn.store.RtssLimitRow> = [
             gn.store.RtssLimitRow { fps: .Some(60u32), former: .Some(144u32) }
-            gn.store.RtssLimitRow { program: "game.exe", former: .Some(500u32) }
+            gn.store.RtssLimitRow { program: "game.exe", former: .Some(5994u32) }
             gn.store.RtssLimitRow { program: "made.exe", fps: .Some(30u32), made: true }
             gn.store.RtssLimitRow { program: "had.exe", fps: .Some(45u32) }
             gn.store.RtssLimitRow { program: "changed.exe", fps: .Some(60u32), former: .Some(30u32) }
         ]
         assert ra_run(dir, log, rtss_remove_args(RA_LAYOUT, setup, limits)) == RTSS_DONE
         assert ra_get(rtss_file_path(dir, .Global)) == "[Framerate]\r\nLimit=144\r\nLimitDenominator=1\r\n"
-        assert ra_get(file) == "[OSD]\r\nZoomRatio=2\r\n[Framerate]\r\nSyncDisplay=0\r\nLimit=500\r\nLimitDenominator=1\r\n"
+        assert ra_get(file) == "[OSD]\r\nZoomRatio=2\r\n[Framerate]\r\nSyncDisplay=0\r\nLimit=5994\r\nLimitDenominator=1\r\n"
         assert ra_get("$dir/Profiles/made.exe.cfg") == "missing" && ra_get("$dir/Profiles/had.exe.cfg") == "[Framerate]\r\n"
         assert ra_get("$dir/Profiles/changed.exe.cfg") == "[Framerate]\r\nLimit=90\r\n"
     }

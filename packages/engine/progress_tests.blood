@@ -204,6 +204,8 @@ test "the recap of an emulated game shows what it gave" {
             put(exe, "x", true)
             put("$dir/home/.config/retroarch/cores/snes9x_libretro.so", "x", false)
             let c = three_games(dir, lab)
+            // The whole run stays in one month, whatever the date of the machine.
+            c.now = moment(2026, 12, 15, 12)
             let key = game_named(c, "One").key()
             let start = c.now + 100
             c.now = start

@@ -156,6 +156,8 @@ pub enum Msg {
     HudBindReset(bool)
     /// Restores the entire MangoHud profile (metrics, appearance, FPS limit, shortcuts and lines) to defaults.
     HudResetProfile(bool)
+    /// Replaces the profile of the game with the default profile.
+    HudCopyDefault(bool)
     /// Big Picture interface message.
     Bp(BpMsg)
     /// Controller connection state update from `gn.app.Gamepad`.
@@ -676,6 +678,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .HudBindCancel => { a.hud_bind = .None }
         .HudBindReset(game) => hud_bind_reset(mut a, game)
         .HudResetProfile(game) => hud_reset_profile(mut a, game)
+        .HudCopyDefault(game) => hud_copy_default(mut a, game)
         .StoreSignOut(id) => {
             let x: gn.contract.AccountInput = .SignOut(id.clone())
             for s in a.snap.store_accounts { if s.provider == id && s.state is .CredentialError { x = .RemoveCredential(id.clone()) } }

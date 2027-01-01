@@ -32,4 +32,4 @@ On Linux, Big Picture SHALL edit the default MangoHud profile in **Settings → 
 
 #### Scenario: Custom shortcuts in Big Picture
 - **WHEN** the user edits the overlay toggle or FPS limit shortcuts in Big Picture
-- **THEN** the user can capture independent keyboard and controller combinations in a capture modal, clear a focused binding with X, reset shortcuts, and restore the entire profile to defaults after confirmation
+- **THEN** the user can capture independent keyboard and controller combinations in a capture modal, clear a focused binding with X, reset shortcuts, copy the default profile into a custom game profile, and restore the entire profile to defaults after confirmation

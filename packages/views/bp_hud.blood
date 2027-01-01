@@ -438,6 +438,7 @@ fn bpHudRowView(a: App, mut v: ui.View<Msg>, m: gn.uikit.BpMetrics, game: bool, 
         .LimitKey => gn.uikit.bp_setting_row(mut v, "r$idx", m, "${a.t("hud.toggleLimit")} · ${a.t("hud.device.keyboard")}", "", hud_keys_summary(a, p.limit_keys), .Open, focused, .Bp(.HudActivate(idx))),
         .LimitPad => gn.uikit.bp_setting_row(mut v, "r$idx", m, "${a.t("hud.toggleLimit")} · ${a.t("hud.device.controller")}", "", hud_buttons_summary(a, p.limit_buttons), .Open, focused, .Bp(.HudActivate(idx))),
         .ResetKeys => gn.uikit.bp_menu_item(mut v, "r$idx", m, .Refresh, a.t("hud.key.reset"), if gn.contract.hud_keys_are_default(p) { a.t("bp.current") } else { "" }, focused, false, .Bp(.HudActivate(idx))),
+        .CopyDefault => gn.uikit.bp_menu_item(mut v, "r$idx", m, .Copy, a.t("hud.copyDefault"), if p == hv.default_profile { a.t("bp.current") } else { "" }, focused, false, .Bp(.HudActivate(idx))),
         .ResetProfile => gn.uikit.bp_menu_item(mut v, "r$idx", m, .ArrowBackUp, a.t("hud.resetProfile"), if gn.contract.hud_profile_is_default(p) { a.t("bp.current") } else { "" }, focused, false, .Bp(.HudActivate(idx))),
         .OpenDefault => gn.uikit.bp_setting_row(mut v, "r$idx", m, a.t("hud.default"), "", a.t("hud.editDefault"), .Open, focused, .Bp(.HudActivate(idx))),
         _ => {

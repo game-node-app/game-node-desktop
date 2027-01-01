@@ -624,6 +624,16 @@ fn hud_reset_profile(mut a: App, game: bool) {
     hud_save_profile(mut a, game, gn.contract.HudProfile {})
 }
 
+fn hud_copy_default(mut a: App, game: bool) {
+    a.hud_bind = .None
+    if !game { return }
+    let .Some(_) = hud_profile_for(a, true) else { return }
+    let .Some(h) = a.snap.hud.clone() else { return }
+    let p = h.default_profile.clone()
+    a.set_lines("hud-game", p.lines.clone())
+    hud_save_profile(mut a, true, p)
+}
+
 fn hud_pad_held(mut a: App, mask: u32) {
     let .Some(b) = a.hud_bind.clone() else { return }
     if !(b.device is .Controller) { return }
@@ -787,6 +797,18 @@ fn hud_form(a: App, mut v: ui.View<Msg>, p: gn.contract.HudProfile, game: bool, 
     if !rtss {
         unfold(mut v, "more", a.t("hud.advanced"), open, false, .Set { name: "hud-more:$scope", value: if open { "0" } else { "1" } })
         if open { hud_more(a, mut v, p, game, refused, w) }
+    }
+    if game {
+        if a.snap.hud is .Some(h) {
+            let same_default = p == h.default_profile
+            let copy_all = a.t("hud.copyDefault")
+            let copy_side = btn_w(mut v, copy_all, true)
+            let copy_card = open_card(mut v, "copy-default", w, edge)
+            line(a, mut v, "l", w - 2.0, SettingLine { first: true, label: copy_all.clone(), help: a.t("hud.copyDefaultText"), side: copy_side }, |mut v| {
+                act(mut v, "b", copy_all, gn.uikit.Btn { icon: .Some(.Copy), disabled: same_default }, .HudCopyDefault(true))
+            })
+            v.end(move copy_card)
+        }
     }
     let at_default = gn.contract.hud_profile_is_default(p) && a.lines_of("hud-$scope").is_empty()
     let reset_all = a.t("hud.resetProfile")

@@ -226,6 +226,7 @@ fn bp_rtss_rows(a: App, h: gn.contract.HudView, game: bool) -> Vec<BpHudRow> {
     out.push(.ToggleKey)
     out.push(.TogglePad)
     out.push(.ResetKeys)
+    if game { out.push(.CopyDefault) }
     out.push(.ResetProfile)
     out
 }

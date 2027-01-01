@@ -142,10 +142,11 @@ test "overlay: the window of a game keeps its profile, activates the store and t
             assert e.key == PORTAL && e.store == "Shop" && e.mode is .Off && e.reach is .Missing && !e.in_store && c.snap.hud is .Some(v) && v.installed == .Some(true)
             // Nothing is in the store, so a game that is off needs no file.
             assert !std.sys.Fs.exists(file)?
-            // The first own profile is a copy of the default one.
-            hud_send(mut c, lab, .SetDefault(gn.contract.HudProfile { fps_limit: 60u32, ..hud_default(c) }))
+            // The first own profile is a copy of the default one, extra options included.
+            hud_send(mut c, lab, .SetDefault(gn.contract.HudProfile { fps_limit: 60u32, lines: ["gpu_text=RX"], ..hud_default(c) }))
             hud_send(mut c, lab, .SetMode(.Custom))
-            assert hud_window(c).profile.fps_limit == 60u32 && hud_read(file).contains("fps_limit=60,0\n")
+            assert hud_window(c).profile.fps_limit == 60u32 && hud_window(c).profile.lines == ["gpu_text=RX"] && hud_read(file).contains("fps_limit=60,0\n") && hud_read(file).ends_with("\ngpu_text=RX\n")
+            hud_send(mut c, lab, .SetDefault(gn.contract.HudProfile { fps_limit: 60u32, ..hud_default(c) }))
             hud_send(mut c, lab, .SetProfile(gn.contract.HudProfile { fps_limit: 30u32, lines: ["font_size=40"], ..hud_window(c).profile }))
             assert hud_read(file).contains("fps_limit=30,0\n") && hud_read(file).ends_with("\nfont_size=40\n") && hud_default(c).fps_limit == 60u32
             // A wrong line changes nothing.
@@ -153,6 +154,7 @@ test "overlay: the window of a game keeps its profile, activates the store and t
             assert hud_window(c).bad_line == .Some(2u64) && hud_window(c).profile.lines == ["font_size=40"]
             hud_send(mut c, lab, .SetMode(.Default))
             assert hud_window(c).bad_line is .None && hud_read(file).contains("fps_limit=60,0\n") && c.snap.hud is .Some(d) && d.default_count == 1u64
+            hud_send(mut c, lab, .Open(PORTAL.clone()))
             hud_send(mut c, lab, .SetDefault(gn.contract.HudProfile { fps_limit: 90u32, ..hud_default(c) }))
             assert hud_read(file).contains("fps_limit=90,0\n")
             hud_send(mut c, lab, .SetMode(.Custom))

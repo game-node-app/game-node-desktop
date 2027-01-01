@@ -11,7 +11,7 @@ The application SHALL offer RTSS only on Windows, for one installed game at a ti
 
 #### Scenario: Installed game on Windows
 - **WHEN** the user opens the menu of an installed game on Windows
-- **THEN** the menu has "RTSS…", and it opens the RTSS window of that game
+- **THEN** the menu has "Overlay…", and it opens the RTSS window of that game
 
 #### Scenario: Not offered
 - **WHEN** the application runs on Linux, the game is not installed, or several games are selected
@@ -72,6 +72,10 @@ Each game SHALL be Off, use the Default profile, or have a Custom profile. A gam
 #### Scenario: Return to custom
 - **WHEN** the user changes a game from Custom to another mode and later back
 - **THEN** the former custom profile returns
+
+#### Scenario: Copy the default profile
+- **WHEN** the user activates Copy from default in the custom profile of a game
+- **THEN** the profile of the game becomes a copy of the default profile, and the FPS limit of the game in RTSS does not change
 
 ### Requirement: Contents of a profile on Windows
 A profile SHALL hold the metrics that RTSS can show, one of eight positions, the layout, the text size, the background, whether the overlay starts hidden, an FPS limit, and a keyboard and a controller shortcut to show or hide it.

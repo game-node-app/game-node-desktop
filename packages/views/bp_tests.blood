@@ -565,7 +565,7 @@ test "bp MangoHud screen opens the editor and closes it when left" {
     assert a.bp.routes.len() == 1u64 && a.bp.routes[0] is .GameHud(_)
     assert a.out.any(|c| c is .Hud(.Open(k)) && k == "steam:1")
     bp_hud_set_editor(mut a, .Some(bp_hud_editor()))
-    assert bpHudRows(a, true).len() == 31u64
+    assert bpHudRows(a, true).len() == 32u64
     a.out = []
     bp_send(mut a, .Bp(.Action(.B)))
     assert a.out.any(|c| c is .Hud(.Close))
@@ -730,6 +730,16 @@ test "bp MangoHud edits, clears and resets keyboard and controller shortcuts" {
         metrics: [.Fps], position: .BottomRight, layout: .Horizontal, size: 32u32, background: 100u32, fps_limit: 120u32
         toggle_keys: ["Shift_L", "F12"], toggle_buttons: [.LB, .X], start_hidden: true, lines: ["font_size=40"]
     }
+    // Copy from default replaces the game profile with the default profile.
+    let fallback = gn.contract.HudProfile { metrics: [.Fps], position: .BottomCenter, fps_limit: 60u32 }
+    a.snap.hud = .Some(gn.contract.HudView { installed: .Some(true), default_profile: fallback.clone(), editor: .Some(gn.contract.HudEditor { profile: full_custom.clone(), ..bp_hud_editor() }) })
+    assert bpHudRows(a, false).find_index(|r| r == .CopyDefault) is .None
+    let copy_row = rows.find_index(|r| r == .CopyDefault) ?? 999u64
+    bp_send(mut a, .Bp(.HudFocus(copy_row + 1u64)))
+    a.out = []
+    bp_send(mut a, .Bp(.Action(.A)))
+    assert a.out.any(|c| c is .Hud(.SetProfile(p)) && p == fallback)
+
     bp_hud_set_editor(mut a, .Some(gn.contract.HudEditor { profile: full_custom, ..bp_hud_editor() }))
     let profile_reset_row = rows.find_index(|r| r == .ResetProfile) ?? 999u64
     bp_send(mut a, .Bp(.HudFocus(profile_reset_row + 1u64)))

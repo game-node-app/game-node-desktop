@@ -36,7 +36,7 @@ prefix. The game keeps its prefix.
 your distribution. Tested with version 0.8.4.
 
 - *Settings > Overlay* has the default profile. It can also use your own `~/.config/MangoHud/MangoHud.conf`, which GameNode never changes.
-- *MangoHud…* in the menu of a game, or its line in the details, has the setting of that game: off, the default profile, or its own profile.
+- *Overlay…* in the menu of a game, or its line in the details, has the setting of that game: off, the default profile, or its own profile. In a custom profile, *Copy from default* copies the default profile into it.
 - A change of a profile reaches a running game in about half a second.
 
 **Games that GameNode starts** (DRM-free games and emulators) need nothing else.

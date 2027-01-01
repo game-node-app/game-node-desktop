@@ -119,6 +119,7 @@ pub struct Core {
     /// Why the browser may not come back to this sign-in.
     scheme_trouble: Option<gn.contract.HandlerTrouble> = .None
     view_op: u64 = 0
+    next_clipboard_image: u64 = 0
     keyring: KeyringWait = KeyringWait {}
 }
 
@@ -230,6 +231,15 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .CaptureSent { share, account, file, trouble } => share_done(mut c, share, account, file, trouble)
         .RatingRead { op, game_id, rating } => rating_answer(mut c, op, game_id, rating)
         .Rated { op, game_id, error } => rating_sent(mut c, op, game_id, error)
+        .ImageReady { id, path } => {
+            if c.watched {
+                if std.mem.take(mut c.snap.clipboard_image) is .Some(prev) { c.jobs.push(.RemoveFile(prev.path)) }
+                c.snap.clipboard_image = .Some(gn.contract.ClipboardImage { id, path })
+                c.dirty = true
+            } else {
+                c.jobs.push(.CopyImageFallback(path))
+            }
+        }
         .ImageCopied(ok) => { if ok { c.snap.images_copied += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true }
         .ImageSaved(done) => { c.summary.saving = false; if done is .Some(ok) { if ok { c.snap.images_saved += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true } }
         .Summary { period, days, unlocked } => summary_read(mut c, period, days, unlocked)
@@ -555,6 +565,22 @@ fn command(mut c: Core, move x: gn.contract.Command) {
             c.writes.push(.Write([.Settings(c.settings.clone())]))
         }
         .CopyText(text) => c.jobs.push(.CopyText(text))
+        .ClipboardImage { id, ok } => {
+            let matched: Option<str> = match c.snap.clipboard_image {
+                .Some(img) if img.id == id => .Some(img.path.clone())
+                _ => .None
+            }
+            if matched is .Some(path) {
+                c.snap.clipboard_image = .None
+                c.dirty = true
+                if ok {
+                    c.snap.images_copied += 1u64
+                    c.jobs.push(.RemoveFile(path))
+                } else {
+                    c.jobs.push(.CopyImageFallback(path))
+                }
+            }
+        }
         .OpenToolSource(id) => tool_source(mut c, id)
         .LoadLog => { c.snap.log_state = .Loading; c.jobs.push(.ReadLog(c.setup.paths.logs_dir())) }
         .LoadReport { titles } => report_load(mut c, titles)
@@ -562,6 +588,17 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .OpenDataFolder => c.jobs.push(.Open(c.setup.paths.data_dir()))
         .Copies(x) => copies_input(mut c, x)
     }
+}
+
+fn queue_copy_image(mut c: Core, card: gn.contract.Card) {
+    if c.setup.windows {
+        c.jobs.push(.CopyImage { exe: c.setup.exe.clone(), card: card.clone() })
+        return
+    }
+    c.next_clipboard_image += 1u64
+    let id = c.next_clipboard_image
+    let file = gn.os.join(c.setup.paths.data_dir(), "clipboard-card-$id.png")
+    c.jobs.push(.CopyImage { exe: c.setup.exe.clone(), card: card.clone(), file, id })
 }
 
 fn set_watched(mut c: Core, on: bool) {
@@ -573,6 +610,9 @@ fn set_watched(mut c: Core, on: bool) {
         if !c.icons_measured { c.icons_measured = true; c.jobs.push(.MeasureIcons(c.setup.paths.covers_dir())) }
         if c.booted && c.user is .None && c.snap.mural.is_empty() { c.jobs.push(.Mural(c.setup.paths.covers_dir())) }
         c.dirty = true
+    } else if std.mem.take(mut c.snap.clipboard_image) is .Some(img) {
+        c.dirty = true
+        c.jobs.push(.CopyImageFallback(img.path))
     }
 }
 

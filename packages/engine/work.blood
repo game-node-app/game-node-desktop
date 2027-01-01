@@ -81,8 +81,24 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .ReleaseScheme { exe, before } => gn.os.release_scheme(gn.account.SCHEME, exe, before)
         .Open(target) => Inbox.put(.Opened(try { gn.os.Desk.open(target)?; true } catch { _ => false }))
         .CopyText(text) => Inbox.put(.Copied(try { gn.os.Desk.copy_text(text)?; true } catch { _ => false }))
-        .CopyImage { exe, card } => {
-            Inbox.put(.ImageCopied(draws(exe, card, "")))
+        .CopyImage { exe, card, file, id } => {
+            if file.is_empty() {
+                Inbox.put(.ImageCopied(draws(exe, card, "")))
+            } else if draws(exe, card, file) {
+                Inbox.put(.ImageReady { id, path: file })
+            } else {
+                let _ = try { std.sys.Fs.remove(file)?; true } catch { _ => false }
+                Inbox.put(.ImageCopied(false))
+            }
+        }
+        .CopyImageFallback(path) => {
+            let bytes: Vec<u8> = try { std.sys.Fs.read(path)? } catch { _ => [] }
+            let _ = try { std.sys.Fs.remove(path)?; true } catch { _ => false }
+            let ok = !bytes.is_empty() && gn.os.Native.copy_image(bytes, [], 0u32, 0u32) == 0i32
+            Inbox.put(.ImageCopied(ok))
+        }
+        .RemoveFile(path) => {
+            let _ = try { std.sys.Fs.remove(path)?; true } catch { _ => false }
         }
         .SaveImage { exe, card, title, kind, name } => {
             let file = try { gn.os.Desk.pick_save(title, kind, "*.png", name)? } catch { gn.os.DeskError.Cancelled => { Inbox.put(.ImageSaved(.None)); return }, _ => { Inbox.put(.ImageSaved(.Some(false))); return } }

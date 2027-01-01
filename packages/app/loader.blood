@@ -28,6 +28,7 @@ pub struct Todo {
     /// The next one is the last one.
     pictures: Vec<Job> = []
     text: Option<Job> = .None
+    clipboard: Option<Job> = .None
     readers: u64 = 0
 }
 
@@ -54,6 +55,7 @@ pub fn Desk.release(move d: Desk) {
 /// The next work of a reader; the text goes first, because the user waits in front of an empty window.
 fn take(todo: std.sync.Shared<std.sync.Mutex<Todo>>) -> Option<Job> {
     std.sync.Shared.with_mutex(todo, |mut t| {
+        if std.mem.take(mut t.clipboard) is .Some(j) { return .Some(j.clone()) }
         if std.mem.take(mut t.text) is .Some(j) { return .Some(j.clone()) }
         try { .Some(t.pictures.pop()?) } catch { std.NotFound { .. } => .None }
     })
@@ -65,10 +67,16 @@ pub fn Desk.ask_text(d: Desk, path: str) {
     let _ = d.bell.try_send(true)
 }
 
+/// Asks for the raw PNG bytes of a card to place on the native clipboard.
+pub fn Desk.ask_clipboard(d: Desk, id: u64, path: str) {
+    std.sync.Shared.with_mutex(d.todo, |mut t| { t.clipboard = .Some(Job { file: "", path: path.clone(), w: 0u32, h: 0u32, clipboard: true, gen: id }) })
+    let _ = d.bell.try_send(true)
+}
+
 /// The number of readers before a new one starts, or none when no new one is needed. The caller starts `work`.
 pub fn Desk.new_reader(d: Desk) -> Option<u64> {
     std.sync.Shared.with_mutex(d.todo, |mut t| {
-        if t.readers >= READERS || (t.pictures.is_empty() && t.text is .None) { return .None }
+        if t.readers >= READERS || (t.pictures.is_empty() && t.text is .None && t.clipboard is .None) { return .None }
         t.readers += 1u64
         .Some(t.readers - 1u64)
     })
@@ -77,7 +85,7 @@ pub fn Desk.new_reader(d: Desk) -> Option<u64> {
 /// A reader that found no work leaves, except when work came in the meantime.
 fn leave(todo: std.sync.Shared<std.sync.Mutex<Todo>>) -> bool {
     std.sync.Shared.with_mutex(todo, |mut t| {
-        if !t.pictures.is_empty() || t.text is .Some(_) { return false }
+        if !t.pictures.is_empty() || t.text is .Some(_) || t.clipboard is .Some(_) { return false }
         t.readers -= 1u64
         true
     })

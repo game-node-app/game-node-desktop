@@ -85,7 +85,8 @@ when its rarity is known. It SHALL say that they can come from another computer.
 
 ### Requirement: A picture of the period
 The page SHALL offer to save a picture of the period to a file that the user chooses, and SHALL also offer
-to copy the picture to the clipboard on Windows and Linux (`wl-copy` on Wayland, `xclip` on X11). The window
+to copy the picture to the clipboard on Windows and Linux (directly from the running Wayland or X11 window on
+Linux, falling back to `wl-copy` on Wayland and `xclip` on X11). The window
 SHALL stay usable meanwhile, and the app SHALL say whether it worked. The app SHALL NOT send the picture anywhere.
 
 #### Scenario: Save the picture

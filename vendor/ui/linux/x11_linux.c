@@ -153,6 +153,7 @@ UI_LINUX_INTERNAL bool x11_set_panel_origin(LinuxShell *s, float x, float y) {
 }
 
 #define X11_CLIP_MAX             (4u * 1024u * 1024u)
+#define X11_CLIP_IMAGE_MAX       (16u * 1024u * 1024u)
 #define X11_CLIP_TIMEOUT_NS      100000000uLL
 #define X11_CLIP_HARD_TIMEOUT_NS 500000000uLL
 #define X11_CLIP_PEND_TTL_NS     1000000000uLL
@@ -164,12 +165,14 @@ typedef struct X11ClipState {
     xcb_atom_t        atom_utf8;
     xcb_atom_t        atom_text_plain_utf8;
     xcb_atom_t        atom_text_plain;
+    xcb_atom_t        atom_image_png;
     xcb_atom_t        atom_prop;
     xcb_atom_t        atom_incr;
     uint8_t          *buf;
     size_t            len;
     bool              owns_sel;
     bool              has_local;
+    bool              is_image;
     uint8_t          *pend;
     size_t            pend_len;
     uint64_t          pend_ns;
@@ -188,6 +191,7 @@ static X11ClipState    g_x11_clip[UI_MAX_WINDOWS];
 
 UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap);
 UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
+UI_LINUX_INTERNAL uint64_t x11_clipboard_write_png(LinuxShell *s, const uint8_t *png, size_t len);
 
 static X11ClipState *x11_clip_find(const LinuxShell *s) {
     if (!s) return NULL;
@@ -265,7 +269,7 @@ static bool x11_clip_copy_peer(
         const LinuxShell *peer = pcs->owner;
         if (peer && peer != s && !atomic_load_explicit(&peer->dead, memory_order_acquire) &&
             peer->xwin == owner_win && pcs->atom_clipboard == atom_clipboard && pcs->owns_sel) {
-            copied = x11_clip_copy_out(pcs->buf, pcs->len, out, cap);
+            copied = pcs->is_image ? 0uLL : x11_clip_copy_out(pcs->buf, pcs->len, out, cap);
             hit = true;
             break;
         }
@@ -361,17 +365,28 @@ static void x11_clip_handle_request(LinuxShell *s, X11ClipState *cs, const xcb_s
     if (cs && cs->owns_sel && cs->atom_clipboard != XCB_ATOM_NONE && sr->selection == cs->atom_clipboard) {
         xcb_atom_t prop = sr->property != XCB_ATOM_NONE ? sr->property : sr->target;
         if (sr->target == cs->atom_targets && cs->atom_targets != XCB_ATOM_NONE) {
-            xcb_atom_t cand[5] = {
-                cs->atom_targets, cs->atom_utf8, cs->atom_text_plain_utf8, cs->atom_text_plain, XCB_ATOM_STRING,
-            };
             xcb_atom_t atoms[5];
             uint32_t na = 0u;
-            for (uint32_t i = 0u; i < 5u; i++) {
-                if (cand[i] != XCB_ATOM_NONE) atoms[na++] = cand[i];
+            if (cs->is_image) {
+                if (cs->atom_targets != XCB_ATOM_NONE) atoms[na++] = cs->atom_targets;
+                if (cs->atom_image_png != XCB_ATOM_NONE) atoms[na++] = cs->atom_image_png;
+            } else {
+                xcb_atom_t cand[5] = {
+                    cs->atom_targets, cs->atom_utf8, cs->atom_text_plain_utf8, cs->atom_text_plain, XCB_ATOM_STRING,
+                };
+                for (uint32_t i = 0u; i < 5u; i++) {
+                    if (cand[i] != XCB_ATOM_NONE) atoms[na++] = cand[i];
+                }
             }
             xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, sr->requestor, prop, XCB_ATOM_ATOM, 32u, na, atoms);
             notify.property = prop;
-        } else if (x11_clip_is_text_target(cs, sr->target) && cs->buf && cs->len > 0u) {
+        } else if (cs->is_image && cs->atom_image_png != XCB_ATOM_NONE && sr->target == cs->atom_image_png && cs->buf && cs->len > 0u) {
+            uint64_t max_bytes = (uint64_t)xcb_get_maximum_request_length(s->xcb) * 4uLL;
+            if (max_bytes > 1024uLL && (uint64_t)cs->len <= max_bytes - 1024uLL) {
+                xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, sr->requestor, prop, sr->target, 8u, (uint32_t)cs->len, cs->buf);
+                notify.property = prop;
+            }
+        } else if (!cs->is_image && x11_clip_is_text_target(cs, sr->target) && cs->buf && cs->len > 0u) {
             uint64_t max_bytes = (uint64_t)xcb_get_maximum_request_length(s->xcb) * 4uLL;
             if (max_bytes > 1024uLL && (uint64_t)cs->len <= max_bytes - 1024uLL) {
                 xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, sr->requestor, prop, sr->target, 8u, (uint32_t)cs->len, cs->buf);
@@ -1586,6 +1601,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
         cs->atom_utf8 = utf8_str;
         cs->atom_text_plain_utf8 = intern(s->xcb, "text/plain;charset=utf-8");
         cs->atom_text_plain = intern(s->xcb, "text/plain");
+        cs->atom_image_png = intern(s->xcb, "image/png");
         cs->atom_prop = intern(s->xcb, "BLOOD_UI_CLIPBOARD");
         cs->atom_incr = intern(s->xcb, "INCR");
     }
@@ -1808,6 +1824,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                 pthread_mutex_lock(&g_x11_clip_mu);
                 cs->owns_sel = false;
                 cs->has_local = false;
+                cs->is_image = false;
                 free(cs->buf);
                 cs->buf = NULL;
                 cs->len = 0u;
@@ -1952,6 +1969,7 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *tex
         cs->len = 0u;
         cs->has_local = false;
         cs->owns_sel = false;
+        cs->is_image = false;
         pthread_mutex_unlock(&g_x11_clip_mu);
         x11_clip_clear_pend(cs);
         if (cs->atom_clipboard == XCB_ATOM_NONE) return 0uLL;
@@ -1980,6 +1998,7 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *tex
     cs->len = len;
     cs->has_local = true;
     cs->owns_sel = false;
+    cs->is_image = false;
     pthread_mutex_unlock(&g_x11_clip_mu);
     x11_clip_clear_pend(cs);
     if (cs->atom_clipboard != XCB_ATOM_NONE) {
@@ -1995,6 +2014,45 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *tex
         pthread_mutex_unlock(&g_x11_clip_mu);
     }
     return 1uLL;
+}
+
+UI_LINUX_INTERNAL uint64_t x11_clipboard_write_png(LinuxShell *s, const uint8_t *png, size_t len) {
+    if (!s || !s->xcb || !s->xwin || !png || len == 0u || len > X11_CLIP_IMAGE_MAX) return 0uLL;
+    if (xcb_connection_has_error(s->xcb)) { shell_die(s); return 0uLL; }
+    X11ClipState *cs = x11_clip_find(s);
+    if (!cs || cs->atom_clipboard == XCB_ATOM_NONE || cs->atom_image_png == XCB_ATOM_NONE) return 0uLL;
+    uint64_t max_bytes = (uint64_t)xcb_get_maximum_request_length(s->xcb) * 4uLL;
+    if (max_bytes <= 1024uLL || (uint64_t)len > max_bytes - 1024uLL) return 0uLL;
+    uint8_t *dup = malloc(len);
+    if (!dup) return 0uLL;
+    memcpy(dup, png, len);
+    pthread_mutex_lock(&g_x11_clip_mu);
+    free(cs->buf);
+    cs->buf = dup;
+    cs->len = len;
+    cs->has_local = true;
+    cs->owns_sel = false;
+    cs->is_image = true;
+    pthread_mutex_unlock(&g_x11_clip_mu);
+    x11_clip_clear_pend(cs);
+    xcb_set_selection_owner(s->xcb, s->xwin, cs->atom_clipboard, XCB_CURRENT_TIME);
+    xcb_flush(s->xcb);
+    xcb_get_selection_owner_reply_t *own = xcb_get_selection_owner_reply(
+        s->xcb, xcb_get_selection_owner(s->xcb, cs->atom_clipboard), NULL
+    );
+    bool owns = (own != NULL && own->owner == s->xwin);
+    free(own);
+    pthread_mutex_lock(&g_x11_clip_mu);
+    cs->owns_sel = owns;
+    if (!owns) {
+        cs->has_local = false;
+        cs->is_image = false;
+        free(cs->buf);
+        cs->buf = NULL;
+        cs->len = 0u;
+    }
+    pthread_mutex_unlock(&g_x11_clip_mu);
+    return owns ? 1uLL : 0uLL;
 }
 
 UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap) {
@@ -2013,7 +2071,7 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint6
         x11_clip_clear_pend(cs);
     }
     if (cs->atom_clipboard == XCB_ATOM_NONE) {
-        return cs->has_local ? x11_clip_copy_out(cs->buf, cs->len, out, cap) : 0uLL;
+        return (cs->has_local && !cs->is_image) ? x11_clip_copy_out(cs->buf, cs->len, out, cap) : 0uLL;
     }
     xcb_get_selection_owner_reply_t *own = xcb_get_selection_owner_reply(
         s->xcb, xcb_get_selection_owner(s->xcb, cs->atom_clipboard), NULL
@@ -2025,19 +2083,21 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint6
         pthread_mutex_lock(&g_x11_clip_mu);
         cs->owns_sel = false;
         cs->has_local = false;
+        cs->is_image = false;
         free(cs->buf);
         cs->buf = NULL;
         cs->len = 0u;
         pthread_mutex_unlock(&g_x11_clip_mu);
     }
-    if (owner_win == s->xwin) return x11_clip_copy_out(cs->buf, cs->len, out, cap);
+    if (owner_win == s->xwin) return cs->is_image ? 0uLL : x11_clip_copy_out(cs->buf, cs->len, out, cap);
     if (owner_win == XCB_WINDOW_NONE) {
-        return cs->has_local ? x11_clip_copy_out(cs->buf, cs->len, out, cap) : 0uLL;
+        return (cs->has_local && !cs->is_image) ? x11_clip_copy_out(cs->buf, cs->len, out, cap) : 0uLL;
     }
     // Another client owns CLIPBOARD; discard any local fallback so stale text is never pasted.
     if (cs->has_local || cs->buf) {
         pthread_mutex_lock(&g_x11_clip_mu);
         cs->has_local = false;
+        cs->is_image = false;
         free(cs->buf);
         cs->buf = NULL;
         cs->len = 0u;

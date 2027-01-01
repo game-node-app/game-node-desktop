@@ -3019,8 +3019,10 @@ void blood_ui_wait(uint64_t wait_ms) {
 #ifndef UI_LINUX_SHELL_UNITY
 UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap);
 UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
+UI_LINUX_INTERNAL uint64_t wayland_clipboard_write_png(LinuxShell *s, const uint8_t *png, size_t nbytes);
 UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap);
 UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
+UI_LINUX_INTERNAL uint64_t x11_clipboard_write_png(LinuxShell *s, const uint8_t *png, size_t len);
 #endif
 
 // Windowed hosts delegate to Wayland wl_data_device or X11 CLIPBOARD (with a per-window local
@@ -3040,6 +3042,14 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
     if (len > 0uLL && ui_utf8_clamp(text, (size_t)len, (size_t)len) != (size_t)len) return 0uLL;
     if (s->kind == UI_SURFACE_WAYLAND) return wayland_clipboard_write(s, text, (size_t)len);
     if (s->kind == UI_SURFACE_XCB) return x11_clipboard_write(s, text, (size_t)len);
+    return 0uLL;
+}
+
+uint64_t blood_ui_clipboard_write_png(uint64_t host, const uint8_t *png, uint64_t len) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead || !png || len == 0uLL || len > (16uLL * 1024uLL * 1024uLL)) return 0uLL;
+    if (s->kind == UI_SURFACE_WAYLAND) return wayland_clipboard_write_png(s, png, (size_t)len);
+    if (s->kind == UI_SURFACE_XCB) return x11_clipboard_write_png(s, png, (size_t)len);
     return 0uLL;
 }
 
@@ -3362,6 +3372,11 @@ uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
 }
 uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t len) {
     (void)host; (void)text; (void)len;
+    errno = ENOSYS;
+    return 0uLL;
+}
+uint64_t blood_ui_clipboard_write_png(uint64_t host, const uint8_t *png, uint64_t len) {
+    (void)host; (void)png; (void)len;
     errno = ENOSYS;
     return 0uLL;
 }

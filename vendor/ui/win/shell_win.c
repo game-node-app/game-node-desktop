@@ -6503,3 +6503,7 @@ uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
 uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t len) {
     return ui_win_clipboard_set_utf8(host, text, len) ? 1 : 0;
 }
+uint64_t blood_ui_clipboard_write_png(uint64_t host, const uint8_t *png, uint64_t len) {
+    (void)host; (void)png; (void)len;
+    return 0uLL;
+}

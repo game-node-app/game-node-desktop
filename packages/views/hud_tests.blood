@@ -52,10 +52,10 @@ fn hud_places(s: gn.contract.Snapshot, word: str = "MangoHud") -> (u64, u64, boo
 }
 
 test "MangoHud is offered for one installed game on Linux only" {
-    assert hud_places(hud_snapshot(true, [hud_row("shop:1")])) == (1u64, 1u64, true)
-    assert hud_places(hud_snapshot(false, [hud_row("shop:1")])) == (0u64, 0u64, false)
-    assert hud_places(hud_snapshot(true, [hud_row("shop:1", false)])) == (0u64, 0u64, false)
-    let (many, _, _) = hud_places(hud_snapshot(true, [hud_row("shop:1"), hud_row("shop:2")]))
+    assert hud_places(hud_snapshot(true, [hud_row("shop:1")]), "Overlay") == (1u64, 1u64, true)
+    assert hud_places(hud_snapshot(false, [hud_row("shop:1")]), "Overlay") == (0u64, 0u64, false)
+    assert hud_places(hud_snapshot(true, [hud_row("shop:1", false)]), "Overlay") == (0u64, 0u64, false)
+    let (many, _, _) = hud_places(hud_snapshot(true, [hud_row("shop:1"), hud_row("shop:2")]), "Overlay")
     assert many == 0u64
 }
 
@@ -267,6 +267,25 @@ test "shortcuts capture keyboard and controller combinations independently and r
     assert r.a.lines_of("hud-game").is_empty()
 }
 
+test "Copy from default replaces a custom profile with the default profile" {
+    let fallback = gn.contract.HudProfile { metrics: [.Fps], position: .BottomCenter, fps_limit: 60u32, lines: ["gpu_text=RX"] }
+    let custom = gn.contract.HudProfile { metrics: [.Fps], position: .TopRight, lines: ["font_size=40"] }
+    let r = hud_rig(hud_editing())
+    let s = hud_snapshot(true, [hud_row("shop:1")])
+    r.a.show(gn.contract.Snapshot { hud: .Some(gn.contract.HudView { installed: .Some(true), default_profile: fallback.clone(), editor: .Some(gn.contract.HudEditor { profile: custom, ..hud_editing() }) }), ..s.clone() })
+    r.again()
+    let copy = "$HUD_WIN/b/s/copy-default/l/s/r/c/b"
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 2600.0)
+    r.draws()
+    assert r.has(copy)
+    r.a.set_text("hud-game#0", "font_size=40")
+    r.again()
+    r.a.out = []
+    r.send_msg(.HudCopyDefault(true))
+    assert says_hud(r, |i| i is .SetProfile(p) && p == fallback)
+    assert r.a.lines_of("hud-game") == ["gpu_text=RX"]
+}
+
 /// A Windows computer on which RTSS is set up and ready.
 fn rtss_view(state: gn.contract.RtssState = .Ready) -> gn.contract.HudView {
     gn.contract.HudView { overlay: .Rtss, installed: .Some(true), rtss: gn.contract.RtssView { state, set_up: state is .Ready, limit: .Some(0u32) } }
@@ -280,13 +299,13 @@ fn rtss_snapshot(rows: Vec<gn.contract.Row>, state: gn.contract.RtssState = .Rea
 }
 
 test "RTSS is offered for one installed game on Windows, under its own name" {
-    assert hud_places(rtss_snapshot([hud_row("shop:1")]), "RTSS") == (1u64, 1u64, true)
-    assert hud_places(rtss_snapshot([hud_row("shop:1")])) == (0u64, 0u64, true)
-    assert hud_places(rtss_snapshot([hud_row("shop:1", false)]), "RTSS") == (0u64, 0u64, false)
-    let (many, _, _) = hud_places(rtss_snapshot([hud_row("shop:1"), hud_row("shop:2")]), "RTSS")
+    assert hud_places(rtss_snapshot([hud_row("shop:1")]), "Overlay") == (1u64, 1u64, true)
+    assert hud_places(rtss_snapshot([hud_row("shop:1")]), "RTSS") == (0u64, 0u64, true)
+    assert hud_places(rtss_snapshot([hud_row("shop:1", false)]), "Overlay") == (0u64, 0u64, false)
+    let (many, _, _) = hud_places(rtss_snapshot([hud_row("shop:1"), hud_row("shop:2")]), "Overlay")
     assert many == 0u64
     // A computer for which the engine has no overlay offers nothing.
-    assert hud_places(hud_snapshot(false, [hud_row("shop:1")]), "RTSS") == (0u64, 0u64, false)
+    assert hud_places(hud_snapshot(false, [hud_row("shop:1")]), "Overlay") == (0u64, 0u64, false)
 }
 
 test "the settings of Windows have an RTSS page" {

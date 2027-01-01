@@ -67,6 +67,7 @@ pub enum BpHudRow {
     LimitKey
     LimitPad
     ResetKeys
+    CopyDefault
     ResetProfile
     OpenDefault
     Activate
@@ -2729,6 +2730,7 @@ pub fn bpHudRows(a: App, game: bool) -> Vec<BpHudRow> {
             out.push(.LimitKey)
             out.push(.LimitPad)
             out.push(.ResetKeys)
+            out.push(.CopyDefault)
             out.push(.ResetProfile)
         }
     }
@@ -2846,6 +2848,7 @@ fn bp_hud_activate_row(mut a: App, game: bool, row: BpHudRow) {
         .LimitKey => hud_bind_start(mut a, game, .ToggleLimit, .Keyboard)
         .LimitPad => hud_bind_start(mut a, game, .ToggleLimit, .Controller)
         .ResetKeys => hud_bind_reset(mut a, game)
+        .CopyDefault => hud_copy_default(mut a, game)
         .ResetProfile => {
             if bpHudProfile(a, game) is .Some(p) && !gn.contract.hud_profile_is_default(p) {
                 bp_open_modal(mut a, .Confirm(.ResetHud(game)))

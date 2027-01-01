@@ -67,6 +67,7 @@ fn show(o: Options, desk: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bel
     let opened = clock
     let started = false
     let asked_notices = false
+    let asked_clip: u64 = 0
     let watching = true
     let place: Option<gn.contract.WindowGeometry> = .None
     let last_w: f32 = 0.0
@@ -171,10 +172,14 @@ fn show(o: Options, desk: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bel
             if !r.is_open(ui.app.MAIN) { continue }
             if a.raising { a.raising = false; let _ = r.send(mut a, ui.app.MAIN, .Raise, gn.views.on) }
             notices(o.notices, mut a, mut asked_notices, desk)
+            if a.snap.clipboard_image is .Some(img) && img.id != asked_clip {
+                asked_clip = img.id
+                desk.ask_clipboard(img.id, img.path)
+            }
             pictures("${o.assets}/signin", mut r, mut a, mut loader, desk, now)
             // The answer for an open page comes in some milliseconds, and nothing else wakes the window for it.
             let counting = a.snap.insights is .Some(x) && x.state is .Loading
-            if loader.hurry() || counting { r.set_idle_wait_ms(QUICK_MS) }
+            if loader.hurry() || counting || a.snap.clipboard_image is .Some(_) { r.set_idle_wait_ms(QUICK_MS) }
             if desk.new_reader() is .Some(count) {
                 if count == 0u64 { while hands.len() > 0u64 { try { std.tasks.Task.join_ok(hands.pop()?) } catch { std.NotFound { .. } => break } } }
                 hands.push(fork { work(todo, bell, done) })
@@ -196,7 +201,7 @@ fn notices(path: str, mut a: gn.views.App, mut asked: bool, desk: Desk) {
 
 fn show_text(mut a: gn.views.App, p: Picture) { if a.dialogs.any(|d| d is .Licenses) { a.notices_text = p.lines.clone() } }
 
-fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, mut loader: Loader, desk: Desk, now: i64) needs { ui.WindowHost } {
+fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, mut loader: Loader, desk: Desk, now: i64) needs { ui.WindowHost, gn.contract.Backend } {
     let renewed = a.take_renewed()
     if !renewed.is_empty() {
         for (file, id) in loader.renew(renewed) {
@@ -209,7 +214,16 @@ fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a:
     if a.take_changed() { loader.want(desk, a.wanted(), signin, a.snap.info.covers_directory, now) }
     let fresh = false
     for p in loader.finished(desk, now) {
-        if p.file.is_empty() { show_text(mut a, p); r.invalidate(ui.app.MAIN); continue }
+        if p.file.is_empty() {
+            if p.clipboard {
+                let ok = !p.pixels.is_empty() && ui.clipboard_write_png(ui.main_window(), p.pixels.view_of())
+                gn.contract.Backend.send(.ClipboardImage { id: p.gen, ok })
+            } else {
+                show_text(mut a, p)
+                r.invalidate(ui.app.MAIN)
+            }
+            continue
+        }
         let id = ui.ImageId.none()
         let _ = r.with_window(ui.app.MAIN, |mut w| { id = w.upload_image(p.pixels, p.w.to_u64(), p.h.to_u64()) })
         loader.placed(p.file, id, now)
@@ -224,9 +238,12 @@ fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a:
 }
 
 /// Frees every picture; they load again with the next window.
-fn drop_all(mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, mut loader: Loader, desk: Desk, now: i64) needs { ui.WindowHost } {
+fn drop_all(mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, mut loader: Loader, desk: Desk, now: i64) needs { ui.WindowHost, gn.contract.Backend } {
     for id in loader.clear(desk) { let _ = r.with_window(ui.app.MAIN, |mut w| w.release_image(id)) }
     // Pictures that a reader still had must not stay in the memory of an app in the tray.
-    for p in loader.finished(desk, now) { show_text(mut a, p) }
+    for p in loader.finished(desk, now) {
+        if p.clipboard { gn.contract.Backend.send(.ClipboardImage { id: p.gen, ok: false }) }
+        else { show_text(mut a, p) }
+    }
     if !a.covers.is_empty() { a.covers = Map.new() }
 }

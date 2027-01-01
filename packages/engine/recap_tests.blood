@@ -95,11 +95,15 @@ test "a long session ends with a recap that saves the status and the rating" {
             c.handle(.Command(.Recap(.CopyImage(gn.contract.RecapCard { title: "Portal", time: "1 h", picture: "/etc/passwd" }))))
             assert c.jobs.any(|j| j is .CopyImage { card: .Session(card), .. } && card.title == "Portal" && card.time == "1 h" && card.picture == "/shots/1.jpg")
             settle_all(mut c, lab)
-            assert c.snap.image_errors == 1u64 && c.snap.images_copied == 0u64
+            assert c.snap.image_errors == 1u64 && c.snap.images_copied == 0u64 && c.snap.clipboard_image is .None
             std.sync.Shared.with_mutex(lab, |mut l| { l.login = "drawn" })
             c.handle(.Command(.Recap(.CopyImage(gn.contract.RecapCard {}))))
             settle_all(mut c, lab)
-            assert c.snap.image_errors == 1u64 && c.snap.images_copied == 1u64
+            assert c.snap.clipboard_image is .Some(pending) && pending.id == 2u64
+            let pending_id = match c.snap.clipboard_image { .Some(p) => p.id, .None => 0u64 }
+            c.handle(.Command(.ClipboardImage { id: pending_id, ok: true }))
+            settle_all(mut c, lab)
+            assert c.snap.image_errors == 1u64 && c.snap.images_copied == 1u64 && c.snap.clipboard_image is .None
             std.sync.Shared.with_mutex(lab, |mut l| { l.login = "" })
 
             c.now = 4940
@@ -394,4 +398,59 @@ test "the diary reports play availability for installed, uninstalled and running
     c.handle(.Command(.Diary(.Open("shop:3"))))
     c.publish()
     assert c.snap.diary is .Some(d) && d.play == .Disabled(.Running)
+}
+
+test "linux copy image hands off to window clipboard and falls back when rejected or hidden" {
+    let c = Core.new(setup("/tmp/gn-clip-test"), 1000)
+    c.setup.windows = false
+    c.watched = true
+    c.handle(.ImageReady { id: 1u64, path: "/tmp/gn-clip-test/clipboard-card-1.png" })
+    assert c.snap.clipboard_image is .Some(img) && img.id == 1u64 && img.path == "/tmp/gn-clip-test/clipboard-card-1.png"
+
+    // Stale id is ignored.
+    c.handle(.Command(.ClipboardImage { id: 99u64, ok: true }))
+    assert c.snap.clipboard_image is .Some(_) && c.snap.images_copied == 0u64
+
+    // Window rejection triggers external fallback.
+    c.handle(.Command(.ClipboardImage { id: 1u64, ok: false }))
+    assert c.snap.clipboard_image is .None
+    assert c.jobs.any(|j| j is .CopyImageFallback(p) && p == "/tmp/gn-clip-test/clipboard-card-1.png")
+    c.jobs = []
+
+    // Hiding the window while pending triggers external fallback.
+    c.handle(.ImageReady { id: 2u64, path: "/tmp/gn-clip-test/clipboard-card-2.png" })
+    assert c.snap.clipboard_image is .Some(_)
+    c.handle(.Command(.Watch(false)))
+    assert c.snap.clipboard_image is .None
+    assert c.jobs.any(|j| j is .CopyImageFallback(p) && p == "/tmp/gn-clip-test/clipboard-card-2.png")
+    c.jobs = []
+
+    // Arriving while hidden goes straight to external fallback.
+    c.handle(.ImageReady { id: 3u64, path: "/tmp/gn-clip-test/clipboard-card-3.png" })
+    assert c.snap.clipboard_image is .None
+    assert c.jobs.any(|j| j is .CopyImageFallback(p) && p == "/tmp/gn-clip-test/clipboard-card-3.png")
+    c.jobs = []
+
+    // Replacing a pending image removes the superseded temp file.
+    c.handle(.Command(.Watch(true)))
+    c.jobs = []
+    c.handle(.ImageReady { id: 4u64, path: "/tmp/gn-clip-test/clipboard-card-4.png" })
+    c.handle(.ImageReady { id: 5u64, path: "/tmp/gn-clip-test/clipboard-card-5.png" })
+    assert c.snap.clipboard_image is .Some(img) && img.id == 5u64
+    assert c.jobs.any(|j| j is .RemoveFile(p) && p == "/tmp/gn-clip-test/clipboard-card-4.png")
+    c.jobs = []
+
+    // Window acceptance marks copied and removes the temp file.
+    c.handle(.Command(.ClipboardImage { id: 5u64, ok: true }))
+    assert c.snap.clipboard_image is .None && c.snap.images_copied == 1u64
+    assert c.jobs.any(|j| j is .RemoveFile(p) && p == "/tmp/gn-clip-test/clipboard-card-5.png")
+}
+
+test "windows copy image keeps direct helper mode without temp file" {
+    let s = setup("/tmp/gn-clip-win")
+    s.windows = true
+    let c = Core.new(move s, 1000)
+    c.jobs = []
+    queue_copy_image(mut c, .Session(gn.contract.RecapCard { title: "Portal" }))
+    assert c.jobs.len() == 1u64 && c.jobs[0] is .CopyImage { file, .. } && file.is_empty()
 }

@@ -117,7 +117,9 @@ offer to add the game first.
 ### Requirement: Copy a picture of the session
 On Windows and Linux, the recap SHALL offer to copy a picture of the session to the clipboard, with the game, the
 time and the achievements. The window SHALL stay usable while the picture is made, and the app SHALL say
-whether it worked. On Linux, the helper SHALL use `wl-copy` on Wayland and `xclip` on X11.
+whether it worked. On Linux, the app SHALL place the PNG picture on the Wayland or X11 clipboard directly from
+the running window, falling back to `wl-copy` on Wayland and `xclip` on X11 when the window cannot set the
+clipboard.
 
 #### Scenario: Copy on Windows or Linux
 - **WHEN** the user chooses Copy image

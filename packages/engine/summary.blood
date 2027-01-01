@@ -141,7 +141,7 @@ fn summary_input(mut c: Core, x: gn.contract.SummaryInput) {
     match x {
         .Open(p) => summary_open(mut c, p)
         .Close => { c.summary = Summary { saving: c.summary.saving, seen: c.summary.seen } }
-        .CopyImage(card) => { if summary_card(c, card) is .Some(made) { c.jobs.push(.CopyImage { exe: c.setup.exe.clone(), card: made }) } }
+        .CopyImage(card) => { if summary_card(c, card) is .Some(made) { queue_copy_image(mut c, made) } }
         .SaveImage(card) => {
             let (.Some(made), .Some(p)) = (summary_card(c, card), c.summary.open) else { return }
             if c.summary.saving { return }

@@ -65,6 +65,8 @@ pub enum Msg {
     Probed { op: u64, reached: bool }
     /// Whether a text reached the clipboard.
     Copied(bool)
+    /// A card PNG was drawn to `path` and waits for the window clipboard on Linux.
+    ImageReady { id: u64, path: str }
     ImageCopied(bool)
     /// Whether the picture is in the file, or `.None` when the user chose no file.
     ImageSaved(Option<bool>)
@@ -133,8 +135,13 @@ pub enum Job {
     StartGame { seq: u64, dir: str, args: Vec<str> }
     Open(str)
     CopyText(str)
-    /// `exe` is this program: a second process draws the picture.
-    CopyImage { exe: str, card: gn.contract.Card }
+    /// `exe` is this program: a second process draws the picture. When `file` is non-empty,
+    /// it writes PNG bytes there so the main window can place them on the Linux clipboard.
+    CopyImage { exe: str, card: gn.contract.Card, file: str = "", id: u64 = 0 }
+    /// Places the PNG at `path` on the clipboard through the external fallback and deletes `path`.
+    CopyImageFallback(str)
+    /// Deletes a temporary file when it is no longer needed.
+    RemoveFile(str)
     /// Asks for a file and draws the picture into it. The other texts are for the window that asks.
     SaveImage { exe: str, card: gn.contract.Card, title: str, kind: str, name: str }
     /// A short message of the computer. A click on it comes back as `RECAP_LINE`.

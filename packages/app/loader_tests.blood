@@ -310,3 +310,33 @@ test "a file that changes while a reader decodes it ignores the old pixels and r
     d.close()
     Desk.release(move d)
 }
+
+test "clipboard image read runs ahead of covers on a background reader" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-clip-loader")?
+        defer dir.close()?
+        let path = "${dir.path()}/card.png"
+        let png: Vec<u8> = [0x89u8, 0x50u8, 0x4eu8, 0x47u8, 0x0du8, 0x0au8, 0x1au8, 0x0au8]
+        std.sys.Fs.write(path, png.clone())?
+        let d = Desk.new()
+        let l = Loader {}
+        d.ask_clipboard(7u64, path)
+        assert d.new_reader() is .Some(n) && n == 0u64
+        let todo = d.todo
+        let bell = d.bell
+        let done = d.done
+        scope {
+            let h = fork { work(todo, bell, done) }
+            let got: Option<Picture> = .None
+            for _ in 0..200u64 {
+                for p in l.finished(d, 100) { if p.clipboard { got = .Some(p.clone()) } }
+                if got is .Some(_) { break }
+                try { std.tasks.sleep(std.time.millis(10))? } catch { std.tasks.Cancelled {} => break }
+            }
+            d.close()
+            std.tasks.Task.join_ok(move h)
+            assert got is .Some(p) && p.clipboard && p.gen == 7u64 && p.pixels == png
+        }
+        Desk.release(move d)
+    }
+}

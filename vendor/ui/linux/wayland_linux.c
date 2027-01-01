@@ -59,6 +59,7 @@ uint64_t blood_linux_layer_active(uint64_t handle) {
 #endif
 
 #define WL_CLIP_MAX                   (4u * 1024u * 1024u)
+#define WL_CLIP_IMAGE_MAX             (16u * 1024u * 1024u)
 #define WL_CLIP_TIMEOUT_NS            100000000uLL
 #define WL_CLIP_HARD_TIMEOUT_NS       500000000uLL
 #define WL_CLIP_WRITE_TIMEOUT_NS      500000000uLL
@@ -96,6 +97,8 @@ typedef struct WlClipState {
     size_t                         len;
     bool                           owns_sel;
     bool                           has_local;
+    bool                           is_image;
+    bool                           sent_once;
     uint64_t                       src_token;
     uint64_t                       sel_token;
     uint8_t                       *pend;
@@ -109,6 +112,7 @@ static uint64_t        g_wl_clip_nonce = 0uLL;
 
 UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap);
 UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
+UI_LINUX_INTERNAL uint64_t wayland_clipboard_write_png(LinuxShell *s, const uint8_t *png, size_t nbytes);
 
 // Caller holds g_wl_clip_mu.
 static WlClipState *wl_clip_find_locked(const LinuxShell *s) {
@@ -330,7 +334,7 @@ static bool wl_clip_copy_peer(
     const WlClipState *pcs = &g_wl_clip[peer_ix];
     if (cs->owner == s && cs->sel_offer && cs->sel_token == token &&
         pcs->owner == peer && wl_clip_peer_matches(pcs, s, self, token)) {
-        copied = wl_clip_copy_out(pcs->buf, pcs->len, out, cap);
+        copied = pcs->is_image ? 0uLL : wl_clip_copy_out(pcs->buf, pcs->len, out, cap);
         hit = true;
     }
     pthread_mutex_unlock(&g_wl_clip_mu);
@@ -450,6 +454,7 @@ static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_
     wl_clip_clear_pend(cs);
     if (!cs->owns_sel) {
         cs->has_local = false;
+        cs->is_image = false;
         free(cs->buf);
         cs->buf = NULL;
         cs->len = 0u;
@@ -633,13 +638,19 @@ static void wl_clip_ds_send(void *d, struct wl_data_source *src, const char *mim
     WlClipState *cs = (WlClipState *)d;
     uint8_t *snap = NULL;
     size_t snap_len = 0u;
-    if (cs && src && fd >= 0 && wl_clip_mime_rank(mime) > 0) {
+    if (cs && src && fd >= 0 && mime) {
         pthread_mutex_lock(&g_wl_clip_mu);
         if (cs->src == src && cs->buf && cs->len > 0u) {
-            snap = malloc(cs->len);
-            if (snap) {
-                memcpy(snap, cs->buf, cs->len);
-                snap_len = cs->len;
+            bool want = cs->is_image
+                ? (strcmp(mime, "image/png") == 0)
+                : (wl_clip_mime_rank(mime) > 0);
+            if (want) {
+                snap = malloc(cs->len);
+                if (snap) {
+                    memcpy(snap, cs->buf, cs->len);
+                    snap_len = cs->len;
+                    if (cs->is_image) cs->sent_once = true;
+                }
             }
         }
         pthread_mutex_unlock(&g_wl_clip_mu);
@@ -660,6 +671,7 @@ static void wl_clip_ds_cancelled(void *d, struct wl_data_source *src) {
             cs->src = NULL;
             cs->owns_sel = false;
             cs->has_local = false;
+            cs->is_image = false;
             cs->src_token = 0uLL;
             free(cs->buf);
             cs->buf = NULL;
@@ -2254,6 +2266,8 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t 
         cs->len = 0u;
         cs->owns_sel = false;
         cs->has_local = false;
+        cs->is_image = false;
+        cs->sent_once = false;
         cs->src_token = 0uLL;
         struct wl_data_source *old_src = cs->src;
         cs->src = NULL;
@@ -2331,6 +2345,8 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t 
     free(cs->buf);
     cs->buf = dup;
     cs->len = nbytes;
+    cs->is_image = false;
+    cs->sent_once = false;
     cs->has_local = true;
     wl_clip_clear_pend(cs);
     if (nsrc) {
@@ -2348,6 +2364,82 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t 
     return 1uLL;
 }
 
+UI_LINUX_INTERNAL uint64_t wayland_clipboard_write_png(LinuxShell *s, const uint8_t *png, size_t nbytes) {
+    if (!s || !s->wl_dpy || !png || nbytes == 0u || nbytes > WL_CLIP_IMAGE_MAX) return 0uLL;
+    if (wl_display_get_error(s->wl_dpy) != 0) { shell_die(s); return 0uLL; }
+    if (!s->focused) return 0uLL;
+    WlClipState *cs = wl_clip_find(s);
+    if (!cs || !cs->mgr || !cs->dev || !cs->has_serial) return 0uLL;
+    struct wl_event_queue *src_q = NULL;
+    pthread_mutex_lock(&g_wl_clip_mu);
+    src_q = cs->src_queue;
+    pthread_mutex_unlock(&g_wl_clip_mu);
+    if (!src_q) {
+        struct wl_event_queue *q = wl_display_create_queue(s->wl_dpy);
+        if (!q) return 0uLL;
+        pthread_mutex_lock(&g_wl_clip_mu);
+        if (!cs->src_queue) {
+            cs->src_queue = q;
+            src_q = q;
+            q = NULL;
+        } else {
+            src_q = cs->src_queue;
+        }
+        pthread_mutex_unlock(&g_wl_clip_mu);
+        if (q) wl_event_queue_destroy(q);
+    }
+    uint8_t *dup = malloc(nbytes);
+    if (!dup) return 0uLL;
+    memcpy(dup, png, nbytes);
+    struct wl_data_source *nsrc = wl_data_device_manager_create_data_source(cs->mgr);
+    if (!nsrc) {
+        free(dup);
+        return 0uLL;
+    }
+    wl_proxy_set_queue((struct wl_proxy *)nsrc, src_q);
+    uint64_t nonce = wl_clip_process_nonce();
+    uint64_t tok = (uint64_t)(cs - g_wl_clip) + 1uLL;
+    char marker[WL_CLIP_SELF_CAP];
+    int mn = snprintf(marker, sizeof(marker), WL_CLIP_SELF_PREFIX "%lx-%llx-%llx",
+                      (unsigned long)getpid(), (unsigned long long)nonce,
+                      (unsigned long long)tok);
+    wl_data_source_add_listener(nsrc, &wl_clip_ds_l, cs);
+    wl_data_source_offer(nsrc, "image/png");
+    if (mn > 0 && (size_t)mn < sizeof(marker)) wl_data_source_offer(nsrc, marker);
+    struct wl_data_source *old = NULL;
+    pthread_mutex_lock(&g_wl_clip_mu);
+    free(cs->buf);
+    cs->buf = dup;
+    cs->len = nbytes;
+    cs->is_image = true;
+    cs->sent_once = false;
+    cs->has_local = true;
+    wl_clip_clear_pend(cs);
+    old = cs->src;
+    cs->src = nsrc;
+    cs->src_token = tok;
+    cs->owns_sel = true;
+    pthread_mutex_unlock(&g_wl_clip_mu);
+    wl_data_device_set_selection(cs->dev, nsrc, cs->last_serial);
+    if (old) wl_data_source_destroy(old);
+    if (wl_display_roundtrip_queue(s->wl_dpy, src_q) < 0 || wl_display_get_error(s->wl_dpy) != 0) {
+        shell_die(s);
+        return 0uLL;
+    }
+    bool ok = false;
+    pthread_mutex_lock(&g_wl_clip_mu);
+    ok = (cs->src == nsrc && cs->owns_sel) || cs->sent_once;
+    if (!ok && cs->src == NULL) {
+        cs->has_local = false;
+        cs->is_image = false;
+        free(cs->buf);
+        cs->buf = NULL;
+        cs->len = 0u;
+    }
+    pthread_mutex_unlock(&g_wl_clip_mu);
+    return ok ? 1uLL : 0uLL;
+}
+
 UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap) {
     if (!s || !s->wl_dpy) return 0uLL;
     if (wl_display_get_error(s->wl_dpy) != 0) { shell_die(s); return 0uLL; }
@@ -2361,7 +2453,7 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, u
     }
     pthread_mutex_lock(&g_wl_clip_mu);
     if (cs->owns_sel || cs->has_local) {
-        uint64_t ret = wl_clip_copy_out(cs->buf, cs->len, out, cap);
+        uint64_t ret = cs->is_image ? 0uLL : wl_clip_copy_out(cs->buf, cs->len, out, cap);
         pthread_mutex_unlock(&g_wl_clip_mu);
         return ret;
     }

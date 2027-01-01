@@ -1,11 +1,12 @@
 /// Reads and scales pictures on worker threads. The UI thread only uploads finished pixels.
 namespace gn.app
 
-/// With `text`, the file is the license notices instead of a picture. A `capture` can be much larger than its place on the screen.
-pub struct Job { file: str, path: str, w: u32, h: u32, text: bool = false, capture: bool = false, gen: u64 = 0 }
+/// With `text`, the file is the license notices instead of a picture. With `clipboard`, raw PNG bytes are read
+/// for the native clipboard. A `capture` can be much larger than its place on the screen.
+pub struct Job { file: str, path: str, w: u32, h: u32, text: bool = false, clipboard: bool = false, capture: bool = false, gen: u64 = 0 }
 
-/// `w` is 0 when the picture could not be read. The text has no `file`.
-pub struct Picture { file: str, pixels: Vec<u8>, w: u32, h: u32, lines: Vec<str> = [], gen: u64 = 0 }
+/// `w` is 0 when the picture could not be read. Notices and clipboard bytes have no `file`.
+pub struct Picture { file: str, pixels: Vec<u8>, w: u32, h: u32, lines: Vec<str> = [], clipboard: bool = false, gen: u64 = 0 }
 
 struct BadPicture {}
 
@@ -66,6 +67,11 @@ pub fn work(todo: std.sync.Shared<std.sync.Mutex<Todo>>, bell: std.sync.Channel<
     loop {
         let .Some(job) = take(todo) else {
             if bell.recv_timeout(REST) is .Err(_) && leave(todo) { return }
+            continue
+        }
+        if job.clipboard {
+            let bytes: Vec<u8> = try { std.sys.Fs.read(job.path)? } catch { _ => [] }
+            if done.send(Picture { file: "", pixels: move bytes, w: 0u32, h: 0u32, clipboard: true, gen: job.gen }) is .Err(_) { return }
             continue
         }
         if job.text {

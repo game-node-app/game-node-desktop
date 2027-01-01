@@ -2,6 +2,13 @@ namespace gn.contract
 
 // Store accounts, plugins, the snapshot the UI draws, and the backend service that publishes it.
 
+/// A rendered card PNG waiting for the main window to place on the Linux clipboard.
+@derive(Eq, Show)
+pub struct ClipboardImage {
+    pub id: u64 = 0
+    pub path: str = ""
+}
+
 /// The saved data is of a newer version, cannot be read, or could not be copied before an update of its
 /// shape, so this run saves nothing; or one change was not saved.
 @derive(Copy, Eq, Show)
@@ -200,6 +207,8 @@ pub struct Snapshot {
     pub images_copied: u64 = 0
     pub images_saved: u64 = 0
     pub image_errors: u64 = 0
+    /// A rendered card PNG waiting for the window to place on the native Linux clipboard.
+    pub clipboard_image: Option<ClipboardImage> = .None
 }
 
 pub fn Snapshot.game_running(s: Snapshot, key: str) -> bool {

@@ -237,6 +237,8 @@ pub enum Command {
     /// Whether a window shows the snapshots. Without one, they come without the library.
     Watch(bool)
     CopyText(str)
+    /// Result of placing `Snapshot.clipboard_image` on the native window clipboard.
+    ClipboardImage { id: u64, ok: bool }
     /// The id of the tool.
     OpenToolSource(str)
     LoadLog

@@ -40,7 +40,7 @@ control wins. Fictional backgrounds come from `gn.demo`.
 
 ### Entry points
 
-- `game_menu` and `more_menu`: "MangoHud…", icon `Cpu`, directly after "Game tools…" (where that item would be if it is not shown). Linux, one installed game.
+- `game_menu` and `more_menu`: "Overlay…", icon `Cpu`, directly after "Game tools…" (where that item would be if it is not shown). Linux, one installed game.
 - `on_this_pc`: a `fact` "MangoHud" as the last row. The value is a link that opens the window: `Off` (muted), `Default profile`, `Custom`, or `Not activated` (amber) when the
   mode is not Off, a store starts the game, and `in_store` is false.
 - Game settings of a DRM-free game: a line with the state and the button "Configure…". It is in the part Proton for a Windows program (09), and in the part General for a
@@ -85,7 +85,8 @@ One function draws it for the window and for Settings. Groups in this order, eac
 3. **Performance**: FPS limit, `picker` 150 wide: No limit (0), 30, 40, 45, 60, 72, 90, 120, 144, 165, 240.
 4. **During the game**: switch "Start hidden" (`no_display`); custom keyboard and controller shortcuts for "Show or hide" (`toggle_hud`, default keyboard `F10`, no controller default) and "Toggle FPS limit" (`toggle_fps_limit`, default keyboard `Control_L+F10`, no controller default), allowing combinations of up to 4 keys/buttons independently per device, with Clear per slot and a "Reset shortcuts" button.
 5. **Advanced**, folded at first, open when there is text: `line_box`, 64 high at least. While its text differs, "Unsaved changes" with Discard and Save are below it, as for each text field of Settings.
-6. **Restore defaults**: a card at the bottom of the form with a button that restores the entire profile (metrics, appearance, FPS limit, start hidden, shortcuts, and extra options) to `HudProfile {}`, disabled when already at defaults.
+6. **Copy from default** (custom game profile only): a card above Restore defaults with a button that replaces the game profile with the default profile, extra options included, disabled when the profile already equals the default.
+7. **Restore defaults**: a card at the bottom of the form with a button that restores the entire profile (metrics, appearance, FPS limit, start hidden, shortcuts, and extra options) to `HudProfile {}`, disabled when already at defaults.
 
 First default profile: Basic, top left, vertical, medium, 50%, no limit, `F10` (show/hide), `Control_L+F10` (FPS limit), no controller shortcuts, not hidden.
 
@@ -142,7 +143,7 @@ Keys of `texts.json`. `{}` is the store, unless noted. Reuse the existing keys f
 
 | Key | en | pt |
 |---|---|---|
-| `hud.menu` | MangoHud… | MangoHud… |
+| `hud.menu` | Overlay… | Overlay… |
 | `hud.title` | MangoHud | MangoHud |
 | `hud.about` | Shows FPS and hardware use over the game. | Mostra FPS e uso de hardware sobre o jogo. |
 | `hud.off` | Off | Desligado |

@@ -13,7 +13,7 @@ overlay is [MangoHud](proton.md#mangohud).
 
 1. *Settings > Overlay*: choose *Set up RTSS…* and confirm. Close all games first.
 2. Choose what the default profile shows, its position and its look. The preview uses example values.
-3. In the menu of an installed game, choose *RTSS…*, and then *Off*, *Default profile* or *Custom*. A game is *Off* until you change it.
+3. In the menu of an installed game, choose *Overlay…*, and then *Off*, *Default profile* or *Custom*. A game is *Off* until you change it. In a custom profile, *Copy from default* copies the default profile into it.
 
 A change of the look or the mode applies without a Save button, also while the game runs. Only an FPS limit waits for *Apply*, which asks for permission.
 

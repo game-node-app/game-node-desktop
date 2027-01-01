@@ -11,7 +11,7 @@ The application SHALL offer MangoHud only on Linux, for one installed game at a 
 
 #### Scenario: Installed game on Linux
 - **WHEN** the user opens the menu of an installed game on Linux
-- **THEN** the menu has "MangoHud…", and it opens the MangoHud window of that game
+- **THEN** the menu has "Overlay…", and it opens the MangoHud window of that game
 
 #### Scenario: Not offered
 - **WHEN** the application runs on Windows, the game is not installed, or several games are selected
@@ -50,6 +50,10 @@ A profile SHALL hold the metrics, one of eight positions, the layout, the text s
 #### Scenario: Restore profile defaults
 - **WHEN** the user activates Restore defaults for the default profile or a custom game profile
 - **THEN** the entire profile (metrics, position, layout, text size, background, FPS limit, start hidden, keyboard and controller shortcuts, and extra options) returns to the built-in default values
+
+#### Scenario: Copy the default profile
+- **WHEN** the user activates Copy from default in the custom profile of a game
+- **THEN** the profile of the game becomes a copy of the default profile, extra options included, and the default profile is unchanged
 
 #### Scenario: A metric that depends on another
 - **WHEN** the user turns on the temperature of the graphics card while its use is off

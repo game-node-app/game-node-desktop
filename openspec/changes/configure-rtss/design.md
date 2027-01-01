@@ -163,7 +163,7 @@ Profiles and modes use the present `hud_*` tables. A profile keeps the values th
 ### D10. Screens
 
 The present form, preview and window, with other texts and without these controls: more options as text, `MangoHud.conf`, activation in a store, limit shortcut, Wine and battery. Settings gets the topic **Overlay** where Linux has MangoHud, and the menu item is
-"RTSS…". The callouts are the states of D6, first match wins. The callout of the setup says that Windows asks for permission. The setup confirms first and says what changes in RTSS and that the layout now in RTSS is replaced and kept; in Big Picture it also says the permission again, with the mouse or keyboard note. Each text is one short sentence or two, and a title that already says the state has no body.
+"Overlay…". The callouts are the states of D6, first match wins. The callout of the setup says that Windows asks for permission. The setup confirms first and says what changes in RTSS and that the layout now in RTSS is replaced and kept; in Big Picture it also says the permission again, with the mouse or keyboard note. Each text is one short sentence or two, and a title that already says the state has no body.
 
 Every start of the feature is off. The window tells that some online games do not accept a program that draws over them.
 

@@ -1,0 +1,10 @@
+- No Windows, agora você pode configurar no GameNode o overlay de desempenho do RivaTuner Statistics Server (RTSS): escolha o que ele mostra, a posição e o tamanho, com uma prévia. Veja em Configurações → Overlay. O RTSS precisa estar instalado, e a configuração pede permissão de administrador uma vez.
+- Cada jogo pode usar o perfil padrão ou ter o seu próprio. Funciona com os jogos de qualquer loja, sem mudar nada na loja, e as mudanças aparecem com o jogo aberto.
+- Você pode definir um limite de FPS para todos os programas ou para um jogo. Cada mudança de limite pede permissão de administrador.
+- Você pode mostrar ou ocultar o overlay durante o jogo com um atalho de teclado ou de controle, também na Tela grande.
+- Nas Configurações, a aba Proton agora se chama "Compatibilidade", e a aba MangoHud se chama "Overlay". As telas do overlay têm muito menos texto.
+- O item do menu do jogo do overlay de desempenho agora se chama "Overlay…" no Linux e no Windows. Em um perfil personalizado, "Copiar do padrão" copia o perfil padrão para ele, inclusive as opções extras.
+- Jogos sem DRM agora mostram suas conquistas quando o jogo as registra em arquivos no seu computador. Elas aparecem nos detalhes do jogo, no resumo da sessão, no diário e em Insights, também sem uma conta. Isto é novo, e muitos jogos sem DRM não registram nada: avise se as conquistas de um jogo faltarem ou estiverem erradas.
+- As cópias dos saves de um jogo sem DRM agora também guardam os arquivos de conquistas e os saves que o jogo mantém junto deles, fora da pasta habitual. Uma restauração os traz de volta. Se você usa o Google Drive em mais de um computador, atualize o GameNode em todos: um app mais antigo não mexe nessas cópias.
+- Com sua conta Steam conectada, o GameNode agora sabe quando você jogou cada jogo pela primeira e pela última vez. Assim, as horas de antes de você entrar podem contar na sua retrospectiva e nas estatísticas do seu perfil.
+- As conquistas de um jogo sem DRM agora mostram os ícones e a raridade quando a Steam lista o jogo, mesmo quando os arquivos dele têm nomes, mas não têm ícones.
